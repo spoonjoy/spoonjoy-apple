@@ -96,5 +96,13 @@ if options[:mode] == :dry_run
   exit 0
 end
 
-AppStoreListing::Executor.new(client, reader.app_id).run(steps)
+executor = AppStoreListing::Executor.new(client, reader.app_id)
+# Apple lets app-level fields such as the subtitle change only on the app info a new version opens (409 on the live
+# one), so create the version first, then plan again against it.
+if (create = steps.find { |step| step["action"] == "create_version" })
+  executor.run([create])
+  steps = AppStoreListing.plan(listing: listing, snapshot: reader.snapshot(build_number: options[:build_number]),
+                               screenshots: screenshots, secrets: secrets, creative_assets: creative_assets)
+end
+executor.run(steps)
 puts "Staged. Review the listing in App Store Connect and submit it there; this script never submits."
