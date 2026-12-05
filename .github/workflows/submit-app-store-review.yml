@@ -3,7 +3,7 @@ name: Submit for App Review
 # Submits a version that "Stage App Store listing" has already prepared. Run it with confirm left empty to see
 # the plan; it submits only when confirm reads exactly "submit <platform> <version>". BOTH checks iOS and the Mac against
 # the builds TestFlight published from the source commit, then submits iOS and then the Mac ("submit BOTH <version>").
-# The TestFlight crash gate runs first, dry run or not: every attached build must have been installed from TestFlight,
+# The TestFlight crash gate runs first, dry run or not: every attached build must
 # be at least 12 hours old and have no TestFlight crash, and an iOS source commit must have passed Launch smoke (the
 # Release app at the iPhone's 1 MB stack). crash_gate_override submits a refused build anyway; its reason goes in the
 # run summary next to what the gate found (docs/apple-distribution.md#testflight-crash-gate).
