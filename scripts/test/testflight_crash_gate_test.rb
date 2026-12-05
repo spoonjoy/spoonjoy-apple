@@ -83,11 +83,10 @@ class TestflightCrashGateTest < Minitest::Test
     assert_includes result["refusals"], "Testers sent 2 TestFlight crash report(s) for build 174"
   end
 
-  def test_refuses_a_build_nobody_installed_from_testflight
+  def test_passes_a_build_nobody_installed_from_testflight_and_says_so
     result = TestflightCrashGate.evaluate(facts("178"), now: a_day_after("178"))
-    refute result["pass"]
-    assert_equal ["Nobody has installed build 178 from TestFlight yet; install it on an iPhone (or Mac) and use it first"],
-                 result["refusals"]
+    assert result["pass"]
+    assert_includes result["notes"], "build 178: 0 install(s), 0 session(s), 0 crash(es) in TestFlight"
   end
 
   def test_refuses_inside_the_soak_window_and_says_when_it_ends
@@ -148,10 +147,11 @@ class TestflightCrashGateTest < Minitest::Test
   end
 
   def test_summary_records_the_override_beside_what_the_gate_found
-    result = TestflightCrashGate.evaluate(facts("178"), now: a_day_after("178"))
+    build = facts("156")
+    result = TestflightCrashGate.evaluate(build, now: Time.iso8601(build["uploadedDate"]) + (3 * 3600))
     text = TestflightCrashGate.summary("IOS", "1.2.2", result, override: "P0 launch-crash fix; phased release paused on any crash")
     assert_includes text, "### TestFlight crash gate: IOS 1.2.2 refused, overridden"
-    assert_includes text, "- Refused: Nobody has installed build 178"
+    assert_includes text, "- Refused: build 156 was uploaded 3.0 hour(s) ago"
     assert_includes text, "- Override reason: P0 launch-crash fix; phased release paused on any crash"
     passed = TestflightCrashGate.summary("IOS", "1.2", TestflightCrashGate.evaluate(facts("156"), now: a_day_after("156")), override: "x")
     assert_includes passed, "IOS 1.2 passed"

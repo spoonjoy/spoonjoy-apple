@@ -12,8 +12,9 @@ require_relative "app_store_listing"
 # refused when
 #   - TestFlight counted a crash on it (betaBuildUsages crashCount), or a tester sent crash feedback for it
 #     (GET /v1/apps/{id}/betaFeedbackCrashSubmissions?filter[build]=...), or
-#   - nobody has installed it from TestFlight yet (installCount 0): an unopened build has proven nothing, or
 #   - it was uploaded less than SOAK_HOURS ago, so crash reports may not have arrived yet.
+# A build nobody installed from TestFlight passes with a note: no Mac build had ever been installed, so refusing it
+# blocked every Mac release (#479). Launch smoke, phased release and the auto-pause watch still stand behind it.
 # Xcode Organizer diagnostic signatures (hangs, disk writes, launch time) are reported but never refuse a build;
 # Apple has them only for some builds and answers 404 for others.
 #
@@ -40,9 +41,6 @@ module TestflightCrashGate
     else
       crashes = usage["crashCount"].to_i
       refusals << "TestFlight counted #{crashes} crash(es) on #{build}" if crashes.positive?
-      if usage["installCount"].to_i.zero?
-        refusals << "Nobody has installed #{build} from TestFlight yet; install it on an iPhone (or Mac) and use it first"
-      end
       notes << "#{build}: #{usage['installCount'].to_i} install(s), #{usage['sessionCount'].to_i} session(s), #{crashes} crash(es) in TestFlight"
     end
     feedback = facts["crashFeedback"].to_i
