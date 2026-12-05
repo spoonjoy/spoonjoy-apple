@@ -36,8 +36,12 @@ end
 # builds the merge with main rather than this commit, so it is no proof.
 WORKFLOWS = { ".github/workflows/after-testflight.yml" => "workflow_run",
               ".github/workflows/launch-smoke.yml" => "workflow_dispatch" }.freeze
-runs = gh("repos/#{options[:repository]}/actions/runs", "-f", "head_sha=#{options[:sha]}", "-f", "per_page=100")["workflow_runs"]
-runs = runs.select { |run| WORKFLOWS[run["path"]] == run["event"] }.map do |run|
+# Asked per workflow: a commit main sits on for days collects hundreds of scheduled runs, which push it off one page.
+runs = WORKFLOWS.flat_map do |path, event|
+  gh("repos/#{options[:repository]}/actions/workflows/#{File.basename(path)}/runs", "-f", "head_sha=#{options[:sha]}",
+     "-f", "event=#{event}", "-f", "per_page=100")["workflow_runs"]
+end
+runs = runs.map do |run|
   { "id" => run["id"], "jobs" => gh("repos/#{options[:repository]}/actions/runs/#{run['id']}/jobs", "-f", "per_page=100")["jobs"] }
 end
 result = TestflightCrashGate.launch_smoke(runs, sha: options[:sha])
