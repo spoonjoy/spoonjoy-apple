@@ -376,6 +376,13 @@ private extension Collection {
     }
 }
 
+private struct ObservedTerminalSettlementSignature: Equatable {
+    let identifier: String
+    let label: String
+    let type: String
+    let frame: ObservedRect
+}
+
 @MainActor
 final class NativeScreenshotEvidenceTests: XCTestCase {
     private static let evidencePathEnvironmentKey = "SPOONJOY_OBSERVED_ACCESSIBILITY_EVIDENCE_PATH"
@@ -746,6 +753,44 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         XCTAssertEqual(viewport, ObservedRect(x: 0, y: 140, width: 402, height: 651))
     }
 
+    func testContentViewportHonorsTheAttestedPageScrollBoundary() {
+        let navigationBar = observedElement(
+            identifier: "navigation",
+            type: "navigationBar",
+            frame: ObservedRect(x: 0, y: 0, width: 402, height: 116)
+        )
+        let pageScroll = observedElement(
+            identifier: "spoonjoy.page-scroll",
+            type: "scrollView",
+            frame: ObservedRect(x: 0, y: 0, width: 402, height: 727)
+        )
+        let tabBar = observedElement(
+            identifier: "tabs",
+            type: "tabBar",
+            frame: ObservedRect(x: 0, y: 791, width: 402, height: 83)
+        )
+
+        let viewport = contentViewport(
+            windowFrame: CGRect(x: 0, y: 0, width: 402, height: 874),
+            elements: [navigationBar, pageScroll, tabBar]
+        )
+
+        XCTAssertEqual(viewport, ObservedRect(x: 0, y: 140, width: 402, height: 587))
+        XCTAssertTrue(shouldIgnoreAuditIssue(
+            elementFrame: ObservedRect(x: 20, y: 745, width: 218, height: 34),
+            elementType: "staticText",
+            viewport: viewport
+        ))
+
+        XCTAssertEqual(
+            terminalSafeViewport(
+                windowFrame: CGRect(x: 0, y: 0, width: 402, height: 874),
+                elements: [navigationBar, pageScroll, tabBar]
+            ),
+            ObservedRect(x: 0, y: 140, width: 402, height: 651)
+        )
+    }
+
     func testTerminalScrollCorrectionMovesClippedContentIntoViewport() {
         let viewport = ObservedRect(x: 0, y: 140, width: 402, height: 503)
 
@@ -769,10 +814,183 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         ))
     }
 
-    func testTerminalDragDistanceClearsSmallChromeOcclusions() {
-        XCTAssertEqual(terminalDragDistance(contentOffset: -10), -44)
-        XCTAssertEqual(terminalDragDistance(contentOffset: 10), 44)
-        XCTAssertEqual(terminalDragDistance(contentOffset: -60), -60)
+    func testTerminalPresentationSettlingDoesNotDependOnTransientHitTesting() {
+        let viewport = ObservedRect(x: 0, y: 140, width: 402, height: 587)
+        let terminal = observedElement(
+            identifier: "kitchen.cookbook.cookbook_weeknights",
+            label: "Weeknights",
+            type: "button",
+            frame: ObservedRect(x: 20, y: 623, width: 362, height: 48),
+            hittable: false
+        )
+        let expectation = ObservedRouteTerminalExpectation(
+            identifier: "kitchen.cookbook.cookbook_weeknights",
+            label: "Weeknights",
+            elementTypes: ["button"],
+            requiresInteraction: true
+        )
+
+        XCTAssertTrue(terminalPresentationMatches(
+            terminal,
+            expectation: expectation,
+            viewport: viewport
+        ))
+        XCTAssertFalse(terminalElementMatches(
+            terminal,
+            expectation: expectation,
+            viewport: viewport
+        ))
+    }
+
+    func testAttestedTerminalSettlementRequiresOneInteractiveStableElement() {
+        let viewport = ObservedRect(x: 0, y: 140, width: 402, height: 587)
+        let expectation = ObservedRouteTerminalExpectation(
+            identifier: "kitchen.cookbook.cookbook_weeknights",
+            label: "Weeknights",
+            elementTypes: ["button"],
+            requiresInteraction: true
+        )
+        let terminal = observedElement(
+            identifier: expectation.identifier,
+            label: expectation.label,
+            type: "button",
+            frame: ObservedRect(x: 20, y: 630, width: 362, height: 48),
+            hittable: true
+        )
+
+        let signature = attestedTerminalSettlementSignature(
+            elements: [terminal],
+            expectation: expectation,
+            viewport: viewport
+        )
+
+        XCTAssertNotNil(signature)
+        XCTAssertEqual(
+            signature,
+            attestedTerminalSettlementSignature(
+                elements: [terminal],
+                expectation: expectation,
+                viewport: viewport
+            )
+        )
+        XCTAssertNil(attestedTerminalSettlementSignature(
+            elements: [terminal, terminal],
+            expectation: expectation,
+            viewport: viewport
+        ))
+    }
+
+    func testAttestedTerminalSettlementAllowsOnlyBoundedIdentityPreservingRest() throws {
+        let viewport = ObservedRect(x: 0, y: 140, width: 402, height: 651)
+        let expectation = ObservedRouteTerminalExpectation(
+            identifier: "kitchen.cookbook.cookbook_weeknights",
+            label: "Weeknights",
+            elementTypes: ["button"],
+            requiresInteraction: true
+        )
+        let candidate = try XCTUnwrap(attestedTerminalSettlementSignature(
+            elements: [observedElement(
+                identifier: expectation.identifier,
+                label: expectation.label,
+                type: "button",
+                frame: ObservedRect(x: 20, y: 623.333, width: 362, height: 48),
+                hittable: true
+            )],
+            expectation: expectation,
+            viewport: viewport
+        ))
+        let settled = try XCTUnwrap(attestedTerminalSettlementSignature(
+            elements: [observedElement(
+                identifier: expectation.identifier,
+                label: expectation.label,
+                type: "button",
+                frame: ObservedRect(x: 20, y: 687, width: 362, height: 48),
+                hittable: true
+            )],
+            expectation: expectation,
+            viewport: viewport
+        ))
+        let displaced = try XCTUnwrap(attestedTerminalSettlementSignature(
+            elements: [observedElement(
+                identifier: expectation.identifier,
+                label: expectation.label,
+                type: "button",
+                frame: ObservedRect(x: 20, y: 735, width: 362, height: 48),
+                hittable: true
+            )],
+            expectation: expectation,
+            viewport: ObservedRect(x: 0, y: 140, width: 402, height: 700)
+        ))
+
+        XCTAssertTrue(terminalSettlementIsStable(
+            candidate: candidate,
+            settled: settled,
+            maximumVerticalDrift: 64
+        ))
+        XCTAssertFalse(terminalSettlementIsStable(
+            candidate: candidate,
+            settled: displaced,
+            maximumVerticalDrift: 64
+        ))
+    }
+
+    func testTerminalDragStartsFromNonActionableContentWhenAvailable() {
+        let surfaceFrame = ObservedRect(x: 0, y: 0, width: 402, height: 727)
+        let startCooking = observedElement(
+            identifier: "kitchen.start-cooking",
+            type: "button",
+            frame: ObservedRect(x: 20, y: 175, width: 362, height: 140)
+        )
+        let slowSundays = observedElement(
+            identifier: "kitchen.cookbook.cookbook_slow_sundays",
+            type: "button",
+            frame: ObservedRect(x: 20, y: 650, width: 362, height: 323)
+        )
+
+        let offset = terminalDragStartOffset(
+            surfaceFrame: surfaceFrame,
+            elements: [startCooking, slowSundays],
+            contentOffset: -325.5
+        )
+
+        XCTAssertEqual(offset.dx, 0.025)
+        XCTAssertEqual(offset.dy, 0.75)
+    }
+
+    func testTerminalDragPreservesUsefulTravelWhenEveryLongPathIsActionable() {
+        let surfaceFrame = ObservedRect(x: 0, y: 0, width: 402, height: 727)
+        let lowerContent = observedElement(
+            identifier: "kitchen.cookbook.cookbook_slow_sundays",
+            type: "button",
+            frame: ObservedRect(x: 0, y: 330, width: 402, height: 397)
+        )
+
+        let offset = terminalDragStartOffset(
+            surfaceFrame: surfaceFrame,
+            elements: [lowerContent],
+            contentOffset: -325.5
+        )
+
+        XCTAssertEqual(offset.dx, 0.025)
+        XCTAssertEqual(offset.dy, 0.75)
+    }
+
+    func testTerminalDragUsesThePageMarginWhenWideControlsCoverTheCenter() {
+        let surfaceFrame = ObservedRect(x: 0, y: 0, width: 402, height: 727)
+        let centeredControl = observedElement(
+            identifier: "kitchen.start-cooking",
+            type: "button",
+            frame: ObservedRect(x: 20, y: 330, width: 362, height: 397)
+        )
+
+        let offset = terminalDragStartOffset(
+            surfaceFrame: surfaceFrame,
+            elements: [centeredControl],
+            contentOffset: -325.5
+        )
+
+        XCTAssertEqual(offset.dx, 0.025)
+        XCTAssertEqual(offset.dy, 0.75)
     }
 
     func testContentMovementRejectsDuplicateLabelsWithoutStableIdentifiers() {
@@ -2130,6 +2348,34 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         XCTAssertGreaterThan(evidence?.foregroundPixelCount ?? 0, 0)
         XCTAssertEqual(evidence?.ignoredEdgeRulePixelCount, 0)
         XCTAssertEqual(evidence?.ignoredEdgeRuleRowCount, 0)
+    }
+
+    func testScreenshotContrastAdjudicatorVerifiesDisconnectedGlyphsAcrossALargeRowCrop() {
+        let width = 362
+        let height = 63
+        let background = ObservedRGBPixel(red: 251, green: 250, blue: 244)
+        let foreground = ObservedRGBPixel(red: 40, green: 35, blue: 29)
+        var pixels = Array(repeating: background, count: width * height)
+
+        for glyph in 0..<12 {
+            let originX = 8 + glyph * 20
+            let originY = glyph.isMultiple(of: 2) ? 10 : 32
+            for row in originY..<(originY + 10) {
+                for column in originX..<(originX + 4) {
+                    pixels[row * width + column] = foreground
+                }
+            }
+        }
+
+        let evidence = ScreenshotPixelContrastAdjudicator.analyze(
+            pixels: pixels,
+            width: width,
+            height: height
+        )
+
+        XCTAssertNotNil(evidence)
+        XCTAssertEqual(evidence?.evaluatedForegroundClusterCount, 12)
+        XCTAssertGreaterThanOrEqual(evidence?.contrastRatio ?? 0, 4.5)
     }
 
     func testStaleOffscreenContrastRequiresPriorPixelsAndExactScrollDisplacement() {
@@ -4518,7 +4764,10 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         let primarySurface = identifiedPageSurface
 
         let maxScrollActions = 12
-        let initialViewport = contentViewport(windowFrame: windowFrame, elements: initialElements)
+        let initialTerminalViewport = terminalSafeViewport(
+            windowFrame: windowFrame,
+            elements: initialElements
+        )
         let movementViewport = ObservedRect(windowFrame)
         guard let terminalExpectation else {
             XCTFail("Every deep-scroll route must define an exact terminal expectation: \(route)")
@@ -4531,16 +4780,17 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
             identifier: terminalIdentifier,
             windowFrame: windowFrame
         )
-        let terminalWasFullyVisibleInitially = terminalElementMatches(
+        let terminalWasFullyVisibleInitially = terminalPresentationMatches(
             initialNamedTerminal,
             expectation: terminalExpectation,
-            viewport: initialViewport
+            viewport: initialTerminalViewport
         )
         var reachedStableTerminal = false
         var observedContentMovement = false
         var scrollActionCount = 0
         var consecutiveTerminalMatches = 0
         var priorTerminalSignature: String?
+        var attestedTerminalCandidateSignature: ObservedTerminalSettlementSignature?
         var waypoints: [ObservedScrollWaypointEvidence] = []
         var priorWaypointScreenshot = initialScreenshot
         var priorWaypointElements = initialElements
@@ -4555,12 +4805,16 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
                 identifier: terminalIdentifier,
                 windowFrame: windowFrame
             )
-            if terminalElementMatches(namedTerminal, expectation: terminalExpectation, viewport: initialViewport),
+            if terminalPresentationMatches(
+                namedTerminal,
+                expectation: terminalExpectation,
+                viewport: initialTerminalViewport
+            ),
                let namedTerminal,
                let signature = terminalScrollSignature(
                    elements: [namedTerminal],
                    terminalIdentifier: terminalIdentifier,
-                   viewport: initialViewport
+                   viewport: initialTerminalViewport
                ) {
                 consecutiveTerminalMatches = signature == priorTerminalSignature
                     ? consecutiveTerminalMatches + 1
@@ -4578,11 +4832,15 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
             let requestedContentOffset = deterministicWaypointContentOffset(
                 correction: terminalScrollCorrection(
                     terminalFrame: namedTerminal?.frame,
-                    viewport: initialViewport
+                    viewport: initialTerminalViewport
                 ),
-                viewport: initialViewport
+                viewport: initialTerminalViewport
             )
-            drag(primarySurface, contentOffset: requestedContentOffset)
+            drag(
+                primarySurface,
+                contentOffset: requestedContentOffset,
+                avoiding: priorSelectedHierarchyElements
+            )
             scrollActionCount += 1
             waitForScrollToSettle()
             let waypointCapturePhase = "deepScrollWaypoint-\(scrollActionCount)"
@@ -4595,6 +4853,10 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
             )
             let waypointWindowFrame = waypointCapture.windowFrame.cgRect
             let waypointViewport = contentViewport(
+                windowFrame: waypointWindowFrame,
+                elements: waypointCapture.elements
+            )
+            let waypointTerminalViewport = terminalSafeViewport(
                 windowFrame: waypointWindowFrame,
                 elements: waypointCapture.elements
             )
@@ -4717,6 +4979,14 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
                     return didObserveIdentifiedMovement(before: before, after: after)
                 }
             }
+            if let candidateSignature = attestedTerminalSettlementSignature(
+                elements: waypointSelectedHierarchyElements,
+                expectation: terminalExpectation,
+                viewport: waypointTerminalViewport
+            ) {
+                attestedTerminalCandidateSignature = candidateSignature
+                break
+            }
         }
 
         let deepCapture = try captureAttestedScreenshot(
@@ -4729,6 +4999,10 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         let deepScreenshot = deepCapture.screenshot
         let capturedWindowFrame = deepCapture.windowFrame.cgRect
         let viewport = contentViewport(windowFrame: capturedWindowFrame, elements: deepCapture.elements)
+        let terminalViewport = terminalSafeViewport(
+            windowFrame: capturedWindowFrame,
+            elements: deepCapture.elements
+        )
         let auditResult = accessibilityAuditIssues(
             in: app,
             viewport: viewport,
@@ -4757,6 +5031,23 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         let terminalElement = terminalMatchesInSelectedHierarchy.count == 1
             ? terminalMatchesInSelectedHierarchy.first
             : nil
+        if !reachedStableTerminal,
+           let attestedTerminalCandidateSignature,
+           let settledTerminalSignature = attestedTerminalSettlementSignature(
+               elements: selectedHierarchyElements,
+               expectation: terminalExpectation,
+               viewport: terminalViewport
+           ),
+           terminalSettlementIsStable(
+               candidate: attestedTerminalCandidateSignature,
+               settled: settledTerminalSignature,
+               maximumVerticalDrift: max(
+                   Double(Self.minimumTerminalDragDistance),
+                   terminalViewport.maxY - viewport.maxY
+               )
+           ) {
+            reachedStableTerminal = true
+        }
         let tabBar = elements.first { $0.type == "tabBar" && $0.exists }
         let contentFitsWithoutScrolling = terminalWasFullyVisibleInitially
             && !observedContentMovement
@@ -4809,7 +5100,7 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
             findings.append(ObservedAccessibilityFinding(
                 kind: .terminalNotReached,
                 identifiers: [route],
-                message: "Primary surface did not settle after \(maxScrollActions) terminal scroll actions.",
+                message: "Primary surface did not produce a valid settled terminal after \(scrollActionCount) scroll actions.",
                 intersection: nil
             ))
         }
@@ -4850,7 +5141,7 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         if let terminalElement, tabBar != nil || !requiresSystemTabBar {
             findings.append(contentsOf: ScreenshotEvidenceGeometry.validateTerminalElement(
                 terminalElement,
-                contentViewport: viewport,
+                contentViewport: terminalViewport,
                 tabBarFrame: tabBar?.frame
             ))
         } else {
@@ -4871,7 +5162,11 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
                 scrollActionCount: scrollActionCount
             )
                 && hasCompleteIntermediateAuditCoverage
-                && terminalElementMatches(terminalElement, expectation: terminalExpectation, viewport: viewport),
+                && terminalElementMatches(
+                    terminalElement,
+                    expectation: terminalExpectation,
+                    viewport: terminalViewport
+                ),
             swipeCount: scrollActionCount,
             contentViewport: viewport,
             tabBarFrame: tabBar?.frame,
@@ -5260,27 +5555,85 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         return nil
     }
 
-    private func drag(_ surface: XCUIElement, contentOffset: CGFloat) {
-        let surfaceHeight = max(surface.frame.height, 1)
-        let dragDistance = terminalDragDistance(contentOffset: contentOffset)
-        let endY = min(0.85, max(0.15, 0.5 + dragDistance / surfaceHeight))
-        let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let end = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+    private func drag(
+        _ surface: XCUIElement,
+        contentOffset: CGFloat,
+        avoiding elements: [ObservedAccessibilityElement]
+    ) {
+        guard contentOffset != 0 else { return }
+        let surfaceFrame = surface.frame
+        let surfaceHeight = max(surfaceFrame.height, 1)
+        let startOffset = terminalDragStartOffset(
+            surfaceFrame: ObservedRect(surfaceFrame),
+            elements: elements,
+            contentOffset: contentOffset
+        )
+        let minimumEndY: CGFloat = 0.15
+        let maximumEndY: CGFloat = 0.85
+        let desiredEndY = startOffset.dy + contentOffset / surfaceHeight
+        let endY = min(maximumEndY, max(minimumEndY, desiredEndY))
+        let start = surface.coordinate(withNormalizedOffset: startOffset)
+        let end = surface.coordinate(
+            withNormalizedOffset: CGVector(dx: startOffset.dx, dy: endY)
+        )
         start.press(
-            forDuration: 0.05,
+            forDuration: 0,
             thenDragTo: end,
-            withVelocity: .slow,
+            withVelocity: .fast,
             thenHoldForDuration: 0.05
         )
     }
 
-    private func terminalDragDistance(contentOffset: CGFloat) -> CGFloat {
-        guard contentOffset != 0 else {
-            return 0
+    private func terminalDragStartOffset(
+        surfaceFrame: ObservedRect,
+        elements: [ObservedAccessibilityElement],
+        contentOffset: CGFloat
+    ) -> CGVector {
+        guard surfaceFrame.width > 0, surfaceFrame.height > 0 else {
+            return CGVector(dx: 0.5, dy: 0.5)
         }
-        return contentOffset.sign == .minus
-            ? min(contentOffset, -Self.minimumTerminalDragDistance)
-            : max(contentOffset, Self.minimumTerminalDragDistance)
+        let verticalOffsets: [CGFloat] = contentOffset.sign == .minus
+            ? [0.75, 0.5, 0.25]
+            : [0.25, 0.5, 0.75]
+        let horizontalOffsets: [CGFloat] = [0.025, 0.975, 0.5, 0.25, 0.75]
+        let blockingElements = elements.filter {
+            $0.exists && Self.actionableTypes.contains($0.type)
+        }
+
+        func hasUsefulTravel(from dy: CGFloat) -> Bool {
+            let requestedEndY = dy + contentOffset / surfaceFrame.height
+            let clampedEndY = min(0.85, max(0.15, requestedEndY))
+            return abs(clampedEndY - dy) >= 0.25
+        }
+
+        for dy in verticalOffsets {
+            guard hasUsefulTravel(from: dy) else { continue }
+            for dx in horizontalOffsets {
+                let point = CGPoint(
+                    x: surfaceFrame.minX + surfaceFrame.width * dx,
+                    y: surfaceFrame.minY + surfaceFrame.height * dy
+                )
+                if !blockingElements.contains(where: { $0.frame.cgRect.contains(point) }) {
+                    return CGVector(dx: dx, dy: dy)
+                }
+            }
+        }
+
+        if let longTravelOffset = verticalOffsets.first(where: hasUsefulTravel) {
+            return CGVector(dx: horizontalOffsets[0], dy: longTravelOffset)
+        }
+        for dy in verticalOffsets {
+            for dx in horizontalOffsets {
+                let point = CGPoint(
+                    x: surfaceFrame.minX + surfaceFrame.width * dx,
+                    y: surfaceFrame.minY + surfaceFrame.height * dy
+                )
+                if !blockingElements.contains(where: { $0.frame.cgRect.contains(point) }) {
+                    return CGVector(dx: dx, dy: dy)
+                }
+            }
+        }
+        return CGVector(dx: 0.5, dy: verticalOffsets[0])
     }
 
     private func waitForScrollToSettle() {
@@ -5308,7 +5661,56 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
         ].joined(separator: "|")
     }
 
+    private func attestedTerminalSettlementSignature(
+        elements: [ObservedAccessibilityElement],
+        expectation: ObservedRouteTerminalExpectation,
+        viewport: ObservedRect
+    ) -> ObservedTerminalSettlementSignature? {
+        let matches = elements.filter {
+            $0.identifier == expectation.identifier && $0.exists
+        }
+        guard matches.count == 1,
+              let terminal = matches.first,
+              terminalElementMatches(
+                  terminal,
+                  expectation: expectation,
+                  viewport: viewport
+              ) else {
+            return nil
+        }
+        return ObservedTerminalSettlementSignature(
+            identifier: terminal.identifier,
+            label: terminal.label,
+            type: terminal.type,
+            frame: terminal.frame
+        )
+    }
+
+    private func terminalSettlementIsStable(
+        candidate: ObservedTerminalSettlementSignature,
+        settled: ObservedTerminalSettlementSignature,
+        maximumVerticalDrift: Double
+    ) -> Bool {
+        let tolerance = 0.5
+        return candidate.identifier == settled.identifier
+            && candidate.label == settled.label
+            && candidate.type == settled.type
+            && abs(candidate.frame.x - settled.frame.x) <= tolerance
+            && abs(candidate.frame.width - settled.frame.width) <= tolerance
+            && abs(candidate.frame.height - settled.frame.height) <= tolerance
+            && abs(candidate.frame.y - settled.frame.y) <= maximumVerticalDrift
+    }
+
     private func terminalElementMatches(
+        _ element: ObservedAccessibilityElement?,
+        expectation: ObservedRouteTerminalExpectation,
+        viewport: ObservedRect
+    ) -> Bool {
+        terminalPresentationMatches(element, expectation: expectation, viewport: viewport)
+            && (!expectation.requiresInteraction || element?.hittable == true)
+    }
+
+    private func terminalPresentationMatches(
         _ element: ObservedAccessibilityElement?,
         expectation: ObservedRouteTerminalExpectation,
         viewport: ObservedRect
@@ -5319,13 +5721,35 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
             && element.label == expectation.label
             && expectation.elementTypes.contains(element.type)
             && element.enabled
-            && (!expectation.requiresInteraction || element.hittable)
             && viewport.contains(element.frame)
     }
 
     private func contentViewport(
         windowFrame: CGRect,
         elements: [ObservedAccessibilityElement]
+    ) -> ObservedRect {
+        boundedContentViewport(
+            windowFrame: windowFrame,
+            elements: elements,
+            honorsPageScrollBoundary: true
+        )
+    }
+
+    private func terminalSafeViewport(
+        windowFrame: CGRect,
+        elements: [ObservedAccessibilityElement]
+    ) -> ObservedRect {
+        boundedContentViewport(
+            windowFrame: windowFrame,
+            elements: elements,
+            honorsPageScrollBoundary: false
+        )
+    }
+
+    private func boundedContentViewport(
+        windowFrame: CGRect,
+        elements: [ObservedAccessibilityElement],
+        honorsPageScrollBoundary: Bool
     ) -> ObservedRect {
         let window = ObservedRect(windowFrame)
         let sidebarMaxX = elements
@@ -5346,8 +5770,19 @@ final class NativeScreenshotEvidenceTests: XCTestCase {
             .filter { ["tabBar", "keyboard"].contains($0.type) && $0.exists }
             .map(\.frame.minY)
             .min() ?? window.maxY
+        let pageScrollFrames = elements.filter {
+            $0.type == "scrollView"
+                && $0.identifier == "spoonjoy.page-scroll"
+                && $0.exists
+        }.map(\.frame)
+        let pageScrollBottom = pageScrollFrames.count == 1
+            ? pageScrollFrames[0].maxY
+            : bottomChrome
         let contentMinY = min(window.maxY, max(window.minY, topChrome + topClearance))
-        let contentMaxY = max(contentMinY, min(window.maxY, bottomChrome))
+        let contentMaxY = max(
+            contentMinY,
+            min(window.maxY, bottomChrome, honorsPageScrollBoundary ? pageScrollBottom : bottomChrome)
+        )
         return ObservedRect(
             x: max(window.minX, sidebarMaxX),
             y: contentMinY,

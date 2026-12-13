@@ -455,6 +455,9 @@ struct PlatformNavigationView: View {
         destinationContent(for: route)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .environment(\.spoonjoyCompactNavigation, true)
+#if os(iOS)
+            .padding(.bottom, KitchenTableTheme.compactTabBarViewportClearance)
+#endif
             .safeAreaInset(edge: .top, spacing: 0) {
                 if shouldShowShellOfflineStatus && !offlineIndicatorState.display.informationalOnly
                     && navigation.compactTabSelection == section {
@@ -2256,12 +2259,16 @@ private struct ScreenshotRouteContainer<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+#if os(macOS)
         ZStack {
             content()
         }
         .overlay(alignment: .topLeading) {
             ScreenshotRouteMarker(identifier: identifier)
         }
+#else
+        content()
+#endif
     }
 }
 
@@ -2269,12 +2276,15 @@ private struct ScreenshotRouteMarker: View {
     let identifier: String
 
     var body: some View {
+#if os(macOS)
         Color.clear
             .frame(width: 1, height: 1)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Current route")
             .accessibilityIdentifier(identifier)
             .allowsHitTesting(false)
+#else
+        EmptyView()
+#endif
     }
 }
 

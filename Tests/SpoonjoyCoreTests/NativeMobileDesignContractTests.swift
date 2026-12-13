@@ -73,12 +73,12 @@ struct NativeMobileDesignContractTests {
             contains: [
                 "TabView(selection: compactTabSelection)",
                 "NavigationStack(path: compactPathBinding(for: section))",
+                ".padding(.bottom, KitchenTableTheme.compactTabBarViewportClearance)",
                 ".toolbarBackground(KitchenTableTheme.bone, for: .tabBar)",
                 ".toolbarBackground(.visible, for: .tabBar)",
                 ".tabBarMinimizeBehavior(.never)"
             ],
             forbids: [
-                ".safeAreaPadding(.bottom, KitchenTableTheme.compactTabBarContentInset)",
                 ".safeAreaInset(edge: .bottom, spacing: 0)",
                 ".overlay(alignment: .bottom) {\n                    Rectangle()",
                 ".toolbarBackground(.regularMaterial, for: .tabBar)"
@@ -89,6 +89,7 @@ struct NativeMobileDesignContractTests {
             in: themePath,
             contains: [
                 "static let compactTabBarContentInset: CGFloat = 148",
+                "static let compactTabBarViewportClearance: CGFloat = 64",
                 "@Environment(\\.dynamicTypeSize) private var dynamicTypeSize",
                 ".padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 4 : 6)"
             ],
@@ -502,6 +503,7 @@ struct NativeMobileDesignContractTests {
             in: themePath,
             contains: [
                 ".accessibilityIdentifier(\"spoonjoy.page-scroll\")",
+                ".contentShape(Rectangle())",
                 "let accessibilitySubtitleIdentifier: String?",
                 ".accessibilityIdentifier(accessibilitySubtitleIdentifier)",
                 ".font(.footnote.weight(.semibold))"
@@ -993,10 +995,10 @@ struct NativeMobileDesignContractTests {
             in: navigationPath,
             contains: [
                 "TabView(selection: compactTabSelection)",
-                "NavigationStack(path: compactPathBinding(for: section))"
+                "NavigationStack(path: compactPathBinding(for: section))",
+                ".padding(.bottom, KitchenTableTheme.compactTabBarViewportClearance)"
             ],
             forbids: [
-                ".safeAreaPadding(.bottom, KitchenTableTheme.compactTabBarContentInset)",
                 ".safeAreaInset(edge: .bottom, spacing: 0)"
             ]
         )
@@ -1023,6 +1025,20 @@ struct NativeMobileDesignContractTests {
             in: cookbooksPath,
             contains: ["KitchenTableTheme.pageBottomSpacing"],
             forbids: ["KitchenTableTheme.compactDockReserve"]
+        )
+    }
+
+    @Test("kitchen cookbook rows use neutral navigation chrome")
+    func kitchenCookbookRowsUseNeutralNavigationChrome() throws {
+        let cookbooksPath = "Apps/Spoonjoy/Shared/Views/CookbooksView.swift"
+        let cookbooks = uncommentedSwift(try readRepoFile(cookbooksPath))
+
+        expectContent(
+            cookbooks,
+            in: cookbooksPath,
+            contains: [
+                "Image(systemName: \"chevron.forward\")\n                                        .font(KitchenTableTheme.uiLabel)\n                                        .foregroundStyle(KitchenTableTheme.charcoal)"
+            ]
         )
     }
 
@@ -2710,15 +2726,18 @@ struct NativeMobileDesignContractTests {
             contains: [
                 "ScreenshotRouteContainer(identifier: \"screenshot.route.\\(route.stateIdentifier)\")",
                 "private struct ScreenshotRouteContainer<Content: View>: View",
+                "#if os(macOS)\n        ZStack",
                 "ScreenshotRouteMarker(identifier: identifier)",
                 "private struct ScreenshotRouteMarker: View",
+                "#if os(macOS)\n        Color.clear",
                 ".accessibilityElement(children: .ignore)",
                 ".accessibilityIdentifier(identifier)"
             ],
             forbids: [
                 "Group {\n        switch route",
                 "}\n        .accessibilityIdentifier(\"screenshot.route.\\(route.stateIdentifier)\")",
-                ".accessibilityElement(children: .contain)\n        .accessibilityIdentifier(identifier)"
+                ".accessibilityElement(children: .contain)\n        .accessibilityIdentifier(identifier)",
+                ".accessibilityLabel(\"Current route\")"
             ]
         )
     }

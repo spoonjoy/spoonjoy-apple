@@ -26,6 +26,8 @@ struct KitchenRecipesStructureContractTests {
                 "recipe.id != leadRecipe.id",
                 "RecipeIndex(recipes: indexedRecipes",
                 "CookbookShelf(cookbooks: cookbooks",
+                "if usesWideKitchenSpread && !dynamicTypeSize.isAccessibilitySize",
+                "VStack(alignment: .leading, spacing: KitchenTableTheme.sectionSpacing)",
                 "private let narrowSpacing: CGFloat = 16",
                 "countLabel(kitchen.counts.recipes",
                 "countLabel(kitchen.counts.cookbooks",
@@ -45,6 +47,7 @@ struct KitchenRecipesStructureContractTests {
                 "recipes.first?.chef.username",
                 "kitchen.counts.shoppingItems",
                 "RecipeIndex(recipes: recipes",
+                "if let leadRecipe {\n            KitchenSpreadLayout()",
                 ".frame(maxWidth: .infinity, minHeight: 210"
             ]
         )

@@ -46,9 +46,16 @@ struct KitchenView: View {
 
     @ViewBuilder private var kitchenContent: some View {
         if let leadRecipe {
-            KitchenSpreadLayout() {
-                RecipeLead(recipe: leadRecipe)
-                kitchenIndexStack
+            if usesWideKitchenSpread && !dynamicTypeSize.isAccessibilitySize {
+                KitchenSpreadLayout() {
+                    RecipeLead(recipe: leadRecipe)
+                    kitchenIndexStack
+                }
+            } else {
+                VStack(alignment: .leading, spacing: KitchenTableTheme.sectionSpacing) {
+                    RecipeLead(recipe: leadRecipe)
+                    kitchenIndexStack
+                }
             }
         } else {
             kitchenIndexStack

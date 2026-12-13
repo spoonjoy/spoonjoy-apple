@@ -440,7 +440,7 @@ struct CookbookShelf: View {
                 )
             } else {
                 if horizontalSizeClass == .compact || dynamicTypeSize >= .xxLarge {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(rows) { row in
                             cookbookLink(row: row) {
                                 KitchenTableObjectRow(
@@ -452,7 +452,7 @@ struct CookbookShelf: View {
                                 } trailing: {
                                     Image(systemName: "chevron.forward")
                                         .font(KitchenTableTheme.uiLabel)
-                                        .foregroundStyle(KitchenTableTheme.brass)
+                                        .foregroundStyle(KitchenTableTheme.charcoal)
                                         .accessibilityHidden(true)
                                 }
                             }

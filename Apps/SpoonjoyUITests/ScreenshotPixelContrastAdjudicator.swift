@@ -174,6 +174,7 @@ enum ScreenshotPixelContrastAdjudicator {
     private static let defaultRequiredContrastRatio = 4.5
     private static let minimumBackgroundCoverage = 0.6
     private static let maximumForegroundCoverage = 0.4
+    private static let minimumForegroundComponentPixels = 8
 
     static func analyze(
         pixels: [ObservedRGBPixel],
@@ -239,7 +240,7 @@ enum ScreenshotPixelContrastAdjudicator {
             in: foregroundCandidates,
             width: width
         )
-            .filter { $0.count >= minimumForegroundPixels }
+            .filter { $0.count >= minimumForegroundComponentPixels }
             .sorted { left, right in
                 (left.map(\.offset).min() ?? .max) < (right.map(\.offset).min() ?? .max)
             }
@@ -252,7 +253,7 @@ enum ScreenshotPixelContrastAdjudicator {
                     / (min(background.luminance, pixel.luminance) + 0.05)
                 return ratio >= requiredContrastRatio
             }
-            guard coreCandidates.count >= minimumForegroundPixels else { return nil }
+            guard coreCandidates.count >= minimumForegroundComponentPixels else { return nil }
             let coreOffsets = Set(coreCandidates.map(\.offset))
             guard cluster.allSatisfy({ candidate in
                 coreOffsets.contains(candidate.offset)

@@ -31,6 +31,7 @@ enum KitchenTableTheme {
     static let minimumTouchTarget: CGFloat = 44
     static let pageBottomSpacing: CGFloat = 32
     static let compactTabBarContentInset: CGFloat = 148
+    static let compactTabBarViewportClearance: CGFloat = 64
 
     static let displayTitle = Font.system(.largeTitle, design: .serif).weight(.bold)
     static let sectionTitle = Font.system(.title2, design: .serif).weight(.bold)
@@ -72,6 +73,7 @@ struct KitchenTablePage<Content: View>: View {
             .padding(.bottom, bottomReserve)
             .frame(maxWidth: maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
+            .contentShape(Rectangle())
         }
         .accessibilityIdentifier("spoonjoy.page-scroll")
         .background(KitchenTableTheme.bone.ignoresSafeArea())
