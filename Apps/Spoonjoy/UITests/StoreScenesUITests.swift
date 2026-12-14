@@ -112,7 +112,9 @@ final class StoreScenesUITests: XCTestCase {
             let cook = element("recipeDetail.cook")
             XCTAssertTrue(cook.waitForExistence(timeout: Self.networkTimeout), "\(Self.cookTitle) has no Cook button.")
             cook.tap()
-            XCTAssertTrue(element("cook.page").waitForExistence(timeout: Self.networkTimeout), "Cook mode did not open.")
+            // A wide landscape screen (the iPad set) opens cook mode as a two-page spread instead of one page.
+            let page = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "cook.page", "cookSpread.stepPage")).firstMatch
+            XCTAssertTrue(page.waitForExistence(timeout: Self.networkTimeout), "Cook mode did not open.")
             settleAndShoot(scene)
             closeCookMode()
             return
