@@ -6,8 +6,9 @@ import Testing
 
 /// The recipe page and cook mode, headless: one cook of a recipe has one set of checks, as on the web, where the page
 /// and cook mode share them. What the page checks, cook mode shows; what cook mode changes, the page shows; Clear
-/// progress clears both; a relaunch keeps them; another account on the same device starts with none of them. Checks
-/// cook mode restores never start a timer: only a check the cook makes does.
+/// progress clears both; a relaunch keeps them; another account on the same device starts with none of them. A check the
+/// cook makes counts the same on either: one that completes a timed step starts its timer, which the page shows and can
+/// stop, at most once in a cook. Opening or restoring either view never starts a timer.
 @MainActor
 @Suite("RecipePageCookChecksJourney", .serialized)
 struct RecipePageCookChecksJourneyTests {
@@ -60,17 +61,39 @@ struct RecipePageCookChecksJourneyTests {
         try await app.journey.do("startCooking", until: { $0.focus == "cook" && $0.state["step"] == "Step 1 of 2" })
     }
 
-    @Test func testCookModeOpensOnThePagesChecksWithoutStartingATimerJourney() async throws {
+    @Test func testCookModeOpensOnThePagesChecksJourney() async throws {
+        try await headless {
+            let app = try await HeadlessApp.launch(Self.kitchen)
+            try await openRecipe(app, checking: [Self.lemon, Self.salt])
+            try await startCooking(app)
+            #expect(
+                cookChecked(app.screen, Self.lemon) && cookChecked(app.screen, Self.salt) && !cookChecked(app.screen, Self.oil),
+                "cook mode opened without the checks the page made"
+            )
+        }
+    }
+
+    @Test func testAPageCheckStartsTheStepsTimerWhichThePageShowsAndStopsJourney() async throws {
         try await headless {
             let app = try await HeadlessApp.launch(Self.kitchen)
             try await openRecipe(app, checking: [Self.lemon, Self.salt, Self.oil])
-            try await startCooking(app)
-            #expect(
-                cookChecked(app.screen, Self.lemon) && cookChecked(app.screen, Self.salt) && cookChecked(app.screen, Self.oil),
-                "cook mode opened without the checks the page made"
-            )
             await app.shell.cook.settle()
-            #expect(app.shell.cook.registry.runningStepIDs(forRecipe: Self.recipe, owner: app.shell.cook.owner).isEmpty, "restored checks started the step's timer")
+            #expect(app.shell.cook.registry.runningStepIDs(forRecipe: Self.recipe, owner: app.shell.cook.owner) == ["step_zest"], "the page's check left the step's timer unstarted")
+            try await app.journey.expect("recipe", describing: "the page shows the step's running timer with a way to stop it") {
+                $0.state["timers"]?.arrayValue?.contains { $0["step"] == "step_zest" } == true && $0.actionNames.contains("cancelTimer")
+            }
+
+            // Stopping it on the page, then unchecking and rechecking there, starts nothing: checks start it once a cook.
+            try await app.journey.do("cancelTimer", ["step": "step_zest"], until: { $0.state["timers"]?.arrayValue?.isEmpty ?? true })
+            try await app.journey.do("toggleIngredient", ["id": .string(Self.oil)], until: { !pageChecked($0, Self.oil) })
+            try await app.journey.do("toggleIngredient", ["id": .string(Self.oil)], until: { pageChecked($0, Self.oil) })
+            await app.shell.cook.settle()
+            #expect(app.shell.cook.registry.runningStepIDs(forRecipe: Self.recipe, owner: app.shell.cook.owner).isEmpty, "rechecking on the page started the timer a second time")
+
+            // Opening cook mode on the completed step starts nothing either.
+            try await startCooking(app)
+            await app.shell.cook.settle()
+            #expect(app.shell.cook.registry.runningStepIDs(forRecipe: Self.recipe, owner: app.shell.cook.owner).isEmpty, "opening cook mode started the step's timer")
         }
     }
 
