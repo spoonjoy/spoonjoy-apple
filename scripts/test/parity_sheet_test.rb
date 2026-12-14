@@ -8,7 +8,10 @@ require_relative "../lib/parity_sheet"
 class ParitySheetTest < Minitest::Test
   def test_canonical_keys_cover_every_screen_device_and_scheme
     keys = ParitySheet.canonical_keys
-    assert_equal 13 * 5 * 2, keys.size
+    assert_equal 13 * 5 * 2 + 3 * 2, keys.size
+    # The cook journey's screens are on the iPhone only.
+    assert_includes keys, "cook-checked-iphone-dark"
+    refute_includes keys, "cook-next-ipad-light"
     assert_equal "kitchen-iphone-light", keys.first
     assert_includes keys, "sheet-add-to-list-duo-open-dark"
     assert_includes keys, "kitchen-empty-desktop-light"
@@ -175,7 +178,7 @@ class ParitySheetTest < Minitest::Test
     assert_includes html, "<title>Baseline</title>"
     assert_includes html, %(src="kitchen-iphone-light.jpg")
     assert_equal ParitySheet.canonical_keys.size, html.scan("<figure").size
-    assert_includes html, "1 of 130 pairs complete"
+    assert_includes html, "1 of 136 pairs complete"
     assert_includes html, "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"
     assert_includes html, "native: not captured"
     assert_includes html, "web: Native frame for #276: where Mark step and Finish sit"
