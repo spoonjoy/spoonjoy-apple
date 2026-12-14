@@ -116,8 +116,8 @@ class ParitySheetTest < Minitest::Test
     assert_equal :complete, ParitySheet.classify(pair.call("kitchen", "iphone", "/w.png", "/n.png"))
     # Apple's Reminders picker has no web counterpart, ever.
     assert_equal :platform, ParitySheet.classify(pair.call("sheet-add-to-list", "iphone", nil, "/n.png"))
-    # The web could shoot a landscape iPad; it doesn't yet.
-    assert_equal :capture, ParitySheet.classify(pair.call("kitchen", "ipad-landscape", nil, "/n.png"))
+    # The web could shoot cook mode's last step; it doesn't yet.
+    assert_equal :capture, ParitySheet.classify(pair.call("cook-finish", "iphone", nil, "/n.png"))
     # Nothing explains a missing native recipe on the iPhone.
     assert_equal :missing, ParitySheet.classify(pair.call("recipe", "iphone", "/w.png", nil))
     # Both sides missing: the worst reason wins.
@@ -128,12 +128,12 @@ class ParitySheetTest < Minitest::Test
 
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
     pairs = ParitySheet.pairs(
-      web: { "kitchen-iphone-light" => "/w/k.png", "kitchen-ipad-landscape-light" => "/w/kl.png" },
-      native: { "kitchen-ipad-landscape-light" => "/n/kl.png" }
+      web: { "kitchen-iphone-light" => "/w/k.png", "cook-finish-ipad-light" => "/w/cf.png" },
+      native: { "cook-finish-ipad-light" => "/n/cf.png" }
     )
     failures = ParitySheet.strict_failures(pairs)
     assert_includes failures, "kitchen-iphone-light: no native shot, and no known reason (add the capture, or a GAPS entry)"
-    assert_includes failures, "kitchen-ipad-landscape-light: has a web shot, but GAPS still lists it (Web has no landscape iPad viewport); remove the entry"
+    assert_includes failures, "cook-finish-ipad-light: has a web shot, but GAPS still lists it (Native frame for #276: where Mark step and Finish sit); remove the entry"
     # The web never has the Reminders picker, so its missing web shot is no failure.
     refute(failures.any? { |failure| failure.start_with?("sheet-add-to-list-") && failure.include?("no web shot") })
     assert_equal 0, ParitySheet.tally(pairs)[:platform] - pairs.count { |pair| ParitySheet.classify(pair) == :platform }
@@ -178,7 +178,7 @@ class ParitySheetTest < Minitest::Test
     assert_includes html, "1 of 130 pairs complete"
     assert_includes html, "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"
     assert_includes html, "native: not captured"
-    assert_includes html, "web: Web has no landscape iPad viewport"
+    assert_includes html, "web: Native frame for #276: where Mark step and Finish sit"
   end
   
   def test_shot_file_name_round_trips_through_the_index

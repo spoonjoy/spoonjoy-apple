@@ -38,7 +38,6 @@ module ParitySheet
     ["native", "cook-finish", "duo-open"] => [:capture, "Duo canonical screens don't include it"],
     ["native", "second-window", "duo-open"] => [:capture, "Duo windows are in DuoJourney (11-two-windows)"],
     ["web", "sheet-add-to-list"] => [:platform, "The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"],
-    ["web", "ipad-landscape"] => [:capture, "Web has no landscape iPad viewport"],
     ["native", "desktop"] => [:capture, "Mac capture comes with the Mac store frames (Task 10)"]
   }.freeze
   # Pixels per point for each side's shots: the web capture's deviceScaleFactor (parity.desktop.journey.ts), and the
