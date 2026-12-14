@@ -151,6 +151,11 @@ public struct ShoppingPresentationModel: Equatable, Sendable {
         categoryLabels[inferredAffordance(for: name).categoryKey]!
     }
 
+    /// The label of an aisle key ("pantry" is "Pantry"), or nil for a key the app doesn't know.
+    static func categoryLabel(forKey key: String) -> String? {
+        categoryLabels[key]
+    }
+
     private static func affordance(for item: ShoppingListItem) -> (categoryKey: String, categoryLabel: String, iconKey: String) {
         let inferred = inferredAffordance(for: item.name)
         let categoryKey = item.categoryKey.flatMap { categoryLabels[$0] == nil ? nil : $0 } ?? inferred.categoryKey
@@ -164,7 +169,7 @@ public struct ShoppingPresentationModel: Equatable, Sendable {
         return iconKey
     }
 
-    private static func inferredAffordance(for name: String) -> (categoryKey: String, iconKey: String) {
+    static func inferredAffordance(for name: String) -> (categoryKey: String, iconKey: String) {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let rules: [([String], String, String)] = [
             (["tomato paste"], "pantry", "package"),
