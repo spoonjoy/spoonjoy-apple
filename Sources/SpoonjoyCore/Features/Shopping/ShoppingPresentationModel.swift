@@ -101,16 +101,7 @@ public struct ShoppingPresentationModel: Equatable, Sendable {
         "Other": 8,
     ]
 
-    private static let categoryLabels = [
-        "produce": "Produce",
-        "protein": "Protein",
-        "dairy": "Dairy",
-        "bakery": "Bakery",
-        "pantry": "Pantry",
-        "spices": "Spices",
-        "frozen": "Frozen",
-        "other": "Other",
-    ]
+    private static let categoryLabels = IngredientAisleRules.categoryLabels
 
     private static func marketItems(from shoppingList: ShoppingListState) -> [ShoppingPresentationItem] {
         shoppingList.items
@@ -169,31 +160,9 @@ public struct ShoppingPresentationModel: Equatable, Sendable {
         return iconKey
     }
 
+    /// The aisle and icon spoonjoy-v2 gives an ingredient's name, from its own rules (`IngredientAisleMatch`).
     static func inferredAffordance(for name: String) -> (categoryKey: String, iconKey: String) {
-        let value = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let rules: [([String], String, String)] = [
-            (["tomato paste"], "pantry", "package"),
-            (["basil", "cilantro", "parsley", "dill", "chive", "sage", "lettuce", "spinach", "kale", "arugula", "herb"], "produce", "leaf"),
-            (["lime", "lemon", "orange", "grapefruit", "citrus"], "produce", "citrus"),
-            (["carrot", "onion", "garlic", "tomato", "potato", "broccoli", "cauliflower", "zucchini", "cucumber", "celery", "fennel", "eggplant", "cabbage", "radicchio"], "produce", "carrot"),
-            (["apple", "banana", "berry", "avocado", "mango"], "produce", "apple"),
-            (["chicken", "thigh", "drumstick", "wing"], "protein", "drumstick"),
-            (["beef", "steak", "pork", "lamb", "sausage", "turkey"], "protein", "beef"),
-            (["salmon", "tuna", "cod", "fish", "shrimp", "prawn"], "protein", "fish"),
-            (["egg"], "protein", "egg"),
-            (["tofu", "tempeh", "beans", "lentil", "chickpea"], "protein", "package"),
-            (["coconut milk"], "pantry", "package"),
-            (["flour", "rice", "oat", "pasta", "noodle", "quinoa", "sugar"], "pantry", "wheat"),
-            (["oil", "vinegar", "broth", "stock", "water", "soy sauce", "tamari", "sauce"], "pantry", "droplets"),
-            (["can", "jar", "coconut cream", "miso", "curry paste", "walnut", "pistachio", "sesame", "seed"], "pantry", "package"),
-            (["milk", "cream", "yogurt", "cheese", "butter", "half and half", "mozzarella", "ricotta", "feta", "parmesan", "cheddar"], "dairy", "milk"),
-            (["bread", "bun", "tortilla", "bagel", "pita"], "bakery", "sandwich"),
-            (["frozen"], "frozen", "package"),
-            (["salt", "pepper", "cumin", "paprika", "oregano", "thyme", "spice", "seasoning"], "spices", "pot"),
-        ]
-        for (keywords, category, icon) in rules where keywords.contains(where: value.contains) {
-            return (category, icon)
-        }
-        return ("other", "package")
+        guard let rule = IngredientAisleMatch.rule(for: name) else { return ("other", "package") }
+        return (rule.categoryKey, rule.iconKey)
     }
 }
