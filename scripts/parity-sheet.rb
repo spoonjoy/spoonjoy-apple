@@ -112,11 +112,11 @@ end
 puts File.join(out, "index.html") unless options[:no_images]
 
 if options[:strict]
-  failures = ParitySheet.strict_failures(pairs)
+  failures = ParitySheet.strict_failures(pairs) + ParitySheet.device_mismatches(pairs)
   unless failures.empty?
     warn "parity sheet: #{failures.size} strict failure(s):"
     failures.each { |failure| warn "  #{failure}" }
     exit 1
   end
-  puts "parity sheet: strict, every missing side has a known reason and no known gap has closed"
+  puts "parity sheet: strict, every missing side has a known reason, no known gap has closed, and both sides of every pair are the same size in points"
 end

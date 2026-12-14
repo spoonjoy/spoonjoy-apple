@@ -139,6 +139,36 @@ class ParitySheetTest < Minitest::Test
     assert_equal 0, ParitySheet.tally(pairs)[:platform] - pairs.count { |pair| ParitySheet.classify(pair) == :platform }
   end
 
+  # A PNG's signature and IHDR chunk are all png_size reads.
+  def png(dir, name, width, height)
+    path = File.join(dir, name)
+    File.binwrite(path, "\x89PNG\r\n\x1a\n".b + [13].pack("N") + "IHDR" + [width, height].pack("NN"))
+    path
+  end
+
+  def test_points_divide_by_each_sides_scale_and_ignore_orientation
+    Dir.mktmpdir do |dir|
+      assert_equal [420, 912], ParitySheet.points("native", "iphone", png(dir, "n.png", 1260, 2736))
+      assert_equal [393, 852], ParitySheet.points("web", "iphone", png(dir, "w.png", 786, 1704))
+      # A turned iPad's shot is portrait pixels; the sizes still match the web's landscape viewport.
+      assert_equal [1032, 1376], ParitySheet.points("native", "ipad-landscape", png(dir, "l.png", 2064, 2752))
+      assert_equal [1032, 1376], ParitySheet.points("web", "ipad-landscape", png(dir, "wl.png", 2752, 2064))
+      assert_raises(ArgumentError) { ParitySheet.png_size(File.join(dir, "x.txt").tap { |path| File.write(path, "not a png at all, really") }) }
+    end
+  end
+
+  def test_device_mismatches_name_pairs_shot_at_different_sizes
+    Dir.mktmpdir do |dir|
+      pairs = ParitySheet.pairs(
+        web: { "kitchen-iphone-light" => png(dir, "wi.png", 786, 1704), "kitchen-duo-open-light" => png(dir, "wd.png", 1902, 1338) },
+        native: { "kitchen-iphone-light" => png(dir, "ni.png", 1260, 2736), "kitchen-duo-open-light" => png(dir, "nd.png", 2853, 2007) }
+      )
+      assert_equal [
+        "kitchen-iphone-light: the web shot is 393x852 points and the native one 420x912; match the capture devices before comparing them"
+      ], ParitySheet.device_mismatches(pairs)
+    end
+  end
+
   def test_index_html_lists_every_pair_and_labels_each_gap
     pairs = ParitySheet.pairs(web: { "kitchen-iphone-light" => "/w/k.png" }, native: { "kitchen-iphone-light" => "/n/k.png" })
     html = ParitySheet.index_html(pairs, title: "Baseline")
