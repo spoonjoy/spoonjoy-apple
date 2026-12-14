@@ -280,6 +280,42 @@ struct ParityCapture {
         try shootBothSchemes("cook-step")
     }
 
+    /// The cook journey both apps walk on matched screens (spoonjoy-v2's parity.desktop.journey.ts walks it on the web):
+    /// check both of step 1's ingredients, which starts the step's timer after a moment; turn to step 2; turn back to
+    /// step 1, where both are still checked and the timer still runs. Shot as cook-checked, cook-next and cook-back,
+    /// upright only. Run after `cookStep`, on its page.
+    func cookJourney() throws {
+        let rice = journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: "jasmine rice")
+        wait(rice, "Cook mode does not list the jasmine rice.")
+        journey.swipeUpUntilHittable(rice)
+        rice.tap()
+        let stock = journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: "chicken stock")
+        wait(stock, "Cook mode does not list the chicken stock.")
+        journey.swipeUpUntilHittable(stock)
+        stock.tap()
+        wait(journey.element(JourneyID.cookTimerRunning), "Checking both of step 1's ingredients did not start its timer.")
+        try shootPortraitSchemes("cook-checked")
+
+        turnCookPage()
+        wait(
+            journey.element(JourneyID.cookStepText, labelContaining: Self.riceSteps[1].description),
+            "Cook mode did not turn to step 2."
+        )
+        try shootPortraitSchemes("cook-next")
+
+        turnCookPageBack()
+        wait(
+            journey.element(JourneyID.cookStepText, labelContaining: Self.riceSteps[0].description),
+            "Cook mode did not turn back to step 1."
+        )
+        wait(journey.element(JourneyID.cookTimerRunning), "Step 1's timer stopped when cook mode turned to step 2 and back.")
+        wait(
+            journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: "jasmine rice"),
+            "Step 1 lost its ingredients on the way back."
+        )
+        try shootPortraitSchemes("cook-back")
+    }
+
     /// Cook mode's last step with Finish cooking in view (#276). A regular-width screen also shows the dock's Mark step;
     /// a compact iPhone has no dock, so Finish cooking at the end of the last page is how a cook marks it done.
     /// Run after `cookStep`.
@@ -309,6 +345,23 @@ struct ParityCapture {
             spreadNext.tap()
         } else {
             journey.element(JourneyID.cookPage).swipeLeft()
+        }
+        let turned = NSPredicate { _, _ in page.exists && page.label != before }
+        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: JourneyApp.interactionTimeout)
+    }
+
+    /// Turns cook mode back a step: the dock's or the spread's Back where there is one, a swipe on a compact page.
+    private func turnCookPageBack() {
+        let dockPrevious = journey.element(JourneyID.cookDockPrevious)
+        let spreadBack = journey.element(JourneyID.cookSpreadBack)
+        let page = journey.element(JourneyID.cookStepText)
+        let before = page.label
+        if dockPrevious.exists {
+            dockPrevious.tap()
+        } else if spreadBack.exists {
+            spreadBack.tap()
+        } else {
+            journey.element(JourneyID.cookPage).swipeRight()
         }
         let turned = NSPredicate { _, _ in page.exists && page.label != before }
         _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: JourneyApp.interactionTimeout)
