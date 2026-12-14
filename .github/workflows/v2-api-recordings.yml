@@ -1,8 +1,8 @@
 name: v2 API recordings
 
 # Fails when docs/source/spoonjoy-v2-api-recordings no longer matches the responses spoonjoy-v2 records on its
-# main branch, or docs/source/spoonjoy-v2-ingredient-aisles.json no longer matches its ingredient aisle contract. The
-# daily run catches a v2 change even when no spoonjoy-apple pull request is open.
+# main branch, or docs/source/spoonjoy-v2-ingredient-aisles.json or docs/source/spoonjoy-v2-cook-auto-timer.json no
+# longer matches its contract there. The daily run catches a v2 change even when no spoonjoy-apple pull request is open.
 # This is a separate workflow because TestFlight publishes from the Native workflow's success on main.
 
 on:
@@ -30,3 +30,7 @@ jobs:
         run: ruby scripts/check-v2-api-recordings.rb
       - name: Compare the ingredient aisle contract with spoonjoy-v2 main
         run: ruby scripts/check-v2-ingredient-aisles.rb
+      - name: Compare the cook auto-timer contract with spoonjoy-v2 main
+        # Runs whatever the steps before found, so each copy reports on its own.
+        if: ${{ !cancelled() }}
+        run: ruby scripts/check-v2-cook-auto-timer.rb
