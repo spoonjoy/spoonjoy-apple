@@ -94,6 +94,70 @@
       "device": "iphone",
       "shots": "iphone-69"
     },
+    "iphone-duo": {
+      "size": [
+        2007,
+        2853
+      ],
+      "device": "duo",
+      "scenes_from": "distribution/app-store/frames/scenes/iphone-duo",
+      "shots": [
+        {
+          "id": "01-cook",
+          "scene": "cook-open-wide",
+          "pose": "open-wide",
+          "palette": "tomato",
+          "kicker": "Cook mode",
+          "headline": "Cook from an open book",
+          "subline": "Open it wide: what the step needs on the left, the step itself on the right."
+        },
+        {
+          "id": "02-tabletop",
+          "scene": "cook-half-open",
+          "pose": "half-open",
+          "palette": "charcoal",
+          "kicker": "Tabletop",
+          "headline": "Stand it up.\nStart cooking.",
+          "subline": "Half-open on the counter, the step stands up and its checklist lies flat. Say “next” for the next step."
+        },
+        {
+          "id": "03-recipe",
+          "scene": "recipe-open-wide",
+          "pose": "open-wide",
+          "palette": "brass",
+          "kicker": "Recipes",
+          "headline": "Reads like a cookbook",
+          "subline": "The photo and story on one page, the method on the other, the gutter on the hinge."
+        },
+        {
+          "id": "04-shopping",
+          "scene": "shopping-closed",
+          "pose": "closed",
+          "palette": "bone",
+          "kicker": "Shopping",
+          "headline": "Your list on the front screen",
+          "subline": "Sorted by aisle. Check things off without opening it up."
+        },
+        {
+          "id": "05-cookbooks",
+          "scene": "cookbook-open-tall",
+          "pose": "open-tall",
+          "palette": "herb",
+          "kicker": "Cookbooks",
+          "headline": "Bind your own cookbooks",
+          "subline": "Gather recipes into a book and send the whole thing with one link."
+        },
+        {
+          "id": "06-kitchen",
+          "scene": "kitchen-open-tall",
+          "pose": "open-tall",
+          "palette": "tomato",
+          "kicker": "Your kitchen",
+          "headline": "Your whole kitchen, held tall",
+          "subline": "What’s on the counter, your recipes and your cookbook shelf on one page."
+        }
+      ]
+    },
     "ipad-13": {
       "simulator": "^iPad Pro 13-inch",
       "scene_size": [
