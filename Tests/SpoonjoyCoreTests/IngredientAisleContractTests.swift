@@ -56,4 +56,10 @@ struct IngredientAisleContractTests {
     func chickenStockIsPantry() {
         #expect(ShoppingPresentationModel.aisleLabel(forIngredientNamed: "chicken stock") == "Pantry")
     }
+
+    @Test("a note in parentheses and anything after the first comma are left out, and an unclosed parenthesis stays")
+    func tokensDropNotesAsTheWebDoes() {
+        #expect(IngredientAisleMatch.tokens("Lemon (zested), large") == ["lemon"])
+        #expect(IngredientAisleMatch.tokens("Chicken stock (low sodium") == ["chicken", "stock", "low", "sodium"])
+    }
 }
