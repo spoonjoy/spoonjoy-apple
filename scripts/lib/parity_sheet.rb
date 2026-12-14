@@ -13,7 +13,7 @@ module ParitySheet
   # (#276); second-window is a recipe opened in a window of its own (iPad).
   SCREENS = %w[
     kitchen recipe recipe-checked cook-step cook-finish shopping cookbooks cookbook chef sign-in kitchen-empty
-    sheet-add-to-list second-window
+    sheet-add-to-list second-window cook-checked cook-next cook-back
   ].freeze
   # ipad-landscape is the iPad turned on its side, shot by ParityJourneys right after each portrait iPad shot.
   DEVICES = %w[iphone duo-open ipad ipad-landscape desktop].freeze
@@ -21,6 +21,13 @@ module ParitySheet
   # The native outer display is off while the Duo is open, so a native open-Duo shot only counts from the inner display.
   # The web has one viewport, so its open-Duo shots are plain.
   INNER_DEVICES = %w[duo-open].freeze
+  # Screens shot on some devices only: the cook journey both apps walk on matched screens (check both of step 1's
+  # ingredients, so its timer starts; turn to step 2; turn back), on the iPhone so far. Other devices have no slot.
+  SCREEN_DEVICES = {
+    "cook-checked" => %w[iphone],
+    "cook-next" => %w[iphone],
+    "cook-back" => %w[iphone]
+  }.freeze
   # Known gaps, each a kind and the reason the sheet shows instead of "not captured". A [side, screen, device] key is
   # the most specific and wins.
   #   :platform  the screen has no counterpart on that side, for a reason of the platform itself (Apple's Reminders,
@@ -70,7 +77,12 @@ module ParitySheet
   module_function
 
   def canonical_keys
-    SCREENS.product(DEVICES, SCHEMES).map { |parts| parts.join("-") }
+    slots.map { |parts| parts.join("-") }
+  end
+
+  # Every [screen, device, scheme] the sheet pairs.
+  def slots
+    SCREENS.product(DEVICES, SCHEMES).select { |screen, device, _| SCREEN_DEVICES.fetch(screen, DEVICES).include?(device) }
   end
 
   # [key, :plain | :inner] for a parity shot's file name, or nil for anything else.
@@ -145,7 +157,7 @@ module ParitySheet
   end
 
   def pairs(web:, native:)
-    SCREENS.product(DEVICES, SCHEMES).map do |screen, device, scheme|
+    slots.map do |screen, device, scheme|
       key = "#{screen}-#{device}-#{scheme}"
       Pair.new(screen, device, scheme, web[key], native[key])
     end
