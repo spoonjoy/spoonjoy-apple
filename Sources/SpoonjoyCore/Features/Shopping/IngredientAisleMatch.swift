@@ -50,7 +50,7 @@ enum IngredientAisleMatch {
     /// The words an ingredient line names: lower-cased, without notes in parentheses or anything after the first comma
     /// ("chicken stock, low sodium" names "chicken stock"), split into runs of letters, digits, apostrophes and hyphens.
     static func tokens(_ name: String) -> [String] {
-        let head = withoutParenthesizedNotes(name.lowercased()).split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let head = withoutParenthesizedNotes(name.lowercased()).prefix { $0 != "," }
         var tokens: [String] = []
         var current = ""
         for character in head {
