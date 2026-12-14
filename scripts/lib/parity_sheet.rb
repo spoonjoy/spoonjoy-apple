@@ -41,6 +41,13 @@ module ParitySheet
     ["web", "ipad-landscape"] => [:capture, "Web has no landscape iPad viewport"],
     ["native", "desktop"] => [:capture, "Mac capture comes with the Mac store frames (Task 10)"]
   }.freeze
+  # Pixels per point for each side's shots: the web capture's deviceScaleFactor (parity.desktop.journey.ts), and the
+  # simulators' screens (3x iPhone and the Duo's inner display, 2x iPad). A pair is only comparable when both sides
+  # show the screen at the same size in points.
+  SCALES = {
+    "web" => { "iphone" => 2, "duo-open" => 2, "ipad" => 2, "ipad-landscape" => 2, "desktop" => 1 },
+    "native" => { "iphone" => 3, "duo-open" => 3, "ipad" => 2, "ipad-landscape" => 2, "desktop" => 2 }
+  }.freeze
   TALLY_LABELS = { platform: "platform-only", capture: "known capture gaps", missing: "missing with no reason" }.freeze
   PANEL_SIZE = "900x1200"
   SHOT_HEIGHT = "x1200"
@@ -170,6 +177,33 @@ module ParitySheet
     counts = Hash.new(0)
     pairs.each { |pair| counts[classify(pair)] += 1 }
     %i[complete platform capture missing].map { |kind| [kind, counts[kind]] }.to_h
+  end
+
+  # [width, height] of a PNG in pixels, from its IHDR chunk.
+  def png_size(path)
+    header = File.binread(path, 24)
+    raise ArgumentError, "#{path} is not a PNG" unless header&.start_with?("\x89PNG".b)
+
+    header[16, 8].unpack("NN")
+  end
+
+  # A shot's size in points, shorter side first: a turned iPad's shot is portrait pixels with an orientation tag.
+  def points(side, device, path)
+    scale = SCALES.fetch(side).fetch(device)
+    png_size(path).map { |pixels| (pixels.to_f / scale).round }.sort
+  end
+
+  # Complete pairs whose two shots are not the same size in points: different devices, so their geometry can't be
+  # compared until one capture matches the other.
+  def device_mismatches(pairs)
+    pairs.select(&:complete?).map do |pair|
+      web = points("web", pair.device, pair.web)
+      native = points("native", pair.device, pair.native)
+      next if web == native
+
+      "#{pair.key}: the web shot is #{web.join("x")} points and the native one #{native.join("x")}; " \
+        "match the capture devices before comparing them"
+    end.compact
   end
 
   # Why a strict sheet fails: a side missing with no known reason, and a known gap whose side now has its shot.
