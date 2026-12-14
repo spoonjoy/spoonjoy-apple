@@ -737,11 +737,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Download this run's native parity shots
+        timeout-minutes: 1
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: parity-shots-*
           path: ${{ runner.temp }}/native
       - name: Download the web's parity shots from spoonjoy-v2 main
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -750,6 +752,7 @@ jobs:
           echo "spoonjoy-v2 Journeys run $run_id"
           gh run download "$run_id" -R spoonjoy/spoonjoy-v2 -n parity-shots -D "$RUNNER_TEMP/web"
       - name: Check every web/native pair
+        timeout-minutes: 1
         run: ruby scripts/parity-sheet.rb --web-dir "$RUNNER_TEMP/web" --native-dir "$RUNNER_TEMP/native" --out "$RUNNER_TEMP/sheet" --no-images --strict
 
   shopping-ui-tests:
