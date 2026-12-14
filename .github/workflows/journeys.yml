@@ -723,6 +723,35 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  parity-sheet:
+    name: Parity sheet
+    # Pairs this run's native parity shots with the web's from spoonjoy-v2 main's latest passing Journeys run, and fails
+    # when a side is missing with no known reason or a known gap has closed (GAPS in scripts/lib/parity_sheet.rb), so a
+    # capture that stops shooting a screen, or a closed gap that reopens, is caught. Not a required check.
+    if: ${{ !inputs.ax5 && !inputs.siri_only && !cancelled() }}
+    needs: [parity, duo-journeys]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Download this run's native parity shots
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: parity-shots-*
+          path: ${{ runner.temp }}/native
+      - name: Download the web's parity shots from spoonjoy-v2 main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id="$(gh run list -R spoonjoy/spoonjoy-v2 -w journeys.yml -b main -s success -L 1 --json databaseId -q '.[0].databaseId')"
+          echo "spoonjoy-v2 Journeys run $run_id"
+          gh run download "$run_id" -R spoonjoy/spoonjoy-v2 -n parity-shots -D "$RUNNER_TEMP/web"
+      - name: Check every web/native pair
+        run: ruby scripts/parity-sheet.rb --web-dir "$RUNNER_TEMP/web" --native-dir "$RUNNER_TEMP/native" --out "$RUNNER_TEMP/sheet" --no-images --strict
+
   shopping-ui-tests:
     name: Shopping UI tests
     if: ${{ !inputs.ax5 && !inputs.siri_only }}
