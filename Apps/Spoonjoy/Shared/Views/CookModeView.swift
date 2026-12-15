@@ -57,15 +57,7 @@ struct CookModeRouteView: View {
                 CookModeView(
                     viewModel: CookModeViewModel(recipe: recipe, progress: restoredProgress(for: recipe)),
                     incomingProgress: restoredProgress(for: recipe),
-                    recipePageScale: RecipePageProgressStore().scaleFactor(recipeID: recipe.id),
                     progressDidChange: progressDidChange,
-                    scaleDidChange: { scale in
-                        RecipePageProgressStore().setScaleFactor(
-                            scale,
-                            recipeID: recipe.id,
-                            updatedAt: ISO8601DateFormatter().string(from: Date())
-                        )
-                    },
                     shoppingViewModel: shoppingViewModel,
                     performShoppingAction: performShoppingAction,
                     close: close
@@ -2449,17 +2441,6 @@ private struct CookModeSystemTimer: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-extension CookModeSessionCenter {
-    /// How step alarms are set: AlarmKit, the Mac's in-app countdown, or the journeys' stand-in.
-    static var alarms: CookStepAlarms {
-#if os(macOS)
-        usesJourneyAlarmFixture ? .journeyStandIn : CookModeInAppTimers.alarms
-#else
-        usesJourneyAlarmFixture ? .journeyStandIn : CookModeAlarmKitTimerScheduler.alarms
-#endif
     }
 }
 

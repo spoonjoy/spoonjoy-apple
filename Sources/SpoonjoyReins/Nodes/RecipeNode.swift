@@ -2,19 +2,13 @@ import Foundation
 import OuroReins
 import SpoonjoyCore
 
-/// The recipe page's scale and checks, by recipe, as `RecipeDetailView` keeps them in `@State` over
-/// `RecipePageProgressStore`: loaded when the page first shows, saved on every change.
-public struct SpoonjoyReinsRecipePages {
-    var progress: [String: RecipePageChecks] = [:]
-}
-
 struct IngredientID: ReinsInput { let id: String }
+struct TimerStep: ReinsInput { let step: String }
 struct HeldChangeChoice: ReinsInput { let choice: String }
 
 extension SpoonjoyReinsShell {
-    /// Where the recipe page keeps its scale and checks. The app keeps them in its defaults; headless, they live in the
-    /// kitchen folder under the same keys, so they survive a relaunch and never leak between journeys. A journey may pass
-    /// its own store instead.
+    /// Where the recipe page kept its scale and checks on this device before they became the cook's own
+    /// (`CookModeProgress`). Nothing writes it now; journeys read it to show no chef's checks are left there.
     var recipePageProgress: RecipePageProgressStore {
         if let store = fixtures.recipePageProgress {
             return store
@@ -39,7 +33,8 @@ extension SpoonjoyReinsShell {
         }
         let model = RecipeDetailViewModel(recipe: recipe)
         let screen = recipeDetailScreenViewModel(for: recipe)
-        let progress = recipePageProgress(for: screen)
+        let progress = RecipePageChecks(cook: pageCook(recipe))
+        let timers = cook.timers(recipe: recipe)
         let serves = RecipeServes(servings: recipe.servings)
         let held = content.recipeEditorConflict(for: recipe.id)
 
@@ -94,6 +89,13 @@ extension SpoonjoyReinsShell {
             })
         })
         state["clearProgress"] = .bool(progress.hasProgress)
+        // The page's running timers (`RecipePageTimerTray`), soonest first, each with a Cancel.
+        state["timers"] = .array(timers.compactMap { timer -> ReinsValue? in
+            guard let step = cook.step(of: timer, in: recipe) else {
+                return nil
+            }
+            return ["step": .string(step.id), "label": .string(timer.label)]
+        })
         state["x-unmodelled"] = "the Serves popover's open and closed states, cook log, cookbooks and shopping actions"
 
         let ingredientIDs = screen.stepSections.flatMap { $0.ingredients.map(\.id) }
@@ -102,24 +104,32 @@ extension SpoonjoyReinsShell {
         ]
         if serves.canIncrement(progress.scaleFactor) {
             actions.append(ReinsAction("incrementServes", "Serve one more") { [unowned self] in
-                self.editRecipePage(screen) { $0.scaleFactor = serves.steppedUp($0.scaleFactor) }
+                self.editRecipePage(recipe) { $0.scaleFactor = serves.steppedUp($0.scaleFactor) }
             })
         }
         if serves.canDecrement(progress.scaleFactor) {
             actions.append(ReinsAction("decrementServes", "Serve one fewer") { [unowned self] in
-                self.editRecipePage(screen) { $0.scaleFactor = serves.steppedDown($0.scaleFactor) }
+                self.editRecipePage(recipe) { $0.scaleFactor = serves.steppedDown($0.scaleFactor) }
             })
         }
         actions.append(pickUnitsAction("pickUnits", "Pick the units amounts are written in, under Serves"))
         if !ingredientIDs.isEmpty {
             actions.append(ReinsAction("toggleIngredient", "Check or uncheck an ingredient", input: IngredientID.self) { [unowned self] input in
-                self.editRecipePage(screen) { $0.toggleIngredient(input.id) }
+                self.editRecipePage(recipe) { $0.toggleIngredient(input.id) }
             }.narrowed(.object(properties: ["id": .oneOf(ingredientIDs)], required: ["id"])))
         }
         if progress.hasProgress {
             actions.append(ReinsAction("clearProgress", "Clear progress") { [unowned self] in
-                self.editRecipePage(screen) { $0 = .cleared }
+                // A new cook: no checks, the recipe's own scale, and its checks start each step's timer once again.
+                self.cook.pageChanged(recipe, from: self.pageCook(recipe), to: .starting(recipe: recipe, startedAt: self.timestamp()))
             })
+        }
+        let timedSteps = timers.compactMap { cook.step(of: $0, in: recipe) }
+        if !timedSteps.isEmpty {
+            actions.append(ReinsAction("cancelTimer", "Cancel a running timer", input: TimerStep.self) { [unowned self] input in
+                guard let step = timedSteps.first(where: { $0.id == input.step }) else { return }
+                try self.cook.cancelTimer(recipe: recipe, step: step)
+            }.narrowed(.object(properties: ["step": .oneOf(timedSteps.map(\.id))], required: ["step"])))
         }
         if let editRoute = screen.ownerTools.editRoute {
             actions.append(ReinsAction("edit", "Edit the recipe") { [unowned self] in self.navigate(to: editRoute) })
@@ -148,21 +158,19 @@ extension SpoonjoyReinsShell {
         )
     }
 
-    /// `RecipeDetailView.loadRecipeProgress()`: what the page last saved for this recipe.
-    private func recipePageProgress(for screen: RecipeDetailScreenViewModel) -> RecipePageChecks {
-        if let progress = page.recipePages.progress[screen.id] {
-            return progress
-        }
-        let progress = recipePageProgress.checks(for: screen)
-        page.recipePages.progress[screen.id] = progress
-        return progress
+    /// `RecipeDetailView`'s cook: the progress the page and cook mode share, read against the recipe as it is now.
+    private func pageCook(_ recipe: Recipe) -> CookModeProgress {
+        CookModeProgress.current(for: recipe, saved: content.cookProgress(for: recipe.id), startedAt: timestamp())
     }
 
-    /// `RecipeDetailView.persistRecipeProgress`: every change is saved for the next visit and the next launch.
-    private func editRecipePage(_ screen: RecipeDetailScreenViewModel, _ change: (inout RecipePageChecks) -> Void) {
-        var progress = recipePageProgress(for: screen)
-        change(&progress)
-        page.recipePages.progress[screen.id] = progress
-        recipePageProgress.save(progress, recipeID: screen.id, updatedAt: timestamp())
+    /// `RecipeDetailView`'s checks and scale: the cook's own, as in cook mode, so a check that completes a timed step
+    /// starts its timer after the pause (`SpoonjoyReinsCook.pageChanged`).
+    private func editRecipePage(_ recipe: Recipe, _ change: (inout RecipePageChecks) -> Void) {
+        let previous = pageCook(recipe)
+        var checks = RecipePageChecks(cook: previous)
+        change(&checks)
+        let next = previous.applyingPageChecks(checks, updatedAt: timestamp())
+        guard next != previous else { return }
+        cook.pageChanged(recipe, from: previous, to: next)
     }
 }

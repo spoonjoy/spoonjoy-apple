@@ -3,4 +3,4 @@ testflight: The aisle under each ingredient on the recipe page and in cook mode 
 platforms: [ios, mac]
 order: 29
 ---
-Each ingredient's aisle now matches the website: chicken stock is Pantry, not Protein.
+Aisles match the website: chicken stock is Pantry.

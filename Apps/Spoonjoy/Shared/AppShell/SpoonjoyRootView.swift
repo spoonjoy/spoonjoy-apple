@@ -496,6 +496,7 @@ struct SpoonjoyRootView: View {
             recordNotificationAPNsBlocker: liveStore.recordNotificationAPNsBlocker,
             recordShoppingList: liveStore.recordShoppingList,
             recordCookProgress: liveStore.recordCookProgress,
+            savedCookProgress: { [liveStore] in liveStore.bootstrapState.contentState.cookProgress(for: $0) },
             cookModeOpened: liveStore.cookModeOpened(recipeID:),
             recordCaptureDraft: liveStore.recordCaptureDraft,
             discardCaptureDraft: liveStore.discardCaptureDraft,
