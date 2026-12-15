@@ -214,7 +214,7 @@
         {
           "id": "06-cookbooks",
           "scene": "cookbook-detail",
-          "palette": "tomato",
+          "palette": "charcoal",
           "kicker": "Cookbooks",
           "headline": "Bind your own cookbooks",
           "subline": "Gather recipes into a book and send the whole thing with one link."
@@ -222,7 +222,7 @@
         {
           "id": "07-siri",
           "scene": "cook-mode-dark",
-          "palette": "charcoal",
+          "palette": "tomato",
           "kicker": "Siri and Shortcuts",
           "headline": "Hands busy? Ask Siri",
           "subline": "Next step, start the timer, read it aloud. Cook mode dims for late nights.",
