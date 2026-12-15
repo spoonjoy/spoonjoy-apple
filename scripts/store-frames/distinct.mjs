@@ -6,10 +6,12 @@
 //
 //   node scripts/store-frames/distinct.mjs DIR [DIR...]   checks every folder of PNGs under each DIR (and DIR itself)
 //
-// Two pictures are compared as 48x48 greyscale thumbnails, so size and aspect make no difference: the distance is
-// the mean absolute difference of their pixels, 0 to 255. On the listing of November 2026, the Duo's repeated
-// pictures (each laid out again for the outer screen's size) scored 5.9 and 8.4, and the closest pair of different
-// shots in any set scored 15.5, so the limit sits between them.
+// Two pictures are compared as 48x48 colour thumbnails, so size and aspect make no difference: the distance is the
+// mean absolute difference of their red, green and blue values, 0 to 255. On the listing of November 2026, the Duo's
+// repeated pictures (each laid out again for the outer screen's size) scored 5.9 and 8.4 in grey, and the closest pair
+// of different shots in any set scored 15.5, so the limit sits between them. Grey took two landscape iPad shots on
+// tomato and herb captions, which are nearly the same brightness, for one picture (7.5); in colour they score 23.5.
+// A repeat shares its caption's colour, and every pair sharing one scores within a point of its grey distance.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createHash } from "node:crypto";
@@ -20,9 +22,9 @@ export const SIDE = 48;
 /** Below this distance two screenshots count as the same picture. */
 export const LIMIT = 11;
 
-/** A SIDE x SIDE greyscale thumbnail of a decoded PNG, each cell the mean of the pixels it covers. */
+/** A SIDE x SIDE colour thumbnail of a decoded PNG (red, green, blue per cell), each cell the mean of its pixels. */
 export function thumbnail({ width, height, channels, pixels }) {
-  const sums = new Float64Array(SIDE * SIDE);
+  const sums = new Float64Array(SIDE * SIDE * 3);
   const counts = new Float64Array(SIDE * SIDE);
   // Every pixel would be exact but slow on 6-megapixel art; a stride of a few pixels changes nothing at this size.
   const step = Math.max(1, Math.floor(Math.min(width, height) / (SIDE * 8)));
@@ -31,11 +33,11 @@ export function thumbnail({ width, height, channels, pixels }) {
     for (let x = 0; x < width; x += step) {
       const i = (y * width + x) * channels;
       const cell = row * SIDE + Math.min(SIDE - 1, Math.floor((x * SIDE) / width));
-      sums[cell] += 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+      for (let c = 0; c < 3; c += 1) sums[cell * 3 + c] += pixels[i + c];
       counts[cell] += 1;
     }
   }
-  return Float64Array.from(sums, (sum, cell) => sum / counts[cell]);
+  return Float64Array.from(sums, (sum, value) => sum / counts[Math.floor(value / 3)]);
 }
 
 /** Mean absolute difference of two thumbnails, 0 (the same) to 255. */
