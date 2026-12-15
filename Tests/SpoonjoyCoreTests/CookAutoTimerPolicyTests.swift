@@ -17,39 +17,39 @@ struct CookAutoTimerPolicyTests {
 
     @Test func startsWhenLastIngredientChecked() {
         let step = Self.step(duration: 3, ingredientIDs: ["a", "b"])
-        #expect(CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a", "b"], previouslyChecked: ["a"], runningStepIDs: []))
+        #expect(CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a", "b"], previouslyChecked: ["a"], startedStepIDs: []))
     }
 
-    @Test func doesNotRestartOnUncheckRecheck() {
+    @Test func doesNotStartATimerChecksAlreadyStartedInThisCook() {
         let step = Self.step(duration: 3, ingredientIDs: ["a", "b"])
-        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a", "b"], previouslyChecked: ["a"], runningStepIDs: ["s1"]))
+        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a", "b"], previouslyChecked: ["a"], startedStepIDs: ["s1"]))
     }
 
     @Test func neverStartsWithoutDuration() {
         let none = Self.step(duration: nil, ingredientIDs: ["a"])
         let zero = Self.step(duration: 0, ingredientIDs: ["a"])
-        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: none, checkedIngredientIDs: ["a"], previouslyChecked: [], runningStepIDs: []))
-        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: zero, checkedIngredientIDs: ["a"], previouslyChecked: [], runningStepIDs: []))
+        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: none, checkedIngredientIDs: ["a"], previouslyChecked: [], startedStepIDs: []))
+        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: zero, checkedIngredientIDs: ["a"], previouslyChecked: [], startedStepIDs: []))
     }
 
     @Test func neverStartsWithoutIngredients() {
         let step = Self.step(duration: 3, ingredientIDs: [])
-        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: [], previouslyChecked: [], runningStepIDs: []))
+        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: [], previouslyChecked: [], startedStepIDs: []))
     }
 
     @Test func doesNotStartWhenAlreadyAllChecked() {
         let step = Self.step(duration: 3, ingredientIDs: ["a", "b"])
-        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a", "b"], previouslyChecked: ["a", "b"], runningStepIDs: []))
+        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a", "b"], previouslyChecked: ["a", "b"], startedStepIDs: []))
     }
 
     @Test func doesNotStartWhileIngredientsRemain() {
         let step = Self.step(duration: 3, ingredientIDs: ["a", "b"])
-        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a"], previouslyChecked: [], runningStepIDs: []))
+        #expect(!CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a"], previouslyChecked: [], startedStepIDs: []))
     }
 
     @Test func ignoresCheckedIdsFromOtherSteps() {
         let step = Self.step(duration: 3, ingredientIDs: ["a"])
-        #expect(CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a", "z"], previouslyChecked: ["z"], runningStepIDs: ["other"]))
+        #expect(CookAutoTimerPolicy.shouldAutoStart(step: step, checkedIngredientIDs: ["a", "z"], previouslyChecked: ["z"], startedStepIDs: ["other"]))
     }
 
     static func timer(_ stepID: String) -> CookModeSystemTimerViewModel {

@@ -130,13 +130,14 @@ extension SpoonjoyShell {
         try model.progressAfterTogglingIngredient(id: id, checked: checked, updatedAt: updatedAt)
     }
 
-    /// The step timers a change of checks starts by itself: each step whose ingredients the change completed, that has
-    /// a duration and no running timer (`CookAutoTimerPolicy`). Progress from another device never comes here.
+    /// The step timers a change of checks may start by itself, once the pause is over (`CookStepTimers.autoStart`): each
+    /// step whose ingredients the change completed, that has a duration, and whose timer this cook's checks have not
+    /// started before (`CookAutoTimerPolicy`). A timer already running is found then, not started again. Progress from
+    /// another device never comes here.
     public static func timersToAutoStart(
         recipe: Recipe,
         from previous: CookModeProgress,
-        to next: CookModeProgress,
-        runningStepIDs: Set<String>
+        to next: CookModeProgress
     ) -> [CookModeSystemTimerViewModel] {
         guard previous.checkedIngredientIDs != next.checkedIngredientIDs else {
             return []
@@ -148,7 +149,7 @@ extension SpoonjoyShell {
                 step: step,
                 checkedIngredientIDs: checked,
                 previouslyChecked: previouslyChecked,
-                runningStepIDs: runningStepIDs
+                startedStepIDs: Set(next.autoStartedStepIDs)
             ) else {
                 return nil
             }

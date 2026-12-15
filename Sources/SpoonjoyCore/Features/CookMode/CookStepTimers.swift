@@ -57,23 +57,39 @@ public enum CookStepTimers {
     /// The pause between the last check and an automatic start, so the ring sweeps in after the tick lands.
     public static let autoStartDelay: Duration = .milliseconds(250)
 
-    /// The end of an automatic start, once the pause is over: each timer whose step is still fully checked starts
-    /// through `start`, the path the ring uses, and a failure is reported with the message the step's ring shows.
+    /// The end of an automatic start, once the pause is over. `cook` is the `startedAt` of the cook whose check chose
+    /// `timers`: when `progress` belongs to another cook now (its progress was cleared during the pause), nothing
+    /// starts. Otherwise each timer whose step is still fully checked and that this cook's checks have not started
+    /// before is reached: one already running is left as it is, the rest start through `start`, the path the ring uses,
+    /// and a failure is reported with the message the step's ring shows. Returns the steps reached, for the caller to
+    /// remember on the cook's progress as it is then (`CookModeProgress.rememberingAutoStarted`).
     @MainActor
     public static func autoStart(
         _ timers: [CookModeSystemTimerViewModel],
+        chosenIn cook: String,
         steps: [RecipeStep],
-        stillChecked: Set<String>,
+        progress: CookModeProgress,
+        runningStepIDs: Set<String>,
         start: @MainActor (CookModeSystemTimerViewModel) async throws -> CookStepTimerStartOutcome,
         failed: @MainActor (_ stepID: String, _ message: String) -> Void
-    ) async {
-        for timer in CookAutoTimerPolicy.timersStillToStart(timers, steps: steps, stillChecked: stillChecked) {
+    ) async -> [String] {
+        guard progress.startedAt == cook else {
+            return []
+        }
+        let stillToStart = CookAutoTimerPolicy.timersStillToStart(timers, steps: steps, stillChecked: Set(progress.checkedIngredientIDs))
+        var reached: [String] = []
+        for timer in stillToStart where !progress.autoStartedStepIDs.contains(timer.stepID) {
+            reached.append(timer.stepID)
+            if runningStepIDs.contains(timer.stepID) {
+                continue
+            }
             do {
                 _ = try await start(timer)
             } catch {
                 failed(timer.stepID, CookAutoTimerPolicy.startFailureMessage(for: error, timer: timer))
             }
         }
+        return reached
     }
 }
 

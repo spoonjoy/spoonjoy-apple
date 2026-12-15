@@ -3,17 +3,18 @@ import Foundation
 /// Decides when checking off ingredients starts a step's timer by itself.
 public enum CookAutoTimerPolicy {
     /// True only on the check that completes the step's ingredients, for a step with a duration and at least one
-    /// ingredient, when no timer for the step runs. Unchecking and rechecking never starts a second timer.
+    /// ingredient, when this cook's checks have not started its timer before (`startedStepIDs`). Checks start a step's
+    /// timer at most once in a cook: unchecking and rechecking never starts it again, whatever became of the timer.
     public static func shouldAutoStart(
         step: RecipeStep,
         checkedIngredientIDs: Set<String>,
         previouslyChecked: Set<String>,
-        runningStepIDs: Set<String>
+        startedStepIDs: Set<String>
     ) -> Bool {
         guard let duration = step.duration, duration > 0, !step.ingredients.isEmpty else {
             return false
         }
-        guard !runningStepIDs.contains(step.id) else {
+        guard !startedStepIDs.contains(step.id) else {
             return false
         }
         let needed = Set(step.ingredients.map(\.id))

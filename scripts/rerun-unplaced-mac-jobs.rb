@@ -109,8 +109,8 @@ module RerunUnplacedMacJobs
     repo = env.fetch("GITHUB_REPOSITORY")
     # Every unfinished run in the repository counts toward the hosted Macs in use (After TestFlight, Mac capture and
     # others too); only Native's pull request runs are restarted. The token can't see other repositories, which run no
-    # macOS jobs today.
-    runs = %w[queued in_progress].flat_map do |status|
+    # macOS jobs today. A run whose other jobs wait in their lanes reads "pending", even when one job is stuck.
+    runs = %w[queued in_progress pending].flat_map do |status|
       JSON.parse(gh("api", "repos/#{repo}/actions/runs?status=#{status}&per_page=100"))["workflow_runs"]
     end.uniq { |run| run["id"] }
     jobs = runs.to_h { |run| [run["id"], gh_jobs(repo, run["id"])] }

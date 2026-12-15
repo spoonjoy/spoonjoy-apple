@@ -21,21 +21,33 @@ module ParitySheet
   # The native outer display is off while the Duo is open, so a native open-Duo shot only counts from the inner display.
   # The web has one viewport, so its open-Duo shots are plain.
   INNER_DEVICES = %w[duo-open].freeze
-  # Known gaps, with the reason the sheet shows instead of "not captured". A [side, screen, device] key is the most
-  # specific and wins.
+  # Known gaps, each a kind and the reason the sheet shows instead of "not captured". A [side, screen, device] key is
+  # the most specific and wins.
+  #   :platform  the screen has no counterpart on that side, for a reason of the platform itself (Apple's Reminders,
+  #              app windows): the pair can never be complete, and that is right.
+  #   :capture   the screen exists on that side but this capture doesn't shoot it yet: debt, which the sheet counts.
+  # A slot missing a side with no entry here is a regression, and so is an entry whose side now has its shot (the gap
+  # closed: remove the entry so it stays closed). `strict_failures` reports both.
   GAPS = {
-    ["web", "second-window"] => "Web opens pages in browser tabs, not app windows",
-    ["web", "recipe-checked"] => "Web's capture is read-only; its checked row is in cooking-now-postures' recipe shots",
-    ["web", "cook-finish"] => "Native frame for #276: where Mark step and Finish sit",
-    ["native", "second-window", "iphone"] => "An iPhone shows one window",
-    ["native", "second-window", "ipad-landscape"] => "Shot upright only",
-    ["native", "recipe-checked", "duo-open"] => "Duo canonical screens don't include it",
-    ["native", "cook-finish", "duo-open"] => "Duo canonical screens don't include it",
-    ["native", "second-window", "duo-open"] => "Duo windows are in DuoJourney (11-two-windows)",
-    ["web", "sheet-add-to-list"] => "Add to list is one tap, no sheet",
-    ["web", "ipad-landscape"] => "Web has no landscape iPad viewport",
-    ["native", "desktop"] => "Mac capture comes with the Mac store frames (Task 10)"
+    ["web", "second-window"] => [:platform, "Web opens pages in browser tabs, not app windows"],
+    ["web", "recipe-checked"] => [:capture, "Web's capture is read-only; its checked row is in cooking-now-postures' recipe shots"],
+    ["web", "cook-finish"] => [:capture, "Native frame for #276: where Mark step and Finish sit"],
+    ["native", "second-window", "iphone"] => [:platform, "An iPhone shows one window"],
+    ["native", "second-window", "ipad-landscape"] => [:capture, "Shot upright only"],
+    ["native", "recipe-checked", "duo-open"] => [:capture, "Duo canonical screens don't include it"],
+    ["native", "cook-finish", "duo-open"] => [:capture, "Duo canonical screens don't include it"],
+    ["native", "second-window", "duo-open"] => [:capture, "Duo windows are in DuoJourney (11-two-windows)"],
+    ["web", "sheet-add-to-list"] => [:platform, "The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"],
+    ["native", "desktop"] => [:capture, "Mac capture comes with the Mac store frames (Task 10)"]
   }.freeze
+  # Pixels per point for each side's shots: the web capture's deviceScaleFactor (parity.desktop.journey.ts), and the
+  # simulators' screens (3x iPhone and the Duo's inner display, 2x iPad). A pair is only comparable when both sides
+  # show the screen at the same size in points.
+  SCALES = {
+    "web" => { "iphone" => 2, "duo-open" => 2, "ipad" => 2, "ipad-landscape" => 2, "desktop" => 1 },
+    "native" => { "iphone" => 3, "duo-open" => 3, "ipad" => 2, "ipad-landscape" => 2, "desktop" => 2 }
+  }.freeze
+  TALLY_LABELS = { platform: "platform-only", capture: "known capture gaps", missing: "missing with no reason" }.freeze
   PANEL_SIZE = "900x1200"
   SHOT_HEIGHT = "x1200"
 
@@ -139,8 +151,74 @@ module ParitySheet
     end
   end
 
+  # The [kind, reason] GAPS gives a side's missing shot, or nil when the gap is not known.
+  def gap(side, screen, device = nil)
+    GAPS[[side, screen, device]] || GAPS[[side, screen]] || GAPS[[side, device]]
+  end
+
   def gap_label(side, screen, device = nil)
-    "#{side}: #{GAPS[[side, screen, device]] || GAPS[[side, screen]] || GAPS[[side, device]] || "not captured"}"
+    "#{side}: #{gap(side, screen, device)&.last || "not captured"}"
+  end
+
+  # What a slot is: :complete with both shots; :platform when a side can never have one; :capture when a side's shot is
+  # known debt; :missing when a side has no shot and no known reason.
+  def classify(pair)
+    return :complete if pair.complete?
+
+    kinds = { "web" => pair.web, "native" => pair.native }.reject { |_, shot| shot }.keys.map do |side|
+      gap(side, pair.screen, pair.device)&.first || :missing
+    end
+    %i[missing capture platform].find { |kind| kinds.include?(kind) }
+  end
+
+  # { kind => count } over every slot, in a fixed order.
+  def tally(pairs)
+    counts = Hash.new(0)
+    pairs.each { |pair| counts[classify(pair)] += 1 }
+    %i[complete platform capture missing].map { |kind| [kind, counts[kind]] }.to_h
+  end
+
+  # [width, height] of a PNG in pixels, from its IHDR chunk.
+  def png_size(path)
+    header = File.binread(path, 24)
+    raise ArgumentError, "#{path} is not a PNG" unless header&.start_with?("\x89PNG".b)
+
+    header[16, 8].unpack("NN")
+  end
+
+  # A shot's size in points, shorter side first: a turned iPad's shot is portrait pixels with an orientation tag.
+  def points(side, device, path)
+    scale = SCALES.fetch(side).fetch(device)
+    png_size(path).map { |pixels| (pixels.to_f / scale).round }.sort
+  end
+
+  # Complete pairs whose two shots are not the same size in points: different devices, so their geometry can't be
+  # compared until one capture matches the other.
+  def device_mismatches(pairs)
+    pairs.select(&:complete?).map do |pair|
+      web = points("web", pair.device, pair.web)
+      native = points("native", pair.device, pair.native)
+      next if web == native
+
+      "#{pair.key}: the web shot is #{web.join("x")} points and the native one #{native.join("x")}; " \
+        "match the capture devices before comparing them"
+    end.compact
+  end
+
+  # Why a strict sheet fails: a side missing with no known reason, and a known gap whose side now has its shot.
+  def strict_failures(pairs)
+    missing = pairs.flat_map do |pair|
+      { "web" => pair.web, "native" => pair.native }.select { |side, shot| shot.nil? && gap(side, pair.screen, pair.device).nil? }
+        .keys.map { |side| "#{pair.key}: no #{side} shot, and no known reason (add the capture, or a GAPS entry)" }
+    end
+    stale = GAPS.keys.flat_map do |side, screen_or_device, device|
+      pairs.select do |pair|
+        shot = side == "web" ? pair.web : pair.native
+        matches = device ? pair.screen == screen_or_device && pair.device == device : [pair.screen, pair.device].include?(screen_or_device)
+        matches && shot && gap(side, pair.screen, pair.device) == GAPS[[side, screen_or_device, device].compact]
+      end.map { |pair| "#{pair.key}: has a #{side} shot, but GAPS still lists it (#{GAPS[[side, screen_or_device, device].compact].last}); remove the entry" }
+    end
+    missing + stale.uniq
   end
 
   # The `magick` argv that sets web (left) beside native (right), each scaled to one height, with a plain grey panel
@@ -160,7 +238,7 @@ module ParitySheet
   def index_html(pairs, title:)
     complete = pairs.count(&:complete?)
     figures = pairs.map do |pair|
-      state = pair.complete? ? "both sides" : [pair.web ? nil : gap_label("web", pair.screen, pair.device), pair.native ? nil : gap_label("native", pair.screen, pair.device)].compact.join("; ")
+      state = pair.complete? ? "both sides" : "#{TALLY_LABELS.fetch(classify(pair))}: " + [pair.web ? nil : gap_label("web", pair.screen, pair.device), pair.native ? nil : gap_label("native", pair.screen, pair.device)].compact.join("; ")
       <<~HTML
         <figure id="#{h(pair.key)}"><a href="#{h(pair.file_name)}"><img loading="lazy" src="#{h(pair.file_name)}" alt="#{h(pair.key)}"></a><figcaption>#{h(pair.key)} · #{h(state)}</figcaption></figure>
       HTML
@@ -182,6 +260,7 @@ module ParitySheet
       <body>
       <h1>#{h(title)}</h1>
       <p>#{complete} of #{pairs.size} pairs complete. Web on the left, native on the right.</p>
+      <p>#{tally(pairs).reject { |kind, _| kind == :complete }.map { |kind, count| "#{count} #{TALLY_LABELS.fetch(kind)}" }.join(", ")}.</p>
       <main>
       #{figures.join}</main>
       </body>
