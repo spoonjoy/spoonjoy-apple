@@ -11,10 +11,14 @@
 #   ruby scripts/changelog.rb testflight-notes [--since REV]
 #                                                          print TestFlight's What to Test for HEAD (REV defaults to HEAD^)
 #   ruby scripts/changelog.rb archive --version 1.2        move the waiting fragments to changes/released/1.2/
+#   ruby scripts/changelog.rb archive --version 1.3 --shipped origin/release/1.3
+#                                                          archive the fragments that branch shipped, as it shipped
+#                                                          them; fragments added since wait for the next version
 
 require "json"
 require "open3"
 require "optparse"
+require "tmpdir"
 require_relative "lib/changelog"
 
 ROOT = File.expand_path("..", __dir__)
@@ -41,6 +45,22 @@ def fragments_at(rev)
                                               .map { |path| File.basename(path, ".md") }
 end
 
+# The fragments a version's archive holds at rev, or nil when rev has not archived that version.
+def archived_at(rev, version)
+  out, _, status = Open3.capture3("git", "-C", ROOT, "ls-tree", "--name-only", rev, "changes/released/#{version}/")
+  names = status.success? ? out.lines.map { |path| File.basename(path.strip) }.select { |name| name.end_with?(".md") } : []
+  names.empty? ? nil : names.map { |name| File.basename(name, ".md") }
+end
+
+# The fragments waiting at rev, written to a new folder.
+def fragments_folder_at(rev)
+  folder = Dir.mktmpdir("shipped-")
+  git("ls-tree", "--name-only", rev, "changes/").lines.map(&:strip).select { |path| Changelog.fragment_path?(path) }.each do |path|
+    File.write(File.join(folder, File.basename(path)), git("show", "#{rev}:#{path}"))
+  end
+  folder
+end
+
 def name_status(from, to)
   git("diff", "--name-status", "--no-renames", from, to).lines.map { |line| line.chomp.split("\t", 2) }
 end
@@ -56,6 +76,7 @@ OptionParser.new do |opts|
   opts.on("--version V") { |v| options[:version] = v }
   opts.on("--subject TEXT") { |v| options[:subject] = v }
   opts.on("--version-only") { options[:version_only] = true }
+  opts.on("--shipped REF") { |v| options[:shipped] = v }
 end.parse!
 
 begin
@@ -78,7 +99,8 @@ begin
       base_version: version_at(base), head_version: version_at(options[:head]),
       base_fragments: fragments_at(base), head_fragments: fragments_at(options[:head]),
       require_fragment: !options[:version_only],
-      base_written: written_at(base), head_written: written_at(options[:head])
+      base_written: written_at(base), head_written: written_at(options[:head]),
+      archived: archived_at(options[:head], version_at(base))
     )
     if errors.empty?
       puts "Changelog: fine."
@@ -94,7 +116,8 @@ begin
                                     version: options[:version] || version_at("HEAD"), subject: subject)
   when "archive"
     abort "archive needs --version" unless options[:version]
-    puts "Archived into #{Changelog.archive(DIR, options[:version], listing_path: File.join(ROOT, LISTING))}"
+    shipped = options[:shipped] && fragments_folder_at(options[:shipped])
+    puts "Archived into #{Changelog.archive(DIR, options[:version], listing_path: File.join(ROOT, LISTING), shipped: shipped)}"
   else
     abort File.read(__FILE__).lines.grep(/^#   /).join
   end
