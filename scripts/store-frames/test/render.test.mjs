@@ -103,6 +103,34 @@ test("rendering the same scenes twice gives the same bytes, at the exact size, w
   assert.ok(manifest.scenes["tiny/cook-mode.png"]);
 });
 
+// The sideways iPad runs off the bottom edge, so the bottom of its screen never shows. On 2026-12-15 that hid the cook
+// and their note from "See who cooked it"; a shot with whole_screen shows the iPad whole instead.
+test("a sideways iPad shot with whole_screen shows the bottom of the screen", { timeout: 120000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "store-frames-"));
+  const shot = (id, scene, extra = {}) => ({ id, scene, palette: "tomato", kicker: "Cooks", headline: id, subline: "x", ...extra });
+  const spec = {
+    palettes: { tomato: ["#A24A38", "#7E3628", "#FBFAF4", "#F3D9CF"] },
+    sets: { pad: { size: [400, 300], scene_size: [400, 300], device: "ipad", orientation: "landscape",
+      shots: [shot("01-cropped", "cook-mode"), shot("02-whole", "recipe-cooks", { whole_screen: true })] } },
+  };
+  writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
+  mkdirSync(join(dir, "scenes/pad"), { recursive: true });
+  const scene = solid(400, 300, [251, 250, 244, 255]);
+  for (let i = 400 * 280; i < 400 * 300; i += 1) scene.pixels.set([0, 0, 255, 255], i * 4);
+  for (const name of ["cook-mode", "recipe-cooks"]) writeFileSync(join(dir, `scenes/pad/${name}.png`), encodeOpaque(scene));
+  execFileSync(process.execPath, [join(HERE, "../render.mjs"), "--spec", join(dir, "spec.json"), "--scenes", join(dir, "scenes"), "--out", join(dir, "out")], { encoding: "utf8" });
+  const blue = (file) => {
+    const { pixels } = decode(readFileSync(join(dir, "out/pad", file)));
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 3) if (pixels[i + 2] > 200 && pixels[i] < 60 && pixels[i + 1] < 60) count += 1;
+    return count;
+  };
+  assert.equal(blue("01-cropped.png"), 0, "the usual sideways frame hides the bottom of the screen");
+  assert.ok(blue("02-whole.png") > 100, "whole_screen shows it");
+  assert.deepEqual(validateSpec({ palettes: spec.palettes, sets: { phone: { ...spec.sets.pad, device: "iphone", orientation: undefined } } }),
+    ["phone/02-whole: whole_screen is for a sideways iPad shot"]);
+});
+
 test("a scene taken on the wrong device is refused", { timeout: 60000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), "store-frames-"));
   mkdirSync(join(dir, "scenes/iphone-69"), { recursive: true });
