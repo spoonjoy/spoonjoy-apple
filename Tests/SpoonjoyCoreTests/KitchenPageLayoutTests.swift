@@ -19,7 +19,7 @@ struct KitchenPageLayoutTests {
             CookingNowTests.entry("soup", stepIndex: 1, stepCount: 2, touched: 0),
             CookingNowTests.entry("bread", stepIndex: 1, stepCount: 2, touched: -60),
         ]
-        let layout = KitchenPageLayout(recipes: [pasta, soup, bread], leadObject: .recipe(id: "pasta", title: "Pasta"), cookProgress: { progress[$0] }, cookingNow: entries)
+        let layout = KitchenPageLayout(recipes: [pasta, soup, bread], cookProgress: { progress[$0] }, cookingNow: entries)
 
         #expect(layout.counterCook?.recipeID == "soup")
         #expect(layout.leadRecipe?.id == "soup")
@@ -27,17 +27,32 @@ struct KitchenPageLayoutTests {
         #expect(layout.indexedRecipes.map(\.id) == ["pasta", "bread"])
     }
 
-    @Test("with nothing cooking the kitchen's lead recipe leads, and a lead the kitchen lacks leaves the index whole")
-    func kitchenLeadAndMissingLead() {
-        let led = KitchenPageLayout(recipes: [pasta, soup], leadObject: .recipe(id: "pasta", title: "Pasta"), cookProgress: { _ in nil }, cookingNow: [])
+    @Test("with nothing cooking the kitchen's first recipe leads, and a row another device put on the stove for it stays off Cooking now")
+    func firstRecipeLeads() {
+        // These recipes were all saved at the same moment, so the highest id comes first.
+        let led = KitchenPageLayout(recipes: [pasta, soup], cookProgress: { _ in nil }, cookingNow: [CookingNowTests.entry("soup", stepIndex: 1, stepCount: 2, touched: 0)])
         #expect(led.counterCook == nil)
-        #expect(led.leadRecipe?.id == "pasta")
-        #expect(led.indexedRecipes.map(\.id) == ["soup"])
+        #expect(led.leadRecipe?.id == "soup")
+        #expect(led.indexedRecipes.map(\.id) == ["pasta"])
         #expect(led.cookingNow.isEmpty)
 
-        let missing = KitchenPageLayout(recipes: [soup], leadObject: .recipe(id: "gone", title: "Gone"), cookProgress: { _ in nil }, cookingNow: [])
-        #expect(missing.leadRecipe == nil)
-        #expect(missing.indexedRecipes.map(\.id) == ["soup"])
+        let empty = KitchenPageLayout(recipes: [], cookProgress: { _ in nil }, cookingNow: [])
+        #expect(empty.leadRecipe == nil)
+        #expect(empty.indexedRecipes.isEmpty)
+    }
+
+    @Test("recipes go newest update first, comparing times as moments whatever their precision, with a time that is no date last")
+    func recipeOrderComparesMoments() {
+        let recipe = { (id: String, updatedAt: String) in
+            KitchenCounterContractTests.recipe(.init(id: id, createdAt: "2026-10-01T00:00:00Z", updatedAt: updatedAt))
+        }
+        let ordered = KitchenRecipeOrder.sorted([
+            recipe("whole-second", "2026-10-01T12:00:00Z"),
+            recipe("undated", "not a date"),
+            recipe("half-past", "2026-10-01T12:00:00.500Z"),
+            recipe("same-moment", "2026-10-01T12:00:00.000Z"),
+        ])
+        #expect(ordered.map(\.id) == ["half-past", "whole-second", "same-moment", "undated"])
     }
 
     @Test("the board merges and shows the kitchen's covers, and the switcher leads with the newest row")

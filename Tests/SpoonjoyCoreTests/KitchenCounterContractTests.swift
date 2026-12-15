@@ -5,7 +5,8 @@ import Testing
 /// The Kitchen puts the recipe the web does On the counter, and lists the kitchen's other recipes in the web's order.
 ///
 /// spoonjoy-v2 states the rule as scenarios in `test/fixtures/native-contracts/kitchen-counter.json` and runs them through
-/// its kitchen page; `docs/source/spoonjoy-v2-kitchen-counter.json` is a copy of it. Each scenario runs through the
+/// its kitchen page; `docs/source/spoonjoy-v2-kitchen-counter.json` is a copy of it, which
+/// `scripts/check-v2-kitchen-counter.rb` holds to v2's main branch in CI. Each scenario runs through the
 /// kitchen layout as the app builds it: from a kitchen restored from the sync cache (a cold launch, and every sync,
 /// restores the same way), after a live edit reorders the recipes in memory, and from the recipes in the contract's own
 /// order. The app's Kitchen is always its signed-in owner's: a visitor meets a chef on their profile, which has no
@@ -78,11 +79,13 @@ struct KitchenCounterContractTests {
         // The kitchen's own lead, before any cook counts: the first recipe in the web's order.
         let lead = expected.order.first.map { KitchenLeadObject.recipe(id: $0, title: $0) } ?? .recipe(id: "live-empty", title: "Spoonjoy")
         #expect(restored.kitchen.leadObject == lead, "the restored kitchen's lead")
+        // Only the Kitchen takes the web's order: the app's recipe list, which other screens read, keeps its title order.
+        #expect(restored.recipes.map(\.id) == recipes.map(\.id).sorted(), "the restored recipe list's own order")
 
         let layouts = [
             ("restored from the sync cache", Self.page(restored, now: now)),
             ("after a live edit reorders the recipes", Self.page(restored.copy(recipes: Array(restored.recipes.reversed())), now: now)),
-            ("from the contract's own order", Self.page(recipes: recipes, kitchen: restored.kitchen, progress: progress, now: now)),
+            ("from the contract's own order", Self.page(recipes: recipes, progress: progress, now: now)),
         ]
         for (path, layout) in layouts {
             #expect(layout.leadRecipe?.id == expected.counter, "\(path): the recipe on the counter")
@@ -93,13 +96,12 @@ struct KitchenCounterContractTests {
 
     /// The Kitchen as `KitchenView` and Ouro Reins lay it out, with this device's cooks as the Cooking now rows.
     static func page(_ content: NativeShellContentState, now: Date) -> KitchenPageLayout {
-        page(recipes: content.recipes, kitchen: content.kitchen, progress: content.cookProgressByRecipeID, now: now)
+        page(recipes: content.recipes, progress: content.cookProgressByRecipeID, now: now)
     }
 
-    static func page(recipes: [Recipe], kitchen: KitchenFixtureState, progress: [String: CookModeProgress], now: Date) -> KitchenPageLayout {
+    static func page(recipes: [Recipe], progress: [String: CookModeProgress], now: Date) -> KitchenPageLayout {
         KitchenPageLayout(
             recipes: recipes,
-            leadObject: kitchen.leadObject,
             cookProgress: { progress[$0] },
             cookingNow: CookingNowBoard.board(
                 server: [],
