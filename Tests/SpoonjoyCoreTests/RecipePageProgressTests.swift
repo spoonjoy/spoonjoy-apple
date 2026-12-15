@@ -112,4 +112,59 @@ private final class HeardIDs: @unchecked Sendable {
         defer { lock.unlock() }
         values.append(id)
     }
+
+    // MARK: One set of checks for a cook, shared with cook mode
+
+    static let pageRecipe = CookSessionSnapshotTests.recipe(steps: [
+        RecipeStep(id: "s1", stepNum: 1, stepTitle: "Chop", description: "Chop.", duration: nil,
+                   ingredients: [RecipeIngredient(id: "i1", name: "Onion", quantity: 1, unit: nil)]),
+        RecipeStep(id: "s2", stepNum: 2, stepTitle: "Simmer", description: "Simmer.", duration: 10,
+                   ingredients: [RecipeIngredient(id: "i2", name: "Stock", quantity: 1, unit: "l"), RecipeIngredient(id: "i3", name: "Salt", quantity: 1, unit: nil)],
+                   usingSteps: [RecipeStepOutputUse(id: "u1", inputStepNum: 2, outputStepNum: 1, outputOfStep: RecipeStepOutputReference(stepNum: 1, stepTitle: "Chop"))]),
+    ])
+
+    @Test("the page reads a cook's scale, checked ingredients and checked step outputs")
+    func pageReadsTheCook() throws {
+        let cook = try CookModeProgress.starting(recipe: Self.pageRecipe, startedAt: "t0")
+            .togglingIngredient(id: "i2", checked: true, updatedAt: "t1")
+            .togglingStepOutputUse(id: "u1", checked: true, updatedAt: "t1")
+            .settingScaleFactor(2, updatedAt: "t1")
+        #expect(RecipePageChecks(cook: cook) == RecipePageChecks(scaleFactor: 2, checkedIngredientIDs: ["i2"], checkedStepDependencyIDs: ["u1"]))
+    }
+
+    @Test("the page's checks and scale become the cook's, and nothing else about the cook changes")
+    func pageWritesTheCook() throws {
+        let cook = try CookModeProgress.starting(recipe: Self.pageRecipe, startedAt: "t0")
+            .selectingStep(id: "s2", updatedAt: "t0")
+            .togglingIngredient(id: "i3", checked: true, updatedAt: "t0")
+            .rememberingAutoStarted(["s2"])
+        let checks = RecipePageChecks(scaleFactor: 1.5, checkedIngredientIDs: ["i3", "i2", "i1"], checkedStepDependencyIDs: ["u1"])
+        let next = cook.applyingPageChecks(checks, updatedAt: "t1")
+        #expect(next.checkedIngredientIDs == ["i3", "i1", "i2"], "a check already made keeps its place; new ones follow")
+        #expect(next.checkedStepOutputUseIDs == ["u1"])
+        #expect(next.scaleFactor == 1.5)
+        #expect(next.updatedAt == "t1")
+        #expect(next.startedAt == "t0" && next.activeStepIndex == 1 && next.autoStartedStepIDs == ["s2"])
+        #expect(cook.applyingPageChecks(RecipePageChecks(cook: cook), updatedAt: "t2") == cook, "no change leaves the cook as it was")
+        let unchecked = next.applyingPageChecks(RecipePageChecks(scaleFactor: 1.5, checkedIngredientIDs: ["i1"], checkedStepDependencyIDs: []), updatedAt: "t3")
+        #expect(unchecked.checkedIngredientIDs == ["i1"] && unchecked.checkedStepOutputUseIDs.isEmpty)
+    }
+
+    @Test("a cook saved before the recipe changed is read against the recipe as it is now; with none saved, a new cook")
+    func currentCook() throws {
+        let fresh = CookModeProgress.current(for: Self.pageRecipe, saved: nil, startedAt: "t9")
+        #expect(fresh == .starting(recipe: Self.pageRecipe, startedAt: "t9"))
+
+        let older = CookSessionSnapshotTests.recipe(steps: [Self.pageRecipe.steps[0]])
+        let saved = try CookModeProgress.starting(recipe: older, startedAt: "t0")
+            .togglingIngredient(id: "i1", checked: true, updatedAt: "t1")
+            .rememberingAutoStarted(["s1"])
+        let current = CookModeProgress.current(for: Self.pageRecipe, saved: saved, startedAt: "t9")
+        #expect(current.ingredientIDs == ["i1", "i2", "i3"], "the recipe's new ingredients can be checked")
+        #expect(current.checkedIngredientIDs == ["i1"] && current.startedAt == "t0" && current.autoStartedStepIDs == ["s1"])
+
+        let noSteps = CookSessionSnapshotTests.recipe(steps: [])
+        #expect(CookModeProgress.current(for: noSteps, saved: saved, startedAt: "t9") == saved)
+    }
 }
+

@@ -107,8 +107,8 @@ final class SpoonjoyReinsCook {
 
     // MARK: Opening and closing (CookModeView's onAppear and onDisappear)
 
-    /// Cook mode appeared: it opens at the recipe page's scale, the mic starts off, and a foldable launched folded
-    /// shut shows the cover glance.
+    /// Cook mode appeared: the mic starts off, and a foldable launched folded shut shows the cover glance. The scale is
+    /// the cook's own, which the recipe page shares.
     func opened(_ recipeID: String) {
         voice?.send(.cookModeClosed)
         let pacer = voicePacer
@@ -124,15 +124,6 @@ final class SpoonjoyReinsCook {
         ringStatus = [:]
         ringError = [:]
         showsCoverGlance = TabletopLayout.posture(hingeStatus: display.hinge, angleDegrees: nil) == .closedGlance
-        guard let recipe = shell.content.recipe(id: recipeID) else {
-            return
-        }
-        let progress = shell.cookProgress(for: recipe)
-        let scale = shell.recipePageProgress.scaleFactor(recipeID: recipeID)
-        let opened = progress.openingAtRecipePageScale(scale, updatedAt: shell.timestamp())
-        if opened != progress {
-            update(recipe, from: progress, to: opened)
-        }
     }
 
     func closed(_ recipeID: String) {
@@ -151,6 +142,18 @@ final class SpoonjoyReinsCook {
     /// complete a step start its timer after the pause.
     func update(_ recipe: Recipe, from previous: CookModeProgress, to next: CookModeProgress) {
         shell.store.recordCookProgress(next)
+        autoStart(recipe, from: previous, to: next, whileOpen: { [unowned self] in self.voice != nil })
+    }
+
+    /// A check or a scale on the recipe page (`RecipeDetailView`, `CookModeSessionCenter.pageChecksChanged`): the cook's
+    /// own, as in cook mode, so the store records it and a check that completes a timed step starts its timer after the
+    /// same pause. Opening the page, and progress restored or synced, never come here.
+    func pageChanged(_ recipe: Recipe, from previous: CookModeProgress, to next: CookModeProgress) {
+        shell.store.recordCookProgress(next)
+        autoStart(recipe, from: previous, to: next, whileOpen: { true })
+    }
+
+    private func autoStart(_ recipe: Recipe, from previous: CookModeProgress, to next: CookModeProgress, whileOpen: @escaping @MainActor () -> Bool) {
         let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: previous, to: next)
         guard !timers.isEmpty else {
             return
@@ -160,7 +163,7 @@ final class SpoonjoyReinsCook {
         pending.append(Task { @MainActor [weak self] in
             try? await Task.sleep(for: CookStepTimers.autoStartDelay)
             await self?.autoStartHold?.next()
-            guard let self, self.voice != nil else {
+            guard let self, whileOpen() else {
                 return
             }
             let reached = await CookStepTimers.autoStart(
@@ -226,6 +229,26 @@ final class SpoonjoyReinsCook {
         } catch {
             ringError[timer.stepID] = CookTimerRingText.cancelFailed
         }
+    }
+
+    /// The signed-in chef's running timers for the recipe, soonest first, as the recipe page lists them.
+    func timers(recipe: Recipe) -> [CookTimerEntry] {
+        clock.board(recipe: recipe, alarmIDsByStep: registry.alarmIDsByStep, owner: owner).ordered
+    }
+
+    /// The step a running timer of the signed-in chef's is for.
+    func step(of timer: CookTimerEntry, in recipe: Recipe) -> RecipeStep? {
+        guard let owner else {
+            return nil
+        }
+        return recipe.steps.first { CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: $0.id) == timer.id }
+    }
+
+    /// The recipe page's Cancel on a running timer: only ever the signed-in chef's own.
+    func cancelTimer(recipe: Recipe, step: RecipeStep) throws {
+        try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms)
+        clock.retain(activeAlarmIDs: Set(registry.alarmIDsByStep.values))
+        save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
     }
 
     func entry(recipe: Recipe, step: RecipeStep) -> CookTimerEntry? {

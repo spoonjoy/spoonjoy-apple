@@ -985,8 +985,9 @@ struct NativeMobileDesignContractTests {
                 "Text(\"Ingredients\")",
                 "RecipeStepDurationCue",
                 "RecipeStepChecklistRow",
-                "RecipePageProgressStore().checks(for: viewModel)",
-                "RecipePageProgressStore().save(",
+                "RecipePageChecks(cook: pageCook)",
+                "CookModeSessionCenter.shared.pageChecksChanged(",
+                "RecipePageTimerTray(recipe: viewModel.recipe)",
                 "Label(\"Cook\", systemImage: \"play.fill\")",
                 "hasIngredientsInShoppingList ? \"In list\" : \"Add to list\"",
                 "KitchenTableSection(title: \"Save to Cookbook\")"

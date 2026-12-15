@@ -59,6 +59,16 @@ final class CookModeSessionCenter {
 #endif
     }
 
+    /// How step alarms are set: AlarmKit, the Mac's in-app countdown, or the journeys' stand-in. Here, beside the
+    /// registry, so the recipe page's start (`pageChecksChanged`) sets them the way cook mode does.
+    static var alarms: CookStepAlarms {
+#if os(macOS)
+        usesJourneyAlarmFixture ? .journeyStandIn : CookModeInAppTimers.alarms
+#else
+        usesJourneyAlarmFixture ? .journeyStandIn : CookModeAlarmKitTimerScheduler.alarms
+#endif
+    }
+
     /// Each running alarm's end date, length and pause state, which the registry does not keep. It outlives cook
     /// mode with the alarms, so a reopened session still shows how long each timer has left.
     private(set) var timerClock: CookTimerClock = {
@@ -259,6 +269,56 @@ final class CookModeSessionCenter {
                 return
             }
             current.apply(progress.rememberingAutoStarted(reached))
+        }
+    }
+
+    /// A check on the recipe page (`RecipeDetailView`): the cook's own, as in cook mode, so a check that completes a timed
+    /// step starts its timer after the same pause, in the same cook and through the same alarms, and the cook's progress
+    /// remembers it. `progress` reads the cook as it is when the pause is over; `record` saves it. As in cook mode, the
+    /// start is the checking account's, and stops there once another signs in or the cook signs out. Opening the page,
+    /// and progress restored or synced, never come here.
+    func pageChecksChanged(
+        recipe: Recipe,
+        from previous: CookModeProgress,
+        to next: CookModeProgress,
+        progress: @escaping @MainActor () -> CookModeProgress?,
+        record: @escaping @MainActor (CookModeProgress) -> Void,
+        failed: @escaping @MainActor (String) -> Void
+    ) {
+        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: previous, to: next)
+        guard !timers.isEmpty else {
+            return
+        }
+        let cook = next.startedAt
+        let owner = self.owner
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.autoStartDelay)
+            guard let self, let current = progress() else {
+                return
+            }
+            let reached = await CookStepTimers.autoStart(
+                timers,
+                chosenIn: cook,
+                by: owner,
+                ownerNow: { self.owner },
+                steps: recipe.steps,
+                progress: current,
+                runningStepIDs: self.stepTimers.runningStepIDs(forRecipe: recipe.id, owner: owner),
+                start: { timer in
+                    guard let step = recipe.steps.first(where: { $0.id == timer.stepID }) else {
+                        throw CookModeSessionError.notCooking
+                    }
+                    return try await CookStepTimers.start(
+                        timer, recipe: recipe, step: step, owner: owner, registry: self.stepTimers, alarms: Self.alarms, now: Date.init,
+                        updateClock: self.updateTimerClock
+                    )
+                },
+                failed: { _, message in failed(message) }
+            )
+            guard !reached.isEmpty, self.owner == owner, let latest = progress(), latest.startedAt == cook else {
+                return
+            }
+            record(latest.rememberingAutoStarted(reached))
         }
     }
 

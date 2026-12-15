@@ -144,6 +144,16 @@ public struct RecipePageChecks: Equatable, Sendable {
     /// Clear progress: every check off and the scale back to 1.
     public static let cleared = RecipePageChecks()
 
+    /// The page's view of a cook (`CookModeProgress`): its scale, its checked ingredients and its checked step outputs,
+    /// so the page and cook mode show one set of checks for the same cook.
+    public init(cook progress: CookModeProgress) {
+        self.init(
+            scaleFactor: progress.scaleFactor,
+            checkedIngredientIDs: Set(progress.checkedIngredientIDs),
+            checkedStepDependencyIDs: Set(progress.checkedStepOutputUseIDs)
+        )
+    }
+
     public func snapshot(updatedAt: String) -> RecipePageProgressSnapshot {
         RecipePageProgressSnapshot(
             scaleFactor: scaleFactor,

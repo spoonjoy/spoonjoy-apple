@@ -89,6 +89,8 @@ struct PlatformNavigationView: View {
     private let recordNotificationAPNsBlockerHandler: @MainActor @Sendable (AppleDeveloperProgramBlocker) -> Void
     private let recordShoppingList: @MainActor @Sendable (ShoppingListState) -> Void
     private let recordCookProgress: @MainActor @Sendable (CookModeProgress) -> Void
+    /// The cook's saved progress as the store holds it now, so the recipe page never reads a cook it has just replaced.
+    private let savedCookProgress: @MainActor @Sendable (String) -> CookModeProgress?
     private let cookModeOpened: @MainActor @Sendable (String) -> Void
     private let recordCaptureDraftHandler: @MainActor @Sendable (CaptureDraft) -> Void
     private let discardCaptureDraftHandler: @MainActor @Sendable (String) -> Void
@@ -131,6 +133,7 @@ struct PlatformNavigationView: View {
         recordNotificationAPNsBlocker: @escaping @MainActor @Sendable (AppleDeveloperProgramBlocker) -> Void,
         recordShoppingList: @escaping @MainActor @Sendable (ShoppingListState) -> Void,
         recordCookProgress: @escaping @MainActor @Sendable (CookModeProgress) -> Void,
+        savedCookProgress: @escaping @MainActor @Sendable (String) -> CookModeProgress?,
         cookModeOpened: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         recordCaptureDraft: @escaping @MainActor @Sendable (CaptureDraft) -> Void,
         discardCaptureDraft: @escaping @MainActor @Sendable (String) -> Void,
@@ -173,6 +176,7 @@ struct PlatformNavigationView: View {
         self.recordNotificationAPNsBlockerHandler = recordNotificationAPNsBlocker
         self.recordShoppingList = recordShoppingList
         self.recordCookProgress = recordCookProgress
+        self.savedCookProgress = savedCookProgress
         self.cookModeOpened = cookModeOpened
         self.recordCaptureDraftHandler = recordCaptureDraft
         self.discardCaptureDraftHandler = discardCaptureDraft
@@ -1419,6 +1423,7 @@ struct PlatformNavigationView: View {
             performShoppingAction: performShoppingAction,
             onDismissOfflineIndicator: dismissOfflineIndicator,
             shellOfflineIndicatorDisplay: offlineIndicatorState.display,
+            cookLink: RecipePageCookLink(saved: savedCookProgress, record: recordCookProgress),
         )
     }
 
