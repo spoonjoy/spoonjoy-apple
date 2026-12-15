@@ -1623,7 +1623,8 @@ public struct NativeShellContentState {
         cookbooks: [Cookbook],
         shoppingList: ShoppingListState?
     ) -> KitchenFixtureState {
-        let leadRecipe = recipes.first
+        // The kitchen leads with its first recipe in the web's order, whatever order the recipes are kept in here.
+        let leadRecipe = KitchenRecipeOrder.sorted(recipes).first
         let leadID = leadRecipe?.id ?? "live-empty"
         let leadTitle = leadRecipe?.title ?? "Spoonjoy"
         return KitchenFixtureState(
