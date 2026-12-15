@@ -2,39 +2,51 @@ import Foundation
 
 /// What the Kitchen page shows where: the cook on the counter, the recipe the hero leads with, the Cooking now rows and
 /// the recipe index. `KitchenView` and Ouro Reins both read it, so the page never names the same recipe twice in two
-/// places.
+/// places, and it picks the recipe and the order the web's kitchen does (spoonjoy-v2's kitchen counter contract,
+/// `docs/source/spoonjoy-v2-kitchen-counter.json`).
 public struct KitchenPageLayout: Equatable, Sendable {
     /// The unfinished cook touched last, which the hero resumes.
     public let counterCook: KitchenCounterCook?
-    /// The cook on the counter's recipe, else the kitchen's own lead recipe.
+    /// The cook on the counter's recipe, else the kitchen's first recipe.
     public let leadRecipe: Recipe?
     /// The recipes on the stove less the one the hero already leads with.
     public let cookingNow: [CookingNowEntry]
-    /// Every recipe less the one the hero leads with.
+    /// Every recipe less the one the hero leads with, newest update first.
     public let indexedRecipes: [Recipe]
 
     public init(
         recipes: [Recipe],
-        leadObject: KitchenLeadObject,
         cookProgress: (String) -> CookModeProgress?,
         cookingNow entries: [CookingNowEntry]
     ) {
+        // The kitchen's own order; the app's recipe list elsewhere keeps its own.
+        let recipes = KitchenRecipeOrder.sorted(recipes)
         let counterCook = KitchenCounterCook.resolve(recipeIDs: recipes.map(\.id), progress: cookProgress)
-        let leadRecipe: Recipe?
-        if let counterCook, let cooking = recipes.first(where: { $0.id == counterCook.recipeID }) {
-            leadRecipe = cooking
-        } else {
-            let leadID: String
-            switch leadObject {
-            case .recipe(let id, _):
-                leadID = id
-            }
-            leadRecipe = recipes.first { $0.id == leadID }
-        }
+        let leadRecipe = counterCook.flatMap { cook in recipes.first { $0.id == cook.recipeID } } ?? recipes.first
         self.counterCook = counterCook
         self.leadRecipe = leadRecipe
-        cookingNow = entries.filter { $0.recipeID != counterCook?.recipeID }
+        cookingNow = entries.filter { $0.recipeID != leadRecipe?.id }
         indexedRecipes = leadRecipe.map { lead in recipes.filter { $0.id != lead.id } } ?? recipes
+    }
+}
+
+/// The order a kitchen lists its recipes in, as the web's kitchen does: newest update first, then newest created, then
+/// the highest id, so recipes saved at the same moment always come out the same way.
+enum KitchenRecipeOrder {
+    static func sorted(_ recipes: [Recipe]) -> [Recipe] {
+        recipes
+            .map { (recipe: $0, updated: instant($0.updatedAt), created: instant($0.createdAt)) }
+            .sorted { lhs, rhs in
+                if lhs.updated != rhs.updated { return lhs.updated > rhs.updated }
+                if lhs.created != rhs.created { return lhs.created > rhs.created }
+                return lhs.recipe.id > rhs.recipe.id
+            }
+            .map(\.recipe)
+    }
+
+    /// A timestamp as a moment, so "12:00:00Z" and "12:00:00.000Z" tie; one that is not a date sorts last.
+    private static func instant(_ timestamp: String) -> Date {
+        CookingNowBoard.date(timestamp) ?? .distantPast
     }
 }
 

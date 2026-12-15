@@ -90,13 +90,9 @@ struct KitchenView: View {
         }
     }
 
-    private var leadObject: KitchenLeadObject {
-        kitchen.leadObject
-    }
-
     /// Where the page puts each recipe: the hero, Cooking now and the index (`KitchenPageLayout`, in SpoonjoyCore).
     private var layout: KitchenPageLayout {
-        KitchenPageLayout(recipes: recipes, leadObject: leadObject, cookProgress: cookProgress, cookingNow: cookingNow?.entries ?? [])
+        KitchenPageLayout(recipes: recipes, cookProgress: cookProgress, cookingNow: cookingNow?.entries ?? [])
     }
 
     /// The cook to resume, if one is unfinished; its recipe leads the page.

@@ -30,7 +30,6 @@ extension SpoonjoyReinsShell {
     var kitchenLayout: KitchenPageLayout {
         KitchenPageLayout(
             recipes: content.recipes,
-            leadObject: content.kitchen.leadObject,
             cookProgress: { [content] in content.cookProgress(for: $0) },
             cookingNow: cookingNowEntries
         )
