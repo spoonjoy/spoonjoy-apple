@@ -40,6 +40,21 @@ test("different shots in the same frame pass", () => {
   assert.equal(LIMIT, 11);
 });
 
+// A landscape iPad frame: the caption's colour fills most of it, and its screen is small, so lines of text blur to
+// the same grey at thumbnail size.
+const tablet = (background, screen) => (x, y) => (y > 0.35 && x > 0.1 && x < 0.9 ? screen(x, y) : background);
+const lines = (rows) => (x, y) => (Math.floor(y * rows) % 4 === 0 && x < 0.7 ? [60, 55, 50] : [250, 248, 240]);
+
+test("different shots on captions of different colours but equal brightness pass", () => {
+  // Tomato and herb are nearly the same grey; on 2026-12-15 a grey thumbnail took iPad cook mode and its Cooks shot
+  // for the same picture.
+  const tomato = [164, 66, 52], herb = [74, 98, 72];
+  assert.deepEqual(compareSet([
+    { name: "01-cook.png", bytes: draw(276, 206, tablet(tomato, lines(160))) },
+    { name: "04-cooks.png", bytes: draw(276, 206, tablet(herb, lines(200))) },
+  ]), []);
+});
+
 test("the command checks every folder and fails on a repeat", () => {
   const dir = mkdtempSync(join(tmpdir(), "distinct-"));
   mkdirSync(join(dir, "iphone-duo"));
