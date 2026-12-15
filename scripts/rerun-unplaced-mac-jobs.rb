@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
-# Reruns a pull request's Native run when its only failures are jobs GitHub's hosted macOS pool never placed: they wait
-# 15 to 35 minutes with no runner, then GitHub cancels them with "The job was not acquired by Runner of type hosted even
-# after multiple attempts" (#450). Up to attempt 3; a run with any other failure is left for a person. A merge-queue run
-# that fails only that way has already dropped its pull request from the queue, so the pull request is put back in it
-# instead, with a comment that counts toward the same 3 attempts (#514). The Ouro Current app enqueues: an entry the
-# workflow's own token enqueues starts no merge_group run (ourostack/gatefold's requeue.yml), so it would stall.
+# Reruns a Native run of a pull request, or of a push to main or a release branch (TestFlight waits on those), when its
+# only failures are jobs GitHub's hosted macOS pool never placed: they wait 15 to 35 minutes with no runner, then GitHub
+# cancels them with "The job was not acquired by Runner of type hosted even after multiple attempts" (#450). Up to
+# attempt 3; a run with any other failure is left for a person. A merge-queue run that fails only that way has already
+# dropped its pull request from the queue, so the pull request is put back in it instead, with a comment that counts
+# toward the same 3 attempts (#514). The Ouro Current app enqueues: an entry the workflow's own token enqueues starts no
+# merge_group run (ourostack/gatefold's requeue.yml), so it would stall.
 #
 # Run: ruby scripts/rerun-unplaced-mac-jobs.rb (in rerun-unplaced-mac-jobs.yml; tests in
 # scripts/test/rerun_unplaced_mac_jobs_test.rb)
@@ -66,10 +67,15 @@ module RerunUnplacedMacJobs
   REQUEUE_MARKER = "<!-- rerun-unplaced-mac-jobs:requeued -->"
   QUEUE_BRANCH = %r{\Agh-readonly-queue/[^/]+/pr-(\d+)-}
 
+  # A check waits on a pull request's run and a merge-queue entry's, and TestFlight on a push to main or a release branch.
+  def waited_on?(event, branch)
+    %w[pull_request merge_group].include?(event) || (event == "push" && (branch == "main" || branch.to_s.start_with?("release/")))
+  end
+
   # Returns [:rerun, :requeue or :none, reason]. For a merge-queue run, attempt counts the times its pull request was
   # put back, plus one.
-  def decide(event:, attempt:, jobs:)
-    return [:none, "#{event} runs are not rerun: no check is waiting on them"] unless %w[pull_request merge_group].include?(event)
+  def decide(event:, attempt:, jobs:, branch:)
+    return [:none, "#{event} runs of #{branch} are not rerun: nothing waits on them"] unless waited_on?(event, branch)
 
     failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
     unplaced, other = failed.partition { |job| unplaced?(job) }
@@ -141,7 +147,7 @@ module RerunUnplacedMacJobs
       pr = queued_pull_request(repo, run["head_branch"], token)
       attempt = pr["comments"]["nodes"].count { |comment| comment["body"].include?(REQUEUE_MARKER) } + 1
     end
-    action, reason = decide(event: run["event"], attempt: attempt, jobs: jobs)
+    action, reason = decide(event: run["event"], attempt: attempt, jobs: jobs, branch: run["head_branch"])
     puts "#{action}: #{reason}"
     gh("run", "rerun", run_id.to_s, "--failed", "--repo", repo) if action == :rerun
     return unless action == :requeue
