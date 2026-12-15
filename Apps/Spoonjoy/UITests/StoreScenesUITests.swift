@@ -173,11 +173,16 @@ final class StoreScenesUITests: XCTestCase {
     private func scrollToCooks() {
         let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Cooks")).firstMatch
         let window = app.windows.firstMatch
-        for _ in 0..<12 {
-            if heading.exists, heading.isHittable, heading.frame.minY < window.frame.height * 0.45 { break }
-            app.swipeUp(velocity: .slow)
+        let shown = { (share: CGFloat) in heading.exists && heading.isHittable && heading.frame.minY < window.frame.height * share }
+        // A wide screen opens the recipe as a spread with Cooks under the method on the right page; a swipe in the
+        // middle of the screen would scroll the ingredients on the left instead.
+        let methodPage = element("recipeSpread.methodPage")
+        let page: XCUIElement = methodPage.exists ? methodPage : app
+        for _ in 0..<12 where !shown(0.45) {
+            page.swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(heading.exists && heading.isHittable, "\(Self.cookTitle) shows no Cooks section. Screen: \(app.debugDescription)")
+        // The page may end before the heading reaches the top half; the shot still needs room under it for a cook.
+        XCTAssertTrue(shown(0.75), "\(Self.cookTitle) shows no Cooks section above the bottom quarter. Screen: \(app.debugDescription)")
     }
 
     private func closeCookMode() {
