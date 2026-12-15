@@ -343,10 +343,10 @@ public enum ScenarioVerifier {
                 notificationAPNsSurfaceCheck(rootURL: rootURL),
                 sourceCheck(
                     name: "kitchen surface source",
-                    detail: "Kitchen surface includes lead object, recipe index, and cookbook shelf.",
+                    detail: "Kitchen surface includes the counter's lead recipe from its page layout, recipe index, and cookbook shelf.",
                     rootURL: rootURL,
                     relativePath: "Apps/Spoonjoy/Shared/Views/KitchenView.swift",
-                    tokens: ["KitchenView", "KitchenLeadObject", "RecipeLead", "RecipeIndex", "CookbookShelf"]
+                    tokens: ["KitchenView", "KitchenPageLayout", "RecipeLead", "RecipeIndex", "CookbookShelf"]
                 ),
                 sourceCheck(
                     name: "recipe detail surface source",
