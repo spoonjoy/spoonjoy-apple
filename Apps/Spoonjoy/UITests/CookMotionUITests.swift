@@ -309,8 +309,15 @@ final class CookMotionUITests: XCTestCase {
                 kitchenTab.tap()
                 kitchenTab.tap()
             }
-            XCTAssertTrue(element("kitchen.recipe.open").waitForExistence(timeout: 30), "The Kitchen has no recipe to open.")
-            element("kitchen.recipe.open").tap()
+            // The counter card comes first. It holds the pasta while the pasta is being cooked; otherwise it holds
+            // Tomato Toast, updated after the pasta, and the pasta is a row under it.
+            let counter = element("kitchen.recipe")
+            XCTAssertTrue(counter.waitForExistence(timeout: 30), "The Kitchen has no recipe to open.")
+            if counter.label.contains("Lemon Pantry Pasta") {
+                element("kitchen.recipe.open").tap()
+            } else {
+                app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Lemon Pantry Pasta")).firstMatch.tap()
+            }
         }
         XCTAssertTrue(cook.waitForExistence(timeout: 60), "The recipe did not open.")
     }

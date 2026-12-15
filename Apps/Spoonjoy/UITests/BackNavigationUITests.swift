@@ -41,7 +41,8 @@ final class BackNavigationUITests: XCTestCase {
         shell.assertGoesBack(
             "Kitchen, then a recipe", from: .kitchen,
             home: { self.shell.element("kitchen.root") },
-            open: { self.shell.text("Tomato Toast").firstMatchTap() },
+            // Tomato Toast, updated after the pasta, is on the counter, so the pasta is the Kitchen's row.
+            open: { self.shell.text("Lemon Pantry Pasta").firstMatchTap() },
             page: recipePage
         )
         shell.assertGoesBack(
