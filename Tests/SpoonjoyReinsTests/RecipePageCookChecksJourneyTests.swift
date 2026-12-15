@@ -154,4 +154,29 @@ struct RecipePageCookChecksJourneyTests {
             )
         }
     }
+
+    /// A step timer the first chef's check started is theirs: another chef signed in on the same device neither sees it
+    /// on the page nor can stop it, and their own check starts a timer of their own. The system alarm itself stays.
+    @Test func testAnotherChefNeitherSeesNorStopsTheFirstChefsTimerJourney() async throws {
+        try await headless {
+            let app = try await HeadlessApp.launch(Self.kitchen)
+            try await openRecipe(app, checking: [Self.lemon, Self.salt, Self.oil])
+            await app.shell.cook.settle()
+            #expect(app.shell.cook.registry.runningStepIDs(forRecipe: Self.recipe, owner: app.shell.cook.owner) == ["step_zest"])
+            let recipe = try #require(app.shell.content.recipe(id: Self.recipe))
+
+            var another = app.fixtures
+            another.vault = try Self.anotherChef()
+            try await app.relaunch(fixtures: another)
+            #expect(app.shell.cook.timers(recipe: recipe).isEmpty, "the second chef's page lists the first chef's running timer")
+
+            // The second chef's own cook: checking the whole step on the page starts a timer of their own.
+            let start = CookModeProgress.starting(recipe: recipe, startedAt: app.shell.timestamp())
+            let checked = try [Self.lemon, Self.salt, Self.oil].reduce(start) { try $0.togglingIngredient(id: $1, checked: true, updatedAt: app.shell.timestamp()) }
+            app.shell.cook.pageChanged(recipe, from: start, to: checked)
+            await app.shell.cook.settle()
+            #expect(app.shell.cook.scheduledAlarms.count == 1, "the first chef's running timer stopped the second chef's own from starting")
+        }
+    }
 }
+
