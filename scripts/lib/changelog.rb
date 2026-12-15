@@ -206,8 +206,9 @@ module Changelog
   # (renames already split into a delete and an add). base_fragments are the fragments waiting on the base.
   # require_fragment is false in the merge queue, where only the version rule is checked again against the real base.
   # base_written and head_written map a platform to the whatsNew listing.json writes for it ({"ios" => "..."}).
+  # archived lists the fragments the head keeps in released/<base_version>/, or is nil when it has no such folder.
   def self.check_pull_request(changes:, labels:, base_version:, head_version:, base_fragments:, head_fragments:,
-                              require_fragment: true, base_written: {}, head_written: {})
+                              require_fragment: true, base_written: {}, head_written: {}, archived: nil)
     errors = []
     touched = changes.map(&:last)
     app = touched.select { |path| app_path?(path) }
@@ -218,7 +219,9 @@ module Changelog
                 "using the app could notice."
     end
     if base_version != head_version
+      # Once the old version is archived, a fragment it didn't ship is the next version's and may wait.
       left = base_fragments & head_fragments
+      left &= archived if archived
       unless left.empty?
         errors << "The version moves from #{base_version} to #{head_version}, so #{base_version}'s fragments must be " \
                   "archived first: ruby scripts/changelog.rb archive --version #{base_version} (still waiting: #{left.join(', ')})"
@@ -244,10 +247,13 @@ module Changelog
   # Moves the waiting fragments to released/<version>/ beside the What's New each platform shipped. A whatsNew
   # written in the listing (listing_path) is what that platform shipped, since it wins over the fragments; it is
   # recorded instead of the assembled text and removed from the listing, so it never carries into the next version.
-  def self.archive(dir, version, listing_path: nil)
+  # shipped is a folder of the fragments a release branch shipped: those are archived as they shipped, and the
+  # waiting fragments it doesn't have are the next version's and stay.
+  def self.archive(dir, version, listing_path: nil, shipped: nil)
     raise Error, "version looks like 1.2, not #{version.inspect}" unless version.match?(/\A\d+(\.\d+)*\z/)
 
-    fragments = load!(dir)
+    waiting = load!(dir)
+    fragments = shipped ? load!(shipped) : waiting
     listing = listing_path && JSON.parse(File.read(listing_path))
     written = listing ? written_whats_new(listing) : {}
     raise Error, "Nothing to archive: no fragments wait in #{dir} and the listing writes no What's New" if fragments.empty? && written.values.none?(String)
@@ -258,7 +264,8 @@ module Changelog
       text = written[platform].is_a?(String) ? written[platform] : whats_new(fragments, platform)
       File.write(File.join(target, "whats-new-#{platform}.txt"), "#{text}\n") unless text.empty?
     end
-    fragments.each { |f| FileUtils.mv(f.path, File.join(target, File.basename(f.path))) }
+    fragments.each { |f| FileUtils.cp(f.path, File.join(target, File.basename(f.path))) }
+    waiting.each { |f| FileUtils.rm(f.path) if fragments.any? { |shipped_one| shipped_one.slug == f.slug } }
     if written.values.any?(String)
       written.each { |platform, text| listing.dig(*LISTING_WHATS_NEW.fetch(platform)).delete("whatsNew") if text.is_a?(String) }
       File.write(listing_path, "#{JSON.pretty_generate(listing, ascii_only: true)}\n")

@@ -193,6 +193,33 @@ class ChangelogTest < Minitest::Test
     assert_match(/still waiting: late/, queue.first)
   end
 
+  def test_a_version_change_may_leave_the_next_versions_fragments_waiting
+    # 1.3 shipped from release/1.3 while main gained fragments for the next version: archiving 1.3 leaves them waiting.
+    base = { changes: [%w[M distribution/app-store/listing.json]], labels: [], base_version: "1.3", head_version: "1.4",
+             base_fragments: %w[amber next wrap], head_fragments: %w[next] }
+    assert_empty Changelog.check_pull_request(**base, archived: %w[amber wrap])
+    errors = Changelog.check_pull_request(**base, head_fragments: %w[next wrap], archived: %w[amber wrap])
+    assert_match(/still waiting: wrap/, errors.join, "a fragment archived as shipped can't wait for the next version too")
+    errors = Changelog.check_pull_request(**base, archived: nil)
+    assert_match(/still waiting: next/, errors.join, "with nothing archived, every waiting fragment is the old version's")
+  end
+
+  def test_archive_from_a_release_branch_takes_only_what_it_shipped_as_it_shipped
+    Dir.mktmpdir do |dir|
+      shipped = Dir.mktmpdir
+      fragment(shipped, "amber.md", "testflight: a", "Amber, as it shipped.")
+      fragment(shipped, "ipad.md", "testflight: i\nplatforms: [ios]", "iPad.")
+      fragment(dir, "amber.md", "testflight: a", "Amber, tightened since.")
+      fragment(dir, "ipad.md", "testflight: i\nplatforms: [ios]", "iPad.")
+      fragment(dir, "next.md", "testflight: n", "Next.")
+      target = Changelog.archive(dir, "1.3", shipped: shipped)
+      assert_equal %w[amber.md ipad.md whats-new-ios.txt whats-new-mac.txt], Dir.children(target).sort
+      assert_equal "Amber, as it shipped.\n\niPad.\n", File.read(File.join(target, "whats-new-ios.txt"))
+      assert_includes File.read(File.join(target, "amber.md")), "as it shipped"
+      assert_equal %w[next], Changelog.load!(dir).map(&:slug)
+    end
+  end
+
   def test_archive_moves_fragments_beside_the_text_each_platform_shipped
     Dir.mktmpdir do |dir|
       fragment(dir, "amber.md", "testflight: a", "Amber.")
