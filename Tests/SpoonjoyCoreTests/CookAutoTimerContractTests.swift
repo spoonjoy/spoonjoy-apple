@@ -170,13 +170,18 @@ struct CookAutoTimerContractTests {
                     continue
                 }
                 let waiting = pending.removeFirst()
-                await CookStepTimers.autoStart(
+                let reached = await CookStepTimers.autoStart(
                     waiting.timers,
+                    chosenIn: waiting.cook,
                     steps: recipe.steps,
-                    stillChecked: Set(progress.checkedIngredientIDs),
+                    progress: progress,
+                    runningStepIDs: registry.runningStepIDs(forRecipe: recipe.id),
                     start: { timer in try await start(timer.stepID) },
                     failed: { stepID, message in play.failures.append("\(stepID) did not start: \(message)") }
                 )
+                if !reached.isEmpty, progress.startedAt == waiting.cook {
+                    progress = progress.rememberingAutoStarted(reached)
+                }
             }
         }
 
@@ -187,9 +192,7 @@ struct CookAutoTimerContractTests {
                 let next = try SpoonjoyShell.checkIngredient(
                     CookModeViewModel(recipe: recipe, progress: progress), id: id, checked: event.check != nil, updatedAt: stamp
                 )
-                let timers = SpoonjoyShell.timersToAutoStart(
-                    recipe: recipe, from: progress, to: next, runningStepIDs: registry.runningStepIDs(forRecipe: recipe.id)
-                )
+                let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: progress, to: next)
                 progress = next
                 if !timers.isEmpty {
                     pending.append((due: now + pauseMs, cook: next.startedAt, timers: timers))

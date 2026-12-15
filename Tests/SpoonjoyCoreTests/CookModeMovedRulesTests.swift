@@ -49,18 +49,55 @@ struct CookModeMovedRulesTests {
         try alarms.cancel(id)
     }
 
-    @Test func autoStartStartsStillCheckedStepsAndReportsFailures() async {
+    @Test func autoStartStartsStillCheckedStepsAndReportsFailures() async throws {
         var started: [String] = []
         var failures: [String: String] = [:]
         let other = CookModeSystemTimerViewModel(stepID: "s1", durationMinutes: 1, durationSeconds: 60)
-        await CookStepTimers.autoStart([Self.timer, other], steps: Self.recipe.steps, stillChecked: ["i1", "i2"], start: { timer in
+        let progress = try model(checked: ["i1", "i2"]).progress
+        let reached = await CookStepTimers.autoStart([Self.timer, other], chosenIn: progress.startedAt, steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
             guard timer.stepID == "s2" else { throw CookModeSystemTimerSchedulingError.denied }
             started.append(timer.stepID)
             return .started(UUID())
         }, failed: { failures[$0] = $1 })
         #expect(started == ["s2"])
         #expect(failures == ["s1": "Allow system timers in Settings to set this timer."])
+        #expect(Set(reached) == ["s1", "s2"], "a failed start is reached too, so checks don't retry it")
         #expect(CookStepTimers.autoStartDelay == .milliseconds(250))
+    }
+
+    @Test func autoStartLeavesTimersChecksAlreadyStartedAndOnesAlreadyRunning() async throws {
+        var started: [String] = []
+        let other = CookModeSystemTimerViewModel(stepID: "s1", durationMinutes: 1, durationSeconds: 60)
+        let progress = try model(checked: ["i1", "i2"]).progress.rememberingAutoStarted(["s1"])
+        let reached = await CookStepTimers.autoStart([Self.timer, other], chosenIn: progress.startedAt, steps: Self.recipe.steps, progress: progress, runningStepIDs: ["s2"], start: { timer in
+            started.append(timer.stepID)
+            return .started(UUID())
+        }, failed: { _, _ in })
+        #expect(started.isEmpty)
+        #expect(reached == ["s2"], "the running timer is found, and the one checks already started is left alone")
+    }
+
+    @Test func aCookRemembersWhatItsChecksStartedThroughASnapshotAndOlderProgressRemembersNone() throws {
+        let progress = try model(checked: ["i2"]).progress.rememberingAutoStarted(["s2", "s2", "gone"])
+        #expect(progress.autoStartedStepIDs == ["s2"], "once each, and only the recipe's steps")
+        #expect(progress.updatedAt == "t", "remembering a start is not the cook changing their progress")
+        #expect(try CookModeProgress.restore(from: progress.snapshot()).autoStartedStepIDs == ["s2"])
+        #expect(try CookModeProgress.restore(from: progress.snapshot(), recipe: Self.recipe).autoStartedStepIDs == ["s2"])
+        var older = try #require(try JSONSerialization.jsonObject(with: progress.snapshot()) as? [String: Any])
+        older["autoStartedStepIDs"] = nil
+        #expect(try JSONDecoder().decode(CookModeProgress.self, from: JSONSerialization.data(withJSONObject: older)).autoStartedStepIDs.isEmpty)
+        #expect(CookModeProgress.starting(recipe: Self.recipe, startedAt: "u").autoStartedStepIDs.isEmpty, "a new cook remembers none")
+    }
+
+    @Test func autoStartStartsNothingForACookThatWasCleared() async throws {
+        var started: [String] = []
+        let progress = try model(checked: ["i1", "i2"]).progress
+        let reached = await CookStepTimers.autoStart([Self.timer], chosenIn: "an earlier cook", steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
+            started.append(timer.stepID)
+            return .started(UUID())
+        }, failed: { _, _ in })
+        #expect(started.isEmpty)
+        #expect(reached.isEmpty)
     }
 
     @Test func ringTextAndLine() {
@@ -106,7 +143,7 @@ struct CookModeMovedRulesTests {
         ])
         let start = CookModeProgress.starting(recipe: older, startedAt: "t")
         let checked = try start.togglingIngredient(id: "i2", checked: true, updatedAt: "t")
-        let timers = SpoonjoyShell.timersToAutoStart(recipe: Self.recipe, from: start, to: checked, runningStepIDs: [])
+        let timers = SpoonjoyShell.timersToAutoStart(recipe: Self.recipe, from: start, to: checked)
         #expect(timers.count <= 1)
     }
 

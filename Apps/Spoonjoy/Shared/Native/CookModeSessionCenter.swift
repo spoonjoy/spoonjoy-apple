@@ -196,35 +196,39 @@ final class CookModeSessionCenter {
     static let autoStartDelay = CookStepTimers.autoStartDelay
 
     /// Called on every change to the open session's checks. When a check completes a step's ingredients and the step
-    /// has a duration and no running timer (`CookAutoTimerPolicy`), the step's timer starts through the same path the
-    /// ring uses, so it is still one alarm per step. Progress that arrives from another device does not come here.
+    /// has a duration (`CookAutoTimerPolicy`), the step's timer starts after the pause through the same path the ring
+    /// uses, so it is still one alarm per step, and the cook's progress remembers it: checks start a step's timer at
+    /// most once in a cook. Progress that arrives from another device does not come here.
     func checksChanged(token: UUID, from previous: CookModeProgress, to next: CookModeProgress) {
         guard let registration = screens.entry(for: token), previous.checkedIngredientIDs != next.checkedIngredientIDs else {
             return
         }
         let recipe = registration.viewModel().recipe
-        let timers = SpoonjoyShell.timersToAutoStart(
-            recipe: recipe,
-            from: previous,
-            to: next,
-            runningStepIDs: stepTimers.runningStepIDs(forRecipe: recipe.id)
-        )
+        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: previous, to: next)
         guard !timers.isEmpty else {
             return
         }
+        let cook = next.startedAt
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.autoStartDelay)
-            // An uncheck during the pause, or leaving cook mode, calls the start off.
-            guard let current = self?.screens.entry(for: token) else {
+            // An uncheck during the pause, leaving cook mode, or a new cook calls the start off.
+            guard let self, let current = self.screens.entry(for: token) else {
                 return
             }
-            await CookStepTimers.autoStart(
+            let reached = await CookStepTimers.autoStart(
                 timers,
+                chosenIn: cook,
                 steps: recipe.steps,
-                stillChecked: Set(current.viewModel().progress.checkedIngredientIDs),
+                progress: current.viewModel().progress,
+                runningStepIDs: self.stepTimers.runningStepIDs(forRecipe: recipe.id),
                 start: { try await current.startTimer($0) },
                 failed: { current.timerStartFailed($0, $1) }
             )
+            let progress = current.viewModel().progress
+            guard !reached.isEmpty, progress.startedAt == cook else {
+                return
+            }
+            current.apply(progress.rememberingAutoStarted(reached))
         }
     }
 

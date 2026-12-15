@@ -12,6 +12,10 @@ public struct CookModeProgress: Codable, Equatable {
     public let checkedStepOutputUseIDs: [String]
     public let startedAt: String
     public let updatedAt: String
+    /// The steps whose timers this cook's checks started, or found already started: checks never start them again in
+    /// this cook, whatever became of the timer. It stays on this device, apart from the timers themselves and from the
+    /// progress the server keeps.
+    public let autoStartedStepIDs: [String]
 
     public init(recipeID: String, stepIDs: [String], startedAt: String) {
         self.init(
@@ -79,6 +83,7 @@ public struct CookModeProgress: Codable, Equatable {
         case checkedStepOutputUseIDs
         case startedAt
         case updatedAt
+        case autoStartedStepIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,7 +102,8 @@ public struct CookModeProgress: Codable, Equatable {
             checkedIngredientIDs: try container.decodeIfPresent([String].self, forKey: .checkedIngredientIDs) ?? [],
             checkedStepOutputUseIDs: try container.decodeIfPresent([String].self, forKey: .checkedStepOutputUseIDs) ?? [],
             startedAt: try container.decodeIfPresent(String.self, forKey: .startedAt) ?? "",
-            updatedAt: try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+            updatedAt: try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? "",
+            autoStartedStepIDs: try container.decodeIfPresent([String].self, forKey: .autoStartedStepIDs) ?? []
         )
     }
 
@@ -114,6 +120,7 @@ public struct CookModeProgress: Codable, Equatable {
         try container.encode(checkedStepOutputUseIDs, forKey: .checkedStepOutputUseIDs)
         try container.encode(startedAt, forKey: .startedAt)
         try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(autoStartedStepIDs, forKey: .autoStartedStepIDs)
     }
 
     public var currentStepID: String? {
@@ -191,6 +198,12 @@ public struct CookModeProgress: Codable, Equatable {
         )
     }
 
+    /// This cook remembering that checks started, or found started, these steps' timers. When it was last changed stays
+    /// as it was: remembering a start is not the cook changing their progress.
+    public func rememberingAutoStarted(_ stepIDs: [String]) -> CookModeProgress {
+        copy(autoStartedStepIDs: autoStartedStepIDs + stepIDs)
+    }
+
     /// The part of this progress the server keeps. Completed steps stay on the device.
     public var syncProgress: CookSyncProgress {
         CookSyncProgress(
@@ -241,7 +254,8 @@ public struct CookModeProgress: Codable, Equatable {
             checkedIngredientIDs: decoded.checkedIngredientIDs,
             checkedStepOutputUseIDs: decoded.checkedStepOutputUseIDs,
             startedAt: decoded.startedAt,
-            updatedAt: decoded.updatedAt
+            updatedAt: decoded.updatedAt,
+            autoStartedStepIDs: decoded.autoStartedStepIDs
         )
     }
 
@@ -261,7 +275,8 @@ public struct CookModeProgress: Codable, Equatable {
             checkedIngredientIDs: decoded.checkedIngredientIDs,
             checkedStepOutputUseIDs: decoded.checkedStepOutputUseIDs,
             startedAt: decoded.startedAt,
-            updatedAt: decoded.updatedAt
+            updatedAt: decoded.updatedAt,
+            autoStartedStepIDs: decoded.autoStartedStepIDs
         )
     }
 
@@ -276,7 +291,8 @@ public struct CookModeProgress: Codable, Equatable {
         checkedIngredientIDs: [String],
         checkedStepOutputUseIDs: [String],
         startedAt: String,
-        updatedAt: String
+        updatedAt: String,
+        autoStartedStepIDs: [String] = []
     ) {
         let uniqueStepIDs = Self.uniquing(stepIDs)
         let uniqueIngredientIDs = Self.uniquing(ingredientIDs)
@@ -298,6 +314,7 @@ public struct CookModeProgress: Codable, Equatable {
             : uniqueCheckedStepOutputUseIDs.filter { uniqueStepOutputUseIDs.contains($0) }
         self.startedAt = startedAt
         self.updatedAt = updatedAt
+        self.autoStartedStepIDs = Self.uniquing(autoStartedStepIDs).filter { uniqueStepIDs.contains($0) }
     }
 
     private func copy(
@@ -306,7 +323,8 @@ public struct CookModeProgress: Codable, Equatable {
         scaleFactor: Double? = nil,
         checkedIngredientIDs: [String]? = nil,
         checkedStepOutputUseIDs: [String]? = nil,
-        updatedAt: String? = nil
+        updatedAt: String? = nil,
+        autoStartedStepIDs: [String]? = nil
     ) -> CookModeProgress {
         CookModeProgress(
             recipeID: recipeID,
@@ -319,7 +337,8 @@ public struct CookModeProgress: Codable, Equatable {
             checkedIngredientIDs: checkedIngredientIDs ?? self.checkedIngredientIDs,
             checkedStepOutputUseIDs: checkedStepOutputUseIDs ?? self.checkedStepOutputUseIDs,
             startedAt: startedAt,
-            updatedAt: updatedAt ?? self.updatedAt
+            updatedAt: updatedAt ?? self.updatedAt,
+            autoStartedStepIDs: autoStartedStepIDs ?? self.autoStartedStepIDs
         )
     }
 
