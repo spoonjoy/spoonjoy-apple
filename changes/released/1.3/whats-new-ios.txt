@@ -1,0 +1,39 @@
+If Spoonjoy ever closes twice in a row while opening, it now opens a calm, plain page with your recent recipes and Try again.
+
+On a big iPad, cook mode used to whisper the step at the top of the screen and leave the bottom half bare, as if the recipe had run out of ink. Now the step is set large enough to read from the stove, with its checklist beside it, and the page is used from top to bottom.
+
+The app and the website now read like the same cookbook. Every recipe opens on its cover, or its initial in a deep, readable brass, with the chef's photo byline, where it came from, and its story on a brass rule. Your Kitchen opens with your photo and handle. Chef pages, step names, amounts ("¼ cup", "Serves 4"), icons and empty states match the website. Sign-in says your spoonjoy.app account works here. A cookbook without a photo is a paper cover with its title and recipe count. Need, Basket and All sit under the shopping list's add field. A long chef handle breaks between words. Every button, pill and panel has iOS's smooth corners. Checking an ingredient fills its box with brass and draws the tick.
+
+The app only knew spoonjoy.app. Now the sign-in screen has a server row: type your own Spoonjoy server's address and sign in there. An address that isn't Spoonjoy is turned away before anything changes.
+
+A recipe on a big iPad held upright used to squeeze into a narrow card with wide margins on both sides, like a postcard pinned to a corkboard. Now it opens across two pages, ingredients on the left under a larger photo and the method on the right, the way a cookbook lies open on the counter.
+
+A recipe wanted 1 cup of milk; your jug speaks millilitres. Pick Metric, US or Imperial under Serves, in cook mode or on the shopping list, and their amounts follow: 1 cup becomes 235 ml.
+
+On an iPad, the shopping list used to march down one narrow column, so the eggs were a long scroll away from the flour. Now the aisles sit side by side in columns, each aisle kept whole, so the whole trip fits on one screen.
+
+On a wide iPad, your recipes used to queue up in one thin column with empty space on either side. Now they sit in two columns, so twice as many fit on the screen.
+
+Every button is now the website's: the main action solid, charcoal by day and amber at night, others outlined in ink or plain text, a delete solid tomato. Press one and it springs back.
+
+Empty lists now look as on the website: a title and a line on what to do, in a dashed outline.
+
+The Need, Basket and All switch on the shopping list is now the same control the website uses: a soft track with a raised highlight that slides to your choice, across the full width of the list. At the largest text sizes it is still a menu.
+
+Settings sections now sit in the website's outlined cards.
+
+On a big iPad your cookbooks sat as small covers along the left. The shelf now spans the page, up to four books a row, each cover big enough to show the photo. On iPhone, New Cookbook fits on one line.
+
+Ask Siri to put oat milk on your list while it's open, and it lands right in front of you, even the moment you're back online. The button, Siri and Shortcuts all add the same way, and the button says what it does: Add to list.
+
+At the largest text sizes, the Next step arrow melted into Mark step like butter in a pan, and titles such as "Cookbo…" lost their ends. Now every piece keeps its space and every title reads whole.
+
+Google or GitHub sign-in in two windows at once used to strand the first sheet, its return turned away as expired. Now the newer sign-in wins and the older sheet closes itself.
+
+Long chef handles used to snap anywhere. Now they break only between words.
+
+A chef's cookbooks now show a photo from inside each book.
+
+If Spoonjoy crashes, Apple tells us on its own.
+
+Spoonjoy's buttons, menus and sheets are built from a shared kit of parts, and this update brings in its newest version. If a corner sits a little straighter or a label reads a little clearer, that is why.

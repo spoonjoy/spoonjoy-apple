@@ -12,6 +12,8 @@ class AppStoreListingTest < Minitest::Test
   LISTING_PATH = File.join(ROOT, "distribution/app-store/listing.json")
 
   CHANGES_DIR = File.join(ROOT, "changes")
+  # The version main builds; a version bump changes listing.json, never these tests.
+  VERSION = JSON.parse(File.read(LISTING_PATH)).dig("version", "versionString")
 
   # The iOS listing as staging sees it, with What's New assembled from changes/.
   def listing
@@ -226,7 +228,7 @@ class AppStoreListingTest < Minitest::Test
                  actions
     assert_empty actions & APP_LEVEL_ACTIONS
     create = steps.first
-    assert_equal ["Create macOS version 1.3", "MAC_OS"], [create["summary"], create["platform"]]
+    assert_equal ["Create macOS version #{VERSION}", "MAC_OS"], [create["summary"], create["platform"]]
     assert_equal "macbuild2", steps[2]["buildId"]
     localization = steps[3]["attributes"]
     assert_equal mac_listing["localizations"]["en-US"]["description"], localization["description"]
@@ -248,7 +250,7 @@ class AppStoreListingTest < Minitest::Test
                                  secrets: { "demoAccountPassword" => "s3cret" })
     assert_equal %w[patch_version create_phased_release attach_build patch_version_localization create_review_detail sync_screenshots],
                  steps.map { |s| s["action"] }
-    assert_equal({ "versionString" => "1.3", "copyright" => "2026 Ari Mendelow", "releaseType" => "AFTER_APPROVAL" }, steps.first["attributes"])
+    assert_equal({ "versionString" => VERSION, "copyright" => "2026 Ari Mendelow", "releaseType" => "AFTER_APPROVAL" }, steps.first["attributes"])
 
     staged = version.merge(
       "attributes" => mac["version"], "buildId" => "macbuild2", "phasedRelease" => { "id" => "macpr" },
@@ -437,7 +439,7 @@ class AppStoreListingTest < Minitest::Test
   def test_listing_ships_its_version_with_whats_new_and_a_phased_automatic_release
     [listing, mac_listing].each do |platform_listing|
       version = platform_listing["version"]
-      assert_equal ["1.3", "AFTER_APPROVAL", true], version.values_at("versionString", "releaseType", "phasedRelease")
+      assert_equal [VERSION, "AFTER_APPROVAL", true], version.values_at("versionString", "releaseType", "phasedRelease")
       # Empty until the version's first fragment lands; the stager then assembles it from changes/.
       whats_new = platform_listing["localizations"]["en-US"]["whatsNew"].to_s
       assert_operator whats_new.length, :<=, AppStoreListing::LIMITS.fetch("whatsNew")
