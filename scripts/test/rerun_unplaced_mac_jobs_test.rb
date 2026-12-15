@@ -84,8 +84,20 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_empty stuck([queued("App bundle", 60, labels: ["spoonjoy-local-mac"])]), "the local Mac is not GitHub's pool"
   end
 
-  def sweep(event: "pull_request", attempt: 1, stuck: [queued("Reins journeys", 56)], busy: 1)
-    RerunUnplacedMacJobs.decide_sweep(event: event, attempt: attempt, stuck: stuck, busy_hosted_macs: busy)
+  def sweep(event: "pull_request", attempt: 1, stuck: [queued("Reins journeys", 56)], busy: 1, open: true)
+    RerunUnplacedMacJobs.decide_sweep(event: event, attempt: attempt, stuck: stuck, busy_hosted_macs: busy,
+                                      pull_request_open: open)
+  end
+
+  # GitHub runs no pull_request workflow for a pull request with a merge conflict, closing included, so
+  # pr-closed.yml never stops a conflicted pull request's runs: on 2026-12-15 #497 closed conflicted and its Native run
+  # held lane c3 for over two hours, while Store scenes waited behind it.
+  def test_cancels_a_pull_request_run_whose_pull_request_is_closed
+    action, reason = sweep(open: false, stuck: [])
+    assert_equal :cancel, action
+    assert_includes reason, "closed"
+    assert_equal :cancel, sweep(open: false).first, "a closed pull request's stuck job is cancelled, not restarted"
+    assert_equal :none, sweep(event: "push", open: false).first
   end
 
   def test_restarts_a_pull_request_run_with_a_stuck_job_while_hosted_macs_are_free
@@ -120,7 +132,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # and the sweep, listing only queued and in-progress runs, found nothing.
   def test_the_sweep_restarts_a_stuck_job_in_a_run_that_reads_pending
     calls = []
-    run = { "id" => 7, "event" => "pull_request", "head_branch" => "g", "run_attempt" => 1,
+    run = { "id" => 7, "event" => "pull_request", "head_branch" => "g", "head_sha" => "abc", "run_attempt" => 1,
             "path" => ".github/workflows/native.yml", "status" => "pending" }
     stuck_job = queued("App bundle", 90, labels: ["xcode-27"]).merge("started_at" => "2000-01-01T00:00:00Z")
     fake = lambda do |*args|
@@ -129,6 +141,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       when /actions\/runs\?status=(\w+)/ then JSON.generate("workflow_runs" => Regexp.last_match(1) == "pending" ? [run] : [])
       when %r{runs/7/jobs} then JSON.generate([{ "jobs" => [stuck_job] }])
       when %r{runs/7\z} then JSON.generate("status" => "completed")
+      when %r{commits/abc/pulls} then JSON.generate([{ "state" => "closed" }, { "state" => "open" }])
       else ""
       end
     end
@@ -137,6 +150,29 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     out, = capture_io { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") }
     assert_includes out, "run 7 (pull_request, g): restart"
     assert_includes calls, ["run", "rerun", "7", "--failed", "--repo", "o/r"]
+  ensure
+    RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
+  end
+
+  def test_the_sweep_cancels_a_closed_pull_requests_run_without_rerunning_it
+    calls = []
+    run = { "id" => 8, "event" => "pull_request", "head_branch" => "g", "head_sha" => "def", "run_attempt" => 1,
+            "path" => ".github/workflows/native.yml", "status" => "pending" }
+    fake = lambda do |*args|
+      calls << args
+      case args.join(" ")
+      when /actions\/runs\?status=(\w+)/ then JSON.generate("workflow_runs" => Regexp.last_match(1) == "pending" ? [run] : [])
+      when %r{runs/8/jobs} then JSON.generate([{ "jobs" => [] }])
+      when %r{commits/def/pulls} then JSON.generate([{ "state" => "closed" }])
+      else ""
+      end
+    end
+    original = RerunUnplacedMacJobs.method(:gh)
+    RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
+    out, = capture_io { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") }
+    assert_includes out, "run 8 (pull_request, g): cancel"
+    assert_includes calls, ["run", "cancel", "8", "--repo", "o/r"]
+    refute(calls.any? { |call| call.first(2) == %w[run rerun] }, "a closed pull request's run is not rerun")
   ensure
     RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
   end
