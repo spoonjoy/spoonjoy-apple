@@ -4,9 +4,11 @@ name: Pull request closed
 # X-ray) only after every required check passes. With auto-merge, that is also the moment the pull request merges, and
 # the merge's own push to main runs the same checks. So when a pull request closes, merged or not, its unfinished
 # Native runs stop here instead of holding macOS runners that main's Native run (and then TestFlight) needs.
-# Only pull_request runs of the closed head are touched; main and release runs never are.
+# Only pull_request runs of the closed head are touched; main and release runs never are. GitHub runs no pull_request
+# workflow for a pull request with a merge conflict, closing included, so this one runs on pull_request_target, from
+# the base branch; it checks out nothing, so the pull request's code never runs with this token.
 on:
-  pull_request:
+  pull_request_target:
     types: [closed]
 
 permissions:
@@ -15,8 +17,6 @@ permissions:
 jobs:
   stop-optional-checks:
     name: Stop the closed pull request's optional checks
-    # A fork's pull request gets a read-only token, which cannot cancel runs.
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
