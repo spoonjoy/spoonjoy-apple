@@ -46,6 +46,9 @@ final class SpoonjoyReinsCook {
     /// Work cook mode started and hasn't finished: an auto-start's pause, a voice command's timer. `settle()` waits for it,
     /// so a journey checks what happened after it, not after a guess at how long it takes.
     private var pending: [Task<Void, Never>] = []
+    /// While set, an automatic start waits at the end of its pause until the journey releases it, so a journey can act
+    /// during the pause (another chef signs in) however loaded the machine is.
+    var autoStartHold: SpoonjoyReinsVoicePacer?
 
     /// Waits until every auto-start and voice command started so far has finished, however loaded the machine is.
     func settle() async {
@@ -152,6 +155,7 @@ final class SpoonjoyReinsCook {
         let cook = next.startedAt
         pending.append(Task { @MainActor [weak self] in
             try? await Task.sleep(for: CookStepTimers.autoStartDelay)
+            await self?.autoStartHold?.next()
             guard let self, self.voice != nil else {
                 return
             }
