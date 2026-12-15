@@ -1,0 +1,41 @@
+On the Mac, Continue with Google and GitHub could stop on a page telling you to go back to the app. Your Mac now knows the sign-in page belongs to Spoonjoy, so after you choose your account the window closes and you are signed in.
+
+In cook mode on the Mac, the timer ring sat stuck at 10:00. Click it now and it counts down beside the step, then chimes when the pasta is ready. A wide window now sets the step's checklist beside it, as on the website.
+
+The app and the website now read like the same cookbook. Every recipe opens on its cover, or its initial in a deep, readable brass, with the chef's photo byline, where it came from, and its story on a brass rule. Your Kitchen opens with your photo and handle. Chef pages, step names, amounts ("¼ cup", "Serves 4"), icons and empty states match the website. Sign-in says your spoonjoy.app account works here. A cookbook without a photo is a paper cover with its title and recipe count. Need, Basket and All sit under the shopping list's add field. A long chef handle breaks between words. Every button, pill and panel has iOS's smooth corners. Checking an ingredient fills its box with brass and draws the tick.
+
+The app only knew spoonjoy.app. Now the sign-in screen has a server row: type your own Spoonjoy server's address and sign in there. An address that isn't Spoonjoy is turned away before anything changes.
+
+Clicking Continue with Google or GitHub could answer "Could not open Google sign-in" before any page appeared. The sign-in page now opens every time, even on a connection still waking up just after you install or update.
+
+A recipe wanted 1 cup of milk; your jug speaks millilitres. Pick Metric, US or Imperial under Serves, in cook mode or on the shopping list, and their amounts follow: 1 cup becomes 235 ml.
+
+If the sign-in window closed itself as you clicked Continue with Google or GitHub, Spoonjoy now opens it again.
+
+Every button is now the website's: the main action solid, charcoal by day and amber at night, others outlined in ink or plain text, a delete solid tomato. Press one and it springs back.
+
+Empty lists now look as on the website: a title and a line on what to do, in a dashed outline.
+
+The Need, Basket and All switch on the shopping list is now the same control the website uses: a soft track with a raised highlight that slides to your choice, across the full width of the list. At the largest text sizes it is still a menu.
+
+Settings sections now sit in the website's outlined cards.
+
+When Apple kept your email to itself and Spoonjoy had never met that Apple ID, Sign in with Apple ended in a shrug and a generic error. Now Spoonjoy tells you it couldn't find your account yet, and when you sign in with Google, GitHub or your password within half an hour, it connects your Apple ID to that account and says so. A mistyped password along the way doesn't lose the link. Next time, Apple lets you straight into the kitchen.
+
+The sidebar used to mark your pick in the Mac's blue and paint Add a recipe a warning red, as if a new recipe were an emergency. Both now wear Spoonjoy's brass.
+
+Cookbooks on the Mac now fills the window, as on the website.
+
+Ask Siri to put oat milk on your list while it's open, and it lands right in front of you, even the moment you're back online. The button, Siri and Shortcuts all add the same way, and the button says what it does: Add to list.
+
+On the Mac, links now open in the window you have.
+
+Google or GitHub sign-in in two windows at once used to strand the first sheet, its return turned away as expired. Now the newer sign-in wins and the older sheet closes itself.
+
+Long chef handles used to snap anywhere. Now they break only between words.
+
+A chef's cookbooks now show a photo from inside each book.
+
+If Spoonjoy crashes, Apple tells us on its own.
+
+Spoonjoy's buttons, menus and sheets are built from a shared kit of parts, and this update brings in its newest version. If a corner sits a little straighter or a label reads a little clearer, that is why.
