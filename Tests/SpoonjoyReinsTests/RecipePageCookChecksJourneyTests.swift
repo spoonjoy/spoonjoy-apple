@@ -38,7 +38,11 @@ struct RecipePageCookChecksJourneyTests {
 
     /// Another chef signed in on the same device, as after a sign-out and a different sign-in.
     private static func anotherChef() throws -> FixtureTokenVault {
-        FixtureTokenVault(session: try AuthSession(
+        FixtureTokenVault(session: try anotherChefSession())
+    }
+
+    private static func anotherChefSession() throws -> AuthSession {
+        try AuthSession(
             clientID: "cm_screenshot_validation",
             accessToken: "another_access_token",
             refreshToken: "another_refresh_token",
@@ -46,7 +50,7 @@ struct RecipePageCookChecksJourneyTests {
             expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
             scope: NativeAuthSession.defaultScope,
             accountID: "chef_another_cook"
-        ))
+        )
     }
 
     /// Opens the recipe page with `checked` checked on it.
@@ -155,28 +159,121 @@ struct RecipePageCookChecksJourneyTests {
         }
     }
 
+    private func alarms(_ app: HeadlessApp) -> Set<UUID> {
+        Set(app.shell.cook.registry.alarmIDsByStep.values)
+    }
+
+    /// The second chef's own cook of the recipe, with the whole timed step checked on the page.
+    private func checkTheWholeStep(_ app: HeadlessApp, _ recipe: Recipe) throws {
+        let start = CookModeProgress.starting(recipe: recipe, startedAt: app.shell.timestamp())
+        let checked = try [Self.lemon, Self.salt, Self.oil].reduce(start) { try $0.togglingIngredient(id: $1, checked: true, updatedAt: app.shell.timestamp()) }
+        app.shell.cook.pageChanged(recipe, from: start, to: checked)
+    }
+
     /// A step timer the first chef's check started is theirs: another chef signed in on the same device neither sees it
-    /// on the page nor can stop it, and their own check starts a timer of their own. The system alarm itself stays.
+    /// on the page nor can stop it, and is not held back by it. Their own check starts a timer of their own, under its
+    /// own alarm, which their Cancel stops alone, and the first chef finds theirs again, under its first alarm, when they
+    /// sign back in. Their kitchen is their own, so the second chef's page is driven as the page drives it.
     @Test func testAnotherChefNeitherSeesNorStopsTheFirstChefsTimerJourney() async throws {
         try await headless {
-            let app = try await HeadlessApp.launch(Self.kitchen)
+            var fixtures = SpoonjoyReinsFixtures()
+            fixtures.vault = try FixtureTokenVault.signedIn()
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures)
             try await openRecipe(app, checking: [Self.lemon, Self.salt, Self.oil])
             await app.shell.cook.settle()
-            #expect(app.shell.cook.registry.runningStepIDs(forRecipe: Self.recipe, owner: app.shell.cook.owner) == ["step_zest"])
             let recipe = try #require(app.shell.content.recipe(id: Self.recipe))
+            let step = try #require(recipe.steps.first)
+            #expect(app.shell.cook.timers(recipe: recipe).count == 1)
+            let first = try #require(app.shell.cook.registry.alarmIDsByStep.values.first)
 
-            var another = app.fixtures
+            var another = fixtures
             another.vault = try Self.anotherChef()
             try await app.relaunch(fixtures: another)
+            #expect(app.shell.content.trustedAccountID == "chef_another_cook")
             #expect(app.shell.cook.timers(recipe: recipe).isEmpty, "the second chef's page lists the first chef's running timer")
 
-            // The second chef's own cook: checking the whole step on the page starts a timer of their own.
-            let start = CookModeProgress.starting(recipe: recipe, startedAt: app.shell.timestamp())
-            let checked = try [Self.lemon, Self.salt, Self.oil].reduce(start) { try $0.togglingIngredient(id: $1, checked: true, updatedAt: app.shell.timestamp()) }
-            app.shell.cook.pageChanged(recipe, from: start, to: checked)
+            // The page's Cancel, tried before they start anything, leaves the first chef's alarm running.
+            try app.shell.cook.cancelTimer(recipe: recipe, step: step)
+            #expect(alarms(app) == [first], "the second chef's Cancel stopped the first chef's timer")
+
+            // Checking the whole step on the page starts a timer of their own, beside the first chef's.
+            try checkTheWholeStep(app, recipe)
             await app.shell.cook.settle()
             #expect(app.shell.cook.scheduledAlarms.count == 1, "the first chef's running timer stopped the second chef's own from starting")
+            let both = alarms(app)
+            #expect(both.count == 2 && both.contains(first), "the second chef's timer is not an alarm of its own")
+            #expect(app.shell.cook.timers(recipe: recipe).count == 1, "the second chef's page does not list exactly their own timer")
+
+            // Their Cancel stops only theirs.
+            try app.shell.cook.cancelTimer(recipe: recipe, step: step)
+            #expect(alarms(app) == [first], "the second chef's Cancel did not stop exactly their own timer")
+            #expect(app.shell.cook.timers(recipe: recipe).isEmpty)
+
+            // The first chef signs back in: their page lists their timer, still under the alarm it started with.
+            try await app.relaunch(fixtures: fixtures)
+            try await app.journey.do("openRecipe", ["id": .string(Self.recipe)], until: { $0.focus == "recipe" })
+            #expect(app.screen.state["timers"]?.arrayValue?.compactMap { $0["step"]?.stringValue } == ["step_zest"], "the first chef's page lost their running timer")
+            #expect(app.screen.actionNames.contains("cancelTimer"), "the first chef cannot stop their own timer on the page")
+            #expect(alarms(app) == [first], "the first chef's timer runs under another alarm than the one it started with")
         }
+    }
+
+    /// The first chef's last check on the page chooses the step's timer; another chef signs in on the device during the
+    /// pause. The start does not happen, and nothing is remembered on the second chef's cook.
+    @Test func testAPageStartChosenBeforeAnotherChefSignedInDoesNotHappenJourney() async throws {
+        try await headless {
+            let vault = try FixtureTokenVault.signedIn()
+            var fixtures = SpoonjoyReinsFixtures()
+            fixtures.vault = vault
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures)
+            let hold = SpoonjoyReinsVoicePacer()
+            app.shell.cook.autoStartHold = hold
+            try await openRecipe(app, checking: [Self.lemon, Self.salt, Self.oil])
+
+            try await vault.saveSession(try Self.anotherChefSession())
+            await app.shell.store.bootstrap()
+            #expect(app.shell.content.trustedAccountID == "chef_another_cook")
+            hold.release()
+            await app.shell.cook.settle()
+
+            #expect(app.shell.cook.scheduledAlarms.isEmpty, "the first chef's page check started a timer after another chef signed in")
+            #expect(alarms(app).isEmpty)
+            #expect(
+                app.shell.content.cookProgress(for: Self.recipe)?.autoStartedStepIDs.isEmpty ?? true,
+                "the first chef's start was remembered on the second chef's cook"
+            )
+        }
+    }
+
+    /// A timer saved before timers had owners is no one's: the page never lists it or offers its Cancel, and a check
+    /// starts the chef's own timer beside it. Its alarm keeps running.
+    @Test func testATimerSavedBeforeTimersHadOwnersIsNotOnThePageJourney() async throws {
+        try await headless {
+            let app = try await HeadlessApp.launch(Self.kitchen)
+            let unownedAlarm = UUID()
+            let unownedKey = "\(Self.recipe)#step_zest"
+            var clock = CookTimerClock()
+            clock.start(alarmID: unownedAlarm, duration: 600, now: app.fixtures.now())
+            try JSONEncoder().encode(SavedTimers(alarms: [unownedKey: unownedAlarm.uuidString], clock: clock))
+                .write(to: app.directory.appendingPathComponent("native-cook-timers.json"), options: .atomic)
+            try await app.relaunch()
+
+            try await openRecipe(app, checking: [])
+            #expect(app.screen.state["timers"]?.arrayValue?.isEmpty ?? true, "the page lists a timer no chef owns")
+            #expect(!app.screen.actionNames.contains("cancelTimer"), "the page offers Cancel on a timer no chef owns")
+            for id in [Self.lemon, Self.salt, Self.oil] {
+                try await app.journey.do("toggleIngredient", ["id": .string(id)], until: { pageChecked($0, id) })
+            }
+            await app.shell.cook.settle()
+            #expect(app.shell.cook.scheduledAlarms.count == 1, "the timer no chef owns kept the chef's own from starting")
+            #expect(app.shell.cook.registry.alarmIDsByStep[unownedKey] == unownedAlarm)
+        }
+    }
+
+    /// The timers file as the app keeps it in the kitchen folder.
+    private struct SavedTimers: Encodable {
+        let alarms: [String: String]
+        let clock: CookTimerClock
     }
 }
 
