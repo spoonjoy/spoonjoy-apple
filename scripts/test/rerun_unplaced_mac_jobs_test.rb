@@ -5,6 +5,7 @@
 # GitHub's hosted macOS pool sometimes never places a job and cancels it after 15 to 35 minutes with "The job was not
 # acquired by Runner of type hosted even after multiple attempts" (#450). A pull request's Native run with only such
 # jobs failing gets its failed jobs rerun, a bounded number of times; anything else is left alone.
+require "json"
 require "minitest/autorun"
 require "time"
 require "yaml"
@@ -112,6 +113,32 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     job = wf["jobs"].fetch("rerun")
     assert_match(/ubuntu/, job["runs-on"])
     assert_includes job["if"], "github.event.workflow_run.event == 'pull_request'"
+  end
+
+  # A run whose other jobs wait in their lanes reports "pending", not "queued": on 2026-12-14 #488's App bundle sat
+  # queued with no runner for over an hour, holding lane a, while every Native run in the repository read "pending"
+  # and the sweep, listing only queued and in-progress runs, found nothing.
+  def test_the_sweep_restarts_a_stuck_job_in_a_run_that_reads_pending
+    calls = []
+    run = { "id" => 7, "event" => "pull_request", "head_branch" => "g", "run_attempt" => 1,
+            "path" => ".github/workflows/native.yml", "status" => "pending" }
+    stuck_job = queued("App bundle", 90, labels: ["xcode-27"]).merge("started_at" => "2000-01-01T00:00:00Z")
+    fake = lambda do |*args|
+      calls << args
+      case args.join(" ")
+      when /actions\/runs\?status=(\w+)/ then JSON.generate("workflow_runs" => Regexp.last_match(1) == "pending" ? [run] : [])
+      when %r{runs/7/jobs} then JSON.generate([{ "jobs" => [stuck_job] }])
+      when %r{runs/7\z} then JSON.generate("status" => "completed")
+      else ""
+      end
+    end
+    original = RerunUnplacedMacJobs.method(:gh)
+    RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
+    out, = capture_io { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") }
+    assert_includes out, "run 7 (pull_request, g): restart"
+    assert_includes calls, ["run", "rerun", "7", "--failed", "--repo", "o/r"]
+  ensure
+    RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
   end
 
   def test_the_workflow_sweeps_for_stuck_jobs_on_a_schedule
