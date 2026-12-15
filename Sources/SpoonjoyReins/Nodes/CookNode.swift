@@ -145,22 +145,30 @@ final class SpoonjoyReinsCook {
     /// complete a step start its timer after the pause.
     func update(_ recipe: Recipe, from previous: CookModeProgress, to next: CookModeProgress) {
         shell.store.recordCookProgress(next)
-        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: previous, to: next, runningStepIDs: registry.runningStepIDs(forRecipe: recipe.id))
+        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: previous, to: next)
         guard !timers.isEmpty else {
             return
         }
+        let cook = next.startedAt
         pending.append(Task { @MainActor [weak self] in
             try? await Task.sleep(for: CookStepTimers.autoStartDelay)
             guard let self, self.voice != nil else {
                 return
             }
-            await CookStepTimers.autoStart(
+            let reached = await CookStepTimers.autoStart(
                 timers,
+                chosenIn: cook,
                 steps: recipe.steps,
-                stillChecked: Set(self.shell.cookProgress(for: recipe).checkedIngredientIDs),
+                progress: self.shell.cookProgress(for: recipe),
+                runningStepIDs: self.registry.runningStepIDs(forRecipe: recipe.id),
                 start: { try await self.start($0, recipe: recipe) },
                 failed: { self.autoStartErrors[$0] = $1 }
             )
+            let progress = self.shell.cookProgress(for: recipe)
+            guard !reached.isEmpty, progress.startedAt == cook else {
+                return
+            }
+            self.shell.store.recordCookProgress(progress.rememberingAutoStarted(reached))
         })
     }
 
