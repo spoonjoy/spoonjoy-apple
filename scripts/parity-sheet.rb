@@ -3,6 +3,8 @@
 # Usage: ruby scripts/parity-sheet.rb --web-run <spoonjoy-v2 Journeys run id> --native-run <spoonjoy-apple run id> --out <dir>
 #        (the native run is the After TestFlight run on main, or the Native run on a pull request; both call Journeys)
 #        ruby scripts/parity-sheet.rb --web-dir <dir> --native-dir <dir> --out <dir>
+#        add --strict to fail on a side missing with no known reason or a known gap that has closed (GAPS), and
+#        --no-images to classify the shots without composing the sheet (no ImageMagick needed)
 #        ruby scripts/parity-sheet.rb --export-xcresult <bundle> --out <dir>
 #        ruby scripts/parity-sheet.rb --check-shots <dir>
 #
@@ -33,6 +35,8 @@ OptionParser.new do |parser|
   parser.on("--title TEXT") { |value| options[:title] = value }
   parser.on("--export-xcresult BUNDLE") { |value| options[:export_xcresult] = value }
   parser.on("--check-shots DIR") { |value| options[:check_shots] = value }
+  parser.on("--strict") { options[:strict] = true }
+  parser.on("--no-images") { options[:no_images] = true }
 end.parse!
 usage = "usage: parity-sheet.rb (--web-run ID | --web-dir DIR) (--native-run ID | --native-dir DIR) --out DIR, " \
         "or --export-xcresult BUNDLE --out DIR, or --check-shots DIR"
@@ -93,13 +97,26 @@ Dir.glob(File.join(native_dir, "**", "*.xcresult")).sort.each_with_index do |bun
 end
 
 pairs = ParitySheet.pairs(web: web, native: native)
-pairs.each { |pair| run!(*ParitySheet.compose_command(pair, File.join(out, pair.file_name))) }
-File.write(File.join(out, "index.html"), ParitySheet.index_html(pairs, title: options[:title]))
+unless options[:no_images]
+  pairs.each { |pair| run!(*ParitySheet.compose_command(pair, File.join(out, pair.file_name))) }
+  File.write(File.join(out, "index.html"), ParitySheet.index_html(pairs, title: options[:title]))
+end
 
-complete = pairs.count(&:complete?)
-puts "parity sheet: #{complete} of #{pairs.size} pairs complete (web #{web.size}, native #{native.size} shots)"
+tally = ParitySheet.tally(pairs)
+puts "parity sheet: #{tally[:complete]} of #{pairs.size} pairs complete (web #{web.size}, native #{native.size} shots); " \
+     "#{tally[:platform]} platform-only, #{tally[:capture]} known capture gaps, #{tally[:missing]} missing with no reason"
 pairs.reject(&:complete?).each do |pair|
   missing = [pair.web ? nil : "web", pair.native ? nil : "native"].compact.join(" and ")
-  puts "  #{pair.key}: no #{missing}"
+  puts "  #{pair.key}: no #{missing} (#{ParitySheet.classify(pair)})"
 end
-puts File.join(out, "index.html")
+puts File.join(out, "index.html") unless options[:no_images]
+
+if options[:strict]
+  failures = ParitySheet.strict_failures(pairs) + ParitySheet.device_mismatches(pairs)
+  unless failures.empty?
+    warn "parity sheet: #{failures.size} strict failure(s):"
+    failures.each { |failure| warn "  #{failure}" }
+    exit 1
+  end
+  puts "parity sheet: strict, every missing side has a known reason, no known gap has closed, and both sides of every pair are the same size in points"
+end

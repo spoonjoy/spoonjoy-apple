@@ -105,6 +105,8 @@ jobs:
         run: ruby scripts/check-native-design-language.rb --web-design-doc docs/source/spoonjoy-v2-design-language.md
       - name: Check web palette contract
         run: ruby scripts/check-native-web-palette-contract.rb --web-css docs/source/spoonjoy-v2-tailwind-colors.css
+      - name: Check the aisle rules are generated from the spoonjoy-v2 contract copy
+        run: ruby scripts/generate-ingredient-aisles.rb --check
       - name: Check Xcode generator contract
         run: bundle exec ruby scripts/check-xcode-generator-contract.rb
       - name: Check coverage and warning gates

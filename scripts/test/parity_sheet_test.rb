@@ -103,7 +103,7 @@ class ParitySheetTest < Minitest::Test
   
   def test_gap_labels_say_which_side_is_missing_and_why
     assert_equal "native: not captured", ParitySheet.gap_label("native", "recipe")
-    assert_equal "web: Add to list is one tap, no sheet", ParitySheet.gap_label("web", "sheet-add-to-list", "iphone")
+    assert_equal "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap", ParitySheet.gap_label("web", "sheet-add-to-list", "iphone")
     assert_equal "native: Mac capture comes with the Mac store frames (Task 10)", ParitySheet.gap_label("native", "kitchen", "desktop")
     assert_equal "native: An iPhone shows one window", ParitySheet.gap_label("native", "second-window", "iphone")
     assert_equal ["recipe-checked-ipad-light", :plain], ParitySheet.shot_key("parity-recipe-checked-ipad-light.png")
@@ -111,6 +111,64 @@ class ParitySheetTest < Minitest::Test
     assert_equal "native: Mac capture comes with the Mac store frames (Task 10)", ParitySheet.gap_label("native", "second-window", "desktop")
   end
   
+  def test_classify_separates_platform_gaps_capture_debt_and_unknown_misses
+    pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
+    assert_equal :complete, ParitySheet.classify(pair.call("kitchen", "iphone", "/w.png", "/n.png"))
+    # Apple's Reminders picker has no web counterpart, ever.
+    assert_equal :platform, ParitySheet.classify(pair.call("sheet-add-to-list", "iphone", nil, "/n.png"))
+    # The web could shoot cook mode's last step; it doesn't yet.
+    assert_equal :capture, ParitySheet.classify(pair.call("cook-finish", "iphone", nil, "/n.png"))
+    # Nothing explains a missing native recipe on the iPhone.
+    assert_equal :missing, ParitySheet.classify(pair.call("recipe", "iphone", "/w.png", nil))
+    # Both sides missing: the worst reason wins.
+    assert_equal :missing, ParitySheet.classify(pair.call("recipe", "iphone", nil, nil))
+    assert_equal :capture, ParitySheet.classify(pair.call("cook-finish", "desktop", nil, nil))
+    assert_equal :platform, ParitySheet.classify(pair.call("second-window", "iphone", nil, nil))
+  end
+
+  def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
+    pairs = ParitySheet.pairs(
+      web: { "kitchen-iphone-light" => "/w/k.png", "cook-finish-ipad-light" => "/w/cf.png" },
+      native: { "cook-finish-ipad-light" => "/n/cf.png" }
+    )
+    failures = ParitySheet.strict_failures(pairs)
+    assert_includes failures, "kitchen-iphone-light: no native shot, and no known reason (add the capture, or a GAPS entry)"
+    assert_includes failures, "cook-finish-ipad-light: has a web shot, but GAPS still lists it (Native frame for #276: where Mark step and Finish sit); remove the entry"
+    # The web never has the Reminders picker, so its missing web shot is no failure.
+    refute(failures.any? { |failure| failure.start_with?("sheet-add-to-list-") && failure.include?("no web shot") })
+    assert_equal 0, ParitySheet.tally(pairs)[:platform] - pairs.count { |pair| ParitySheet.classify(pair) == :platform }
+  end
+
+  # A PNG's signature and IHDR chunk are all png_size reads.
+  def png(dir, name, width, height)
+    path = File.join(dir, name)
+    File.binwrite(path, "\x89PNG\r\n\x1a\n".b + [13].pack("N") + "IHDR" + [width, height].pack("NN"))
+    path
+  end
+
+  def test_points_divide_by_each_sides_scale_and_ignore_orientation
+    Dir.mktmpdir do |dir|
+      assert_equal [420, 912], ParitySheet.points("native", "iphone", png(dir, "n.png", 1260, 2736))
+      assert_equal [393, 852], ParitySheet.points("web", "iphone", png(dir, "w.png", 786, 1704))
+      # A turned iPad's shot is portrait pixels; the sizes still match the web's landscape viewport.
+      assert_equal [1032, 1376], ParitySheet.points("native", "ipad-landscape", png(dir, "l.png", 2064, 2752))
+      assert_equal [1032, 1376], ParitySheet.points("web", "ipad-landscape", png(dir, "wl.png", 2752, 2064))
+      assert_raises(ArgumentError) { ParitySheet.png_size(File.join(dir, "x.txt").tap { |path| File.write(path, "not a png at all, really") }) }
+    end
+  end
+
+  def test_device_mismatches_name_pairs_shot_at_different_sizes
+    Dir.mktmpdir do |dir|
+      pairs = ParitySheet.pairs(
+        web: { "kitchen-iphone-light" => png(dir, "wi.png", 786, 1704), "kitchen-duo-open-light" => png(dir, "wd.png", 1902, 1338) },
+        native: { "kitchen-iphone-light" => png(dir, "ni.png", 1260, 2736), "kitchen-duo-open-light" => png(dir, "nd.png", 2853, 2007) }
+      )
+      assert_equal [
+        "kitchen-iphone-light: the web shot is 393x852 points and the native one 420x912; match the capture devices before comparing them"
+      ], ParitySheet.device_mismatches(pairs)
+    end
+  end
+
   def test_index_html_lists_every_pair_and_labels_each_gap
     pairs = ParitySheet.pairs(web: { "kitchen-iphone-light" => "/w/k.png" }, native: { "kitchen-iphone-light" => "/n/k.png" })
     html = ParitySheet.index_html(pairs, title: "Baseline")
@@ -118,9 +176,9 @@ class ParitySheetTest < Minitest::Test
     assert_includes html, %(src="kitchen-iphone-light.jpg")
     assert_equal ParitySheet.canonical_keys.size, html.scan("<figure").size
     assert_includes html, "1 of 130 pairs complete"
-    assert_includes html, "web: Add to list is one tap, no sheet"
+    assert_includes html, "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"
     assert_includes html, "native: not captured"
-    assert_includes html, "web: Web has no landscape iPad viewport"
+    assert_includes html, "web: Native frame for #276: where Mark step and Finish sit"
   end
   
   def test_shot_file_name_round_trips_through_the_index
