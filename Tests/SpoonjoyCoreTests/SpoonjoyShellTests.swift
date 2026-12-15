@@ -229,13 +229,16 @@ struct SpoonjoyShellTests {
         let start = CookModeProgress.starting(recipe: recipe, startedAt: Self.stamp)
         let lemon = try SpoonjoyShell.checkIngredient(CookModeViewModel(recipe: recipe, progress: start), id: "lemon", checked: true, updatedAt: Self.stamp)
         #expect(lemon.checkedIngredientIDs == ["lemon"])
-        #expect(SpoonjoyShell.timersToAutoStart(recipe: recipe, from: start, to: lemon, runningStepIDs: []).isEmpty, "salt is still unchecked")
+        #expect(SpoonjoyShell.timersToAutoStart(recipe: recipe, from: start, to: lemon).isEmpty, "salt is still unchecked")
         let both = try SpoonjoyShell.checkIngredient(CookModeViewModel(recipe: recipe, progress: lemon), id: "salt", checked: true, updatedAt: Self.stamp)
-        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: lemon, to: both, runningStepIDs: [])
+        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: lemon, to: both)
         #expect(timers.map(\.stepID) == ["step_1"])
-        #expect(SpoonjoyShell.timersToAutoStart(recipe: recipe, from: lemon, to: both, runningStepIDs: ["step_1"]).isEmpty, "never a second timer")
+        #expect(
+            SpoonjoyShell.timersToAutoStart(recipe: recipe, from: lemon.rememberingAutoStarted(["step_1"]), to: both.rememberingAutoStarted(["step_1"])).isEmpty,
+            "checks started the step's timer once already in this cook"
+        )
         let turned = SpoonjoyShell.turnCookPage(CookModeViewModel(recipe: recipe, progress: both), forward: true, updatedAt: Self.stamp)
-        #expect(SpoonjoyShell.timersToAutoStart(recipe: recipe, from: both, to: turned, runningStepIDs: []).isEmpty, "a page turn checks nothing")
+        #expect(SpoonjoyShell.timersToAutoStart(recipe: recipe, from: both, to: turned).isEmpty, "a page turn checks nothing")
         let untimed = Self.recipe(firstDuration: nil)
         let untimedStart = CookModeProgress.starting(recipe: untimed, startedAt: Self.stamp)
         let all = try SpoonjoyShell.checkIngredient(
@@ -244,7 +247,7 @@ struct SpoonjoyShellTests {
             checked: true,
             updatedAt: Self.stamp
         )
-        #expect(SpoonjoyShell.timersToAutoStart(recipe: untimed, from: untimedStart, to: all, runningStepIDs: []).isEmpty, "a step with no duration has no timer")
+        #expect(SpoonjoyShell.timersToAutoStart(recipe: untimed, from: untimedStart, to: all).isEmpty, "a step with no duration has no timer")
     }
 
     @Test("progress saved before the recipe changed still auto-starts from the progress it has")
@@ -256,7 +259,7 @@ struct SpoonjoyShellTests {
             json["checkedIngredientIDs"] = checked
             return try JSONDecoder().decode(CookModeProgress.self, from: JSONSerialization.data(withJSONObject: json))
         }
-        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: try stale([]), to: try stale(["lemon", "salt"]), runningStepIDs: [])
+        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: try stale([]), to: try stale(["lemon", "salt"]))
         #expect(timers.count <= 1, "a step the saved progress doesn't know never starts two timers")
     }
 }
