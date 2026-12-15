@@ -61,25 +61,36 @@ struct CookTimerClockTests {
         #expect(Set(clock.records.keys) == [Self.b.uuidString])
     }
 
-    @Test func boardJoinsTheRegistryWithTheClockForOneRecipe() {
+    @Test func boardJoinsTheRegistryWithTheClockForOneOwnersRecipe() {
+        func key(_ owner: String, _ recipe: String, _ step: String) -> String {
+            CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe, stepID: step)
+        }
         var clock = CookTimerClock()
         clock.start(alarmID: Self.a, duration: 600, now: Self.t0)
         clock.start(alarmID: Self.b, duration: 300, now: Self.t0)
         clock.pause(alarmID: Self.b, now: Self.t0.addingTimeInterval(60))
-        let other = UUID()
-        clock.start(alarmID: other, duration: 60, now: Self.t0)
-        let board = clock.board(recipe: Self.recipe, alarmIDsByStep: [
-            "r1#s2": Self.a,
-            "r1#s1": Self.b,
-            "r2#s1": other,
+        let others = [UUID(), UUID(), UUID()]
+        for other in others {
+            clock.start(alarmID: other, duration: 60, now: Self.t0)
+        }
+        let alarms = [
+            key("me", "r1", "s2"): Self.a,
+            key("me", "r1", "s1"): Self.b,
+            key("me", "r2", "s1"): others[0],
+            // Another account's timer for the same step, and one saved before timers had owners.
+            key("you", "r1", "s3"): others[1],
+            "r1#s3": others[2],
             // A step whose alarm the clock never saw has no end date, so it is left out.
-            "r1#s3": UUID(),
-        ])
+            key("me", "r1", "s3"): UUID(),
+        ]
+        let board = clock.board(recipe: Self.recipe, alarmIDsByStep: alarms, owner: "me")
         // The running timer comes first; the paused one follows by time left, whatever its stale end date.
         #expect(board.ordered == [
-            CookTimerEntry(id: "r1#s2", stepNumber: 2, label: "Step 2", endsAt: Self.t0.addingTimeInterval(600), isPaused: false, duration: 600, pausedRemaining: nil),
-            CookTimerEntry(id: "r1#s1", stepNumber: 1, label: "Chop", endsAt: Self.t0.addingTimeInterval(300), isPaused: true, duration: 300, pausedRemaining: 240),
+            CookTimerEntry(id: key("me", "r1", "s2"), stepNumber: 2, label: "Step 2", endsAt: Self.t0.addingTimeInterval(600), isPaused: false, duration: 600, pausedRemaining: nil),
+            CookTimerEntry(id: key("me", "r1", "s1"), stepNumber: 1, label: "Chop", endsAt: Self.t0.addingTimeInterval(300), isPaused: true, duration: 300, pausedRemaining: 240),
         ])
+        #expect(clock.board(recipe: Self.recipe, alarmIDsByStep: alarms, owner: "you").ordered.map(\.id) == [key("you", "r1", "s3")])
+        #expect(clock.board(recipe: Self.recipe, alarmIDsByStep: alarms, owner: nil).ordered.isEmpty, "with no one signed in, a board shows a timer")
     }
 
     @Test func clockRoundTripsCodable() throws {

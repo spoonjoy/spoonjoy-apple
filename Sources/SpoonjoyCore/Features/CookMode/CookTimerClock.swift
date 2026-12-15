@@ -56,11 +56,15 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         records = records.filter { keep.contains($0.key) }
     }
 
-    /// The timers running for one recipe's steps. A step whose alarm has no record is left out, because without an
-    /// end date there is nothing honest to count down.
-    public func board(recipe: Recipe, alarmIDsByStep: [String: UUID]) -> CookTimerBoard {
+    /// `owner`'s timers running for one recipe's steps; with no owner, none. Another account's timers, and those no
+    /// account owns, are left out, and so is a step whose alarm has no record, because without an end date there is
+    /// nothing honest to count down.
+    public func board(recipe: Recipe, alarmIDsByStep: [String: UUID], owner: String?) -> CookTimerBoard {
+        guard let owner else {
+            return CookTimerBoard(timers: [])
+        }
         let entries = recipe.steps.enumerated().compactMap { index, step -> CookTimerEntry? in
-            let key = CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: step.id)
+            let key = CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: step.id)
             guard let alarmID = alarmIDsByStep[key], let record = records[alarmID.uuidString] else {
                 return nil
             }

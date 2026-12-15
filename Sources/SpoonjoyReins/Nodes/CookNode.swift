@@ -29,7 +29,7 @@ final class SpoonjoyReinsCook {
     private unowned let shell: SpoonjoyReinsShell
     let registry: CookStepTimerRegistry
     private(set) var clock: CookTimerClock
-    /// Each alarm set through the recording fixture, by step key, so a journey can see no step got two.
+    /// Each alarm set through the recording fixture, by recipe and step, so a journey can see no step got two.
     private(set) var scheduledAlarms: [String] = []
 
     private(set) var voice: CookVoiceController?
@@ -79,6 +79,9 @@ final class SpoonjoyReinsCook {
     private var timersSubscription: AnyCancellable?
 
     var display: SpoonjoyReinsDisplay { shell.fixtures.cook.display }
+    /// The chef signed in now (`CookModeSessionCenter.owner` in the app): cook mode shows, starts and stops only their
+    /// timers, and with no one signed in none at all.
+    var owner: String? { shell.content.trustedAccountID }
     private var now: Date { shell.fixtures.now() }
 
     var alarms: CookStepAlarms {
@@ -87,7 +90,7 @@ final class SpoonjoyReinsCook {
             let standIn = CookStepAlarms.journeyStandIn
             return CookStepAlarms(schedule: { [unowned self] timer, recipe, step in
                 let id = try await standIn.schedule(timer, recipe, step)
-                scheduledAlarms.append(CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: step.id))
+                scheduledAlarms.append("\(recipe.id)/\(step.id)")
                 return id
             }, cancel: standIn.cancel)
         case .denied:
@@ -153,6 +156,7 @@ final class SpoonjoyReinsCook {
             return
         }
         let cook = next.startedAt
+        let owner = self.owner
         pending.append(Task { @MainActor [weak self] in
             try? await Task.sleep(for: CookStepTimers.autoStartDelay)
             await self?.autoStartHold?.next()
@@ -162,14 +166,17 @@ final class SpoonjoyReinsCook {
             let reached = await CookStepTimers.autoStart(
                 timers,
                 chosenIn: cook,
+                by: owner,
+                ownerNow: { self.owner },
                 steps: recipe.steps,
                 progress: self.shell.cookProgress(for: recipe),
-                runningStepIDs: self.registry.runningStepIDs(forRecipe: recipe.id),
+                runningStepIDs: self.registry.runningStepIDs(forRecipe: recipe.id, owner: owner),
                 start: { try await self.start($0, recipe: recipe) },
                 failed: { self.autoStartErrors[$0] = $1 }
             )
+            // The chef who chose the start may have signed out while it was being set: their cook is not the one on screen.
             let progress = self.shell.cookProgress(for: recipe)
-            guard !reached.isEmpty, progress.startedAt == cook else {
+            guard !reached.isEmpty, progress.startedAt == cook, self.owner == owner else {
                 return
             }
             self.shell.store.recordCookProgress(progress.rememberingAutoStarted(reached))
@@ -187,7 +194,7 @@ final class SpoonjoyReinsCook {
         guard let step = recipe.steps.first(where: { $0.id == timer.stepID }) else {
             throw CookModeSessionError.notCooking
         }
-        return try await CookStepTimers.start(timer, recipe: recipe, step: step, registry: registry, alarms: alarms, now: { shell.fixtures.now() }) { change in
+        return try await CookStepTimers.start(timer, recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms, now: { shell.fixtures.now() }) { change in
             change(&clock)
             save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
         }
@@ -212,7 +219,7 @@ final class SpoonjoyReinsCook {
         ringStatus[timer.stepID] = nil
         ringError[timer.stepID] = nil
         do {
-            try CookStepTimers.cancel(recipe: recipe, step: step, registry: registry, alarms: alarms)
+            try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms)
             clock.retain(activeAlarmIDs: Set(registry.alarmIDsByStep.values))
             save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
             ringStatus[timer.stepID] = CookTimerRingText.cancelled(timer)
@@ -222,8 +229,16 @@ final class SpoonjoyReinsCook {
     }
 
     func entry(recipe: Recipe, step: RecipeStep) -> CookTimerEntry? {
-        let key = CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: step.id)
-        return clock.board(recipe: recipe, alarmIDsByStep: registry.alarmIDsByStep).ordered.first { $0.id == key }
+        guard let owner else {
+            return nil
+        }
+        let key = CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: step.id)
+        return clock.board(recipe: recipe, alarmIDsByStep: registry.alarmIDsByStep, owner: owner).ordered.first { $0.id == key }
+    }
+
+    /// The signed-in chef's timers running for the recipe's steps, by step id.
+    func runningStepIDs(_ recipe: Recipe) -> Set<String> {
+        registry.runningStepIDs(forRecipe: recipe.id, owner: owner)
     }
 
     // MARK: The pager's touch (CookPageTurnTapGuard)
@@ -425,7 +440,7 @@ extension SpoonjoyReinsShell {
         var ring: ReinsValue = .null
         if let timer = model.systemTimer, let step = model.activeStep {
             let entry = cook.entry(recipe: recipe, step: step)
-            let running = cook.registry.alarmID(forStep: CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: step.id)) != nil
+            let running = cook.runningStepIDs(recipe).contains(step.id)
             if running {
                 actions.append(ReinsAction("cancelTimer", "Cancel the step's timer") { [unowned self] in self.cook.cancelRing(timer, recipe: recipe, step: step) })
             } else {
@@ -457,7 +472,7 @@ extension SpoonjoyReinsShell {
             "ingredients": .array(rows.map { ["id": .string($0.id), "title": .string($0.title), "quantity": .string($0.quantityText), "checked": .bool($0.isChecked)] }),
             "timer": model.systemTimer.map { .string($0.durationLabel) } ?? .null,
             "ring": ring,
-            "runningTimers": .number(Double(cook.registry.runningStepIDs(forRecipe: recipe.id).count)),
+            "runningTimers": .number(Double(cook.runningStepIDs(recipe).count)),
             "more": ["Scale", "Units", "Add to list"],
             "scale": .number(model.progress.scaleFactor),
             "units": unitsState,

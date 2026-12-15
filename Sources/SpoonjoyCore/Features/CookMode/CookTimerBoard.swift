@@ -2,7 +2,7 @@ import Foundation
 
 /// One running step timer, as the timer board and the Live Activity show it.
 public struct CookTimerEntry: Equatable, Hashable, Codable, Sendable, Identifiable {
-    /// The step timer key from `CookStepTimerRegistry.stepKey(recipeID:stepID:)`.
+    /// The step timer key from `CookStepTimerRegistry.stepKey(owner:recipeID:stepID:)`.
     public let id: String
     public let stepNumber: Int
     public let label: String

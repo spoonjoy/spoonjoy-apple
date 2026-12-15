@@ -6,12 +6,47 @@ import Testing
 @Suite("Cook step timer registry")
 struct CookStepTimerRegistryTests {
     private struct Failure: Error {}
-    private let step = CookStepTimerRegistry.stepKey(recipeID: "recipe-1", stepID: "step-2")
-    private let otherStep = CookStepTimerRegistry.stepKey(recipeID: "recipe-1", stepID: "step-3")
+    private let step = CookStepTimerRegistry.stepKey(owner: "chef-a", recipeID: "recipe-1", stepID: "step-2")
+    private let otherStep = CookStepTimerRegistry.stepKey(owner: "chef-a", recipeID: "recipe-1", stepID: "step-3")
 
-    @Test("a step key names the recipe and the step")
-    func stepKeyNamesRecipeAndStep() {
-        #expect(step == "recipe-1#step-2")
+    @Test("a step key names the account that owns the timer, the recipe and the step")
+    func stepKeyNamesOwnerRecipeAndStep() {
+        #expect(step == "owned/chef%2Da/recipe%2D1/step%2D2")
+        #expect(CookStepTimerRegistry.owner(ofKey: step) == "chef-a")
+    }
+
+    @Test("no two owners, recipes and steps share a key, whatever characters they hold")
+    func stepKeysNeverCollide() {
+        let triples = [
+            ("a/b", "c", "d"), ("a", "b/c", "d"), ("a", "b", "c/d"), ("a#b", "c", "d"), ("a", "b#c", "d"),
+            ("a%2Fb", "c", "d"), ("a", "%2F", "d"), ("é", "c", "d"), ("e\u{301}", "c", "d"), ("", "a", "b"), ("a", "", "b"),
+        ]
+        let keys = triples.map { CookStepTimerRegistry.stepKey(owner: $0.0, recipeID: $0.1, stepID: $0.2) }
+
+        #expect(Set(keys).count == triples.count)
+        #expect(keys.map { CookStepTimerRegistry.owner(ofKey: $0) } == triples.map { $0.0 as String? })
+        #expect(keys.allSatisfy { !$0.contains("#") })
+    }
+
+    @Test("a key saved before timers had owners, or one that is not a whole owned key, has no owner")
+    func unownedKeysHaveNoOwner() {
+        #expect(CookStepTimerRegistry.owner(ofKey: "recipe-1#step-2") == nil)
+        // A legacy key whose recipe id happens to look owned.
+        #expect(CookStepTimerRegistry.owner(ofKey: "owned/chef/recipe/x#step") == nil)
+        #expect(CookStepTimerRegistry.owner(ofKey: "owned/chef/recipe") == nil)
+        #expect(CookStepTimerRegistry.owner(ofKey: "chef/recipe/step/more") == nil)
+        #expect(CookStepTimerRegistry.owner(ofKey: "owned/%ZZ/recipe/step") == nil)
+    }
+
+    @Test("an alarm's owner is the account whose key holds it; a legacy or unknown alarm has none")
+    func ownerOfAlarm() {
+        let owned = UUID()
+        let legacy = UUID()
+        let registry = CookStepTimerRegistry(persisted: [step: owned.uuidString, "recipe-1#step-2": legacy.uuidString])
+
+        #expect(registry.owner(ofAlarm: owned) == "chef-a")
+        #expect(registry.owner(ofAlarm: legacy) == nil)
+        #expect(registry.owner(ofAlarm: UUID()) == nil)
     }
 
     @Test("starting a step's timer keeps its alarm ID and saves it")
@@ -82,18 +117,20 @@ struct CookStepTimerRegistryTests {
 
         #expect(other == .started(second))
         #expect(registry.alarmIDsByStep == [step: first, otherStep: second])
-        #expect(registry.runningStepKeys == [step, otherStep])
     }
 
-    @Test("running step ids are bare ids for one recipe")
+    @Test("running step ids are bare ids for one owner's recipe; another account's and unowned timers are not theirs")
     func runningStepIDsForRecipe() async throws {
-        let registry = CookStepTimerRegistry()
-        _ = try await registry.start(step: CookStepTimerRegistry.stepKey(recipeID: "r1", stepID: "s1")) { UUID() }
-        _ = try await registry.start(step: CookStepTimerRegistry.stepKey(recipeID: "r1", stepID: "s2")) { UUID() }
-        _ = try await registry.start(step: CookStepTimerRegistry.stepKey(recipeID: "r10", stepID: "s9")) { UUID() }
+        let registry = CookStepTimerRegistry(persisted: ["r1#s4": UUID().uuidString])
+        _ = try await registry.start(step: CookStepTimerRegistry.stepKey(owner: "a", recipeID: "r1", stepID: "s1")) { UUID() }
+        _ = try await registry.start(step: CookStepTimerRegistry.stepKey(owner: "a", recipeID: "r1", stepID: "s/2")) { UUID() }
+        _ = try await registry.start(step: CookStepTimerRegistry.stepKey(owner: "a", recipeID: "r10", stepID: "s9")) { UUID() }
+        _ = try await registry.start(step: CookStepTimerRegistry.stepKey(owner: "b", recipeID: "r1", stepID: "s3")) { UUID() }
 
-        #expect(registry.runningStepIDs(forRecipe: "r1") == ["s1", "s2"])
-        #expect(registry.runningStepIDs(forRecipe: "none").isEmpty)
+        #expect(registry.runningStepIDs(forRecipe: "r1", owner: "a") == ["s1", "s/2"])
+        #expect(registry.runningStepIDs(forRecipe: "r1", owner: "b") == ["s3"])
+        #expect(registry.runningStepIDs(forRecipe: "none", owner: "a").isEmpty)
+        #expect(registry.runningStepIDs(forRecipe: "r1", owner: nil).isEmpty)
     }
 
     @Test("cancel ends the step's alarm and frees the step")

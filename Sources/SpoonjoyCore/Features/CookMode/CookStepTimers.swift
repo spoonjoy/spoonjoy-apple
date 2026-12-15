@@ -25,21 +25,27 @@ public struct CookStepAlarms {
 }
 
 /// Starting and cancelling a step's timer, as the ring, an automatic start, Siri and the Live Activity all do it: one
-/// alarm per step (`CookStepTimerRegistry`), with its end date recorded on the timer clock.
+/// alarm per step for each account (`CookStepTimerRegistry`), with its end date recorded on the timer clock. Each takes
+/// the account signed in now as `owner`; with none, nothing starts or stops.
 public enum CookStepTimers {
-    /// Sets the step's alarm unless one already runs for it, so a second tap or a Siri request never sets a second one.
-    /// `updateClock` records the new alarm's end date, read from `now` once the alarm is set.
+    /// Sets `owner`'s alarm for the step unless one of theirs already runs for it, so a second tap or a Siri request never
+    /// sets a second one. `updateClock` records the new alarm's end date, read from `now` once the alarm is set. With no
+    /// owner it throws `CookStepTimerOwnershipError.noTrustedOwner` and sets nothing.
     @MainActor
     public static func start(
         _ timer: CookModeSystemTimerViewModel,
         recipe: Recipe,
         step: RecipeStep,
+        owner: String?,
         registry: CookStepTimerRegistry,
         alarms: CookStepAlarms,
         now: () -> Date,
         updateClock: (_ change: (inout CookTimerClock) -> Void) -> Void
     ) async throws -> CookStepTimerStartOutcome {
-        try await registry.start(step: CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: step.id)) {
+        guard let owner else {
+            throw CookStepTimerOwnershipError.noTrustedOwner
+        }
+        return try await registry.start(step: CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: step.id)) {
             let alarmID = try await alarms.schedule(timer, recipe, step)
             let startedAt = now()
             updateClock { $0.start(alarmID: alarmID, duration: TimeInterval(timer.durationSeconds), now: startedAt) }
@@ -47,19 +53,24 @@ public enum CookStepTimers {
         }
     }
 
-    /// Cancels the step's alarm. Returns false when the step has no timer.
+    /// Cancels `owner`'s alarm for the step. Returns false when they have no timer for it, and when no one is signed in:
+    /// another account's alarm, and one no account owns, are never theirs to stop.
     @MainActor
     @discardableResult
-    public static func cancel(recipe: Recipe, step: RecipeStep, registry: CookStepTimerRegistry, alarms: CookStepAlarms) throws -> Bool {
-        try registry.cancel(step: CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: step.id), cancelAlarm: alarms.cancel)
+    public static func cancel(recipe: Recipe, step: RecipeStep, owner: String?, registry: CookStepTimerRegistry, alarms: CookStepAlarms) throws -> Bool {
+        guard let owner else {
+            return false
+        }
+        return try registry.cancel(step: CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: step.id), cancelAlarm: alarms.cancel)
     }
 
     /// The pause between the last check and an automatic start, so the ring sweeps in after the tick lands.
     public static let autoStartDelay: Duration = .milliseconds(250)
 
-    /// The end of an automatic start, once the pause is over. `cook` is the `startedAt` of the cook whose check chose
-    /// `timers`: when `progress` belongs to another cook now (its progress was cleared during the pause), nothing
-    /// starts. Otherwise each timer whose step is still fully checked and that this cook's checks have not started
+    /// The end of an automatic start, once the pause is over. `owner` is the account whose check chose `timers` and `cook`
+    /// the `startedAt` of their cook: when `ownerNow` names anyone else (they signed out, or another account signed in,
+    /// during the pause or between two starts), or `progress` belongs to another cook (it was cleared during the pause),
+    /// nothing more starts. Otherwise each timer whose step is still fully checked and that this cook's checks have not started
     /// before is reached: one already running is left as it is, the rest start through `start`, the path the ring uses,
     /// and a failure is reported with the message the step's ring shows. Returns the steps reached, for the caller to
     /// remember on the cook's progress as it is then (`CookModeProgress.rememberingAutoStarted`).
@@ -67,18 +78,23 @@ public enum CookStepTimers {
     public static func autoStart(
         _ timers: [CookModeSystemTimerViewModel],
         chosenIn cook: String,
+        by owner: String?,
+        ownerNow: @MainActor () -> String?,
         steps: [RecipeStep],
         progress: CookModeProgress,
         runningStepIDs: Set<String>,
         start: @MainActor (CookModeSystemTimerViewModel) async throws -> CookStepTimerStartOutcome,
         failed: @MainActor (_ stepID: String, _ message: String) -> Void
     ) async -> [String] {
-        guard progress.startedAt == cook else {
+        guard owner != nil, progress.startedAt == cook else {
             return []
         }
         let stillToStart = CookAutoTimerPolicy.timersStillToStart(timers, steps: steps, stillChecked: Set(progress.checkedIngredientIDs))
         var reached: [String] = []
         for timer in stillToStart where !progress.autoStartedStepIDs.contains(timer.stepID) {
+            guard ownerNow() == owner else {
+                break
+            }
             reached.append(timer.stepID)
             if runningStepIDs.contains(timer.stepID) {
                 continue

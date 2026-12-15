@@ -226,7 +226,7 @@ struct CookTimerControls: View {
                 .accessibilityIdentifier("cookTimer.liveActivity.cancel")
             }
 
-            Button(intent: NextCookActivityStepIntent(recipeID: recipeID)) {
+            Button(intent: NextCookActivityStepIntent(recipeID: recipeID, alarmID: alarmID)) {
                 Label("Next step", systemImage: "forward.fill")
                     .font(KitchenTableTheme.uiLabel)
                     .frame(maxWidth: .infinity, minHeight: KitchenTableTheme.minimumTouchTarget)

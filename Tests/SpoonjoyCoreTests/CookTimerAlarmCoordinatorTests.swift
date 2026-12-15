@@ -122,9 +122,41 @@ struct CookTimerLiveActivityWiringTests {
     @Test("a timer's Next step only moves its own recipe (final review I2)")
     func timerNextStepChecksTheRecipe() throws {
         let host = try source("Apps/Spoonjoy/iOS/CookTimerLiveActivityController.swift")
-        let next = try #require(host.range(of: "case .nextStep(let recipeID):\n            // Cook mode owns step state."))
+        let next = try #require(host.range(of: "case .nextStep(let recipeID, let alarmID):\n            // Cook mode owns step state."))
         let body = host[next.upperBound...].prefix(600)
-        #expect(body.contains("center.registration?.viewModel().recipe.id == recipeID"))
+        #expect(body.contains("center.registration?.viewModel().recipe.id == recipeID, let alarmID, center.owns(alarmID: alarmID)"))
+    }
+
+    @Test("a step timer is the signed-in account's in cook mode, the session activity, Siri and the timer's own buttons")
+    func stepTimersAreTheSignedInAccounts() throws {
+        let root = try source("Apps/Spoonjoy/Shared/AppShell/SpoonjoyRootView.swift")
+        let center = try source("Apps/Spoonjoy/Shared/Native/CookModeSessionCenter.swift")
+        let view = try source("Apps/Spoonjoy/Shared/Views/CookModeView.swift")
+        let host = try source("Apps/Spoonjoy/iOS/CookTimerLiveActivityController.swift")
+        let widget = try source("Apps/Spoonjoy/LiveActivity/Widget/SpoonjoyCookTimerLiveActivity.swift")
+
+        // The root view hands the signed-in account to the session, as it does to moderation.
+        let account = try #require(root.range(of: ".onChange(of: liveStore.bootstrapState.contentState.trustedAccountID, initial: true) { _, accountID in"))
+        #expect(root[account.upperBound...].prefix(300).contains("CookModeSessionCenter.shared.setOwner(accountID)"))
+        // Another account signing in ends the previous account's session activity, and leaves the alarms alone.
+        let setOwner = try #require(center.range(of: "func setOwner(_ owner: String?) {"))
+        let setOwnerBody = String(center[setOwner.upperBound...]).components(separatedBy: "\n    }\n")[0]
+        #expect(setOwnerBody.contains("if replacesAnAccount {\n            activityObserver?.cookSessionEnded()"))
+        #expect(!setOwnerBody.contains("stepTimers"))
+        // A start the checks chose is the checking account's, rechecked before each start and before it is remembered.
+        #expect(center.contains("by: owner,\n                ownerNow: { self.owner },"))
+        #expect(center.contains("runningStepIDs: self.stepTimers.runningStepIDs(forRecipe: recipe.id, owner: owner),"))
+        #expect(center.contains("guard !reached.isEmpty, progress.startedAt == cook, self.owner == owner else {"))
+        // The session activity, cook mode's ring and its board show only the account's own timers.
+        #expect(center.contains("alarmIDsByStep: alarmIDsByStep ?? stepTimers.alarmIDsByStep, owner: owner)"))
+        #expect(view.contains("alarmIDsByStep: stepTimers.alarmIDsByStep, owner: CookModeSessionCenter.shared.owner)"))
+        #expect(view.contains("CookModeSessionCenter.shared.owner.map { CookStepTimerRegistry.stepKey(owner: $0, recipeID: recipe.id, stepID: step.id) }"))
+        // Starting (the ring, the checks, Siri and Shortcuts) and Cancel act as the account signed in now.
+        #expect(view.components(separatedBy: "owner: CookModeSessionCenter.shared.owner,").count == 3)
+        #expect(view.contains("try CookStepTimers.cancel(recipe: recipe, step: step, owner: CookModeSessionCenter.shared.owner,"))
+        // The timer's Live Activity pauses, resumes and stops only the account's own alarm, and Next moves only its cook.
+        #expect(host.components(separatedBy: "guard center.owns(alarmID: alarmID) else {").count == 4)
+        #expect(widget.contains("NextCookActivityStepIntent(recipeID: recipeID, alarmID: alarmID)"))
     }
 
     @Test("the permission alert does not cancel the first mic tap (final review I1)")
@@ -178,7 +210,7 @@ struct CookTimerLiveActivityWiringTests {
         // The view starts through Core's CookStepTimers over the shared registry, which sets at most one alarm a step.
         #expect(view.contains("try await CookStepTimers.start("))
         #expect(view.contains("registry: CookModeSessionCenter.shared.stepTimers,"))
-        #expect(core.contains("try await registry.start(step: CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: step.id))"))
+        #expect(core.contains("return try await registry.start(step: CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: step.id))"))
         #expect(view.contains("return try await scheduleSystemTimer(timer, step: step)"))
         // Siri, Shortcuts and voice start through the screen's own start, the same path.
         #expect(center.contains("startTimer: { try await registration.startTimer($0) }"))
@@ -190,7 +222,8 @@ struct CookTimerLiveActivityWiringTests {
     func cookModeOffersCancel() throws {
         let view = try source("Apps/Spoonjoy/Shared/Views/CookModeView.swift")
 
-        #expect(view.contains("if stepTimers.alarmID(forStep: stepKey) != nil {"))
+        #expect(view.contains("stepKey.flatMap { stepTimers.alarmID(forStep: $0) } != nil"))
+        #expect(view.contains("if stepTimerIsSet {\n                    runningRing"))
         #expect(view.contains(".accessibilityIdentifier(\"cookMode.timer.cancel\")"))
         #expect(view.contains(".accessibilityIdentifier(\"cook.timer.ring\")"))
         #expect(view.contains("try AlarmManager.shared.cancel(id: alarmID)"))

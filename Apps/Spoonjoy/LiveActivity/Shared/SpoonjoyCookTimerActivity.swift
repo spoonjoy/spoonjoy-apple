@@ -21,7 +21,8 @@ enum SpoonjoyCookActivityCommand: Sendable {
     case pause(alarmID: UUID)
     case resume(alarmID: UUID)
     case stop(alarmID: UUID)
-    case nextStep(recipeID: String)
+    /// The timer's alarm, so only its own account's cook moves; nil from an activity drawn before timers had owners.
+    case nextStep(recipeID: String, alarmID: UUID?)
 }
 
 /// The app sets the handler at launch. Live Activity intents run in the app process, so the handler can reach cook mode and the alarm.
@@ -119,17 +120,22 @@ struct NextCookActivityStepIntent: LiveActivityIntent {
     @Parameter(title: "Recipe", description: "The identifier of the recipe being cooked.")
     var recipeID: String
 
+    @Parameter(title: "Timer", description: "The cook-mode timer whose activity was tapped, by its identifier.")
+    var alarmID: String
+
     init() {
         recipeID = ""
+        alarmID = ""
     }
 
-    init(recipeID: String) {
+    init(recipeID: String, alarmID: UUID) {
         self.recipeID = recipeID
+        self.alarmID = alarmID.uuidString
     }
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        await SpoonjoyCookActivityBridge.handler?(.nextStep(recipeID: recipeID))
+        await SpoonjoyCookActivityBridge.handler?(.nextStep(recipeID: recipeID, alarmID: UUID(uuidString: alarmID)))
         return .result()
     }
 }

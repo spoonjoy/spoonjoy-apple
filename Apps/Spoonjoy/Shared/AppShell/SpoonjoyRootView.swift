@@ -149,6 +149,8 @@ struct SpoonjoyRootView: View {
             .environment(\.ouroAction, KitchenTableTheme.ouroAction)
             .onChange(of: liveStore.bootstrapState.contentState.trustedAccountID, initial: true) { _, accountID in
                 moderation.useAccount(accountID)
+                // Step timers are the signed-in account's: another account on this device neither sees nor stops them.
+                CookModeSessionCenter.shared.setOwner(accountID)
             }
             .task {
 #if DEBUG

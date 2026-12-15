@@ -441,13 +441,13 @@ struct CookModeView: View {
         return Set(recipe.steps.indices.filter { completed.contains(recipe.steps[$0].id) })
     }
 
-    /// The running timers for this recipe, read from the end dates recorded when each alarm was set.
+    /// The signed-in cook's running timers for this recipe, read from the end dates recorded when each alarm was set.
     private var timerBoard: CookTimerBoard {
-        CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep)
+        CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep, owner: CookModeSessionCenter.shared.owner)
     }
 
     private var runningTimerCount: Int {
-        stepTimers.runningStepIDs(forRecipe: recipe.id).count
+        stepTimers.runningStepIDs(forRecipe: recipe.id, owner: CookModeSessionCenter.shared.owner).count
     }
 
     /// The other steps' running timers, for the stack above the step card.
@@ -1206,8 +1206,9 @@ struct CookModeView: View {
         "\(prefix)-\(UUID().uuidString)"
     }
 
-    private func stepTimerKey(_ step: RecipeStep) -> String {
-        CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: step.id)
+    /// The signed-in cook's timer key for the step; nil with no one signed in, when no timer is theirs.
+    private func stepTimerKey(_ step: RecipeStep) -> String? {
+        CookModeSessionCenter.shared.owner.map { CookStepTimerRegistry.stepKey(owner: $0, recipeID: recipe.id, stepID: step.id) }
     }
 
     /// Sets the step's system alarm unless one already runs for it, so a second tap or a Siri request never sets a second alarm.
@@ -1216,6 +1217,7 @@ struct CookModeView: View {
             timer,
             recipe: recipe,
             step: step,
+            owner: CookModeSessionCenter.shared.owner,
             registry: CookModeSessionCenter.shared.stepTimers,
             alarms: CookModeSessionCenter.alarms,
             now: Date.init,
@@ -1224,7 +1226,7 @@ struct CookModeView: View {
     }
 
     @MainActor private func cancelSystemTimer(step: RecipeStep) throws {
-        try CookStepTimers.cancel(recipe: recipe, step: step, registry: CookModeSessionCenter.shared.stepTimers, alarms: CookModeSessionCenter.alarms)
+        try CookStepTimers.cancel(recipe: recipe, step: step, owner: CookModeSessionCenter.shared.owner, registry: CookModeSessionCenter.shared.stepTimers, alarms: CookModeSessionCenter.alarms)
     }
 
     /// Lets Siri, Shortcuts and the Live Activity drive this screen while it is open.
@@ -2092,7 +2094,8 @@ private struct CookTimerRingPressStyle: ButtonStyle {
 private struct CookModeSystemTimer: View {
     let timer: CookModeSystemTimerViewModel
     @ObservedObject var stepTimers: CookStepTimerRegistry
-    let stepKey: String
+    /// The signed-in cook's key for this step's timer; nil with no one signed in.
+    let stepKey: String?
     /// The running timer's end date and length, read when the ring redraws.
     let entry: () -> CookTimerEntry?
     let hint: String
@@ -2142,7 +2145,7 @@ private struct CookModeSystemTimer: View {
     }
 
     private var stepTimerIsSet: Bool {
-        stepTimers.alarmID(forStep: stepKey) != nil
+        stepKey.flatMap { stepTimers.alarmID(forStep: $0) } != nil
     }
 
     private var durationClock: String {
@@ -2220,7 +2223,7 @@ private struct CookModeSystemTimer: View {
         VStack(spacing: 10) {
             // A ZStack, not a Group: a Group would hand the overlay to each face, and it would leave with it.
             ZStack {
-                if stepTimers.alarmID(forStep: stepKey) != nil {
+                if stepTimerIsSet {
                     runningRing
                         .transition(.identity)
                 } else {

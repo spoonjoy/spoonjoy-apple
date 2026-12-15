@@ -1,5 +1,5 @@
 ---
-testflight: Cook mode: a step's timer starts by itself once per cook; stop it and untick and retick its step, and it stays stopped. Start still restarts it.
+testflight: Cook mode: a step's timer starts by itself once per cook; Start still restarts it. Another account signed in here never sees or stops your timers.
 platforms: [ios]
 order: 90
 ---

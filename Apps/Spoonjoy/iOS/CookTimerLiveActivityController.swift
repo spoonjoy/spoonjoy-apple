@@ -140,7 +140,9 @@ private struct AlarmKitCookTimerController: CookTimerAlarmControlling {
 
 /// Runs the Live Activity buttons. AlarmKit owns the countdown and its Lock Screen and Dynamic Island presentation
 /// (drawn by the widget extension), so this host forwards pause, resume and cancel to the alarm. A timer keeps running when the user
-/// leaves cook mode; only pressing Stop or Cancel ends it.
+/// leaves cook mode; only pressing Stop or Cancel ends it. The buttons act only on a timer of the account signed in now:
+/// another account's alarm, and one saved before timers had owners, runs on untouched, and the system's own Stop still
+/// silences it when it rings.
 @available(iOS 26.0, *)
 @MainActor
 final class CookTimerAlarmHost {
@@ -179,22 +181,31 @@ final class CookTimerAlarmHost {
         let center = CookModeSessionCenter.shared
         switch command {
         case .pause(let alarmID):
+            guard center.owns(alarmID: alarmID) else {
+                return
+            }
             if (try? coordinator.pause(alarmID: alarmID)) != nil {
                 center.updateTimerClock { $0.pause(alarmID: alarmID, now: Date()) }
             }
         case .resume(let alarmID):
+            guard center.owns(alarmID: alarmID) else {
+                return
+            }
             if (try? coordinator.resume(alarmID: alarmID)) != nil {
                 center.updateTimerClock { $0.resume(alarmID: alarmID, now: Date()) }
             }
         case .stop(let alarmID):
+            guard center.owns(alarmID: alarmID) else {
+                return
+            }
             try? coordinator.stop(alarmID: alarmID)
             center.stepTimers.forget(alarmID: alarmID)
             center.updateTimerClock { $0.retain(activeAlarmIDs: Set(center.stepTimers.alarmIDsByStep.values)) }
-        case .nextStep(let recipeID):
+        case .nextStep(let recipeID, let alarmID):
             // Cook mode owns step state. After the user left it there is no session, so open the recipe in cook mode instead.
-            // Cook mode open on another recipe is not this timer's session either.
+            // Cook mode open on another recipe, or another account's, is not this timer's session either.
             var moved = false
-            if center.registration?.viewModel().recipe.id == recipeID {
+            if center.registration?.viewModel().recipe.id == recipeID, let alarmID, center.owns(alarmID: alarmID) {
                 moved = (try? await center.perform(.nextStep)) != nil
             }
             if !moved {
