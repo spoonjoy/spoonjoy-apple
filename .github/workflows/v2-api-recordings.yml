@@ -28,7 +28,12 @@ jobs:
           persist-credentials: false
       - name: Compare with spoonjoy-v2 main
         run: ruby scripts/check-v2-api-recordings.rb
+      - name: Compare the kitchen counter contract with spoonjoy-v2 main
+        # docs/source/spoonjoy-v2-kitchen-counter.json; runs whatever the step before found, so it reports on its own.
+        if: ${{ !cancelled() }}
+        run: ruby scripts/check-v2-kitchen-counter.rb
       - name: Compare the ingredient aisle contract with spoonjoy-v2 main
+        if: ${{ !cancelled() }}
         run: ruby scripts/check-v2-ingredient-aisles.rb
       - name: Compare the cook auto-timer contract with spoonjoy-v2 main
         # Runs whatever the steps before found, so each copy reports on its own.
