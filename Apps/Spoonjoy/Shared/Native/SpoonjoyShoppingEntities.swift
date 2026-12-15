@@ -17,8 +17,9 @@ struct SpoonjoyShoppingListEntity: AppEntity, IndexedEntity, Transferable {
     // Only the app needs the descriptor's ids and route, so they stay plain members, hidden from Siri.
     let descriptor: ShoppingListEntityDescriptor
 
-    // What a person asks about a shopping list. Descriptions need the Siri AI SDK (27.3), behind ouro-ui-apple's fence.
-    #if OURO_SIRI_AI_SDK || canImport(AppIntents, _version: 301.2)
+    // What a person asks about a shopping list.
+    // Descriptions run on iOS 27.3 only, so OURO_SIRI_AI_SDK turns them on once the app requires 27.3.
+    #if OURO_SIRI_AI_SDK
     @Property(title: "Title", description: "The shopping list's name.")
     var title: String
     @Property(title: "Items to buy", description: "How many items on the list aren't checked off yet.")
@@ -88,8 +89,9 @@ struct SpoonjoyShoppingItemEntity: AppEntity, IndexedEntity, Transferable {
     // Only the app needs the descriptor's ids and route, so they stay plain members, hidden from Siri.
     let descriptor: ShoppingItemEntityDescriptor
 
-    // What a person asks about a shopping item. Descriptions need the Siri AI SDK (27.3), behind ouro-ui-apple's fence.
-    #if OURO_SIRI_AI_SDK || canImport(AppIntents, _version: 301.2)
+    // What a person asks about a shopping item.
+    // Descriptions run on iOS 27.3 only, so OURO_SIRI_AI_SDK turns them on once the app requires 27.3.
+    #if OURO_SIRI_AI_SDK
     @Property(title: "Name", description: "The item to buy, such as eggs or flour.")
     var name: String
     @Property(title: "Amount", description: "How much to buy, such as 2 cups.")

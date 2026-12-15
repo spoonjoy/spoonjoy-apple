@@ -17,8 +17,9 @@ struct SpoonjoyCaptureDraftEntity: AppEntity, IndexedEntity, Transferable {
     // Only the app needs the descriptor's ids, route and the draft's contents, so they stay plain members, hidden from Siri.
     let descriptor: CaptureDraftEntityDescriptor
 
-    // What a person asks about a capture draft. Descriptions need the Siri AI SDK (27.3), behind ouro-ui-apple's fence.
-    #if OURO_SIRI_AI_SDK || canImport(AppIntents, _version: 301.2)
+    // What a person asks about a capture draft.
+    // Descriptions run on iOS 27.3 only, so OURO_SIRI_AI_SDK turns them on once the app requires 27.3.
+    #if OURO_SIRI_AI_SDK
     @Property(title: "Title", description: "The draft's working title.")
     var title: String
     @Property(title: "Source", description: "Where the draft came from, such as a photo, a web page or text.")

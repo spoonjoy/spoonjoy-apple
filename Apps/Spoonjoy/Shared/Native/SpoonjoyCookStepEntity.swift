@@ -20,8 +20,9 @@ struct SpoonjoyCookStepEntity: AppEntity, Transferable {
     let id: String
     let recipeID: String
 
-    // What a person asks about the step on screen. Descriptions need the Siri AI SDK (27.3), behind ouro-ui-apple's fence.
-    #if OURO_SIRI_AI_SDK || canImport(AppIntents, _version: 301.2)
+    // What a person asks about the step on screen.
+    // Descriptions run on iOS 27.3 only, so OURO_SIRI_AI_SDK turns them on once the app requires 27.3.
+    #if OURO_SIRI_AI_SDK
     @Property(title: "Recipe", description: "The recipe being cooked.")
     var recipeTitle: String
     @Property(title: "Step number", description: "Which step this is, counting from 1.")

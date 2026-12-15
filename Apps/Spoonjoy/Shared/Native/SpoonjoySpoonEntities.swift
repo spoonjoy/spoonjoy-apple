@@ -17,8 +17,9 @@ struct SpoonjoySpoonEntity: AppEntity, IndexedEntity, Transferable {
     // Only the app needs the descriptor's ids, route and photo URL, so they stay plain members, hidden from Siri.
     let descriptor: SpoonEntityDescriptor
 
-    // What a person asks about a cook log. Descriptions need the Siri AI SDK (27.3), behind ouro-ui-apple's fence.
-    #if OURO_SIRI_AI_SDK || canImport(AppIntents, _version: 301.2)
+    // What a person asks about a cook log.
+    // Descriptions run on iOS 27.3 only, so OURO_SIRI_AI_SDK turns them on once the app requires 27.3.
+    #if OURO_SIRI_AI_SDK
     @Property(title: "Recipe", description: "The recipe that was cooked.")
     var recipe: String
     @Property(title: "Chef", description: "The username of the chef who cooked it.")
