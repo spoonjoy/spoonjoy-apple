@@ -100,7 +100,9 @@ struct CookTimerLiveActivityWiringTests {
     func eachWindowUsesItsOwnRegistration() throws {
         let center = try source("Apps/Spoonjoy/Shared/Native/CookModeSessionCenter.swift")
         #expect(center.contains("guard let registration = screens.entry(for: token), previous.checkedIngredientIDs != next.checkedIngredientIDs else {"))
-        #expect(center.contains("guard let current = self?.screens.entry(for: token) else {"))
+        // After the pause, the start acts through the same window's registration, and only in the cook it was chosen in.
+        #expect(center.contains("guard let self, let current = self.screens.entry(for: token) else {"))
+        #expect(center.contains("chosenIn: cook,"))
         #expect(center.contains("for other in screens.entries(except: token) {\n            other.stopVoice()"))
 
         let view = try source("Apps/Spoonjoy/Shared/Views/CookModeView.swift")
