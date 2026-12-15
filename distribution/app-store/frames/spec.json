@@ -200,7 +200,8 @@
           "palette": "herb",
           "kicker": "Cooks",
           "headline": "See who cooked it",
-          "subline": "Every cook leaves a note, and what they’d change next time."
+          "subline": "Every cook leaves a note, and what they’d change next time.",
+          "whole_screen": true
         },
         {
           "id": "05-shopping",

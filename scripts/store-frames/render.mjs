@@ -73,6 +73,7 @@ export function validateSpec(spec) {
       if (!shot.headline) errors.push(`${name}/${shot.id}: no headline`);
       if (!/^[a-z-]+$/.test(shot.scene ?? "")) errors.push(`${name}/${shot.id}: scene names a Store scene`);
       if (set.device === "duo" && !DUO_POSES[shot.pose]) errors.push(`${name}/${shot.id}: pose is one of ${Object.keys(DUO_POSES).join(", ")}`);
+      if (shot.whole_screen !== undefined && !(shot.whole_screen === true && set.device === "ipad" && set.orientation === "landscape")) errors.push(`${name}/${shot.id}: whole_screen is for a sideways iPad shot`);
       if (shot.siri !== undefined && !(typeof shot.siri === "string" && shot.siri.includes("Spoonjoy"))) errors.push(`${name}/${shot.id}: siri is a phrase that names Spoonjoy`);
     }
   }
@@ -193,12 +194,16 @@ p{margin:${30 * u}px 0 0;font:500 ${sub}px/1.25 'Source Serif 4',serif;color:${s
 ${siriCss(u)}`;
 }
 
-/** The iPad held sideways: the caption across the top, the iPad below it, running off the bottom edge. */
+/**
+ * The iPad held sideways: the caption across the top, the iPad below it, running off the bottom edge. A shot whose
+ * caption needs the bottom of the screen sets whole_screen, and the iPad shrinks to show all of it.
+ */
 function landscapeFrameHtml(set, shot, palettes, scenePath) {
   const [w, h] = set.size;
+  const [sceneWidth, sceneHeight] = set.scene_size ?? set.size;
   const u = h / 1450;
-  const deviceWidth = w * 0.76;
   const bezel = 24 * u;
+  const deviceWidth = shot.whole_screen ? (h * 0.6 - 2 * bezel) * (sceneWidth / sceneHeight) + 2 * bezel : w * 0.76;
   const radius = 64 * u;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
 ${baseCss(w, h, u, palettes[shot.palette], { head: 128 * u, sub: 46 * u, left: 150 * u, top: 120 * u, width: w - 300 * u })}
