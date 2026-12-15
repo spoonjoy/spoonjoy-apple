@@ -18,8 +18,9 @@ struct SpoonjoyAPITokenEntity: AppEntity, Transferable {
     // Only the app needs the descriptor's ids, credential id and key prefix, so they stay plain members, hidden from Siri.
     let descriptor: APITokenEntityDescriptor
 
-    // What a person asks about an access key. Descriptions need the Siri AI SDK (27.3), behind ouro-ui-apple's fence.
-    #if OURO_SIRI_AI_SDK || canImport(AppIntents, _version: 301.2)
+    // What a person asks about an access key.
+    // Descriptions run on iOS 27.3 only, so OURO_SIRI_AI_SDK turns them on once the app requires 27.3.
+    #if OURO_SIRI_AI_SDK
     @Property(title: "Name", description: "The name given to the access key when it was made.")
     var name: String
     @Property(title: "Permissions", description: "What the access key lets an agent do, such as read recipes.")
@@ -121,8 +122,9 @@ struct SpoonjoyAccountConnectionEntity: AppEntity, Transferable {
     // Only the app needs the descriptor's ids and connection id, so they stay plain members, hidden from Siri.
     let descriptor: AccountConnectionEntityDescriptor
 
-    // What a person asks about an account connection. Descriptions need the Siri AI SDK (27.3), behind ouro-ui-apple's fence.
-    #if OURO_SIRI_AI_SDK || canImport(AppIntents, _version: 301.2)
+    // What a person asks about an account connection.
+    // Descriptions run on iOS 27.3 only, so OURO_SIRI_AI_SDK turns them on once the app requires 27.3.
+    #if OURO_SIRI_AI_SDK
     @Property(title: "App", description: "The app or agent connected to the Spoonjoy account.")
     var app: String
     @Property(title: "Resource", description: "What the connection was granted access to, when it names one.")
