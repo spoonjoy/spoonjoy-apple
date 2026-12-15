@@ -20,8 +20,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     { "name" => name, "conclusion" => conclusion, "runner_name" => runner, "messages" => messages }
   end
 
-  def decide(event: "pull_request", attempt: 1, jobs:)
-    RerunUnplacedMacJobs.decide(event: event, attempt: attempt, jobs: jobs)
+  def decide(event: "pull_request", attempt: 1, jobs:, branch: "g")
+    RerunUnplacedMacJobs.decide(event: event, attempt: attempt, jobs: jobs, branch: branch)
   end
 
   def test_reruns_a_pull_request_run_whose_only_failure_is_an_unplaced_job
@@ -52,13 +52,16 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   end
 
   # A merge-queue entry is already out of the queue when its run fails, so a rerun can't put it back: its pull request
-  # goes back in the queue instead (#511 dropped three times on 2026-12-15 for this alone, #514). A run for a push to
-  # main has nothing waiting on it.
-  def test_requeues_a_merge_queue_entry_and_leaves_pushes_alone
+  # goes back in the queue instead (#511 dropped three times on 2026-12-15 for this alone, #514). A push to main or a
+  # release branch has TestFlight waiting on it: on 2026-12-15 Native #2036, #2038 and #2048 on main each lost a job to
+  # an unplaced runner and stayed red, holding TestFlight, until someone reran them by hand.
+  def test_requeues_a_merge_queue_entry_and_reruns_pushes_to_main_or_a_release_branch
     jobs = [job("App bundle", "cancelled", runner: "", messages: [UNPLACED])]
     assert_equal :requeue, decide(event: "merge_group", jobs: jobs).first
     assert_equal :none, decide(event: "merge_group", attempt: 3, jobs: jobs).first
-    assert_equal :none, decide(event: "push", jobs: jobs).first
+    assert_equal :rerun, decide(event: "push", branch: "main", jobs: jobs).first
+    assert_equal :rerun, decide(event: "push", branch: "release/1.3", jobs: jobs).first
+    assert_equal :none, decide(event: "push", branch: "slugger/x", jobs: jobs).first
   end
 
   QUEUE_RUN = { "event" => "merge_group", "run_attempt" => 1, "head_sha" => "failedsha",
@@ -217,6 +220,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     job = wf["jobs"].fetch("rerun")
     assert_match(/ubuntu/, job["runs-on"])
     assert_includes job["if"], %(["pull_request","merge_group"])
+    assert_includes job["if"], "github.event.workflow_run.event == 'push'"
     app = job["steps"].find { |step| step["id"] == "app-token" }
     assert_match(%r{\Aactions/create-github-app-token@\h{40} }, "#{app['uses']} ")
     assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
