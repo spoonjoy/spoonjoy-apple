@@ -43,7 +43,8 @@ final class CookModeSessionCenter {
     private static let stepTimersDefaultsKey = "cookMode.stepTimerAlarms"
     private static let timerClockDefaultsKey = "cookMode.stepTimerClock"
 
-    /// The system alarm per step. It outlives cook mode because a step timer keeps running after the cook leaves.
+    /// The system alarm per step for each account. It outlives cook mode, and the account's sign-out, because a step
+    /// timer keeps running after the cook leaves.
     let stepTimers = CookStepTimerRegistry(
         persisted: UserDefaults.standard.dictionary(forKey: CookModeSessionCenter.stepTimersDefaultsKey) as? [String: String] ?? [:],
         persist: { UserDefaults.standard.set($0, forKey: CookModeSessionCenter.stepTimersDefaultsKey) }
@@ -70,6 +71,31 @@ final class CookModeSessionCenter {
 
     weak var activityObserver: CookSessionActivityObserving? {
         didSet { publishSession() }
+    }
+
+    /// The account signed in now (the root view follows `trustedAccountID`). Cook mode, the session Live Activity, Siri
+    /// and the timer Live Activity's buttons see, start and stop only its step timers; with no one signed in, none.
+    private(set) var owner: String?
+
+    /// The cook signed out, or another account signed in. The session on show was the previous account's, so it ends;
+    /// their step alarms keep running, and stay theirs, and a start their checks chose no longer happens.
+    func setOwner(_ owner: String?) {
+        guard owner != self.owner else {
+            return
+        }
+        let replacesAnAccount = self.owner != nil
+        self.owner = owner
+        if replacesAnAccount {
+            activityObserver?.cookSessionEnded()
+        } else {
+            publishSession()
+        }
+    }
+
+    /// Whether the alarm is a step timer of the account signed in now. Another account's, and one no account owns,
+    /// is never theirs to pause, resume or stop.
+    func owns(alarmID: UUID) -> Bool {
+        owner != nil && stepTimers.owner(ofAlarm: alarmID) == owner
     }
 
     private var stepTimersSubscription: AnyCancellable?
@@ -184,7 +210,7 @@ final class CookModeSessionCenter {
         let viewModel = registration.viewModel()
         let recipe = viewModel.recipe
         let current = progress ?? viewModel.progress
-        let board = timerClock.board(recipe: recipe, alarmIDsByStep: alarmIDsByStep ?? stepTimers.alarmIDsByStep)
+        let board = timerClock.board(recipe: recipe, alarmIDsByStep: alarmIDsByStep ?? stepTimers.alarmIDsByStep, owner: owner)
         activityObserver.cookSessionChanged(
             CookSessionSnapshot.make(recipe: recipe, progress: current, board: board),
             deepLink: DeepLinkURLBuilder.url(for: .recipeDetail(id: recipe.id, presentation: .cook)),
@@ -198,7 +224,8 @@ final class CookModeSessionCenter {
     /// Called on every change to the open session's checks. When a check completes a step's ingredients and the step
     /// has a duration (`CookAutoTimerPolicy`), the step's timer starts after the pause through the same path the ring
     /// uses, so it is still one alarm per step, and the cook's progress remembers it: checks start a step's timer at
-    /// most once in a cook. Progress that arrives from another device does not come here.
+    /// most once in a cook. The start is the account's that checked: if another signs in, or the cook signs out, during
+    /// the pause or while the alarm is set, it stops there. Progress that arrives from another device does not come here.
     func checksChanged(token: UUID, from previous: CookModeProgress, to next: CookModeProgress) {
         guard let registration = screens.entry(for: token), previous.checkedIngredientIDs != next.checkedIngredientIDs else {
             return
@@ -209,23 +236,26 @@ final class CookModeSessionCenter {
             return
         }
         let cook = next.startedAt
+        let owner = self.owner
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.autoStartDelay)
-            // An uncheck during the pause, leaving cook mode, or a new cook calls the start off.
+            // An uncheck during the pause, leaving cook mode, a new cook or another account calls the start off.
             guard let self, let current = self.screens.entry(for: token) else {
                 return
             }
             let reached = await CookStepTimers.autoStart(
                 timers,
                 chosenIn: cook,
+                by: owner,
+                ownerNow: { self.owner },
                 steps: recipe.steps,
                 progress: current.viewModel().progress,
-                runningStepIDs: self.stepTimers.runningStepIDs(forRecipe: recipe.id),
+                runningStepIDs: self.stepTimers.runningStepIDs(forRecipe: recipe.id, owner: owner),
                 start: { try await current.startTimer($0) },
                 failed: { current.timerStartFailed($0, $1) }
             )
             let progress = current.viewModel().progress
-            guard !reached.isEmpty, progress.startedAt == cook else {
+            guard !reached.isEmpty, progress.startedAt == cook, self.owner == owner else {
                 return
             }
             current.apply(progress.rememberingAutoStarted(reached))

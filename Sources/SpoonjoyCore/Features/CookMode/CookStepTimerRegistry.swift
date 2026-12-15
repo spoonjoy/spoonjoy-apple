@@ -23,9 +23,19 @@ public enum CookStepTimerStartOutcome: Equatable, Sendable {
     }
 }
 
-/// Remembers the system alarm that runs for each cook step, so a step has at most one timer and that timer can be cancelled.
-/// AlarmKit owns the countdown; this registry only keeps the alarm ID per step. Steps are keyed by recipe and step, because a
-/// timer keeps running after the cook leaves cook mode and must still be found when they come back.
+/// Why a step timer could not be started for anyone.
+public enum CookStepTimerOwnershipError: Error, Equatable, Sendable {
+    /// No account is signed in, so no one could own the timer.
+    case noTrustedOwner
+}
+
+/// Remembers the system alarm that runs for each cook step, so a step has at most one timer per account and that timer can
+/// be cancelled. AlarmKit owns the countdown; this registry only keeps the alarm ID per step. Steps are keyed by the
+/// account that started the timer, the recipe and the step (`stepKey(owner:recipeID:stepID:)`), because a timer keeps
+/// running after the cook leaves cook mode, and after they sign out, and must be found again only by them.
+///
+/// A key saved before timers had owners (`recipe#step`) has no owner. Its alarm keeps ringing, but no account sees it,
+/// stops it or is held back by it; it leaves when the system no longer has the alarm.
 @MainActor
 public final class CookStepTimerRegistry: ObservableObject {
     @Published public private(set) var alarmIDsByStep: [String: UUID]
@@ -40,19 +50,44 @@ public final class CookStepTimerRegistry: ObservableObject {
         self.persist = persist
     }
 
-    nonisolated public static func stepKey(recipeID: String, stepID: String) -> String {
-        "\(recipeID)#\(stepID)"
+    nonisolated private static let ownedPrefix = "owned/"
+
+    /// Each part percent-encoded to letters and digits, so no account, recipe or step can contain the separator or the
+    /// unowned key's `#`, and no two different triples share a key.
+    nonisolated private static func encoded(_ part: String) -> String {
+        part.utf8.map { byte in
+            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+                ? String(UnicodeScalar(byte)) : String(format: "%%%02X", byte)
+        }.joined()
     }
 
-    /// The step keys that have a timer running, for `CookTimerBoard` and the auto-start policy.
-    public var runningStepKeys: Set<String> {
-        Set(alarmIDsByStep.keys)
+    /// The key of the timer `owner` runs for a recipe's step.
+    nonisolated public static func stepKey(owner: String, recipeID: String, stepID: String) -> String {
+        "\(ownedPrefix)\(encoded(owner))/\(encoded(recipeID))/\(encoded(stepID))"
     }
 
-    /// The bare step ids with a timer running for one recipe, ready for `CookAutoTimerPolicy`.
-    public func runningStepIDs(forRecipe recipeID: String) -> Set<String> {
-        let prefix = Self.stepKey(recipeID: recipeID, stepID: "")
-        return Set(alarmIDsByStep.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+    /// The account that owns the timer under `key`, or nil for a key saved before timers had owners.
+    nonisolated public static func owner(ofKey key: String) -> String? {
+        let parts = key.split(separator: "/", omittingEmptySubsequences: false)
+        guard key.hasPrefix(ownedPrefix), !key.contains("#"), parts.count == 4 else {
+            return nil
+        }
+        return parts[1].removingPercentEncoding
+    }
+
+    /// The account whose timer the alarm is, or nil when no account owns it.
+    public func owner(ofAlarm alarmID: UUID) -> String? {
+        alarmIDsByStep.first { $0.value == alarmID }.flatMap { Self.owner(ofKey: $0.key) }
+    }
+
+    /// The bare step ids with a timer of `owner`'s running for one recipe, ready for `CookAutoTimerPolicy`. With no owner,
+    /// none: an unowned timer is never anyone's.
+    public func runningStepIDs(forRecipe recipeID: String, owner: String?) -> Set<String> {
+        guard let owner else {
+            return []
+        }
+        let prefix = Self.stepKey(owner: owner, recipeID: recipeID, stepID: "")
+        return Set(alarmIDsByStep.keys.filter { $0.hasPrefix(prefix) }.compactMap { String($0.dropFirst(prefix.count)).removingPercentEncoding })
     }
 
     public func alarmID(forStep step: String) -> UUID? {

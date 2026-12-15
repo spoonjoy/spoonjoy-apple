@@ -33,14 +33,50 @@ struct CookModeMovedRulesTests {
         var scheduled = 0
         let alarms = CookStepAlarms(schedule: { _, _, _ in scheduled += 1; return UUID() }, cancel: { _ in })
         let now = Date(timeIntervalSince1970: 1000)
-        let first = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, registry: registry, alarms: alarms, now: { now }) { $0(&clock) }
-        let second = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, registry: registry, alarms: alarms, now: { now }) { $0(&clock) }
+        let first = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms, now: { now }) { $0(&clock) }
+        let second = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms, now: { now }) { $0(&clock) }
         guard case .started(let id) = first else { Issue.record("not started"); return }
         #expect(second == .alreadyRunning(id))
         #expect(scheduled == 1)
         #expect(clock.records[id.uuidString]?.endsAt == now.addingTimeInterval(600))
-        #expect(try CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, registry: registry, alarms: alarms))
-        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, registry: registry, alarms: alarms))
+        #expect(try CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms))
+        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms))
+    }
+
+    @Test func eachAccountHasItsOwnTimerForAStepAndStopsOnlyIt() async throws {
+        let registry = CookStepTimerRegistry()
+        var cancelled: [UUID] = []
+        let alarms = CookStepAlarms(schedule: { _, _, _ in UUID() }, cancel: { cancelled.append($0) })
+        func start(_ owner: String) async throws -> CookStepTimerStartOutcome {
+            try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: owner, registry: registry, alarms: alarms, now: { Date() }) { _ in }
+        }
+        guard case .started(let first) = try await start("a") else { Issue.record("a's timer did not start"); return }
+
+        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "b", registry: registry, alarms: alarms), "b stopped a's timer")
+        #expect(cancelled.isEmpty)
+        guard case .started(let second) = try await start("b") else { Issue.record("a's timer kept b's from starting"); return }
+        #expect(first != second)
+        #expect(try CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "b", registry: registry, alarms: alarms))
+        #expect(cancelled == [second])
+        #expect(registry.runningStepIDs(forRecipe: Self.recipe.id, owner: "a") == [Self.timed.id])
+        #expect(Set(registry.alarmIDsByStep.values) == [first])
+    }
+
+    @Test func withNoOneSignedInNoTimerStartsOrStops() async throws {
+        let running = UUID()
+        let key = CookStepTimerRegistry.stepKey(owner: "a", recipeID: Self.recipe.id, stepID: Self.timed.id)
+        let registry = CookStepTimerRegistry(persisted: [key: running.uuidString, "\(Self.recipe.id)#\(Self.timed.id)": UUID().uuidString])
+        var scheduled = 0
+        var cancelled: [UUID] = []
+        let alarms = CookStepAlarms(schedule: { _, _, _ in scheduled += 1; return UUID() }, cancel: { cancelled.append($0) })
+
+        await #expect(throws: CookStepTimerOwnershipError.noTrustedOwner) {
+            _ = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: nil, registry: registry, alarms: alarms, now: { Date() }) { _ in }
+        }
+        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: nil, registry: registry, alarms: alarms))
+        #expect(scheduled == 0)
+        #expect(cancelled.isEmpty)
+        #expect(registry.alarmIDsByStep.count == 2)
     }
 
     @Test func theJourneyStandInSetsAndForgetsAnAlarm() async throws {
@@ -54,7 +90,7 @@ struct CookModeMovedRulesTests {
         var failures: [String: String] = [:]
         let other = CookModeSystemTimerViewModel(stepID: "s1", durationMinutes: 1, durationSeconds: 60)
         let progress = try model(checked: ["i1", "i2"]).progress
-        let reached = await CookStepTimers.autoStart([Self.timer, other], chosenIn: progress.startedAt, steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
+        let reached = await CookStepTimers.autoStart([Self.timer, other], chosenIn: progress.startedAt, by: "a", ownerNow: { "a" }, steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
             guard timer.stepID == "s2" else { throw CookModeSystemTimerSchedulingError.denied }
             started.append(timer.stepID)
             return .started(UUID())
@@ -69,7 +105,7 @@ struct CookModeMovedRulesTests {
         var started: [String] = []
         let other = CookModeSystemTimerViewModel(stepID: "s1", durationMinutes: 1, durationSeconds: 60)
         let progress = try model(checked: ["i1", "i2"]).progress.rememberingAutoStarted(["s1"])
-        let reached = await CookStepTimers.autoStart([Self.timer, other], chosenIn: progress.startedAt, steps: Self.recipe.steps, progress: progress, runningStepIDs: ["s2"], start: { timer in
+        let reached = await CookStepTimers.autoStart([Self.timer, other], chosenIn: progress.startedAt, by: "a", ownerNow: { "a" }, steps: Self.recipe.steps, progress: progress, runningStepIDs: ["s2"], start: { timer in
             started.append(timer.stepID)
             return .started(UUID())
         }, failed: { _, _ in })
@@ -92,12 +128,46 @@ struct CookModeMovedRulesTests {
     @Test func autoStartStartsNothingForACookThatWasCleared() async throws {
         var started: [String] = []
         let progress = try model(checked: ["i1", "i2"]).progress
-        let reached = await CookStepTimers.autoStart([Self.timer], chosenIn: "an earlier cook", steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
+        let reached = await CookStepTimers.autoStart([Self.timer], chosenIn: "an earlier cook", by: "a", ownerNow: { "a" }, steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
             started.append(timer.stepID)
             return .started(UUID())
         }, failed: { _, _ in })
         #expect(started.isEmpty)
         #expect(reached.isEmpty)
+    }
+
+    @Test func autoStartStartsNothingWithNoOneSignedIn() async throws {
+        var started: [String] = []
+        let progress = try model(checked: ["i1", "i2"]).progress
+        let reached = await CookStepTimers.autoStart([Self.timer], chosenIn: progress.startedAt, by: nil, ownerNow: { nil }, steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
+            started.append(timer.stepID)
+            return .started(UUID())
+        }, failed: { _, _ in })
+        #expect(started.isEmpty)
+        #expect(reached.isEmpty)
+    }
+
+    @Test func autoStartStopsOnceAnotherAccountSignsIn() async throws {
+        var started: [String] = []
+        var signedIn: String? = "a"
+        let other = CookModeSystemTimerViewModel(stepID: "s1", durationMinutes: 1, durationSeconds: 60)
+        let progress = try model(checked: ["i1", "i2"]).progress
+        // Another account signs in while the first timer is being set.
+        let reached = await CookStepTimers.autoStart([other, Self.timer], chosenIn: progress.startedAt, by: "a", ownerNow: { signedIn }, steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
+            started.append(timer.stepID)
+            signedIn = "b"
+            return .started(UUID())
+        }, failed: { _, _ in })
+        #expect(started == ["s1"], "a's check started a timer after b signed in")
+        #expect(reached == ["s1"])
+
+        signedIn = "b"
+        let late = await CookStepTimers.autoStart([Self.timer], chosenIn: progress.startedAt, by: "a", ownerNow: { signedIn }, steps: Self.recipe.steps, progress: progress, runningStepIDs: [], start: { timer in
+            started.append(timer.stepID)
+            return .started(UUID())
+        }, failed: { _, _ in })
+        #expect(late.isEmpty, "a start a chose happened once b had signed in during the pause")
+        #expect(started == ["s1"])
     }
 
     @Test func ringTextAndLine() {

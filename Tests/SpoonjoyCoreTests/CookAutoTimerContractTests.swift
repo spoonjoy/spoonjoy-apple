@@ -137,9 +137,11 @@ struct CookAutoTimerContractTests {
         var pending: [(due: Int, cook: String, timers: [CookModeSystemTimerViewModel])] = []
         var alarms: [String: (id: UUID, endsAt: Int)] = [:]
         var now = 0
+        // One signed-in chef plays the whole scenario.
+        let chef = "contract-chef"
 
         func key(_ stepID: String) -> String {
-            CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: stepID)
+            CookStepTimerRegistry.stepKey(owner: chef, recipeID: recipe.id, stepID: stepID)
         }
 
         func start(_ stepID: String) async throws -> CookStepTimerStartOutcome {
@@ -173,9 +175,11 @@ struct CookAutoTimerContractTests {
                 let reached = await CookStepTimers.autoStart(
                     waiting.timers,
                     chosenIn: waiting.cook,
+                    by: chef,
+                    ownerNow: { chef },
                     steps: recipe.steps,
                     progress: progress,
-                    runningStepIDs: registry.runningStepIDs(forRecipe: recipe.id),
+                    runningStepIDs: registry.runningStepIDs(forRecipe: recipe.id, owner: chef),
                     start: { timer in try await start(timer.stepID) },
                     failed: { stepID, message in play.failures.append("\(stepID) did not start: \(message)") }
                 )
@@ -213,7 +217,7 @@ struct CookAutoTimerContractTests {
                 registry = CookStepTimerRegistry(persisted: savedAlarms, persist: { savedAlarms = $0 })
                 pending.removeAll()
             } else if let expected = event.expect?.running {
-                let runningIDs = registry.runningStepIDs(forRecipe: recipe.id)
+                let runningIDs = registry.runningStepIDs(forRecipe: recipe.id, owner: chef)
                 let running = play.startedAt.filter { runningIDs.contains($0.key) }
                 if running != expected {
                     play.failures.append("at \(event.at) ms the running timers started at \(running), expected \(expected)")
