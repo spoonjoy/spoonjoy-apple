@@ -12,7 +12,9 @@
 # and at the head of lane b's even group it held every even pull request's short checks. A pull request's Native run
 # whose hosted macOS job has been queued for a runner over STUCK_MINUTES, while fewer than HOSTED_MAC_CAP hosted macOS
 # jobs run, is cancelled and its failed jobs rerun. A job pending in its lane's concurrency group is waiting its turn,
-# not stuck, and is never touched.
+# not stuck, and is never touched. A pull request's Native run whose pull request is closed is cancelled: pr-closed.yml
+# stops those, but GitHub runs no pull_request workflow for a conflicted pull request, closing included (#497's run
+# held lane c3 for over two hours on 2026-12-15).
 require "json"
 require "open3"
 require "time"
@@ -39,9 +41,10 @@ module RerunUnplacedMacJobs
     end
   end
 
-  # Returns [:restart or :none, reason].
-  def decide_sweep(event:, attempt:, stuck:, busy_hosted_macs:)
+  # Returns [:cancel, :restart or :none, reason].
+  def decide_sweep(event:, attempt:, stuck:, busy_hosted_macs:, pull_request_open:)
     return [:none, "#{event} runs are not restarted: only a pull request's run still has a check waiting on it"] unless event == "pull_request"
+    return [:cancel, "its pull request is closed"] unless pull_request_open
     return [:none, "no job is stuck"] if stuck.empty?
     names = stuck.map { |job| job["name"] }.join(", ")
     if busy_hosted_macs >= HOSTED_MAC_CAP
@@ -104,6 +107,13 @@ module RerunUnplacedMacJobs
         .flat_map { |page| page["jobs"] }
   end
 
+  # When GitHub can't say, the run is left open: cancelling a live pull request's checks is the worse mistake.
+  def pull_request_open?(repo, sha)
+    JSON.parse(gh("api", "repos/#{repo}/commits/#{sha}/pulls")).any? { |pr| pr["state"] == "open" }
+  rescue RuntimeError, JSON::ParserError
+    true
+  end
+
   # Cancels each pull request Native run with a stuck job, waits for the cancel to finish, then reruns its failed jobs.
   def sweep(env = ENV)
     repo = env.fetch("GITHUB_REPOSITORY")
@@ -116,12 +126,15 @@ module RerunUnplacedMacJobs
     jobs = runs.to_h { |run| [run["id"], gh_jobs(repo, run["id"])] }
     busy = jobs.values.flatten.count { |job| job["status"] == "in_progress" && hosted_mac?(job) }
     runs.select { |run| run["path"].to_s.start_with?(".github/workflows/native.yml") }.each do |run|
+      open = run["event"] != "pull_request" || pull_request_open?(repo, run["head_sha"])
       action, reason = decide_sweep(event: run["event"], attempt: run["run_attempt"], stuck: stuck_jobs(jobs[run["id"]]),
-                                    busy_hosted_macs: busy)
+                                    busy_hosted_macs: busy, pull_request_open: open)
       puts "run #{run['id']} (#{run['event']}, #{run['head_branch']}): #{action}: #{reason}"
-      next unless action == :restart
+      next if action == :none
 
       gh("run", "cancel", run["id"].to_s, "--repo", repo)
+      next if action == :cancel
+
       12.times do
         break if JSON.parse(gh("api", "repos/#{repo}/actions/runs/#{run['id']}"))["status"] == "completed"
 

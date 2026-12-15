@@ -138,10 +138,7 @@ class OptionalChecksWaitTest < Minitest::Test
   # With auto-merge, the required checks passing is also the merge, and main's push runs the optional checks again.
   def test_closing_a_pull_request_stops_only_its_own_pull_request_runs
     doc = workflow("pr-closed.yml")
-    # GitHub runs no pull_request workflow for a pull request with a merge conflict, closing included, so a conflicted
-    # pull request's runs would keep holding macOS lanes; pull_request_target runs on the base branch either way.
-    assert_equal({ "pull_request_target" => { "types" => ["closed"] } }, triggers(doc))
-    refute_includes YAML.dump(doc), "checkout", "the base branch's token must never run the pull request's code"
+    assert_equal({ "pull_request" => { "types" => ["closed"] } }, triggers(doc))
     script = doc.fetch("jobs").fetch("stop-optional-checks").fetch("steps").map { |step| step["run"].to_s }.join("\n")
     assert_includes script, "actions/workflows/native.yml/runs?event=pull_request&head_sha=$HEAD_SHA"
     assert_includes script, 'select(.status != \\"completed\\")'
