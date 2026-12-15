@@ -232,6 +232,52 @@ final class CookModeSessionCenter {
         }
     }
 
+    /// A check on the recipe page (`RecipeDetailView`): the cook's own, as in cook mode, so a check that completes a timed
+    /// step starts its timer after the same pause, in the same cook and through the same alarms, and the cook's progress
+    /// remembers it. `progress` reads the cook as it is when the pause is over; `record` saves it. Opening the page, and
+    /// progress restored or synced, never come here.
+    func pageChecksChanged(
+        recipe: Recipe,
+        from previous: CookModeProgress,
+        to next: CookModeProgress,
+        progress: @escaping @MainActor () -> CookModeProgress?,
+        record: @escaping @MainActor (CookModeProgress) -> Void,
+        failed: @escaping @MainActor (String) -> Void
+    ) {
+        let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: previous, to: next)
+        guard !timers.isEmpty else {
+            return
+        }
+        let cook = next.startedAt
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.autoStartDelay)
+            guard let self, let current = progress() else {
+                return
+            }
+            let reached = await CookStepTimers.autoStart(
+                timers,
+                chosenIn: cook,
+                steps: recipe.steps,
+                progress: current,
+                runningStepIDs: self.stepTimers.runningStepIDs(forRecipe: recipe.id),
+                start: { timer in
+                    guard let step = recipe.steps.first(where: { $0.id == timer.stepID }) else {
+                        throw CookModeSessionError.notCooking
+                    }
+                    return try await CookStepTimers.start(
+                        timer, recipe: recipe, step: step, registry: self.stepTimers, alarms: Self.alarms, now: Date.init,
+                        updateClock: self.updateTimerClock
+                    )
+                },
+                failed: { _, message in failed(message) }
+            )
+            guard !reached.isEmpty, let latest = progress(), latest.startedAt == cook else {
+                return
+            }
+            record(latest.rememberingAutoStarted(reached))
+        }
+    }
+
     /// The step on screen, for the annotated on-screen entity.
     func onScreenStep() -> CookModeOnScreenStep? {
         registration?.viewModel().onScreenStep

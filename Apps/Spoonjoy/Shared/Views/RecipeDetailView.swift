@@ -11,6 +11,82 @@ private enum RecipeDetailRouteState {
     case failed(message: String)
 }
 
+/// The cook's progress the recipe page reads and writes: one set of checks for a cook, shared with cook mode, kept per
+/// account by the store and synced like cook mode's.
+struct RecipePageCookLink {
+    /// The cook's saved progress for a recipe, as the store holds it now; nil before the cook has any.
+    let saved: @MainActor (String) -> CookModeProgress?
+    let record: @MainActor (CookModeProgress) -> Void
+}
+
+/// The recipe page's running timers, as the web's Running timers tray: pinned at the top, each with its time left and a
+/// Cancel, so a timer that a check on the page started is in view, and can be stopped, where the cook is.
+struct RecipePageTimerTray: View {
+    let recipe: Recipe
+    @ObservedObject private var stepTimers: CookStepTimerRegistry
+    @State private var cancelError: String?
+
+    init(recipe: Recipe) {
+        self.recipe = recipe
+        _stepTimers = ObservedObject(wrappedValue: CookModeSessionCenter.shared.stepTimers)
+    }
+
+    var body: some View {
+        let timers = CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep).ordered
+        if !timers.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(timers) { timer in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(timer.label)
+                                .font(KitchenTableTheme.meta)
+                                .foregroundStyle(KitchenTableTheme.ink2)
+                            CookTimerDigits(timer: timer, font: KitchenTableTheme.control)
+                                .foregroundStyle(KitchenTableTheme.ink)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Cancel") {
+                            cancel(timer)
+                        }
+                        .font(KitchenTableTheme.control)
+                        .foregroundStyle(KitchenTableTheme.ink)
+                        .frame(minHeight: KitchenTableTheme.minimumTouchTarget)
+                        .accessibilityLabel("Cancel \(timer.label) timer")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+                if let cancelError {
+                    Text(cancelError)
+                        .font(KitchenTableTheme.meta)
+                        .foregroundStyle(KitchenTableTheme.tomato)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(KitchenTableTheme.page)
+            .overlay(alignment: .bottom) {
+                Divider()
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Running timers")
+            .accessibilityIdentifier("recipeDetail.timers")
+        }
+    }
+
+    private func cancel(_ timer: CookTimerEntry) {
+        guard let step = recipe.steps.first(where: { CookStepTimerRegistry.stepKey(recipeID: recipe.id, stepID: $0.id) == timer.id }) else {
+            return
+        }
+        do {
+            try CookStepTimers.cancel(recipe: recipe, step: step, registry: CookModeSessionCenter.shared.stepTimers, alarms: CookModeSessionCenter.alarms)
+            cancelError = nil
+        } catch {
+            cancelError = CookTimerRingText.cancelFailed
+        }
+    }
+}
+
 struct RecipeDetailRouteView: View {
     let recipeID: String
     let repository: any RecipeCatalogRepository
@@ -31,6 +107,7 @@ struct RecipeDetailRouteView: View {
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
     let shellOfflineIndicatorDisplay: OfflineIndicatorDisplay?
+    let cookLink: RecipePageCookLink?
 
     @State private var routeState: RecipeDetailRouteState
     @State private var errorMessage: String?
@@ -59,7 +136,8 @@ struct RecipeDetailRouteView: View {
         discardSpoonCookLogConflict: @escaping @MainActor @Sendable (String) async throws -> Void,
         performShoppingAction: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {},
-        shellOfflineIndicatorDisplay: OfflineIndicatorDisplay? = nil
+        shellOfflineIndicatorDisplay: OfflineIndicatorDisplay? = nil,
+        cookLink: RecipePageCookLink? = nil
     ) {
         self.recipeID = recipeID
         self.repository = repository
@@ -80,6 +158,7 @@ struct RecipeDetailRouteView: View {
         self.performShoppingAction = performShoppingAction
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
         self.shellOfflineIndicatorDisplay = shellOfflineIndicatorDisplay
+        self.cookLink = cookLink
         _routeState = State(initialValue: initialViewModel.map(RecipeDetailRouteState.loaded) ?? .loading(snapshotTitle: loadingTitle))
     }
 
@@ -101,7 +180,8 @@ struct RecipeDetailRouteView: View {
                     discardSpoonCookLogConflict: discardSpoonCookLogConflict,
                     performShoppingAction: performShoppingAction,
                     onDismissOfflineIndicator: onDismissOfflineIndicator,
-                    shellOfflineIndicatorDisplay: shellOfflineIndicatorDisplay
+                    shellOfflineIndicatorDisplay: shellOfflineIndicatorDisplay,
+                    cookLink: cookLink
                 )
             case .loading(let snapshotTitle):
                 let loadingTitle = snapshotTitle
@@ -227,6 +307,9 @@ struct RecipeDetailView: View {
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
     /// The app's offline status, so this page's own status hides once the chef dismisses it.
     var shellOfflineIndicatorDisplay: OfflineIndicatorDisplay? = nil
+    /// The cook's progress this page reads and writes, shared with cook mode. Without it (a preview), the page keeps its
+    /// checks for as long as it shows.
+    var cookLink: RecipePageCookLink? = nil
 
     @State private var actionErrorMessage: String?
     @State private var actionStatusMessage: String?
@@ -342,6 +425,11 @@ struct RecipeDetailView: View {
                 Text(message)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // A timer a check on this page started shows here, in view and with its Cancel, wherever the cook has
+            // scrolled. Cook mode, which covers the page, shows its own.
+            RecipePageTimerTray(recipe: viewModel.recipe)
+        }
         .onAppear {
             syncSavedCookbookStateIfNeeded()
             syncShoppingStateIfNeeded()
@@ -364,13 +452,9 @@ struct RecipeDetailView: View {
         .onChange(of: shoppingScaleFactor) { _, _ in
             persistRecipeProgress()
         }
-        .onReceive(NotificationCenter.default.publisher(for: RecipePageProgressStore.scaleDidChange)) { note in
-            // Cook mode covers this page on iPhone; a scale picked there shows here when it closes.
-            guard note.object as? String == viewModel.id,
-                  let scale = RecipePageProgressStore().scaleFactor(recipeID: viewModel.id) else {
-                return
-            }
-            shoppingScaleFactor = scale
+        .onChange(of: cookLink?.saved(viewModel.id)) { _, _ in
+            // Cook mode, which covers this page on iPhone, and the cook's other devices change the same progress.
+            loadRecipeProgress()
         }
         .onChange(of: checkedRecipeIngredientIDs) { _, _ in
             persistRecipeProgress()
@@ -1459,17 +1543,48 @@ struct RecipeDetailView: View {
 
     /// A checked ingredient moves to the bottom of its step with the web's spring, or at once with Reduce Motion.
     private func toggleIngredient(id: String) {
+        let previous = pageCook
         withAnimation(KitchenTableTheme.Checklist.reorder(reduceMotion: accessibilityReduceMotion)) {
             var checks = recipePageChecks
             checks.toggleIngredient(id)
             checkedRecipeIngredientIDs = checks.checkedIngredientIDs
         }
+        recordCheck(from: previous)
     }
 
     private func toggleDependency(id: String) {
+        let previous = pageCook
         var checks = recipePageChecks
         checks.toggleDependency(id)
         checkedRecipeStepDependencyIDs = checks.checkedStepDependencyIDs
+        recordCheck(from: previous)
+    }
+
+    /// A check the cook makes on this page is the cook's own, as in cook mode: the progress records it, and one that
+    /// completes a timed step starts its timer after the pause (`CookModeSessionCenter.pageChecksChanged`).
+    private func recordCheck(from previous: CookModeProgress) {
+        guard let cookLink else {
+            return
+        }
+        let next = previous.applyingPageChecks(recipePageChecks, updatedAt: timestamp())
+        guard next != previous else {
+            return
+        }
+        cookLink.record(next)
+        let recipe = viewModel.recipe
+        CookModeSessionCenter.shared.pageChecksChanged(
+            recipe: recipe,
+            from: previous,
+            to: next,
+            progress: { cookLink.saved(recipe.id).map { CookModeProgress.current(for: recipe, saved: $0, startedAt: $0.startedAt) } },
+            record: cookLink.record,
+            failed: { actionErrorMessage = $0 }
+        )
+    }
+
+    /// The cook's progress as the recipe now stands: what cook mode and this page share.
+    private var pageCook: CookModeProgress {
+        CookModeProgress.current(for: viewModel.recipe, saved: cookLink?.saved(viewModel.id), startedAt: timestamp())
     }
 
     /// The page's checks and scale as Core reads them (`RecipePageChecks`), so Reins and the page share one rule.
@@ -1481,19 +1596,22 @@ struct RecipeDetailView: View {
         recipePageChecks.hasProgress
     }
 
+    /// Clear progress starts a new cook: no checks, the recipe's own scale, and its checks start each step's timer once
+    /// again.
     private func clearRecipeProgress() {
         shoppingScaleFactor = 1
         checkedRecipeIngredientIDs = []
         checkedRecipeStepDependencyIDs = []
-        persistRecipeProgress(
-            scaleFactor: 1,
-            checkedIngredientIDs: [],
-            checkedStepDependencyIDs: []
-        )
+        cookLink?.record(.starting(recipe: viewModel.recipe, startedAt: timestamp()))
     }
 
+    /// The cook's checks and scale, as cook mode left them. Loading them is not the cook checking anything, so it starts
+    /// no timer.
     private func loadRecipeProgress() {
-        let progress = RecipePageProgressStore().checks(for: viewModel)
+        guard cookLink != nil else {
+            return
+        }
+        let progress = RecipePageChecks(cook: pageCook)
         shoppingScaleFactor = progress.scaleFactor
         checkedRecipeIngredientIDs = progress.checkedIngredientIDs
         checkedRecipeStepDependencyIDs = progress.checkedStepDependencyIDs
@@ -1507,20 +1625,28 @@ struct RecipeDetailView: View {
         )
     }
 
+    /// The page's scale and checks into the cook's progress, which keeps them for cook mode, the next visit, a relaunch
+    /// and the cook's other devices.
     private func persistRecipeProgress(
         scaleFactor: Double,
         checkedIngredientIDs: Set<String>,
         checkedStepDependencyIDs: Set<String>
     ) {
-        RecipePageProgressStore().save(
+        guard let cookLink else {
+            return
+        }
+        let cook = pageCook
+        let next = cook.applyingPageChecks(
             RecipePageChecks(
                 scaleFactor: scaleFactor,
                 checkedIngredientIDs: checkedIngredientIDs,
                 checkedStepDependencyIDs: checkedStepDependencyIDs
             ),
-            recipeID: viewModel.id,
             updatedAt: timestamp()
         )
+        if next != cook {
+            cookLink.record(next)
+        }
     }
 
     private func normalizedScaleFactor(_ value: Double) -> Double {

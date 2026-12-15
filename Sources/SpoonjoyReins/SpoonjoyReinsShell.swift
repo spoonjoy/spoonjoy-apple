@@ -83,8 +83,6 @@ public struct SpoonjoyReinsPageState {
     public internal(set) var recipeCatalogs: [String: RecipeCatalogState] = [:]
     /// The Search tab's last run (Nodes/SearchNode.swift).
     public internal(set) var search: SearchSurfaceViewModel?
-    /// The recipe page's scale and checks, by recipe, and whether its Serves stepper is open (Nodes/RecipeNode.swift).
-    public internal(set) var recipePages = SpoonjoyReinsRecipePages()
     /// The link typed into Add a recipe (Nodes/AddRecipeNode.swift).
     public internal(set) var addRecipeLink = ""
     /// Each recipe page's Send to Reminders flow (RecipeDetailView's `@State remindersSender`).

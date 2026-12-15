@@ -57,15 +57,7 @@ struct CookModeRouteView: View {
                 CookModeView(
                     viewModel: CookModeViewModel(recipe: recipe, progress: restoredProgress(for: recipe)),
                     incomingProgress: restoredProgress(for: recipe),
-                    recipePageScale: RecipePageProgressStore().scaleFactor(recipeID: recipe.id),
                     progressDidChange: progressDidChange,
-                    scaleDidChange: { scale in
-                        RecipePageProgressStore().setScaleFactor(
-                            scale,
-                            recipeID: recipe.id,
-                            updatedAt: ISO8601DateFormatter().string(from: Date())
-                        )
-                    },
                     shoppingViewModel: shoppingViewModel,
                     performShoppingAction: performShoppingAction,
                     close: close

@@ -198,6 +198,35 @@ public struct CookModeProgress: Codable, Equatable {
         )
     }
 
+    /// The cook's progress as the recipe now stands, which the recipe page and cook mode share: saved progress keeps its
+    /// checks, step, scale, cook and what its checks started, read against the recipe's own steps and ingredients as cook
+    /// mode does when it opens; with nothing saved, a new cook.
+    public static func current(for recipe: Recipe, saved: CookModeProgress?, startedAt: String) -> CookModeProgress {
+        guard let saved else {
+            return .starting(recipe: recipe, startedAt: startedAt)
+        }
+        guard !recipe.steps.isEmpty, let restored = try? restore(from: saved.snapshot(), recipe: recipe) else {
+            return saved
+        }
+        return restored
+    }
+
+    /// This cook with the recipe page's scale and checks: a check or a scale on the page is the cook's own, as in cook
+    /// mode. The step, the cook and what its checks started stay as they are; with nothing changed, so does the progress.
+    public func applyingPageChecks(_ checks: RecipePageChecks, updatedAt: String) -> CookModeProgress {
+        guard RecipePageChecks(cook: self) != checks else {
+            return self
+        }
+        return copy(
+            scaleFactor: checks.scaleFactor,
+            checkedIngredientIDs: checkedIngredientIDs.filter(checks.checkedIngredientIDs.contains)
+                + checks.checkedIngredientIDs.subtracting(checkedIngredientIDs).sorted(),
+            checkedStepOutputUseIDs: checkedStepOutputUseIDs.filter(checks.checkedStepDependencyIDs.contains)
+                + checks.checkedStepDependencyIDs.subtracting(checkedStepOutputUseIDs).sorted(),
+            updatedAt: updatedAt
+        )
+    }
+
     /// This cook remembering that checks started, or found started, these steps' timers. When it was last changed stays
     /// as it was: remembering a start is not the cook changing their progress.
     public func rememberingAutoStarted(_ stepIDs: [String]) -> CookModeProgress {

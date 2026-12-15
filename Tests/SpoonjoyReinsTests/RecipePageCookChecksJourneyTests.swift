@@ -143,9 +143,11 @@ struct RecipePageCookChecksJourneyTests {
         try await headless {
             let app = try await HeadlessApp.launch(Self.kitchen)
             try await openRecipe(app, checking: [Self.lemon])
+            #expect(app.shell.content.cookProgress(for: Self.recipe)?.checkedIngredientIDs == [Self.lemon], "the page's check is the first chef's cook")
             var another = app.fixtures
             another.vault = try Self.anotherChef()
             try await app.relaunch(fixtures: another)
+            #expect(app.shell.content.cookProgress(for: Self.recipe) == nil, "another chef inherited the first chef's cook")
             #expect(
                 app.shell.recipePageProgress.snapshot(recipeID: Self.recipe)?.checkedIngredientIDs.isEmpty ?? true,
                 "another chef's recipe page would open on the first chef's checks"
