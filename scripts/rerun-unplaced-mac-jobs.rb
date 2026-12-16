@@ -91,9 +91,23 @@ module RerunUnplacedMacJobs
     number = branch[QUEUE_BRANCH, 1] or raise "#{branch} is not a merge-queue branch"
     owner, name = repo.split("/")
     query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number)" \
-            "{id number state isInMergeQueue comments(last:100){nodes{body}}}}}"
+            "{id number state isInMergeQueue mergeQueueEntry{headCommit{oid}} comments(last:100){nodes{body}}}}}"
     JSON.parse(gh("api", "graphql", "-f", "query=#{query}", "-F", "owner=#{owner}", "-F", "name=#{name}", "-F", "number=#{number}",
                   token: token)).dig("data", "repository", "pullRequest")
+  end
+
+  def pause(seconds) = sleep(seconds)
+
+  # The run can finish before GitHub drops the entry that just failed. Wait for it to go, so it isn't read as
+  # "already back in the queue" (#520).
+  def without_failed_entry(repo, branch, failed_sha, pr, token)
+    8.times do
+      return pr unless pr["isInMergeQueue"] && pr.dig("mergeQueueEntry", "headCommit", "oid") == failed_sha
+
+      pause(15)
+      pr = queued_pull_request(repo, branch, token)
+    end
+    raise "The merge queue still holds ##{pr['number']}'s failed entry after 2 minutes: put it back by hand"
   end
 
   def requeue(repo, pr, reason, token)
@@ -130,7 +144,9 @@ module RerunUnplacedMacJobs
     action, reason = decide(event: run["event"], attempt: attempt, jobs: jobs)
     puts "#{action}: #{reason}"
     gh("run", "rerun", run_id.to_s, "--failed", "--repo", repo) if action == :rerun
-    requeue(repo, pr, reason, token) if action == :requeue
+    return unless action == :requeue
+
+    requeue(repo, without_failed_entry(repo, run["head_branch"], run["head_sha"], pr, token), reason, token)
   end
 end
 
