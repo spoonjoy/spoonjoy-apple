@@ -145,6 +145,16 @@ def check_warning_script_behavior
       record_failure("warning script failure should report the warning line")
     end
 
+    # Parallel tests interleave stderr into stdout, so the probe can land mid-line (#521's Swift tests).
+    spliced_scaler_log = dir_path.join("spliced-scaler.log")
+    spliced_scaler_log.write("◇ Test case passing 1 argument colour → Day.paper = cookboIOServiceMatchingfailed for: AppleM2ScalerParavirtDriver\n")
+    spliced_other_log = dir_path.join("spliced-other.log")
+    spliced_other_log.write("◇ Test case cookboIOServiceMatchingfailed for: UnexpectedScalerDriver\n")
+    spliced_scaler, = run_command("ruby", WARNING_SCRIPT.to_s, "--log", spliced_scaler_log.to_s)
+    record_failure("warning script must allow the scaler probe spliced into another line") unless spliced_scaler
+    spliced_other, = run_command("ruby", WARNING_SCRIPT.to_s, "--log", spliced_other_log.to_s)
+    record_failure("warning script must fail on another driver's probe spliced into a line") if spliced_other
+
     scaler_diagnostic, = run_command(
       "ruby",
       WARNING_SCRIPT.to_s,
