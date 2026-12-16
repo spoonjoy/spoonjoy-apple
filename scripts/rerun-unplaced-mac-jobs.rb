@@ -2,7 +2,10 @@
 
 # Reruns a pull request's Native run when its only failures are jobs GitHub's hosted macOS pool never placed: they wait
 # 15 to 35 minutes with no runner, then GitHub cancels them with "The job was not acquired by Runner of type hosted even
-# after multiple attempts" (#450). Up to attempt 3; a run with any other failure is left for a person.
+# after multiple attempts" (#450). Up to attempt 3; a run with any other failure is left for a person. A merge-queue run
+# that fails only that way has already dropped its pull request from the queue, so the pull request is put back in it
+# instead, with a comment that counts toward the same 3 attempts (#514). The Ouro Current app enqueues: an entry the
+# workflow's own token enqueues starts no merge_group run (ourostack/gatefold's requeue.yml), so it would stall.
 #
 # Run: ruby scripts/rerun-unplaced-mac-jobs.rb (in rerun-unplaced-mac-jobs.yml; tests in
 # scripts/test/rerun_unplaced_mac_jobs_test.rb)
@@ -60,9 +63,13 @@ module RerunUnplacedMacJobs
       job["messages"].any? { |message| message.include?(UNPLACED) }
   end
 
-  # Returns [:rerun or :none, reason].
+  REQUEUE_MARKER = "<!-- rerun-unplaced-mac-jobs:requeued -->"
+  QUEUE_BRANCH = %r{\Agh-readonly-queue/[^/]+/pr-(\d+)-}
+
+  # Returns [:rerun, :requeue or :none, reason]. For a merge-queue run, attempt counts the times its pull request was
+  # put back, plus one.
   def decide(event:, attempt:, jobs:)
-    return [:none, "#{event} runs are not rerun: only a pull request's run still has a check waiting on it"] unless event == "pull_request"
+    return [:none, "#{event} runs are not rerun: no check is waiting on them"] unless %w[pull_request merge_group].include?(event)
 
     failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
     unplaced, other = failed.partition { |job| unplaced?(job) }
@@ -70,14 +77,33 @@ module RerunUnplacedMacJobs
     return [:none, "#{other.map { |job| job['name'] }.join(', ')} failed for another reason"] unless other.empty?
     return [:none, "attempt #{attempt} was the last: #{unplaced.map { |job| job['name'] }.join(', ')} still went unplaced"] if attempt >= LAST_ATTEMPT
 
-    [:rerun, "GitHub never placed #{unplaced.map { |job| job['name'] }.join(', ')} on attempt #{attempt}"]
+    [event == "merge_group" ? :requeue : :rerun, "GitHub never placed #{unplaced.map { |job| job['name'] }.join(', ')} on attempt #{attempt}"]
   end
 
-  def gh(*args)
-    out, status = Open3.capture2("gh", *args)
+  def gh(*args, token: nil)
+    out, status = Open3.capture2(token ? { "GH_TOKEN" => token } : {}, "gh", *args)
     raise "gh #{args.first(3).join(' ')} failed" unless status.success?
 
     out
+  end
+
+  def queued_pull_request(repo, branch, token)
+    number = branch[QUEUE_BRANCH, 1] or raise "#{branch} is not a merge-queue branch"
+    owner, name = repo.split("/")
+    query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number)" \
+            "{id number state isInMergeQueue comments(last:100){nodes{body}}}}}"
+    JSON.parse(gh("api", "graphql", "-f", "query=#{query}", "-F", "owner=#{owner}", "-F", "name=#{name}", "-F", "number=#{number}",
+                  token: token)).dig("data", "repository", "pullRequest")
+  end
+
+  def requeue(repo, pr, reason, token)
+    return puts("##{pr['number']} is #{pr['state'].downcase}, not requeued") unless pr["state"] == "OPEN"
+    return puts("##{pr['number']} is already back in the queue") if pr["isInMergeQueue"]
+
+    gh("api", "graphql", "-f", "query=mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{position}}}",
+       "-f", "id=#{pr['id']}", token: token)
+    gh("pr", "comment", pr["number"].to_s, "--repo", repo, "--body",
+       "Put back in the merge queue: #{reason}, so the queue dropped it (#514).\n\n#{REQUEUE_MARKER}", token: token)
   end
 
   def main(env = ENV)
@@ -93,9 +119,18 @@ module RerunUnplacedMacJobs
       annotations = JSON.parse(gh("api", "repos/#{repo}/check-runs/#{job['id']}/annotations"))
       job["messages"] = annotations.map { |annotation| annotation["message"].to_s }
     end
-    action, reason = decide(event: run["event"], attempt: run["run_attempt"], jobs: jobs)
+    attempt = run["run_attempt"]
+    if run["event"] == "merge_group"
+      token = env["QUEUE_TOKEN"].to_s
+      raise "No Ouro Current app token (vars.OURO_CURRENT_CLIENT_ID): put #{run['head_branch']}'s pull request back by hand" if token.empty?
+
+      pr = queued_pull_request(repo, run["head_branch"], token)
+      attempt = pr["comments"]["nodes"].count { |comment| comment["body"].include?(REQUEUE_MARKER) } + 1
+    end
+    action, reason = decide(event: run["event"], attempt: attempt, jobs: jobs)
     puts "#{action}: #{reason}"
     gh("run", "rerun", run_id.to_s, "--failed", "--repo", repo) if action == :rerun
+    requeue(repo, pr, reason, token) if action == :requeue
   end
 end
 

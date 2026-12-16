@@ -2,8 +2,8 @@ name: Rerun unplaced macOS jobs
 
 # GitHub's hosted macOS pool sometimes never places a job and cancels it after 15 to 35 minutes (#450). When a pull
 # request's Native run fails only that way, this reruns its failed jobs, up to attempt 3
-# (scripts/rerun-unplaced-mac-jobs.rb). Merge-queue entries are already out of the queue by then, so they are requeued
-# by hand.
+# (scripts/rerun-unplaced-mac-jobs.rb). A merge-queue entry is already out of the queue by then, so the Ouro Current app
+# puts its pull request back in the queue instead.
 #
 # Sometimes GitHub neither places such a job nor cancels it (#460's Reins journeys, over an hour on 2026-11-24), and it
 # holds its lane's group meanwhile. Every 10 minutes the sweep restarts a pull request's Native run whose hosted macOS
@@ -24,16 +24,29 @@ permissions:
 
 jobs:
   rerun:
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'failure'
+    if: >-
+      contains(fromJSON('["pull_request","merge_group"]'), github.event.workflow_run.event) &&
+      github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - name: Rerun the jobs GitHub never placed
+      # Contents and pull requests write on this repository only. The workflow's own token can't enqueue: its entry
+      # would start no merge_group run.
+      - name: Sign in as the Ouro Current app
+        id: app-token
+        if: github.event.workflow_run.event == 'merge_group' && vars.OURO_CURRENT_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.OURO_CURRENT_CLIENT_ID }}
+          private-key: ${{ secrets.OURO_CURRENT_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+      - name: Rerun the jobs GitHub never placed, or put a merge-queue entry back
         env:
           GH_TOKEN: ${{ github.token }}
+          QUEUE_TOKEN: ${{ steps.app-token.outputs.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: ruby scripts/rerun-unplaced-mac-jobs.rb
 
