@@ -4,7 +4,8 @@
 #
 # GitHub's hosted macOS pool sometimes never places a job and cancels it after 15 to 35 minutes with "The job was not
 # acquired by Runner of type hosted even after multiple attempts" (#450). A pull request's Native run with only such
-# jobs failing gets its failed jobs rerun, a bounded number of times; anything else is left alone.
+# jobs failing gets its failed jobs rerun, and a merge-queue entry its pull request put back in the queue, a bounded
+# number of times; anything else is left alone.
 require "json"
 require "minitest/autorun"
 require "time"
@@ -50,12 +51,82 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_includes reason, "attempt 3"
   end
 
-  # A merge-queue entry is already out of the queue when its run fails, so a rerun can't put it back; and a run for a
-  # push to main has nothing waiting on it. Only pull request runs are rerun.
-  def test_reruns_only_pull_request_runs
-    jobs = [job("Reins journeys", "cancelled", runner: "", messages: [UNPLACED])]
-    assert_equal :none, decide(event: "merge_group", jobs: jobs).first
+  # A merge-queue entry is already out of the queue when its run fails, so a rerun can't put it back: its pull request
+  # goes back in the queue instead (#511 dropped three times on 2026-12-15 for this alone, #514). A run for a push to
+  # main has nothing waiting on it.
+  def test_requeues_a_merge_queue_entry_and_leaves_pushes_alone
+    jobs = [job("App bundle", "cancelled", runner: "", messages: [UNPLACED])]
+    assert_equal :requeue, decide(event: "merge_group", jobs: jobs).first
+    assert_equal :none, decide(event: "merge_group", attempt: 3, jobs: jobs).first
     assert_equal :none, decide(event: "push", jobs: jobs).first
+  end
+
+  QUEUE_RUN = { "event" => "merge_group", "run_attempt" => 1,
+                "head_branch" => "gh-readonly-queue/main/pr-511-de9b95d71059dd5b0c68a9ea52b3e3b22d4732ca" }.freeze
+
+  # Runs main against a fake gh: the run's jobs failed as given, and #511 is in the given state with the given comments.
+  def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" })
+    calls = []
+    pull = { "id" => "PR_511", "number" => 511, "state" => "OPEN", "isInMergeQueue" => false,
+             "comments" => { "nodes" => comments.map { |body| { "body" => body } } } }.merge(pr)
+    fake = lambda do |*args|
+      calls << args
+      case args.join(" ")
+      when %r{runs/9/attempts/1/jobs} then JSON.generate([{ "jobs" => jobs }])
+      when %r{runs/9\z} then JSON.generate(QUEUE_RUN)
+      when /check-runs/ then JSON.generate([{ "message" => UNPLACED }])
+      when /pullRequest\(number/ then JSON.generate("data" => { "repository" => { "pullRequest" => pull } })
+      else ""
+      end
+    end
+    original = RerunUnplacedMacJobs.method(:gh)
+    RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
+    out, = capture_io { RerunUnplacedMacJobs.main({ "GITHUB_REPOSITORY" => "o/r", "RUN_ID" => "9" }.merge(env)) }
+    [out, calls]
+  ensure
+    RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
+  end
+
+  def unplaced_job
+    { "id" => 1, "name" => "App bundle", "conclusion" => "cancelled", "runner_name" => "" }
+  end
+
+  def enqueued?(calls)
+    calls.any? { |call| call.join(" ").include?("enqueuePullRequest") }
+  end
+
+  def test_puts_the_pull_request_back_in_the_queue_as_the_app_and_says_so
+    out, calls = run_main(jobs: [unplaced_job])
+    assert_includes out, "requeue: GitHub never placed App bundle on attempt 1"
+    enqueue = calls.find { |call| call.join(" ").include?("enqueuePullRequest") }
+    assert_includes enqueue, "id=PR_511"
+    assert_equal({ token: "app" }, enqueue.last, "the workflow's own token would start no merge_group run")
+    comment = calls.find { |call| call.first(2) == %w[pr comment] }
+    assert_equal "511", comment[2]
+    assert_includes comment[comment.index("--body") + 1], RerunUnplacedMacJobs::REQUEUE_MARKER
+    refute(calls.any? { |call| call.first(2) == %w[run rerun] }, "rerunning a merge-group run doesn't requeue")
+  end
+
+  def test_counts_earlier_requeues_toward_the_attempt_limit
+    marker = RerunUnplacedMacJobs::REQUEUE_MARKER
+    out, calls = run_main(jobs: [unplaced_job], comments: ["Put back. #{marker}", "lgtm"])
+    assert_includes out, "on attempt 2"
+    assert enqueued?(calls)
+    out, calls = run_main(jobs: [unplaced_job], comments: [marker, marker])
+    assert_includes out, "attempt 3 was the last"
+    refute enqueued?(calls)
+  end
+
+  def test_leaves_a_closed_already_queued_or_really_failed_entry_out
+    refute enqueued?(run_main(jobs: [unplaced_job], pr: { "state" => "MERGED" }).last)
+    refute enqueued?(run_main(jobs: [unplaced_job], pr: { "isInMergeQueue" => true }).last), "someone already put it back"
+    failed = { "id" => 2, "name" => "Swift tests", "conclusion" => "failure", "runner_name" => "GitHub Actions 3" }
+    refute enqueued?(run_main(jobs: [unplaced_job, failed]).last)
+  end
+
+  def test_without_the_app_it_fails_loudly_instead_of_enqueueing_with_a_token_that_stalls
+    error = assert_raises(RuntimeError) { run_main(jobs: [unplaced_job], env: {}) }
+    assert_includes error.message, "by hand"
   end
 
   # Sometimes GitHub neither places a job nor cancels it: on 2026-11-24 #460's Reins journeys sat queued with no runner
@@ -124,7 +195,10 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal({ "actions" => "write", "checks" => "read" }, wf["permissions"])
     job = wf["jobs"].fetch("rerun")
     assert_match(/ubuntu/, job["runs-on"])
-    assert_includes job["if"], "github.event.workflow_run.event == 'pull_request'"
+    assert_includes job["if"], %(["pull_request","merge_group"])
+    app = job["steps"].find { |step| step["id"] == "app-token" }
+    assert_match(%r{\Aactions/create-github-app-token@\h{40} }, "#{app['uses']} ")
+    assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
   end
 
   # A run whose other jobs wait in their lanes reports "pending", not "queued": on 2026-12-14 #488's App bundle sat
