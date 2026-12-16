@@ -20,10 +20,9 @@ end
 
 fail_check("at least one --log is required") if options[:logs].empty?
 
-# GitHub-hosted Apple Silicon emits this virtualization driver probe despite successful image tests.
-BENIGN_FULL_LINE_DIAGNOSTICS = [
-  "IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver"
-].freeze
+# GitHub-hosted Apple Silicon emits this virtualization driver probe despite successful image tests. It goes to
+# stderr, so under parallel tests it can land in the middle of another line; it is removed wherever it appears.
+BENIGN_DIAGNOSTIC_TEXT = "IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver"
 
 # Xcode's App Intents metadata step says this, behind a timestamp, for a package framework that uses no App Intents
 # (OuroFeelRecorderInjectable's OuroFeelCore, built for the Feel UI tests): nothing was wrong, there was nothing to extract.
@@ -50,10 +49,10 @@ options[:logs].each do |log_path|
 
   path.each_line.with_index(1) do |line, number|
     diagnostic = line.chomp
-    next if BENIGN_FULL_LINE_DIAGNOSTICS.include?(diagnostic)
     next if BENIGN_DIAGNOSTIC_PATTERNS.any? { |pattern| diagnostic.match?(pattern) }
 
-    diagnostic_lines << "#{path}:#{number}: #{diagnostic}" if diagnostic_patterns.any? { |pattern| line.match?(pattern) }
+    remaining = diagnostic.gsub(BENIGN_DIAGNOSTIC_TEXT, "")
+    diagnostic_lines << "#{path}:#{number}: #{diagnostic}" if diagnostic_patterns.any? { |pattern| remaining.match?(pattern) }
   end
 end
 
