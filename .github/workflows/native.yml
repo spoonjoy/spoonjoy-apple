@@ -191,8 +191,9 @@ jobs:
           set -euo pipefail
           coverage_log="$RUNNER_TEMP/swift-coverage.log"
           # The Reins journeys job runs SpoonjoyReinsTests alone: their network guard is process-wide, so here it would
-          # also catch requests from unrelated tests running beside them.
-          swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors --skip SpoonjoyReinsTests 2>&1 | tee "$coverage_log"
+          # also catch requests from unrelated tests running beside them. Tests run on parallel threads, so coverage
+          # counters are updated atomically: plain ones lose updates and a covered branch can read 0 (#327, #266).
+          swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests 2>&1 | tee "$coverage_log"
           ruby scripts/fail-on-warning.rb --log "$coverage_log"
           coverage_json="$(swift test --show-codecov-path)"
           ruby scripts/enforce-swift-coverage.rb --coverage-json "$coverage_json" --minimum 100 --include 'Sources/SpoonjoyCore'
