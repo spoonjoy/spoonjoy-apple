@@ -739,7 +739,6 @@ async function installLaunchd() {
     writeFileSync(plistPath, buildPlist(item.values), { mode: 0o644 });
     runLaunchctl(["bootout", `gui/${uid}`, plistPath], { allowFailure: true });
     runLaunchctl(["bootstrap", `gui/${uid}`, plistPath]);
-    runLaunchctl(["kickstart", "-k", `gui/${uid}/${item.label}`]);
     results.push({ label: item.label, plistPath });
   }
 
