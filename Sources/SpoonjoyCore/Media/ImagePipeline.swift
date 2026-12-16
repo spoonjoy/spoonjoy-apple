@@ -170,7 +170,8 @@ public actor ImagePipeline {
     private let disk: ImageDiskCache
     private let fetcher: any ImageDataFetching
     private let retryDelays: [Duration]
-    private let abandonGrace: Duration
+    /// Runs an action once the grace period has passed; tests pass one they fire by hand.
+    private let afterGrace: @Sendable (@escaping @Sendable () async -> Void) -> Void
     private var downloads: [String: Download] = [:]
 
     public init(
@@ -180,11 +181,26 @@ public actor ImagePipeline {
         retryDelays: [Duration] = ImagePipeline.defaultRetryDelays,
         abandonGrace: Duration = ImagePipeline.defaultAbandonGrace
     ) {
+        self.init(disk: disk, fetcher: fetcher, memory: memory, retryDelays: retryDelays) { action in
+            Task {
+                try? await Task.sleep(for: abandonGrace)
+                await action()
+            }
+        }
+    }
+
+    init(
+        disk: ImageDiskCache,
+        fetcher: any ImageDataFetching,
+        memory: ImageMemoryCache = ImageMemoryCache(),
+        retryDelays: [Duration] = ImagePipeline.defaultRetryDelays,
+        afterGrace: @escaping @Sendable (@escaping @Sendable () async -> Void) -> Void
+    ) {
         self.disk = disk
         self.fetcher = fetcher
         self.memory = memory
         self.retryDelays = retryDelays
-        self.abandonGrace = abandonGrace
+        self.afterGrace = afterGrace
     }
 
     /// The production pipeline: a bounded disk cache under `cachesDirectory`.
@@ -327,9 +343,8 @@ public actor ImagePipeline {
             if download.waiters == 0 {
                 download.abandonments += 1
                 let abandonment = download.abandonments
-                Task { [abandonGrace] in
-                    try? await Task.sleep(for: abandonGrace)
-                    self.cancelIfAbandoned(key: key, task: task, abandonment: abandonment)
+                afterGrace {
+                    await self.cancelIfAbandoned(key: key, task: task, abandonment: abandonment)
                 }
             }
             downloads[key] = download

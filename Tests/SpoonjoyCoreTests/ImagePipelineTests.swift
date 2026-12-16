@@ -77,6 +77,73 @@ private actor ScriptedFetcher: ImageDataFetching {
     }
 }
 
+/// Holds every download open until the test calls `open()`; records a cancelled download.
+private actor GatedFetcher: ImageDataFetching {
+    private(set) var count = 0
+    private(set) var wasCancelled = false
+    private var isOpen = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func fetch(_ url: URL) async throws -> Data {
+        count += 1
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if isOpen { continuation.resume() } else { waiting = continuation }
+            }
+        } onCancel: {
+            Task { await self.cancel() }
+        }
+        if wasCancelled {
+            throw CancellationError()
+        }
+        return makeImageData()
+    }
+
+    func open() {
+        isOpen = true
+        waiting?.resume()
+        waiting = nil
+    }
+
+    private func cancel() {
+        wasCancelled = true
+        waiting?.resume()
+        waiting = nil
+    }
+
+    func waitUntilStarted() async {
+        while count == 0 {
+            await Task.yield()
+        }
+    }
+
+    func waitUntilCancelled() async {
+        while !wasCancelled {
+            await Task.yield()
+        }
+    }
+}
+
+/// Grace periods that end only when the test fires them, in any order.
+private final class ManualGrace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var actions: [@Sendable () async -> Void] = []
+
+    func schedule(_ action: @escaping @Sendable () async -> Void) {
+        lock.withLock { actions.append(action) }
+    }
+
+    func fire(_ index: Int) async {
+        await lock.withLock { actions[index] }()
+    }
+
+    func waitForCount(_ count: Int) async {
+        while lock.withLock({ actions.count }) < count {
+            await Task.yield()
+        }
+    }
+}
+
 private struct FetchFailure: Error {}
 
 private final class Clock: @unchecked Sendable {
@@ -597,22 +664,38 @@ struct ImagePipelineTests {
 
     @Test("the grace period runs from the last caller to leave, not the first")
     func graceRestartsWhenTheLastCallerLeaves() async {
-        let fetcher = ScriptedFetcher(result: .success(makeImageData()), delay: .seconds(3))
-        let pipeline = ImagePipeline(disk: ImageDiskCache(directory: temporaryDirectory()), fetcher: fetcher, abandonGrace: .seconds(1))
+        let fetcher = GatedFetcher()
+        let grace = ManualGrace()
+        let pipeline = ImagePipeline(disk: ImageDiskCache(directory: temporaryDirectory()), fetcher: fetcher, afterGrace: grace.schedule)
         let first = Task { await pipeline.image(for: coverURL, maxPixelSize: 256) }
         await fetcher.waitUntilStarted()
         first.cancel()
-        try? await Task.sleep(for: .milliseconds(300))
+        await grace.waitForCount(1)
         let second = Task { await pipeline.image(for: coverURL, maxPixelSize: 256) }
-        try? await Task.sleep(for: .milliseconds(300))
         second.cancel()
-        // Past the first caller's grace period but well inside the second's: the download must still be running.
-        try? await Task.sleep(for: .milliseconds(700))
+        await grace.waitForCount(2)
+        // The first caller's grace period ends after the second caller left: the download must keep running.
+        await grace.fire(0)
+        await fetcher.open()
         #expect(await pipeline.image(for: coverURL, maxPixelSize: 256) != nil)
         #expect(await fetcher.count == 1)
         #expect(await fetcher.wasCancelled == false)
         #expect(await first.value == nil)
         #expect(await second.value == nil)
+    }
+
+    @Test("the newest grace period cancels a download nobody came back for")
+    func graceCancelsAnAbandonedDownload() async {
+        let fetcher = GatedFetcher()
+        let grace = ManualGrace()
+        let pipeline = ImagePipeline(disk: ImageDiskCache(directory: temporaryDirectory()), fetcher: fetcher, afterGrace: grace.schedule)
+        let first = Task { await pipeline.image(for: coverURL, maxPixelSize: 256) }
+        await fetcher.waitUntilStarted()
+        first.cancel()
+        await grace.waitForCount(1)
+        await grace.fire(0)
+        #expect(await first.value == nil)
+        await fetcher.waitUntilCancelled()
     }
 
     @Test("a download that finishes during the grace period is kept on disk")
