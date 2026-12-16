@@ -379,6 +379,10 @@ jobs:
         || 'spoonjoy-macos-lane-a' }}
       queue: max
     timeout-minutes: 30
+    # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
+    # and the index store is only for editors. Warnings are errors in the project's own settings.
+    env:
+      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -404,9 +408,9 @@ jobs:
           set -euo pipefail
           ios_build_log="$RUNNER_TEMP/xcode-ios-build.log"
           macos_build_log="$RUNNER_TEMP/xcode-macos-build.log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES build 2>&1 | tee "$ios_build_log"
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build 2>&1 | tee "$ios_build_log"
           ruby scripts/fail-on-warning.rb --log "$ios_build_log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES build 2>&1 | tee "$macos_build_log"
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_build_log"
           ruby scripts/fail-on-warning.rb --log "$macos_build_log"
       # The App Intents X-ray job reads the iOS app's App Intents metadata, Info.plist and any skills bundles; only
       # this runner has the iOS 27 SDK to build them, so they travel as a small artifact.
@@ -468,9 +472,9 @@ jobs:
           set -euo pipefail
           ios_release_log="$RUNNER_TEMP/xcode-ios-release-build.log"
           macos_release_log="$RUNNER_TEMP/xcode-macos-release-build.log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES build 2>&1 | tee "$ios_release_log"
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration Release -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build 2>&1 | tee "$ios_release_log"
           ruby scripts/fail-on-warning.rb --log "$ios_release_log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration Release -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES build 2>&1 | tee "$macos_release_log"
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration Release -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_release_log"
           ruby scripts/fail-on-warning.rb --log "$macos_release_log"
 
   app-intents-xray:
