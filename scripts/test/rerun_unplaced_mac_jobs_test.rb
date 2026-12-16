@@ -61,30 +61,50 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal :none, decide(event: "push", jobs: jobs).first
   end
 
-  QUEUE_RUN = { "event" => "merge_group", "run_attempt" => 1,
+  QUEUE_RUN = { "event" => "merge_group", "run_attempt" => 1, "head_sha" => "failedsha",
                 "head_branch" => "gh-readonly-queue/main/pr-511-de9b95d71059dd5b0c68a9ea52b3e3b22d4732ca" }.freeze
 
   # Runs main against a fake gh: the run's jobs failed as given, and #511 is in the given state with the given comments.
-  def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" })
+  # Later reads of the pull request return the states in `later`, one per read, then keep the last.
+  def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" }, later: [])
     calls = []
-    pull = { "id" => "PR_511", "number" => 511, "state" => "OPEN", "isInMergeQueue" => false,
+    pull = { "id" => "PR_511", "number" => 511, "state" => "OPEN", "isInMergeQueue" => false, "mergeQueueEntry" => nil,
              "comments" => { "nodes" => comments.map { |body| { "body" => body } } } }.merge(pr)
+    reads = [pull] + later.map { |state| pull.merge(state) }
     fake = lambda do |*args|
       calls << args
       case args.join(" ")
       when %r{runs/9/attempts/1/jobs} then JSON.generate([{ "jobs" => jobs }])
       when %r{runs/9\z} then JSON.generate(QUEUE_RUN)
       when /check-runs/ then JSON.generate([{ "message" => UNPLACED }])
-      when /pullRequest\(number/ then JSON.generate("data" => { "repository" => { "pullRequest" => pull } })
+      when /pullRequest\(number/
+        JSON.generate("data" => { "repository" => { "pullRequest" => reads.size > 1 ? reads.shift : reads.first } })
       else ""
       end
     end
     original = RerunUnplacedMacJobs.method(:gh)
+    original_pause = RerunUnplacedMacJobs.method(:pause)
     RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
+    RerunUnplacedMacJobs.define_singleton_method(:pause) { |_seconds| calls << [:pause] }
     out, = capture_io { RerunUnplacedMacJobs.main({ "GITHUB_REPOSITORY" => "o/r", "RUN_ID" => "9" }.merge(env)) }
     [out, calls]
   ensure
     RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
+    RerunUnplacedMacJobs.define_singleton_method(:pause, original_pause) if original_pause
+  end
+
+  # #520 on 2026-12-16: the job read the pull request before GitHub had dropped the entry that just failed.
+  def test_waits_for_the_queue_to_drop_the_entry_that_failed_then_requeues
+    failing_entry = { "isInMergeQueue" => true, "mergeQueueEntry" => { "headCommit" => { "oid" => "failedsha" } } }
+    out, calls = run_main(jobs: [unplaced_job], pr: failing_entry, later: [failing_entry, { "isInMergeQueue" => false }])
+    assert enqueued?(calls), out
+    assert_equal 2, calls.count { |call| call == [:pause] }
+  end
+
+  def test_gives_up_loudly_if_the_failed_entry_never_leaves
+    failing_entry = { "isInMergeQueue" => true, "mergeQueueEntry" => { "headCommit" => { "oid" => "failedsha" } } }
+    error = assert_raises(RuntimeError) { run_main(jobs: [unplaced_job], pr: failing_entry) }
+    assert_includes error.message, "by hand"
   end
 
   def unplaced_job
@@ -119,7 +139,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
 
   def test_leaves_a_closed_already_queued_or_really_failed_entry_out
     refute enqueued?(run_main(jobs: [unplaced_job], pr: { "state" => "MERGED" }).last)
-    refute enqueued?(run_main(jobs: [unplaced_job], pr: { "isInMergeQueue" => true }).last), "someone already put it back"
+    refute enqueued?(run_main(jobs: [unplaced_job], pr: { "isInMergeQueue" => true, "mergeQueueEntry" => { "headCommit" => { "oid" => "newsha" } } }).last),
+           "someone already put it back"
     failed = { "id" => 2, "name" => "Swift tests", "conclusion" => "failure", "runner_name" => "GitHub Actions 3" }
     refute enqueued?(run_main(jobs: [unplaced_job, failed]).last)
   end
