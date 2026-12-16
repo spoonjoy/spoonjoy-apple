@@ -328,7 +328,7 @@ run_required "xcode version" "$apple_dir/matrix-xcode-version.log" bash -c 'xcod
 run_required "ruby bundle check" "$apple_dir/matrix-bundle-check.log" scripts/bundle-check.sh || overall_status=1
 run_required "ruby advisory scan" "$apple_dir/matrix-ruby-advisory-scan.log" ruby scripts/scan-ruby-advisories.rb --output "$apple_dir/matrix-ruby-advisory-report.json" || overall_status=1
 run_required "swift tests" "$apple_dir/matrix-swift-test.log" swift test --disable-xctest --parallel -Xswiftc -warnings-as-errors || overall_status=1
-run_required "swift coverage test" "$apple_dir/matrix-coverage-test.log" swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors || overall_status=1
+run_required "swift coverage test" "$apple_dir/matrix-coverage-test.log" swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all || overall_status=1
 run_required "swift coverage path" "$coverage_json_path" swift test --show-codecov-path || overall_status=1
 if [[ -f "$coverage_json_path" ]]; then
   coverage_json="$(tail -n 1 "$coverage_json_path")"
