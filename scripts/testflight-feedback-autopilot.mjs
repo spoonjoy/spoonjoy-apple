@@ -10,6 +10,7 @@ import {
   DEFAULT_MAX_LAUNCH_ATTEMPTS,
   classifyCodexExit,
   normalizeOuroTimeoutMs,
+  launchdRepoIssues,
   reconcileEventId,
   shouldRelaunchFeedback,
 } from "./testflight-feedback-autopilot-policy.mjs";
@@ -713,6 +714,9 @@ async function retryFeedback() {
 
 async function installLaunchd() {
   ensureRuntime();
+  const repoTarget = inspectRepoTarget();
+  const refusals = [...repoTarget.issues, ...repoTarget.launchdIssues];
+  if (refusals.length > 0) throw new Error(`Refusing to install launchd jobs: ${refusals.join("; ")}`);
   const uid = currentUserId();
   const nodePath = resolveExecutable("node", process.execPath);
   const codexPath = resolveExecutable("codex", DEFAULT_CODEX);
@@ -1303,6 +1307,7 @@ function inspectRepoTarget(repo = DEFAULT_REPO) {
     head: null,
     minimumCommit: DEFAULT_REPO_MIN_COMMIT,
     issues: [],
+    launchdIssues: [],
   };
   if (!result.exists) {
     result.issues.push(`repo path does not exist: ${repo}`);
@@ -1315,6 +1320,13 @@ function inspectRepoTarget(repo = DEFAULT_REPO) {
     return result;
   }
   result.head = head.stdout.trim();
+  const git = (...args) => runBoundedCommand("/usr/bin/git", ["-C", repo, ...args]).stdout.trim();
+  result.launchdIssues = launchdRepoIssues({
+    repo,
+    gitDir: git("rev-parse", "--path-format=absolute", "--git-dir"),
+    gitCommonDir: git("rev-parse", "--path-format=absolute", "--git-common-dir"),
+    branch: git("branch", "--show-current"),
+  });
   const contains = runBoundedCommand("/usr/bin/git", [
     "-C",
     repo,
@@ -1858,6 +1870,9 @@ function validateLaunchAgentDefinition({ plistPath, plist, loaded, definition, p
     }
     for (const file of definition.mustExist || []) {
       if (!pathExists(file)) issues.push(`missing path ${file}`);
+    }
+    for (const file of [plist.WorkingDirectory, ...plistProgramArguments.filter((argument) => argument.startsWith("/"))]) {
+      if (file && !pathExists(file)) issues.push(`installed plist points at ${file}, which no longer exists; run install-launchd from a clone on main`);
     }
   }
 
