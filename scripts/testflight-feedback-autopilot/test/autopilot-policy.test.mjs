@@ -7,6 +7,7 @@ import {
   classifyCodexExit,
   extractQuotaResetHint,
   failedEventState,
+  launchdRepoIssues,
   looksLikeCodexQuotaFailure,
   nextLaunchAttemptCount,
   normalizeOuroTimeoutMs,
@@ -118,4 +119,14 @@ test("the reconcile event id sanitises hostile ids", () => {
   const id = reconcileEventId({ type: "../../etc/passwd", instanceId: "a/b:c", attempt: 1 });
   assert.doesNotMatch(id, /\.\./);
   assert.doesNotMatch(id, /[/\\]/);
+});
+
+test("launchd installs only from a plain clone on main", () => {
+  const clone = { repo: "/r", gitDir: "/r/.git", gitCommonDir: "/r/.git", branch: "main" };
+  assert.deepEqual(launchdRepoIssues(clone), []);
+  const worktree = launchdRepoIssues({ ...clone, gitDir: "/r/.git/worktrees/live" });
+  assert.equal(worktree.length, 1);
+  assert.match(worktree[0], /linked git worktree/);
+  assert.match(launchdRepoIssues({ ...clone, branch: "slugger/fix" })[0], /on slugger\/fix, not main/);
+  assert.match(launchdRepoIssues({ ...clone, branch: "" })[0], /detached HEAD/);
 });

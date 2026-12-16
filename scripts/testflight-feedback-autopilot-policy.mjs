@@ -111,3 +111,17 @@ export function reconcileEventId({ type, instanceId, attempt = 1 }) {
   const safeAttempt = Math.max(1, Number(attempt || 1));
   return `reconcile:${safeType}:${safeInstance}:attempt-${safeAttempt}`;
 }
+
+// launchd keeps running the autopilot from the checkout it was installed from, long after that
+// session ends. A linked worktree gets deleted with its branch (the 2026-11-16 outage), and a
+// feature branch goes stale, so install only from a main checkout's own folder.
+export function launchdRepoIssues({ repo, gitDir, gitCommonDir, branch }) {
+  const issues = [];
+  if (gitDir !== gitCommonDir) {
+    issues.push(`${repo} is a linked git worktree, which is deleted with its branch; install from a plain clone on main (SPOONJOY_NATIVE_REPO)`);
+  }
+  if (branch !== "main") {
+    issues.push(`${repo} is on ${branch || "a detached HEAD"}, not main; install from a clone on main`);
+  }
+  return issues;
+}
