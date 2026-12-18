@@ -271,13 +271,39 @@ struct ParityCapture {
 
     /// Cook mode on the recipe's first step, in whichever form the device gives it: the page, or the open spread.
     func cookStep(_ kitchen: Kitchen) throws {
-        journey.openLink(try link("recipes/\(kitchen.recipeID)/cook"))
-        let step = journey.app.descendants(matching: .any).matching(NSPredicate(
+        let cookLink = try link("recipes/\(kitchen.recipeID)/cook")
+        journey.openLink(cookLink)
+        wait(cookStepPage, "Cook mode did not open on a step.")
+        try shootBothSchemes("cook-step")
+        closeAndReopen(cookLink)
+    }
+
+    /// Cook mode opened from a link has its own way out on every device, as the web's Close does, and the link opens it
+    /// again for the shots after this one. On a portrait iPad it showed neither Close nor Back
+    /// (parity-cook-step-ipad-light, After TestFlight run 49925730935).
+    private func closeAndReopen(_ cookLink: URL) {
+        let close = journey.app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier IN %@",
+            [JourneyID.cookClose, JourneyID.cookSpreadClose]
+        )).firstMatch
+        XCTAssertTrue(
+            close.waitForExistence(timeout: JourneyApp.interactionTimeout) && close.isHittable,
+            "Cook mode opened from a link shows no Close. Screen: \(journey.screen)"
+        )
+        close.tap()
+        XCTAssertTrue(
+            cookStepPage.waitForNonExistence(timeout: JourneyApp.interactionTimeout),
+            "Close did not leave cook mode. Screen: \(journey.screen)"
+        )
+        journey.openLink(cookLink)
+        wait(cookStepPage, "The link did not open cook mode again.")
+    }
+
+    private var cookStepPage: XCUIElement {
+        journey.app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier IN %@",
             [JourneyID.cookStepText, JourneyID.cookSpreadStepPage, JourneyID.cookTabletopStep]
         )).firstMatch
-        wait(step, "Cook mode did not open on a step.")
-        try shootBothSchemes("cook-step")
     }
 
     /// The cook journey both apps walk on matched screens (spoonjoy-v2's parity.desktop.journey.ts walks it on the web):
