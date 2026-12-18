@@ -180,11 +180,14 @@ struct ParityCapture {
         try shootBothSchemes("kitchen-empty")
     }
 
+    /// The kitchen leads with the recipe updated last, as spoonjoy.app's does: the soup, seeded after the rice. The rice
+    /// is in Your recipes, below the first screen on the iPhone and the open Duo, where the lazy list has not made its
+    /// row, so waiting for it failed every iPhone and Duo capture after #507 (Journeys run 49925730935).
     func kitchen() throws {
         journey.openLink(try link("kitchen"))
         wait(
-            journey.element(JourneyID.kitchenRecipe, labelContaining: Self.recipeTitle),
-            "The kitchen does not list \(Self.recipeTitle)."
+            journey.element(JourneyID.kitchenRecipe, labelContaining: Self.soupTitle),
+            "The kitchen does not lead with \(Self.soupTitle), the recipe updated last."
         )
         try shootBothSchemes("kitchen")
     }
