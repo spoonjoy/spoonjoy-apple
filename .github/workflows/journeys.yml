@@ -725,7 +725,8 @@ jobs:
 
   parity-sheet:
     name: Parity sheet
-    # Pairs this run's native parity shots with the web's from spoonjoy-v2 main's latest passing Journeys run, and fails
+    # Pairs this run's native parity shots with the web's from spoonjoy-v2 main's newest passing Journeys run that has
+    # them (scripts/parity-sheet.rb --find-web-run), and fails
     # when a side is missing with no known reason or a known gap has closed (GAPS in scripts/lib/parity_sheet.rb), so a
     # capture that stops shooting a screen, or a closed gap that reopens, is caught. Not a required check.
     if: ${{ !inputs.ax5 && !inputs.siri_only && !cancelled() }}
@@ -748,7 +749,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          run_id="$(gh run list -R spoonjoy/spoonjoy-v2 -w journeys.yml -b main -s success -L 1 --json databaseId -q '.[0].databaseId')"
+          run_id="$(ruby scripts/parity-sheet.rb --find-web-run)"
           echo "spoonjoy-v2 Journeys run $run_id"
           gh run download "$run_id" -R spoonjoy/spoonjoy-v2 -n parity-shots -D "$RUNNER_TEMP/web"
       - name: Check every web/native pair
