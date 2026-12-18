@@ -57,6 +57,7 @@ module ParitySheet
   TALLY_LABELS = { platform: "platform-only", capture: "known capture gaps", missing: "missing with no reason" }.freeze
   PANEL_SIZE = "900x1200"
   SHOT_HEIGHT = "x1200"
+  WEB_SHOTS_ARTIFACT = "parity-shots"
 
   NAME = /\Aparity-(?<screen>.+)-(?<device>#{DEVICES.join("|")})-(?<scheme>#{SCHEMES.join("|")})(?<inner>-inner)?(?:_\d+_[0-9A-Fa-f-]+)?\.png\z/
 
@@ -75,6 +76,17 @@ module ParitySheet
   end
 
   module_function
+
+  # The spoonjoy-v2 Journeys run whose parity shots the sheet pairs: for the newest main commit that has one, its
+  # passing run that carries them. A commit the merge queue tested skips Journeys on its push to main, so its shots
+  # are on the queue's run. `runs_for` gives a commit's passing run ids; `artifacts_for` a run's unexpired artifacts.
+  def web_shots_run(main_shas, runs_for, artifacts_for)
+    main_shas.each do |sha|
+      run = runs_for.call(sha).find { |id| artifacts_for.call(id).include?(WEB_SHOTS_ARTIFACT) }
+      return run if run
+    end
+    nil
+  end
 
   def canonical_keys
     slots.map { |parts| parts.join("-") }

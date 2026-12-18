@@ -7,6 +7,7 @@
 #        --no-images to classify the shots without composing the sheet (no ImageMagick needed)
 #        ruby scripts/parity-sheet.rb --export-xcresult <bundle> --out <dir>
 #        ruby scripts/parity-sheet.rb --check-shots <dir>
+#        ruby scripts/parity-sheet.rb --find-web-run   (prints the spoonjoy-v2 Journeys run whose shots to pair)
 #
 # Builds the web/native parity contact sheet in <dir>: one <screen>-<device>-<scheme>.jpg per canonical pair (web
 # left, native right, a grey panel for a missing side) and an index.html that labels every pair and gap. With run ids
@@ -35,11 +36,29 @@ OptionParser.new do |parser|
   parser.on("--title TEXT") { |value| options[:title] = value }
   parser.on("--export-xcresult BUNDLE") { |value| options[:export_xcresult] = value }
   parser.on("--check-shots DIR") { |value| options[:check_shots] = value }
+  parser.on("--find-web-run") { options[:find_web_run] = true }
   parser.on("--strict") { options[:strict] = true }
   parser.on("--no-images") { options[:no_images] = true }
 end.parse!
 usage = "usage: parity-sheet.rb (--web-run ID | --web-dir DIR) (--native-run ID | --native-dir DIR) --out DIR, " \
-        "or --export-xcresult BUNDLE --out DIR, or --check-shots DIR"
+        "or --export-xcresult BUNDLE --out DIR, or --check-shots DIR, or --find-web-run"
+
+if options[:find_web_run]
+  gh = lambda do |path, jq|
+    output = IO.popen(["gh", "api", path, "--jq", jq], &:read)
+    abort("failed: gh api #{path}") unless $?.success?
+    output.split
+  end
+  commits = 20
+  run = ParitySheet.web_shots_run(
+    gh.call("repos/#{WEB_REPO}/commits?sha=main&per_page=#{commits}", ".[].sha"),
+    ->(sha) { gh.call("repos/#{WEB_REPO}/actions/workflows/journeys.yml/runs?head_sha=#{sha}&status=success", ".workflow_runs[].id") },
+    ->(id) { gh.call("repos/#{WEB_REPO}/actions/runs/#{id}/artifacts?per_page=100", ".artifacts[] | select(.expired | not) | .name") }
+  )
+  abort("no passing #{WEB_REPO} Journeys run with #{ParitySheet::WEB_SHOTS_ARTIFACT} for main's newest #{commits} commits") unless run
+  puts run
+  exit
+end
 
 if options[:check_shots]
   shots = ParitySheet.index(Dir.glob(File.join(File.expand_path(options[:check_shots]), "parity-*.png")))
