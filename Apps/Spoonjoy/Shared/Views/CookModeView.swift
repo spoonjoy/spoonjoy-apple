@@ -360,6 +360,16 @@ struct CookModeView: View {
                         .safeAreaInset(edge: .bottom, spacing: 0) {
                             cookModeBottomActionRail
                         }
+                        // Opened from a link, this page has no Back, so it carries Close, as the iPhone's toolbar and
+                        // the spread's left page do.
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Close", systemImage: "xmark", action: close)
+                                    .accessibilityLabel("Close cook mode")
+                                    .accessibilityHint("Returns to where you started cooking.")
+                                    .accessibilityIdentifier("cook.close")
+                            }
+                        }
                 }
             }
 #endif
