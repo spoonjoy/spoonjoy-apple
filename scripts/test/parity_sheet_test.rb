@@ -260,4 +260,20 @@ class ParitySheetTest < Minitest::Test
       assert_includes output, "no parity shots"
     end
   end
+
+  # spoonjoy-v2's push to main skips Journeys for a commit the merge queue already tested, so that passing push run
+  # has no shots and the queue's run has them: for dae94c3a, push run 50361992801 had none and merge_group run
+  # 50357044358 had parity-shots. Taking main's newest passing run found no artifact on every run from 2026-12-15.
+  def test_web_shots_run_takes_the_queue_run_when_the_push_to_main_skipped_journeys
+    runs = { "dae94c3a" => [50_361_992_801, 50_357_044_358], "1c3d26f3" => [50_307_358_893, 50_303_135_639] }
+    artifacts = { 50_357_044_358 => %w[journeys-report parity-shots], 50_303_135_639 => %w[parity-shots] }
+    assert_equal 50_357_044_358,
+                 ParitySheet.web_shots_run(%w[dae94c3a 1c3d26f3], runs.method(:fetch), ->(run) { artifacts.fetch(run, []) })
+  end
+
+  def test_web_shots_run_reads_an_older_main_commit_and_finds_none_without_shots
+    runs = { "tip" => [], "older" => [7] }
+    assert_equal 7, ParitySheet.web_shots_run(%w[tip older], runs.method(:fetch), ->(_run) { %w[parity-shots] })
+    assert_nil ParitySheet.web_shots_run(%w[tip older], runs.method(:fetch), ->(_run) { %w[journeys-report] })
+  end
 end
