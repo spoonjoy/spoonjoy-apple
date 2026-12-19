@@ -51,6 +51,10 @@ struct CoverProvenanceRowsJourney {
             for row in contents {
                 let id = try #require(row["id"]?.stringValue)
                 #expect(row["line"] == Self.expectedLines[id], "cookbook row \(id)")
+                // VoiceOver reads the row's ordinal, title and line, so the cover's origin is heard where it is shown.
+                let label = row["label"]?.stringValue ?? ""
+                #expect(label.contains("Original photo") == (id == Self.photo.id), "cookbook row \(id) reads \"\(label)\"")
+                #expect(!label.contains("AI generated"), "cookbook row \(id) reads \"\(label)\"")
             }
 
             try await app.journey.do("selectTab", ["tab": "recipes"], until: { screen in
@@ -61,11 +65,14 @@ struct CoverProvenanceRowsJourney {
             for id in Self.expectedLines.keys {
                 let row = try #require(rows.first { $0["id"]?.stringValue == id }, "Recipes tab lists \(id)")
                 let line = row["line"]?.stringValue ?? ""
+                let label = row["label"]?.stringValue ?? ""
                 if id == Self.photo.id {
                     #expect(line.hasSuffix("\u{00B7} Original photo"), "Recipes tab row \(id): \(line)")
+                    #expect(label.contains("Original photo"), "Recipes tab row \(id) reads \"\(label)\"")
                 } else {
                     #expect(!line.contains("photo") && !line.contains("AI generated"), "Recipes tab row \(id): \(line)")
                     #expect(!line.isEmpty, "Recipes tab row \(id) has a line")
+                    #expect(!label.contains("photo") && !label.contains("AI generated"), "Recipes tab row \(id) reads \"\(label)\"")
                 }
             }
         }
