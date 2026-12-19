@@ -28,7 +28,7 @@ final class SelfHostedServerJourney: JourneyTestCase {
                 )
             ]
         )
-        let journey = JourneyApp.launchFresh()
+        let journey = JourneyApp.launchFresh(environment: [NativeSyncReadDiagnostics.environmentKey: "1"])
 
         // The one place to choose the server: the sign-in screen's Server row opens the sheet.
         journey.tap(JourneyID.signInServer)

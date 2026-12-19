@@ -4645,11 +4645,18 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
     private let store: any NativeSyncStore
     private let transport: any NativeSyncTransport
     private let clock: @Sendable () -> Date
+    private let readDiagnostics: NativeSyncReadDiagnostics
 
-    public init(store: any NativeSyncStore, transport: any NativeSyncTransport, clock: @escaping @Sendable () -> Date = Date.init) {
+    public init(
+        store: any NativeSyncStore,
+        transport: any NativeSyncTransport,
+        clock: @escaping @Sendable () -> Date = Date.init,
+        readDiagnostics: NativeSyncReadDiagnostics = .shared
+    ) {
         self.store = store
         self.transport = transport
         self.clock = clock
+        self.readDiagnostics = readDiagnostics
     }
 
     public func bootstrapAndDrain(
@@ -5191,6 +5198,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     page += 1
                     let bootstrapRequest = try NativeSyncBootstrapRequest.defaultRequest(cursor: cursor)
                         .urlRequest(configuration: configuration)
+                    readDiagnostics.recordSyncStarted()
                     let bootstrapResult = try await transport.bootstrap(request: bootstrapRequest, configuration: configuration)
 
                     switch bootstrapResult {
@@ -5211,7 +5219,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                         return application
                     case .syncData(let syncData):
                         let scopedSyncData = syncData.scoped(to: scope.environment)
+                        readDiagnostics.recordSyncDecoded(syncData, applied: scopedSyncData, scope: scope)
                         let applyResult = try await store.apply(syncData: scopedSyncData, validatedAt: clock())
+                        readDiagnostics.recordSyncApplied(applyResult)
                         application.recordPage(syncData: scopedSyncData, applyResult: applyResult)
                         NativeSyncTelemetry.bootstrapPageApplied(
                             trigger: trigger,
@@ -5239,6 +5249,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 NativeSyncTelemetry.bootstrapCompleted(trigger: trigger, application: application)
                 return application
             } catch {
+                readDiagnostics.recordSyncFailed(error)
                 throw NativeSyncBootstrapAttemptFailure(page: max(page, 1), underlying: error)
             }
         }
