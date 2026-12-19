@@ -15,6 +15,8 @@ public final class NativeSyncReadDiagnostics: @unchecked Sendable {
     private var lastFailure = "none"
     private var recipesReceived = 0
     private var recipesApplied = 0
+    private var serverSaidLocal: Bool?
+    private var relabelled: Bool?
     private var serverEnvironmentMatches: Bool?
     private var serverAccountMatches: Bool?
     private var storedKitchen: String?
@@ -44,13 +46,17 @@ public final class NativeSyncReadDiagnostics: @unchecked Sendable {
         update { $0.started += 1 }
     }
 
-    /// The server answered a page and it decoded. `syncData` is the page as it will be applied.
-    public func recordSyncDecoded(_ syncData: NativeSyncData, scope: NativeSyncExecutionScope) {
+    /// The server answered a page and it decoded. `reply` is the page as the server labelled it and `applied` the page
+    /// as it will be applied, after relabelling to the app's environment. Only yes-or-no answers about the labels are
+    /// kept: whether the server said `local`, whether relabelling changed it, and whether the result matches the app.
+    public func recordSyncDecoded(_ reply: NativeSyncData, applied: NativeSyncData, scope: NativeSyncExecutionScope) {
         update { diagnostics in
             diagnostics.decoded += 1
-            diagnostics.recipesReceived += syncData.entries.filter { $0.kind == .recipe && $0.action == .upsert }.count
-            diagnostics.serverEnvironmentMatches = scope.environment.map { $0 == syncData.freshness.environment }
-            diagnostics.serverAccountMatches = scope.expectedAccountID.map { $0 == syncData.freshness.accountID }
+            diagnostics.recipesReceived += applied.entries.filter { $0.kind == .recipe && $0.action == .upsert }.count
+            diagnostics.serverSaidLocal = reply.freshness.environment == .local
+            diagnostics.relabelled = reply.freshness.environment != applied.freshness.environment
+            diagnostics.serverEnvironmentMatches = scope.environment.map { $0 == applied.freshness.environment }
+            diagnostics.serverAccountMatches = scope.expectedAccountID.map { $0 == applied.freshness.accountID }
         }
     }
 
@@ -102,7 +108,9 @@ public final class NativeSyncReadDiagnostics: @unchecked Sendable {
                 "failed \(failed) (last: \(lastFailure))",
                 "recipes received \(recipesReceived)",
                 "recipes applied \(recipesApplied)",
-                "server environment matches \(Self.answer(serverEnvironmentMatches))",
+                "server said local \(Self.answer(serverSaidLocal))",
+                "relabelled \(Self.answer(relabelled))",
+                "environment matches after relabelling \(Self.answer(serverEnvironmentMatches))",
                 "server account matches \(Self.answer(serverAccountMatches))"
             ].joined(separator: ", ")
             return "sync: \(reads) | stored: \(storedKitchen ?? "not read") | shown: \(shownKitchen ?? "not shown")"

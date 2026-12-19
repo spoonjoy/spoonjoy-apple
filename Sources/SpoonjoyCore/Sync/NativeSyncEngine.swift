@@ -5219,7 +5219,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                         return application
                     case .syncData(let syncData):
                         let scopedSyncData = syncData.scoped(to: scope.environment)
-                        readDiagnostics.recordSyncDecoded(scopedSyncData, scope: scope)
+                        readDiagnostics.recordSyncDecoded(syncData, applied: scopedSyncData, scope: scope)
                         let applyResult = try await store.apply(syncData: scopedSyncData, validatedAt: clock())
                         readDiagnostics.recordSyncApplied(applyResult)
                         application.recordPage(syncData: scopedSyncData, applyResult: applyResult)
