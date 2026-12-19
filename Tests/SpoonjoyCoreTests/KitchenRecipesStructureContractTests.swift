@@ -176,7 +176,7 @@ struct KitchenRecipesStructureContractTests {
                 "recipe.displaySubtitle",
                 "recipe.servings",
                 "recipe.displayCoverProvenanceLabel",
-                ".joined(separator: \" · \")",
+                "RecipeRowLine.join(",
                 "if let shareURL = content.shareURL",
                 "ShareLink(item: shareURL)",
                 ".accessibilityHint(\"Opens the recipe\")"
