@@ -3710,6 +3710,12 @@ public final class NativeLiveAppStore: ObservableObject {
 
     private func scopedSyncSnapshot(authSessionState: NativeAuthSessionState) async throws -> NativeSyncSnapshot {
         let snapshot = try await dependencies.syncStore.loadSnapshot()
+        NativeSyncReadDiagnostics.shared.recordStoredKitchen(
+            accountID: snapshot.accountID,
+            environment: snapshot.environment,
+            expectedAccountID: trustedAccountID(for: authSessionState),
+            expectedEnvironment: cacheEnvironment
+        )
         guard let expectedAccountID = trustedAccountID(for: authSessionState),
               snapshot.accountID == expectedAccountID,
               snapshot.environment == cacheEnvironment else {
@@ -3802,6 +3808,7 @@ public final class NativeLiveAppStore: ObservableObject {
             authSessionState: boundAuthState,
             optimisticMutations: drainedOverlayMutations
         )
+        NativeSyncReadDiagnostics.shared.recordKitchenShown(restoredContent)
         let shouldPreserveRestoredBlocker: Bool
         if case .blocker = restoredContent.offlineIndicatorState.display {
             shouldPreserveRestoredBlocker = true
