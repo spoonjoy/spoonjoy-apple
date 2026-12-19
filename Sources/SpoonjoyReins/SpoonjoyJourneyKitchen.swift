@@ -57,14 +57,29 @@ public struct SpoonjoyJourneyKitchen {
         public let servings: String?
         public let chef: Chef
         public let steps: [Step]
+        public let cover: Cover?
 
-        public init(_ id: String, _ title: String, description: String = "", servings: String? = "4", chef: Chef = .me, steps: [Step]) {
+        public init(_ id: String, _ title: String, description: String = "", servings: String? = "4", chef: Chef = .me, cover: Cover? = nil, steps: [Step]) {
             self.id = id
             self.title = title
             self.description = description.isEmpty ? "\(title) for the journey." : description
             self.servings = servings
             self.chef = chef
+            self.cover = cover
             self.steps = steps
+        }
+    }
+
+    /// A recipe's active cover as the API sends it: the image, where it came from and the label for that.
+    public struct Cover: Equatable, Sendable {
+        public let url: String
+        public let sourceType: String
+        public let provenanceLabel: String?
+
+        public init(_ url: String, sourceType: String, provenanceLabel: String?) {
+            self.url = url
+            self.sourceType = sourceType
+            self.provenanceLabel = provenanceLabel
         }
     }
 
@@ -199,9 +214,9 @@ public struct SpoonjoyJourneyKitchen {
             "description": recipe.description,
             "servings": recipe.servings as Any? ?? NSNull(),
             "chef": Self.chefJSON(recipe.chef),
-            "coverImageUrl": NSNull(),
-            "coverProvenanceLabel": NSNull(),
-            "coverSourceType": NSNull(),
+            "coverImageUrl": recipe.cover?.url as Any? ?? NSNull(),
+            "coverProvenanceLabel": recipe.cover?.provenanceLabel as Any? ?? NSNull(),
+            "coverSourceType": recipe.cover?.sourceType as Any? ?? NSNull(),
             "coverVariant": NSNull(),
             "href": "/recipes/\(recipe.id)",
             "canonicalUrl": url,
