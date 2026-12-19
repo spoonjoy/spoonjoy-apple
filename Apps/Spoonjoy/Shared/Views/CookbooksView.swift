@@ -1115,9 +1115,9 @@ private struct CookbookRecipeIndexRow: View {
             RecipeIndexRow(
                 id: recipe.id,
                 title: recipe.title,
-                detail: recipe.servingsLabel,
+                detail: recipe.line,
                 coverURL: recipe.coverImageURL,
-                accessibilityLabel: "\(ordinal). \(recipe.title)",
+                accessibilityLabel: recipe.accessibilityLabel(ordinal: ordinal),
                 ordinal: ordinal,
                 namespace: namespace,
                 action: open

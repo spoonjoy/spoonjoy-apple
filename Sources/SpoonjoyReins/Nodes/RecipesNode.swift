@@ -28,7 +28,15 @@ extension SpoonjoyReinsShell {
         }
         return ReinsNode("recipes", state: [
             "scope": .string(scope),
-            "rows": .array(state.rows.map { ["id": .string($0.id), "title": .string($0.title)] }),
+            "rows": .array(state.rows.map { row -> ReinsValue in
+                let fields: [String: ReinsValue] = [
+                    "id": .string(row.id),
+                    "title": .string(row.title),
+                    "line": row.line.map(ReinsValue.string) ?? .null,
+                    "label": .string(row.accessibilityLabel),
+                ]
+                return .object(fields)
+            }),
             "count": .string(state.resultCountLabel),
             "empty": state.emptyState.map { .string($0.title) } ?? .null,
         ], actions: actions)

@@ -347,6 +347,16 @@ public struct CookbookRecipeRowViewModel: Identifiable, Equatable, Sendable {
         openRoute = .recipeDetail(id: summary.id, presentation: .detail)
     }
 
+    /// The row's line: its servings, then where its shown cover came from.
+    public var line: String? {
+        RecipeRowLine.join([servingsLabel, CoverProvenance.displayLabel(coverProvenanceLabel)])
+    }
+
+    /// What VoiceOver reads for the row at its place in the cookbook.
+    public func accessibilityLabel(ordinal: Int) -> String {
+        RecipeRowLine.spoken(title: "\(ordinal). \(title)", line: line)
+    }
+
     private static func servingsLabel(_ servings: String?) -> String? {
         guard let servings = servings?.trimmingCharacters(in: .whitespacesAndNewlines), !servings.isEmpty else {
             return nil

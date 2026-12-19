@@ -301,7 +301,7 @@ private struct ProfileRecipeShelf: View {
                         RecipeIndexRow(
                             id: recipe.id,
                             title: recipe.title,
-                            detail: recipeSubtitle(recipe),
+                            detail: recipe.rowLine,
                             coverURL: recipe.coverImageURL,
                             shareURL: recipe.canonicalURL,
                             namespace: tabRecipeTransition ?? localRecipeTransition
@@ -312,14 +312,6 @@ private struct ProfileRecipeShelf: View {
                 }
             }
         }
-    }
-
-    private func recipeSubtitle(_ recipe: ProfileRecipeSummary) -> String? {
-        // The description, then "Serves 4", as web's chef page sets them; never a bare "4".
-        let parts = [recipe.description, RecipeServingsLabel.label(recipe.servings)]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

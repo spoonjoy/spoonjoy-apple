@@ -468,6 +468,27 @@ struct RecipeCookbookTests {
         #expect(outputUse.outputOfStep == outputReference)
         #expect(spoon.chef == chef)
     }
+
+    @Test("recipe rows say where a shown cover came from, in the web's words")
+    func recipeRowsSayWhereAShownCoverCameFrom() throws {
+        let catalog = try RecipeFixtureCatalog.decode(
+            data: recipeCatalogData(
+                coverImageURLJSON: "\"https://spoonjoy.app/photos/recipes/recipe_validation/cover.jpg\"",
+                coverProvenanceLabelJSON: "\"Chef photo\"",
+                coverSourceTypeJSON: "\"chef-upload\"",
+                coverVariantJSON: "\"image\""
+            )
+        )
+        let summary = RecipeSummary(recipe: try #require(catalog.recipe(id: "recipe_validation")))
+
+        let cookbookRow = CookbookRecipeRowViewModel(summary: summary)
+        #expect(cookbookRow.line == "Serves 2 \u{00B7} Original photo")
+        #expect(cookbookRow.accessibilityLabel(ordinal: 3) == "3. Validation Recipe, Serves 2 \u{00B7} Original photo")
+
+        let catalogRow = RecipeCatalogRowViewModel(summary: summary)
+        #expect(catalogRow.line == "\(catalogRow.chefLine) \u{00B7} Serves 2 \u{00B7} Original photo")
+        #expect(catalogRow.accessibilityLabel == "Validation Recipe, \(catalogRow.chefLine) \u{00B7} Serves 2 \u{00B7} Original photo")
+    }
 }
 
 private extension Array {
