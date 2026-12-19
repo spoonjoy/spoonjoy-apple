@@ -409,7 +409,11 @@ jobs:
           set -euo pipefail
           ios_build_log="$RUNNER_TEMP/xcode-ios-build.log"
           macos_build_log="$RUNNER_TEMP/xcode-macos-build.log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build 2>&1 | tee "$ios_build_log"
+          # On a pull request the same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise
+          # build only in the optional Journeys job after the required checks (#532). The merge queue and main keep `build`.
+          ios_action="build"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then ios_action="build-for-testing -only-testing:SpoonjoyJourneys"; fi
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS $ios_action 2>&1 | tee "$ios_build_log"
           ruby scripts/fail-on-warning.rb --log "$ios_build_log"
           xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_build_log"
           ruby scripts/fail-on-warning.rb --log "$macos_build_log"
