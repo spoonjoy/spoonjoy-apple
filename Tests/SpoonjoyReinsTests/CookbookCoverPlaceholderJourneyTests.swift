@@ -64,7 +64,7 @@ struct CookbookCoverPlaceholderJourney {
                 #expect(row["cover"] == expected, "shelf cover of \(id)")
             }
 
-            try await app.journey.do("openCookbook", ["id": Self.mixed.id], until: { $0.focus == "cookbook" })
+            try await app.journey.do("openCookbook", ["id": .string(Self.mixed.id)], until: { $0.focus == "cookbook" })
             #expect(app.screen.state["cover"] == Self.expectedCovers[Self.mixed.id], "the mixed cookbook's page cover")
         }
     }
