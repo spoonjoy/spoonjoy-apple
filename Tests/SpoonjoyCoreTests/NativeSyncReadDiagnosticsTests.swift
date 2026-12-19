@@ -15,7 +15,7 @@ struct NativeSyncReadDiagnosticsTests {
     func recordsNothingUntilEnabled() throws {
         let reads = NativeSyncReadDiagnostics()
         reads.recordSyncStarted()
-        reads.recordSyncDecoded(Self.syncData(environment: .local), scope: Self.scope)
+        reads.recordSyncDecoded(Self.syncData(environment: .local), applied: Self.syncData(environment: .local), scope: Self.scope)
         reads.recordSyncApplied(NativeSyncApplyResult(upsertedCacheKeys: ["recipe:recipe_synthetic"], removedCacheKeys: [], tombstones: []))
         reads.recordSyncFailed(Self.transportError(.offline, status: nil))
         reads.recordStoredKitchen(accountID: "chef_synthetic", environment: .local, expectedAccountID: "chef_synthetic", expectedEnvironment: Self.chosenServer)
@@ -33,17 +33,22 @@ struct NativeSyncReadDiagnosticsTests {
         #expect(NativeSyncReadDiagnostics.isRequested(environment: [NativeSyncReadDiagnostics.environmentKey: "0"]) == false)
     }
 
-    @Test("a chosen server that labels its kitchen local is told apart from one that labels it preview")
+    @Test("a chosen server's sync labelled local, preview or production is told apart")
     func serverEnvironmentLabelIsToldApart() async throws {
         let local = NativeSyncReadDiagnostics()
         local.enable()
         try await Self.bootstrap(serverEnvironment: .local, reads: local)
-        #expect(local.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server environment matches no, server account matches yes | stored: not read | shown: not shown")
+        #expect(local.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server said local yes, relabelled no, environment matches after relabelling no, server account matches yes | stored: not read | shown: not shown")
 
         let preview = NativeSyncReadDiagnostics()
         preview.enable()
         try await Self.bootstrap(serverEnvironment: .preview, reads: preview)
-        #expect(preview.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server environment matches yes, server account matches yes | stored: not read | shown: not shown")
+        #expect(preview.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server said local no, relabelled yes, environment matches after relabelling yes, server account matches yes | stored: not read | shown: not shown")
+
+        let production = NativeSyncReadDiagnostics()
+        production.enable()
+        try await Self.bootstrap(serverEnvironment: .production, reads: production)
+        #expect(production.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server said local no, relabelled no, environment matches after relabelling no, server account matches yes | stored: not read | shown: not shown")
     }
 
     @Test("the reload says whether the stored kitchen matched and what Mine lists, with no identifiers")
@@ -52,7 +57,7 @@ struct NativeSyncReadDiagnosticsTests {
         mismatched.enable()
         mismatched.recordStoredKitchen(accountID: "chef_synthetic", environment: .local, expectedAccountID: "chef_synthetic", expectedEnvironment: Self.chosenServer)
         mismatched.recordKitchenShown(try Self.content(recipes: [], signedIn: true))
-        #expect(mismatched.summary == "sync: started 0, decoded 0, failed 0 (last: none), recipes received 0, recipes applied 0, server environment matches unknown, server account matches unknown | stored: trusted chef yes, account matches yes, environment matches no | shown: recipes 0, mine 0")
+        #expect(mismatched.summary == "sync: started 0, decoded 0, failed 0 (last: none), recipes received 0, recipes applied 0, server said local unknown, relabelled unknown, environment matches after relabelling unknown, server account matches unknown | stored: trusted chef yes, account matches yes, environment matches no | shown: recipes 0, mine 0")
 
         let signedOut = NativeSyncReadDiagnostics()
         signedOut.enable()
