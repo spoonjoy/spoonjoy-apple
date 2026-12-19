@@ -20,8 +20,9 @@ final class JourneyApp {
     /// Launches the app with its on-disk state cleared and pointed at the QA mirror, waits for the
     /// signed-out screen, then proves through Settings that the build honours the QA base URL.
     /// With `continueAfterFailure = false` a build that would talk to production stops here,
-    /// before any sign-in.
-    static func launchFresh(file: StaticString = #filePath, line: UInt = #line) -> JourneyApp {
+    /// before any sign-in. `environment` adds launch keys for one journey, such as the self-hosted server journey's
+    /// sync-read counts.
+    static func launchFresh(environment: [String: String] = [:], file: StaticString = #filePath, line: UInt = #line) -> JourneyApp {
         let app = XCUIApplication()
         app.launchEnvironment["SPOONJOY_API_BASE_URL"] = JourneyQA.baseURL.absoluteString
         app.launchEnvironment[NativeJourneyLaunchReset.environmentKey] = "1"
@@ -36,6 +37,7 @@ final class JourneyApp {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         // Animations and spinners never go idle for XCUITest, which then waits 60 seconds per action.
         app.launchArguments.append(NativeJourneyAnimations.launchArgument)
+        app.launchEnvironment.merge(environment) { _, added in added }
         app.launch()
 
         let journey = JourneyApp(app: app)
@@ -311,7 +313,7 @@ final class JourneyApp {
     /// Opens the recipe whose row `listID` has a label containing `title`, and waits for its detail page.
     func openRecipe(titled title: String, from listID: String, file: StaticString = #filePath, line: UInt = #line) {
         let row = element(listID, labelContaining: title)
-        XCTAssertTrue(row.waitForExistence(timeout: Self.networkTimeout), "No \(listID) row shows \(title).", file: file, line: line)
+        XCTAssertTrue(row.waitForExistence(timeout: Self.networkTimeout), "No \(listID) row shows \(title).\(syncReadsNote)", file: file, line: line)
         row.tap()
         waitFor(JourneyID.recipeDetailTitle, timeout: Self.networkTimeout, "The recipe detail page did not open.", file: file, line: line)
     }
@@ -479,6 +481,13 @@ final class JourneyApp {
     var syncLog: String {
         let log = element("journey.syncLog")
         return log.exists ? ((log.value as? String) ?? "unreadable") : "no sync log element"
+    }
+
+    /// What the kitchen sync read and what Recipes showed, after a space, when the journey launched the app with
+    /// `NativeSyncReadDiagnostics.environmentKey`; nothing otherwise, so other journeys' messages are unchanged.
+    private var syncReadsNote: String {
+        let reads = element("journey.syncReads")
+        return reads.exists ? " Sync reads: \((reads.value as? String) ?? "unreadable")" : ""
     }
 
     /// What the app built its Cooking now list from, recorded for this run.

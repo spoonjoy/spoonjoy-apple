@@ -252,6 +252,17 @@ struct SpoonjoyRootView: View {
                 .allowsHitTesting(false)
 #endif
         }
+        // The self-hosted server journey only: counts and yes-or-no answers about the kitchen sync's reads.
+        if NativeSyncReadDiagnostics.isRequested(environment: ProcessInfo.processInfo.environment) {
+            let _ = NativeSyncReadDiagnostics.shared.enable()
+            let _ = liveStore.bootstrapState
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("journey.syncReads")
+                .accessibilityValue(NativeSyncReadDiagnostics.shared.summary)
+                .allowsHitTesting(false)
+        }
     }
 #endif
 
