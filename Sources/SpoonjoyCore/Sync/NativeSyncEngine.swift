@@ -3047,7 +3047,7 @@ private extension Cookbook {
     func copy(title: String? = nil, updatedAt: String, recipes: [RecipeSummary]? = nil) -> Cookbook {
         let nextRecipes = recipes ?? self.recipes
         let nextTitle = title ?? self.title
-        let nextCover = recipes.map { CookbookCover(imageURLs: $0.map(\.coverImageURL)) } ?? cover
+        let nextCover = recipes.map { CookbookCover(imageURLs: $0.map(\.displayCoverImageURL)) } ?? cover
         return Cookbook(
             id: id,
             title: nextTitle,
