@@ -171,7 +171,9 @@ final class CookSyncJourney: JourneyTestCase {
             journey.attachScreenshot(named: "finish-02-kitchen-after-relaunch", to: self)
         }
 
-        let listed = try await qa.cookingNowRecipeIDs(until: { $0.contains(closed.id) && !$0.contains(finished.id) })
+        let closedID = closed.id
+        let finishedID = finished.id
+        let listed = try await qa.cookingNowRecipeIDs(until: { $0.contains(closedID) && !$0.contains(finishedID) })
         XCTAssertTrue(
             listed.contains(closed.id),
             "The closed cook left QA's Cooking now, so this run cannot tell Finish cooking from Close. Listed: \(listed)"

@@ -298,7 +298,7 @@ struct JourneyQAClient: Sendable {
 
     /// Reads Cooking now once a second, up to `attempts` times, until `settled` holds, and returns the last list either
     /// way so the caller asserts on what QA actually lists.
-    func cookingNowRecipeIDs(until settled: ([String]) -> Bool, attempts: Int = 30) async throws -> [String] {
+    func cookingNowRecipeIDs(until settled: @Sendable ([String]) -> Bool, attempts: Int = 30) async throws -> [String] {
         let listed = try await cookingNowRecipeIDs()
         guard !settled(listed), attempts > 1 else {
             return listed
