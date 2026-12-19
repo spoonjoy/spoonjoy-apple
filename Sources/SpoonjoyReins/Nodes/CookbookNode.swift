@@ -20,8 +20,16 @@ extension SpoonjoyReinsShell {
             "id": .string(detail.id),
             "title": .string(detail.title),
             "recipeCount": .string(detail.recipeCountLabel),
-            "recipes": .array(detail.recipes.enumerated().compactMap { index, recipe in
-                matching.contains(recipe.id) ? ["ordinal": .number(Double(index + 1)), "id": .string(recipe.id), "title": .string(recipe.title)] : nil
+            "recipes": .array(detail.recipes.enumerated().compactMap { index, recipe -> ReinsValue? in
+                guard matching.contains(recipe.id) else { return nil }
+                let row: [String: ReinsValue] = [
+                    "ordinal": .number(Double(index + 1)),
+                    "id": .string(recipe.id),
+                    "title": .string(recipe.title),
+                    "line": recipe.line.map(ReinsValue.string) ?? .null,
+                    "label": .string(recipe.accessibilityLabel(ordinal: index + 1)),
+                ]
+                return .object(row)
             }),
             "searchField": .bool(offersSearch),
             "query": .string(query),

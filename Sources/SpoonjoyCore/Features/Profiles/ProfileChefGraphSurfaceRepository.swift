@@ -79,6 +79,31 @@ public struct ProfileRecipeSummary: Codable, Equatable, Sendable {
         .recipeDetail(id: id, presentation: .detail)
     }
 
+    /// The row's line on a chef's page: the description, then "Serves 4", as web's chef page sets them (never a bare
+    /// "4"), then where its shown cover came from.
+    public var rowLine: String? {
+        RecipeRowLine.join([
+            description,
+            RecipeServingsLabel.label(servings),
+            coverImageURL == nil ? nil : CoverProvenance.displayLabel(coverProvenanceLabel),
+        ])
+    }
+
+    /// The summary as sent, less an AI placeholder cover (`CoverProvenance.isProfilePlaceholder`).
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let label = try container.decodeIfPresent(String.self, forKey: .coverProvenanceLabel)
+        let placeholder = CoverProvenance.isProfilePlaceholder(label)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        servings = try container.decodeIfPresent(String.self, forKey: .servings)
+        coverImageURL = try placeholder ? nil : container.decodeIfPresent(URL.self, forKey: .coverImageURL)
+        coverProvenanceLabel = placeholder ? nil : label
+        href = try container.decode(String.self, forKey: .href)
+        canonicalURL = try container.decode(URL.self, forKey: .canonicalURL)
+    }
+
     public init(
         id: String,
         title: String,
@@ -121,6 +146,19 @@ public struct ProfileCookbookRecipePreview: Codable, Equatable, Sendable {
 
     public var openRoute: AppRoute {
         .recipeDetail(id: id, presentation: .detail)
+    }
+
+    /// The preview as sent, less an AI placeholder cover, so the cookbook's row passes over it to the next photo.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let label = try container.decodeIfPresent(String.self, forKey: .coverProvenanceLabel)
+        let placeholder = CoverProvenance.isProfilePlaceholder(label)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        coverImageURL = try placeholder ? nil : container.decodeIfPresent(URL.self, forKey: .coverImageURL)
+        coverProvenanceLabel = placeholder ? nil : label
+        href = try container.decode(String.self, forKey: .href)
+        canonicalURL = try container.decode(URL.self, forKey: .canonicalURL)
     }
 
     public init(
@@ -228,6 +266,22 @@ public struct ProfileRecentSpoon: Codable, Equatable, Sendable {
     public let recipe: ProfileRecentSpoonRecipe
     public let coverImageURL: URL?
     public let coverProvenanceLabel: String?
+
+    /// The cook as sent, keeping its own photo, less an AI placeholder recipe cover and its label.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let label = try container.decodeIfPresent(String.self, forKey: .coverProvenanceLabel)
+        let placeholder = CoverProvenance.isProfilePlaceholder(label)
+        id = try container.decode(String.self, forKey: .id)
+        cookedAt = try container.decodeIfPresent(String.self, forKey: .cookedAt)
+        photoURL = try container.decodeIfPresent(URL.self, forKey: .photoURL)
+        note = try container.decodeIfPresent(String.self, forKey: .note)
+        nextTime = try container.decodeIfPresent(String.self, forKey: .nextTime)
+        chef = try container.decode(ChefSummary.self, forKey: .chef)
+        recipe = try container.decode(ProfileRecentSpoonRecipe.self, forKey: .recipe)
+        coverImageURL = try placeholder ? nil : container.decodeIfPresent(URL.self, forKey: .coverImageURL)
+        coverProvenanceLabel = placeholder ? nil : label
+    }
 
     public init(
         id: String,

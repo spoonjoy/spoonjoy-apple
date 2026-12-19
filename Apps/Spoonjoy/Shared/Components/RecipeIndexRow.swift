@@ -202,7 +202,11 @@ private struct RecipeIndexRowContent {
     init(recipe: Recipe) {
         id = recipe.id
         title = recipe.title
-        detail = Self.detail([recipe.displaySubtitle, RecipeServingsLabel.label(recipe.servings), recipe.displayCoverProvenanceLabel])
+        detail = RecipeRowLine.join([
+            recipe.displaySubtitle,
+            RecipeServingsLabel.label(recipe.servings),
+            CoverProvenance.displayLabel(recipe.displayCoverProvenanceLabel),
+        ])
         accessibilityLabel = Self.accessibilityLabel(title: recipe.title, detail: detail, chef: recipe.chef.username)
         coverURL = recipe.displayCoverImageURL
         shareURL = recipe.attribution.canonicalURL
@@ -212,8 +216,8 @@ private struct RecipeIndexRowContent {
     init(row: RecipeCatalogRowViewModel) {
         id = row.id
         title = row.title
-        detail = Self.detail([row.subtitle, row.chefLine, row.servingsLabel])
-        accessibilityLabel = Self.accessibilityLabel(title: row.title, detail: detail, chef: nil)
+        detail = row.line
+        accessibilityLabel = row.accessibilityLabel
         coverURL = row.coverImageURL
         shareURL = row.shareURL
         recipe = nil
@@ -222,7 +226,7 @@ private struct RecipeIndexRowContent {
     init(id: String, title: String, detail: String?, coverURL: URL?, shareURL: URL?, accessibilityLabel: String?) {
         self.id = id
         self.title = title
-        self.detail = Self.detail([detail])
+        self.detail = RecipeRowLine.join([detail])
         self.accessibilityLabel = accessibilityLabel ?? Self.accessibilityLabel(title: title, detail: self.detail, chef: nil)
         self.coverURL = coverURL
         self.shareURL = shareURL
@@ -232,14 +236,6 @@ private struct RecipeIndexRowContent {
     private static func accessibilityLabel(title: String, detail: String?, chef: String?) -> String {
         let byline = chef.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : "by \($0)" }
         return [title, detail, byline].compactMap { $0 }.joined(separator: ", ")
-    }
-
-    private static func detail(_ parts: [String?]) -> String? {
-        let joined = parts
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
-        return joined.isEmpty ? nil : joined
     }
 }
 

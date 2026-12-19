@@ -71,6 +71,16 @@ public struct RecipeCatalogRowViewModel: Identifiable, Equatable, Sendable {
         shareURL = summary.attribution.canonicalURL
     }
 
+    /// The row's line: its description, who wrote it, its servings, then where its shown cover came from.
+    public var line: String? {
+        RecipeRowLine.join([subtitle, chefLine, servingsLabel, CoverProvenance.displayLabel(coverProvenanceLabel)])
+    }
+
+    /// What VoiceOver reads for the row.
+    public var accessibilityLabel: String {
+        RecipeRowLine.spoken(title: title, line: line)
+    }
+
     private static func servingsLabel(_ servings: String?) -> String? {
         RecipeServingsLabel.label(servings)
     }
