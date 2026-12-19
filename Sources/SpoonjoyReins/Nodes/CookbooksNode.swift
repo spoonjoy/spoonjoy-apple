@@ -16,7 +16,8 @@ extension SpoonjoyReinsShell {
             repository: CookbookShelfSnapshot.repository(cookbooks: content.cookbooks, recipes: content.recipes, source: source),
             context: CookbookSurfaceContext(
                 currentChefID: currentChefID,
-                currentChef: content.recipes.first?.chef ?? content.cookbooks.first?.chef ?? currentChefID.map { ChefSummary(id: $0, username: "Spoonjoy") }
+                currentChef: content.recipes.first?.chef ?? content.cookbooks.first?.chef ?? currentChefID.map { ChefSummary(id: $0, username: "Spoonjoy") },
+                coverEvidence: CookbookCoverEvidence(recipes: content.recipes)
             ),
             queuedMutations: content.queuedMutations,
             conflicts: content.syncConflicts,
@@ -33,7 +34,14 @@ extension SpoonjoyReinsShell {
         let list = cookbookSurfaceViewModel.list
         let ids = list.rows.map(\.id)
         return ReinsNode("cookbooks", state: [
-            "rows": .array(list.rows.map { ["id": .string($0.id), "title": .string($0.title), "recipes": .string($0.recipeCountLabel)] }),
+            "rows": .array(list.rows.map { row in
+                [
+                    "id": .string(row.id),
+                    "title": .string(row.title),
+                    "recipes": .string(row.recipeCountLabel),
+                    "cover": row.cover.primaryImageURL.map { ReinsValue.string($0.absoluteString) } ?? .null,
+                ]
+            }),
             "empty": list.emptyState.map { .string(String(describing: $0)) } ?? .null,
         ], actions: ids.isEmpty ? [] : [
             ReinsAction("openCookbook", "Open a cookbook", input: CookbookIDInput.self) { [unowned self] in

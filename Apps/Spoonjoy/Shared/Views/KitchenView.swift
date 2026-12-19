@@ -80,7 +80,7 @@ struct KitchenView: View {
                     recipeIndex
                         .frame(maxWidth: 640, alignment: .topLeading)
                     if !cookbooks.isEmpty {
-                        CookbookShelf(cookbooks: cookbooks, openCookbook: openCookbook)
+                        CookbookShelf(cookbooks: cookbooks, recipes: recipes, openCookbook: openCookbook)
                             .frame(maxWidth: 408, alignment: .topLeading)
                     }
                 }
@@ -111,7 +111,7 @@ struct KitchenView: View {
             recipeIndex
 
             if !cookbooks.isEmpty {
-                CookbookShelf(cookbooks: cookbooks, openCookbook: openCookbook)
+                CookbookShelf(cookbooks: cookbooks, recipes: recipes, openCookbook: openCookbook)
             }
         }
     }

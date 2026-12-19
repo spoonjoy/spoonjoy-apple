@@ -27,6 +27,12 @@ public enum CookbookShelfSnapshot {
         )
     }
 
+    /// The Kitchen's Cookbook Shelf rows, each cover shown with what the kitchen's recipes say about it.
+    public static func rows(cookbooks: [Cookbook], recipes: [Recipe]) -> [CookbookSurfaceRowViewModel] {
+        let evidence = CookbookCoverEvidence(recipes: recipes)
+        return cookbooks.map { CookbookSurfaceRowViewModel(summary: CookbookSummary(cookbook: $0), coverEvidence: evidence) }
+    }
+
     /// The saved shelf and each saved cookbook page, with the kitchen's recipes the cookbook doesn't hold yet.
     public static func repository(cookbooks: [Cookbook], recipes: [Recipe], source: CookbookSurfaceDataSource) -> SnapshotCookbookSurfaceRepository {
         SnapshotCookbookSurfaceRepository(

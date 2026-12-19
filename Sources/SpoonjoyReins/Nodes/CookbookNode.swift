@@ -20,6 +20,7 @@ extension SpoonjoyReinsShell {
             "id": .string(detail.id),
             "title": .string(detail.title),
             "recipeCount": .string(detail.recipeCountLabel),
+            "cover": detail.cover.primaryImageURL.map { ReinsValue.string($0.absoluteString) } ?? .null,
             "recipes": .array(detail.recipes.enumerated().compactMap { index, recipe -> ReinsValue? in
                 guard matching.contains(recipe.id) else { return nil }
                 let row: [String: ReinsValue] = [
