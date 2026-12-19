@@ -291,6 +291,22 @@ struct JourneyQAClient: Sendable {
         return try await cookSession(recipeID: recipeID, waitingForStep: stepIndex, attempts: attempts - 1)
     }
 
+    /// The recipes `GET /api/v1/cooking-now` lists for this account, newest first: the list the web Kitchen and agents read.
+    func cookingNowRecipeIDs() async throws -> [String] {
+        try await LiveCookingNowRepository(configuration: configuration).fetchCookingNow().map(\.recipeID)
+    }
+
+    /// Reads Cooking now once a second, up to `attempts` times, until `settled` holds, and returns the last list either
+    /// way so the caller asserts on what QA actually lists.
+    func cookingNowRecipeIDs(until settled: @Sendable ([String]) -> Bool, attempts: Int = 30) async throws -> [String] {
+        let listed = try await cookingNowRecipeIDs()
+        guard !settled(listed), attempts > 1 else {
+            return listed
+        }
+        try await Task.sleep(for: .seconds(1))
+        return try await cookingNowRecipeIDs(until: settled, attempts: attempts - 1)
+    }
+
     func shoppingList() async throws -> ShoppingListState {
         try await LiveShoppingSurfaceRepository(configuration: configuration).fetchShoppingList()
     }
