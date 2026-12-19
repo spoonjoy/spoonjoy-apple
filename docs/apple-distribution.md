@@ -178,7 +178,7 @@ The workflow pins every external action to a full commit SHA. Its checkout of
 then built with pinned Node `22.17.1` from its lockfile under
 `.ci/apple-distribution-kit`. The complete generated `dist/` tree must match the
 audited aggregate SHA-256
-`3aacf6bc382ac8ffbc816faf52ed86951f411fad5cad259ab189cdad4889c332`.
+`b49093894fe012d68afe08ca1d9672877d3fef2543e27dec513802438b37601c`.
 Only after the
 candidate verifier succeeds does the job prepare App Store Connect credentials,
 compute the next dynamic build number, archive the exact source, upload the IPA,

@@ -177,7 +177,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: f19c6ebd6937e853a4e7410c98b8622801697840
+          ref: c02cdb352ceb0cebe554823f5ef0fcdf57c35bc1
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -193,7 +193,7 @@ jobs:
         if: steps.candidate.outputs.superseded != 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 3aacf6bc382ac8ffbc816faf52ed86951f411fad5cad259ab189cdad4889c332
+          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: b49093894fe012d68afe08ca1d9672877d3fef2543e27dec513802438b37601c
         run: |
           set -euo pipefail
           npm ci --loglevel=error
@@ -443,7 +443,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: f19c6ebd6937e853a4e7410c98b8622801697840
+          ref: c02cdb352ceb0cebe554823f5ef0fcdf57c35bc1
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -459,7 +459,7 @@ jobs:
         if: steps.mac_target.outputs.build == 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 3aacf6bc382ac8ffbc816faf52ed86951f411fad5cad259ab189cdad4889c332
+          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: b49093894fe012d68afe08ca1d9672877d3fef2543e27dec513802438b37601c
         run: |
           set -euo pipefail
           npm ci --loglevel=error

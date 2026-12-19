@@ -57,8 +57,8 @@ struct TestFlightAutomationContractTests {
                 "name: Upload verified candidate note",
                 "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
                 "node-version: 22.17.1",
-                "ref: f19c6ebd6937e853a4e7410c98b8622801697840",
-                "EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 3aacf6bc382ac8ffbc816faf52ed86951f411fad5cad259ab189cdad4889c332",
+                "ref: c02cdb352ceb0cebe554823f5ef0fcdf57c35bc1",
+                "EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: b49093894fe012d68afe08ca1d9672877d3fef2543e27dec513802438b37601c",
                 "actual_dist_sha256",
                 "apple-distribution-kit dist checksum mismatch",
                 "SPOONJOY_TESTFLIGHT_SOURCE_SHA",
@@ -123,7 +123,7 @@ struct TestFlightAutomationContractTests {
         }
 
         let testFlightWorkflow = try readTestFlightAutomationRepoFile(".github/workflows/testflight.yml")
-        let expectedToolkitRevision = "f19c6ebd6937e853a4e7410c98b8622801697840"
+        let expectedToolkitRevision = "c02cdb352ceb0cebe554823f5ef0fcdf57c35bc1"
         let toolkitRepositoryPattern = /repository:\s+ourostack\/apple-distribution-kit/
         let toolkitRefPattern = /repository:\s+ourostack\/apple-distribution-kit\n\s+ref:\s+([0-9a-f]{40})/
         let toolkitCheckoutCount = testFlightWorkflow.matches(of: toolkitRepositoryPattern).count
@@ -856,7 +856,7 @@ struct TestFlightAutomationContractTests {
                 "allow_rollback",
                 "rollback_reason",
                 "rollback_notes",
-                "3aacf6bc382ac8ffbc816faf52ed86951f411fad5cad259ab189cdad4889c332",
+                "b49093894fe012d68afe08ca1d9672877d3fef2543e27dec513802438b37601c",
                 "GitHub-hosted runner trust boundary",
                 "runner-provided `gh`",
                 "last known-good main commit",
