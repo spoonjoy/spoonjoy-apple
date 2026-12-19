@@ -27,10 +27,13 @@ public struct CookbookActionConfirmationPrompt: Equatable, Sendable {
 public struct CookbookSurfaceContext: Equatable, Sendable {
     public let currentChefID: String?
     public let currentChef: ChefSummary?
+    /// What the kitchen's synced recipes say about cover images, so a cookbook's cover shows no AI placeholder.
+    public let coverEvidence: CookbookCoverEvidence
 
-    public init(currentChefID: String?, currentChef: ChefSummary? = nil) {
+    public init(currentChefID: String?, currentChef: ChefSummary? = nil, coverEvidence: CookbookCoverEvidence = .none) {
         self.currentChefID = currentChefID
         self.currentChef = currentChef
+        self.coverEvidence = coverEvidence
     }
 }
 
@@ -210,13 +213,13 @@ public struct CookbookSurfaceRowViewModel: Identifiable, Equatable, Sendable {
     public let openRoute: AppRoute
     public let sharePayload: NativeSharePayload?
 
-    public init(summary: CookbookSummary) {
+    public init(summary: CookbookSummary, coverEvidence: CookbookCoverEvidence = .none) {
         id = summary.id
         title = summary.title
         chefLine = "By \(summary.chef.username)"
         recipeCount = summary.recipeCount
         recipeCountLabel = Self.recipeCountLabel(summary.recipeCount)
-        cover = summary.cover
+        cover = summary.cover.displayed(coverEvidence)
         openRoute = .cookbookDetail(id: summary.id)
         sharePayload = NativeSharePayload.publicRoute(.cookbookDetail(id: summary.id))
     }
@@ -277,8 +280,8 @@ public struct CookbookSurfaceListState: Equatable, Sendable {
         self.emptyState = emptyState
     }
 
-    static func from(page: CookbookSurfacePage, now: Date) -> CookbookSurfaceListState {
-        let rows = page.rows.map(CookbookSurfaceRowViewModel.init(summary:))
+    static func from(page: CookbookSurfacePage, now: Date, coverEvidence: CookbookCoverEvidence = .none) -> CookbookSurfaceListState {
+        let rows = page.rows.map { CookbookSurfaceRowViewModel(summary: $0, coverEvidence: coverEvidence) }
         return CookbookSurfaceListState(
             query: page.query,
             limit: page.limit,
@@ -437,7 +440,7 @@ public struct CookbookDetailViewModel: Sendable {
         title = result.cookbook.title
         chefLine = "By \(result.cookbook.chef.username)"
         recipeCountLabel = CookbookSurfaceRowViewModel.recipeCountLabel(result.cookbook.recipeCount)
-        cover = result.cookbook.cover
+        cover = result.cookbook.cover.displayed(context.coverEvidence.adding(result.cookbook.recipes))
         recipes = result.cookbook.recipes.map(CookbookRecipeRowViewModel.init(summary:))
         sharePayload = (try? NativeSharePayload.publicCookbook(result.cookbook)) ?? NativeSharePayload.publicRoute(.cookbookDetail(id: result.cookbook.id))!
         let isOwner = context.currentChefID == result.cookbook.chef.id
@@ -762,7 +765,7 @@ public struct CookbookSurfaceListViewModel: Equatable, Sendable {
     public func loadList(query: String?, limit: Int = 20, cursor: PaginationCursor? = nil) async throws {
         let request = CookbookSurfaceListRequest(query: query, limit: limit, cursor: cursor)
         let page = try await repository.listCookbooks(request: request)
-        list = CookbookSurfaceListState.from(page: page, now: now())
+        list = CookbookSurfaceListState.from(page: page, now: now(), coverEvidence: context.coverEvidence)
     }
 
     /// Opens the saved copy of a cookbook, if there is one, so the page shows it while `loadDetail(id:)` fetches the
@@ -793,7 +796,7 @@ public struct CookbookSurfaceListViewModel: Equatable, Sendable {
     }
 
     public func apply(page: CookbookSurfacePage) {
-        list = CookbookSurfaceListState.from(page: page, now: now())
+        list = CookbookSurfaceListState.from(page: page, now: now(), coverEvidence: context.coverEvidence)
     }
 
     public func openCookbookRoute(id: String) -> AppRoute {

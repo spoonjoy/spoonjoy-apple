@@ -88,12 +88,15 @@ public struct SpoonjoyJourneyKitchen {
         public let title: String
         public let chef: Chef
         public let recipeIDs: [String]
+        /// False sends the cookbook as the account sync does, with its cover and count but none of its recipes.
+        public let sentWithRecipes: Bool
 
-        public init(_ id: String, _ title: String, chef: Chef = .me, recipeIDs: [String]) {
+        public init(_ id: String, _ title: String, chef: Chef = .me, recipeIDs: [String], sentWithRecipes: Bool = true) {
             self.id = id
             self.title = title
             self.chef = chef
             self.recipeIDs = recipeIDs
+            self.sentWithRecipes = sentWithRecipes
         }
     }
 
@@ -253,13 +256,14 @@ public struct SpoonjoyJourneyKitchen {
             "title": cookbook.title,
             "chef": Self.chefJSON(cookbook.chef),
             "recipeCount": members.count,
-            "coverImageUrls": [Any](),
+            // As the server builds it: the first four of its recipes' cover images, AI placeholders included.
+            "coverImageUrls": Array(members.compactMap { $0.cover?.url }.prefix(4)),
             "href": "/cookbooks/\(cookbook.id)",
             "canonicalUrl": url,
             "attribution": ["creditText": "\(cookbook.title) by \(cookbook.chef.username) on Spoonjoy", "canonicalUrl": url],
             "createdAt": Self.stamp,
             "updatedAt": Self.stamp,
-            "recipes": members.map(summaryJSON),
+            "recipes": cookbook.sentWithRecipes ? members.map(summaryJSON) : [],
         ]
     }
 

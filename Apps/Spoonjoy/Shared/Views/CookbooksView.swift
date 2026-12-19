@@ -293,8 +293,8 @@ struct CookbookShelf: View {
         self.openRoute = openRoute
     }
 
-    init(cookbooks: [Cookbook], openCookbook: @escaping (String) -> Void) {
-        rows = cookbooks.map { CookbookSurfaceRowViewModel(summary: CookbookSummary(cookbook: $0)) }
+    init(cookbooks: [Cookbook], recipes: [Recipe], openCookbook: @escaping (String) -> Void) {
+        rows = CookbookShelfSnapshot.rows(cookbooks: cookbooks, recipes: recipes)
         openRoute = { route in
             if case .cookbookDetail(let id) = route {
                 openCookbook(id)
@@ -402,9 +402,10 @@ private struct CookbookCoverArt: View {
         recipeCountLabel = nil
     }
 
-    init(cookbook: Cookbook, recipeCountLabel: String? = nil) {
+    /// `cover` is the cookbook's cover as shown (`CookbookDetailViewModel.cover`).
+    init(cookbook: Cookbook, cover: CookbookCover, recipeCountLabel: String? = nil) {
         title = cookbook.title
-        cover = cookbook.cover
+        self.cover = cover
         self.recipeCountLabel = recipeCountLabel
     }
 
@@ -796,7 +797,7 @@ private struct CookbookDetailView: View {
 
     /// The photo cover when the book has one; otherwise the drawn paper cover with its count.
     private var detailCover: some View {
-        CookbookCoverArt(cookbook: viewModel.cookbook, recipeCountLabel: viewModel.recipeCountLabel)
+        CookbookCoverArt(cookbook: viewModel.cookbook, cover: viewModel.cover, recipeCountLabel: viewModel.recipeCountLabel)
             .frame(width: detailCoverWidth)
             .accessibilityIdentifier("CookbookDetailHero")
     }

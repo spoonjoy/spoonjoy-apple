@@ -2104,7 +2104,11 @@ struct PlatformNavigationView: View {
     private var cookbookSurfaceViewModel: CookbookSurfaceViewModel {
         let viewModel = CookbookSurfaceViewModel(
             repository: cookbookSurfaceRepository,
-            context: CookbookSurfaceContext(currentChefID: currentChefID, currentChef: currentChefSummary),
+            context: CookbookSurfaceContext(
+                currentChefID: currentChefID,
+                currentChef: currentChefSummary,
+                coverEvidence: CookbookCoverEvidence(recipes: contentState.recipes)
+            ),
             queuedMutations: contentState.queuedMutations,
             conflicts: contentState.syncConflicts,
             connectivity: cookbookSurfaceConnectivity,
