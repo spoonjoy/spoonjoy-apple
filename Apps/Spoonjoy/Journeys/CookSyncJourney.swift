@@ -124,6 +124,107 @@ final class CookSyncJourney: JourneyTestCase {
         XCTAssertGreaterThanOrEqual(afterRelaunch.revision, reading.revision, "A relaunch moved QA's cook session backwards.")
     }
 
+    /// Live, on both surfaces: Finish cooking on the phone against an ordinary Close. Each recipe gets a check, so QA's
+    /// Cooking now lists both. The closed cook must stay listed, or this run cannot tell the two apart. The finished one
+    /// should leave the list the web Kitchen and agents read, since the shared kitchen-counter contract says a finished
+    /// cook is over. The steps have no durations, so no timer starts.
+    func testFinishingACookEndsItOnTheOtherSurfaceJourney() async throws {
+        let account = try JourneyAccounts.account(4)
+        let token = try JourneyAccounts.runToken()
+        let qa = try await JourneyQAClient.signIn(account)
+        let closed = try await twoStepRecipe(qa, title: "Journey \(token) Cook Closed J4", ingredient: "Journey\(token)basil")
+        let finished = try await twoStepRecipe(qa, title: "Journey \(token) Cook Finished J4", ingredient: "Journey\(token)thyme")
+        let journey = JourneyApp.launchFresh()
+        journey.signIn(as: account.username, password: account.password)
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Signing in did not open the kitchen."
+        )
+
+        // Control: a check, then Close.
+        try checkFirstIngredient(journey, of: closed)
+        _ = try await qa.cookSession(recipeID: closed.id, waitingForChecked: closed.ingredientID)
+        journey.tap(JourneyID.cookClose)
+
+        // Finish: a check, a turn to the last step, Finish cooking, then Done.
+        try checkFirstIngredient(journey, of: finished)
+        _ = try await qa.cookSession(recipeID: finished.id, waitingForChecked: finished.ingredientID)
+        journey.element(JourneyID.cookPage).swipeLeft()
+        _ = try await qa.cookSession(recipeID: finished.id, waitingForStep: 1)
+        let finish = journey.element(JourneyID.cookFinish)
+        XCTAssertTrue(
+            finish.waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "The last step has no Finish cooking. Screen: \(journey.screen)"
+        )
+        journey.swipeUpUntilHittable(finish)
+        finish.tap()
+        journey.tap(JourneyID.cookFinishDone)
+        journey.attachScreenshot(named: "finish-01-after-done", to: self)
+
+        let kitchenLink = try XCTUnwrap(URL(string: "spoonjoy://kitchen"))
+        verifyAfterRelaunch(journey) {
+            journey.openLink(kitchenLink)
+            XCTAssertTrue(
+                journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
+                "The kitchen did not open after a relaunch. Screen: \(journey.screen)"
+            )
+            journey.attachScreenshot(named: "finish-02-kitchen-after-relaunch", to: self)
+        }
+
+        let listed = try await qa.cookingNowRecipeIDs(until: { $0.contains(closed.id) && !$0.contains(finished.id) })
+        XCTAssertTrue(
+            listed.contains(closed.id),
+            "The closed cook left QA's Cooking now, so this run cannot tell Finish cooking from Close. Listed: \(listed)"
+        )
+        XCTAssertFalse(
+            listed.contains(finished.id),
+            "Finish cooking on the phone left the recipe in QA's Cooking now, which the web Kitchen and agents read. Listed: \(listed)"
+        )
+    }
+
+    private struct SeededRecipe {
+        let id: String
+        let ingredient: String
+        let ingredientID: String
+    }
+
+    private func twoStepRecipe(_ qa: JourneyQAClient, title: String, ingredient: String) async throws -> SeededRecipe {
+        let id = try await qa.createRecipe(
+            title: title,
+            steps: [
+                RecipeStepDraft(
+                    stepNum: 1,
+                    stepTitle: "Pick",
+                    description: "Pick the leaves.",
+                    duration: nil,
+                    ingredients: [RecipeIngredientDraft(quantity: 1, unit: "bunch", name: ingredient)],
+                    outputStepNums: []
+                ),
+                RecipeStepDraft(
+                    stepNum: 2,
+                    stepTitle: "Serve",
+                    description: "Scatter the leaves over the dish.",
+                    duration: nil,
+                    ingredients: [],
+                    outputStepNums: []
+                )
+            ]
+        )
+        return SeededRecipe(id: id, ingredient: ingredient, ingredientID: try await qa.ingredientID(named: ingredient, inRecipe: id))
+    }
+
+    /// Opens the recipe's cook mode by its link and checks its one ingredient.
+    private func checkFirstIngredient(_ journey: JourneyApp, of recipe: SeededRecipe) throws {
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipe.id)/cook")))
+        let ingredient = journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: recipe.ingredient)
+        XCTAssertTrue(
+            ingredient.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Cook mode does not list \(recipe.ingredient). Screen: \(journey.screen)"
+        )
+        journey.swipeUpUntilHittable(ingredient)
+        ingredient.tap()
+    }
+
     /// UI and live: the recipe page's ingredient rows draw no cart, so Add to list lives in each row's context menu.
     /// A long press opens it, and choosing it puts that one ingredient on QA's shopping list.
     private func verifyAddToListStaysReachable(
