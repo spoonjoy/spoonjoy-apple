@@ -256,6 +256,16 @@ struct ParityCapture {
         try shootBothSchemes("chef")
     }
 
+    /// Search for "lemon", as the web capture's /search?q=lemon, once Lemon Herb Rice is among the results.
+    func search() throws {
+        journey.openLink(try link("search?q=lemon"))
+        wait(
+            journey.element(JourneyID.searchResult, labelContaining: Self.recipeTitle),
+            "Search for lemon does not list \(Self.recipeTitle)."
+        )
+        try shootBothSchemes("search")
+    }
+
     /// Add to list sends the ingredients to Reminders, through the list picker sheet. Web has no sheet here.
     func addToListSheet(_ kitchen: Kitchen) throws {
         journey.openLink(try link("recipes/\(kitchen.recipeID)"))

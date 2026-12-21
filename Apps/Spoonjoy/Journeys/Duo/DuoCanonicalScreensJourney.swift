@@ -41,6 +41,7 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try capture.cookbooks()
         try capture.cookbook(kitchen)
         try capture.chef(kitchen)
+        try capture.search()
         try capture.addToListSheet(kitchen)
         // A relaunch closes the Reminders sheet; cook mode comes last, as it puts the recipe under Cooking now.
         journey.relaunch()
