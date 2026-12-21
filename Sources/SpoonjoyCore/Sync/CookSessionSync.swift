@@ -8,22 +8,29 @@ import Foundation
 // "base") and treats everything that differs from the base as its own pending changes. When the server has
 // moved on, the pending changes are replayed on top of the server's state: a changed step or scale wins
 // over the server's, and checks and unchecks are applied item by item, so two devices checking different
-// ingredients both keep their checks.
+// ingredients both keep their checks. A step is matched by its id when both sides have one: the server keeps the
+// step by id, so another device's copy of an edited recipe can have the same step at another index.
 
 /// The part of cook progress the server can represent. Completed steps stay on the device.
 public struct CookSyncProgress: Codable, Equatable, Sendable {
     public let activeStepIndex: Int
+    /// The current step's id. The server keeps the step by id and works out its index in the recipe as it holds it,
+    /// so the same step can have another index on a device that loaded another version of the recipe. Nil in progress
+    /// saved before steps were kept by id, and from a server that has not named it.
+    public let activeStepID: String?
     public let scaleFactor: Double
     public let checkedIngredientIDs: [String]
     public let checkedStepOutputIDs: [String]
 
     public init(
         activeStepIndex: Int,
+        activeStepID: String? = nil,
         scaleFactor: Double,
         checkedIngredientIDs: [String],
         checkedStepOutputIDs: [String]
     ) {
         self.activeStepIndex = activeStepIndex
+        self.activeStepID = activeStepID
         self.scaleFactor = scaleFactor
         self.checkedIngredientIDs = checkedIngredientIDs
         self.checkedStepOutputIDs = checkedStepOutputIDs
@@ -39,23 +46,44 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case activeStepIndex
+        case activeStepID = "activeStepId"
         case scaleFactor
         case checkedIngredientIDs = "checkedIngredientIds"
         case checkedStepOutputIDs = "checkedStepOutputIds"
     }
 
+    /// Whether both are on the same step: by id when both have one, otherwise by index.
+    public func isOnSameStep(as other: CookSyncProgress) -> Bool {
+        if let activeStepID, let otherStepID = other.activeStepID {
+            return activeStepID == otherStepID
+        }
+        return activeStepIndex == other.activeStepIndex
+    }
+
     /// Equal when the step and scale match and each checked list holds the same ids, in any order.
     public func isSame(as other: CookSyncProgress) -> Bool {
-        activeStepIndex == other.activeStepIndex &&
+        isOnSameStep(as: other) &&
             scaleFactor == other.scaleFactor &&
             Set(checkedIngredientIDs) == Set(other.checkedIngredientIDs) &&
             Set(checkedStepOutputIDs) == Set(other.checkedStepOutputIDs)
     }
 
-    /// Puts the step and scale in range and keeps only ids that exist in the recipe as loaded.
+    /// Where this step is in the recipe as loaded: found by its id, or by its index when it has no id or the recipe's
+    /// step ids are not known. Nil when the recipe does not have that step (a step id from another version of the
+    /// recipe, or an index past its last step).
+    func knownStepIndex(in bounds: CookSyncBounds) -> Int? {
+        if let activeStepID, !bounds.stepIDs.isEmpty {
+            return bounds.stepIDs.firstIndex(of: activeStepID)
+        }
+        return (0..<bounds.stepCount).contains(activeStepIndex) ? activeStepIndex : nil
+    }
+
+    /// Puts the step (found by its id) and scale in range and keeps only ids that exist in the recipe as loaded.
     public func normalized(to bounds: CookSyncBounds) -> CookSyncProgress {
-        CookSyncProgress(
-            activeStepIndex: min(max(activeStepIndex, 0), max(bounds.stepCount - 1, 0)),
+        let index = knownStepIndex(in: bounds) ?? min(max(activeStepIndex, 0), max(bounds.stepCount - 1, 0))
+        return CookSyncProgress(
+            activeStepIndex: index,
+            activeStepID: bounds.stepIDs.indices.contains(index) ? bounds.stepIDs[index] : nil,
             scaleFactor: scaleFactor.isFinite ? (min(max(scaleFactor, 0.25), 50) * 100).rounded() / 100 : 1,
             checkedIngredientIDs: Self.unique(checkedIngredientIDs).filter(bounds.ingredientIDs.contains),
             checkedStepOutputIDs: Self.unique(checkedStepOutputIDs).filter(bounds.stepOutputIDs.contains)
@@ -68,10 +96,12 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
     /// changes are fitted to the recipe as it loaded it.
     public func normalized(to bounds: CookSyncBounds, keeping server: CookSyncProgress) -> CookSyncProgress {
         let fitted = normalized(to: bounds)
+        let step = isOnSameStep(as: server) ? server : fitted
         let serverIngredients = Set(server.checkedIngredientIDs)
         let serverOutputs = Set(server.checkedStepOutputIDs)
         return CookSyncProgress(
-            activeStepIndex: activeStepIndex == server.activeStepIndex ? activeStepIndex : fitted.activeStepIndex,
+            activeStepIndex: step.activeStepIndex,
+            activeStepID: step.activeStepID,
             scaleFactor: scaleFactor == server.scaleFactor ? scaleFactor : fitted.scaleFactor,
             checkedIngredientIDs: Self.unique(checkedIngredientIDs).filter { bounds.ingredientIDs.contains($0) || serverIngredients.contains($0) },
             checkedStepOutputIDs: Self.unique(checkedStepOutputIDs).filter { bounds.stepOutputIDs.contains($0) || serverOutputs.contains($0) }
@@ -83,10 +113,10 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
     public func restoringUnknown(from base: CookSyncProgress, bounds: CookSyncBounds) -> CookSyncProgress {
         let ingredients = Set(checkedIngredientIDs)
         let outputs = Set(checkedStepOutputIDs)
-        let baseStepIsUnknown = base.activeStepIndex >= bounds.stepCount || base.activeStepIndex < 0
-        let fittedBaseStep = base.normalized(to: bounds).activeStepIndex
+        let keepsBaseStep = base.knownStepIndex(in: bounds) == nil && isOnSameStep(as: base.normalized(to: bounds))
         return CookSyncProgress(
-            activeStepIndex: baseStepIsUnknown && activeStepIndex == fittedBaseStep ? base.activeStepIndex : activeStepIndex,
+            activeStepIndex: keepsBaseStep ? base.activeStepIndex : activeStepIndex,
+            activeStepID: keepsBaseStep ? base.activeStepID : activeStepID,
             scaleFactor: scaleFactor,
             checkedIngredientIDs: checkedIngredientIDs + base.checkedIngredientIDs.filter { !bounds.ingredientIDs.contains($0) && !ingredients.contains($0) },
             checkedStepOutputIDs: checkedStepOutputIDs + base.checkedStepOutputIDs.filter { !bounds.stepOutputIDs.contains($0) && !outputs.contains($0) }
@@ -99,8 +129,10 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
         local: CookSyncProgress,
         remote: CookSyncProgress
     ) -> CookSyncProgress {
-        CookSyncProgress(
-            activeStepIndex: local.activeStepIndex != base.activeStepIndex ? local.activeStepIndex : remote.activeStepIndex,
+        let step = local.isOnSameStep(as: base) ? remote : local
+        return CookSyncProgress(
+            activeStepIndex: step.activeStepIndex,
+            activeStepID: step.activeStepID,
             scaleFactor: local.scaleFactor != base.scaleFactor ? local.scaleFactor : remote.scaleFactor,
             checkedIngredientIDs: mergeIDs(
                 base: base.checkedIngredientIDs,
@@ -115,10 +147,13 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
         )
     }
 
-    /// The fields of `target` that differ from `self`, as the `changes` of a protocol PATCH.
+    /// The fields of `target` that differ from `self`, as the `changes` of a protocol PATCH. A changed step goes by its
+    /// id as well as its index when it has one, so the server finds it wherever its own copy of the recipe has it.
     public func changes(to target: CookSyncProgress) -> CookSyncChanges {
-        CookSyncChanges(
-            activeStepIndex: activeStepIndex != target.activeStepIndex ? target.activeStepIndex : nil,
+        let stepChanged = !isOnSameStep(as: target)
+        return CookSyncChanges(
+            activeStepIndex: stepChanged ? target.activeStepIndex : nil,
+            activeStepID: stepChanged ? target.activeStepID : nil,
             scaleFactor: scaleFactor != target.scaleFactor ? target.scaleFactor : nil,
             checkedIngredientIDs: Set(checkedIngredientIDs) != Set(target.checkedIngredientIDs) ? target.checkedIngredientIDs : nil,
             checkedStepOutputIDs: Set(checkedStepOutputIDs) != Set(target.checkedStepOutputIDs) ? target.checkedStepOutputIDs : nil
@@ -145,30 +180,35 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
 /// The `changes` object of a protocol PATCH: only the fields that differ.
 public struct CookSyncChanges: Equatable, Sendable {
     public let activeStepIndex: Int?
+    /// The changed step's id, which the server goes by when it has one.
+    public let activeStepID: String?
     public let scaleFactor: Double?
     public let checkedIngredientIDs: [String]?
     public let checkedStepOutputIDs: [String]?
 
     public init(
         activeStepIndex: Int? = nil,
+        activeStepID: String? = nil,
         scaleFactor: Double? = nil,
         checkedIngredientIDs: [String]? = nil,
         checkedStepOutputIDs: [String]? = nil
     ) {
         self.activeStepIndex = activeStepIndex
+        self.activeStepID = activeStepID
         self.scaleFactor = scaleFactor
         self.checkedIngredientIDs = checkedIngredientIDs
         self.checkedStepOutputIDs = checkedStepOutputIDs
     }
 
     public var isEmpty: Bool {
-        activeStepIndex == nil && scaleFactor == nil && checkedIngredientIDs == nil && checkedStepOutputIDs == nil
+        activeStepIndex == nil && activeStepID == nil && scaleFactor == nil && checkedIngredientIDs == nil && checkedStepOutputIDs == nil
     }
 
     /// The wire form, with the server's field names.
     public var jsonObject: [String: Any] {
         var object: [String: Any] = [:]
         object["activeStepIndex"] = activeStepIndex
+        object["activeStepId"] = activeStepID
         object["scaleFactor"] = scaleFactor
         object["checkedIngredientIds"] = checkedIngredientIDs
         object["checkedStepOutputIds"] = checkedStepOutputIDs
@@ -179,11 +219,21 @@ public struct CookSyncChanges: Equatable, Sendable {
 /// What the recipe as loaded allows: the server refuses ids and steps that are not in the recipe.
 public struct CookSyncBounds: Equatable, Sendable {
     public let stepCount: Int
+    /// The recipe's step ids in order, so a step is found by its id. Empty when only the number of steps is known.
+    public let stepIDs: [String]
     public let ingredientIDs: Set<String>
     public let stepOutputIDs: Set<String>
 
     public init(stepCount: Int, ingredientIDs: Set<String>, stepOutputIDs: Set<String>) {
         self.stepCount = stepCount
+        stepIDs = []
+        self.ingredientIDs = ingredientIDs
+        self.stepOutputIDs = stepOutputIDs
+    }
+
+    public init(stepIDs: [String], ingredientIDs: Set<String>, stepOutputIDs: Set<String>) {
+        stepCount = stepIDs.count
+        self.stepIDs = stepIDs
         self.ingredientIDs = ingredientIDs
         self.stepOutputIDs = stepOutputIDs
     }
