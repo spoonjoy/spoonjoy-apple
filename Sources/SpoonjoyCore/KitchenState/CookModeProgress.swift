@@ -237,6 +237,7 @@ public struct CookModeProgress: Codable, Equatable {
     public var syncProgress: CookSyncProgress {
         CookSyncProgress(
             activeStepIndex: activeStepIndex,
+            activeStepID: currentStepID,
             scaleFactor: scaleFactor,
             checkedIngredientIDs: checkedIngredientIDs,
             checkedStepOutputIDs: checkedStepOutputUseIDs
@@ -246,16 +247,17 @@ public struct CookModeProgress: Codable, Equatable {
     /// What the recipe as loaded allows the server to hold.
     public var syncBounds: CookSyncBounds {
         CookSyncBounds(
-            stepCount: stepIDs.count,
+            stepIDs: stepIDs,
             ingredientIDs: Set(ingredientIDs),
             stepOutputIDs: Set(stepOutputUseIDs)
         )
     }
 
-    /// This progress with the server's step, scale and checked ids. Completed steps are kept as they are.
+    /// This progress with the server's step, scale and checked ids. Completed steps are kept as they are. The step is
+    /// found by its id in this recipe when it has one here, since the server's index is in the recipe as it holds it.
     public func applyingSyncProgress(_ progress: CookSyncProgress, updatedAt: String) -> CookModeProgress {
         copy(
-            activeStepIndex: progress.activeStepIndex,
+            activeStepIndex: progress.activeStepID.flatMap { stepIDs.firstIndex(of: $0) } ?? progress.activeStepIndex,
             scaleFactor: progress.scaleFactor,
             checkedIngredientIDs: progress.checkedIngredientIDs,
             checkedStepOutputUseIDs: progress.checkedStepOutputIDs,

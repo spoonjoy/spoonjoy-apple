@@ -113,6 +113,103 @@ struct CookSessionSyncTests {
         #expect(roundTrip == decoded)
     }
 
+    // MARK: Steps by id
+
+    /// The recipe as this device loaded it, with its step ids.
+    private static let stepBounds = CookSyncBounds(stepIDs: ["zest", "season", "serve"], ingredientIDs: ["a", "b", "c"], stepOutputIDs: ["o1", "o2"])
+
+    private static func step(_ index: Int, _ id: String?, ingredients: [String] = []) -> CookSyncProgress {
+        CookSyncProgress(activeStepIndex: index, activeStepID: id, scaleFactor: 1, checkedIngredientIDs: ingredients, checkedStepOutputIDs: [])
+    }
+
+    @Test("a step is the same step by its id when both sides have one, and by its index otherwise")
+    func sameStepByID() {
+        #expect(Self.step(1, "zest").isOnSameStep(as: Self.step(2, "zest")))
+        #expect(!Self.step(1, "season").isOnSameStep(as: Self.step(1, "zest")))
+        #expect(Self.step(1, "season").isOnSameStep(as: Self.step(1, nil)))
+        #expect(!Self.step(1, nil).isOnSameStep(as: Self.step(2, "season")))
+        #expect(!Self.step(1, "season").isSame(as: Self.step(1, "zest")))
+    }
+
+    @Test("normalizing finds the step by its id in the recipe as loaded, and names the step it lands on")
+    func normalizingByID() {
+        #expect(Self.step(2, "zest").normalized(to: Self.stepBounds) == Self.step(0, "zest"))
+        // A step this recipe does not have falls back to its index, put in range.
+        #expect(Self.step(7, "rinse").normalized(to: Self.stepBounds) == Self.step(2, "serve"))
+        #expect(Self.step(1, nil).normalized(to: Self.stepBounds) == Self.step(1, "season"))
+        // Without the recipe's step ids, the step goes by its index.
+        #expect(Self.step(1, "zest").normalized(to: Self.bounds) == Self.step(1, nil))
+    }
+
+    @Test("the same step at another index is no change, and a changed step is sent by its id")
+    func mergeAndChangesByID() {
+        // The server's copy has a step before zest, so zest has index 1 there, and season has index 1 here.
+        let server = Self.step(1, "zest")
+        let turned = Self.step(1, "season")
+        let merged = CookSyncProgress.merge(base: server, local: turned, remote: server)
+        #expect(merged == turned)
+        let changes = server.changes(to: merged)
+        #expect(changes == CookSyncChanges(activeStepIndex: 1, activeStepID: "season"))
+        #expect(changes.jsonObject["activeStepId"] as? String == "season")
+        // Zest at index 0 here and at index 1 on the server is the same step: the server's stands, and nothing is sent.
+        #expect(CookSyncProgress.merge(base: server, local: Self.step(0, "zest"), remote: Self.step(2, "zest")) == Self.step(2, "zest"))
+        #expect(server.changes(to: Self.step(0, "zest")).isEmpty)
+        #expect(Self.step(0, "zest").normalized(to: Self.stepBounds, keeping: server) == server)
+    }
+
+    @Test("a step the server names that this recipe does not have stays the server's across unrelated changes")
+    func unknownServerStepIsKept() {
+        // The server is on rinse, a step another device added; here cook mode shows the step its index lands on.
+        let server = Self.step(2, "rinse", ingredients: ["a"])
+        let shown = server.normalized(to: Self.stepBounds)
+        #expect(shown.activeStepID == "serve")
+        let checked = Self.step(shown.activeStepIndex, shown.activeStepID, ingredients: ["a", "b"])
+        let restored = checked.restoringUnknown(from: server, bounds: Self.stepBounds)
+        #expect(restored.activeStepID == "rinse")
+        #expect(restored.activeStepIndex == 2)
+        // Only the check goes back.
+        let merged = CookSyncProgress.merge(base: server, local: restored, remote: server)
+        #expect(server.changes(to: merged) == CookSyncChanges(checkedIngredientIDs: ["a", "b"]))
+        // Turning to another step here is a change of its own.
+        #expect(Self.step(0, "zest").restoringUnknown(from: server, bounds: Self.stepBounds).activeStepID == "zest")
+    }
+
+    @Test("a session saved before steps were kept by id is matched by index, and a changed step goes with its id")
+    func legacyServerStep() async throws {
+        let data = Data(#"{"attemptId":"a1","revision":2,"progress":{"activeStepIndex":1,"scaleFactor":1,"checkedIngredientIds":[],"checkedStepOutputIds":[]}}"#.utf8)
+        let legacy = try JSONDecoder().decode(CookServerSnapshot.self, from: data)
+        #expect(legacy.progress.activeStepID == nil)
+        #expect(Self.step(1, "season").isSame(as: legacy.progress))
+        let final = CookServerSnapshot(attemptID: "a1", revision: 3, progress: Self.step(2, "serve"))
+        let client = ScriptedCookSessionClient(patch: [.state(final)])
+        let result = await CookSessionReconciler(client: client, mutationID: { "mutation" })
+            .reconcile(recipeID: "r1", local: Self.step(2, "serve"), known: legacy, pull: false, bounds: Self.stepBounds)
+        #expect(result.outcome == .synced)
+        #expect(await client.patches.map(\.changes) == [CookSyncChanges(activeStepIndex: 2, activeStepID: "serve")])
+    }
+
+    @Test("a stale revision replays the step change by its id onto the server's newer state")
+    func conflictReplaysStepByID() async {
+        let known = CookServerSnapshot(attemptID: "a1", revision: 1, progress: Self.step(1, "zest"))
+        let newer = CookServerSnapshot(attemptID: "a1", revision: 2, progress: Self.step(1, "zest", ingredients: ["c"]))
+        let final = CookServerSnapshot(attemptID: "a1", revision: 3, progress: Self.step(1, "season", ingredients: ["c"]))
+        let client = ScriptedCookSessionClient(patch: [.conflict(newer), .state(final)])
+        let result = await CookSessionReconciler(client: client, mutationID: { "mutation" })
+            .reconcile(recipeID: "r1", local: Self.step(1, "season"), known: known, pull: false, bounds: Self.stepBounds)
+        #expect(result.outcome == .synced)
+        #expect(result.progress == final.progress)
+        let sent = CookSyncChanges(activeStepIndex: 1, activeStepID: "season")
+        #expect(await client.patches.map(\.changes) == [sent, sent])
+    }
+
+    @Test("the step id travels under the server's field name")
+    func stepIDWireName() throws {
+        let progress = Self.step(1, "season")
+        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(progress)) as? [String: Any])
+        #expect(object["activeStepId"] as? String == "season")
+        #expect(try JSONDecoder().decode(CookSyncProgress.self, from: JSONEncoder().encode(progress)) == progress)
+    }
+
     // MARK: Requests
 
     @Test("requests go to the cook-session endpoints with a bearer token and the site origin, and no cook-user header")
@@ -537,8 +634,10 @@ struct CookSessionSyncTests {
         progress = try progress.markingStepCompleted("step_1", updatedAt: "t1")
         progress = progress.advancing()
         progress = try progress.togglingIngredient(id: "ing_a", checked: true, updatedAt: "t2")
-        #expect(progress.syncProgress == Self.progress(step: 1, ingredients: ["ing_a"]))
-        #expect(progress.syncBounds == CookSyncBounds(stepCount: 2, ingredientIDs: ["ing_a", "ing_b"], stepOutputIDs: []))
+        #expect(progress.syncProgress == CookSyncProgress(
+            activeStepIndex: 1, activeStepID: "step_2", scaleFactor: 1, checkedIngredientIDs: ["ing_a"], checkedStepOutputIDs: []
+        ))
+        #expect(progress.syncBounds == CookSyncBounds(stepIDs: ["step_1", "step_2"], ingredientIDs: ["ing_a", "ing_b"], stepOutputIDs: []))
 
         let applied = progress.applyingSyncProgress(Self.progress(step: 0, scale: 2, ingredients: ["ing_b"]), updatedAt: "t3")
         #expect(applied.activeStepIndex == 0)
@@ -546,6 +645,13 @@ struct CookSessionSyncTests {
         #expect(applied.checkedIngredientIDs == ["ing_b"])
         #expect(applied.completedStepIDs == ["step_1"])
         #expect(applied.updatedAt == "t3")
+
+        // The server's index is in the recipe as the server holds it; its step id finds the step here.
+        let byID = progress.applyingSyncProgress(
+            CookSyncProgress(activeStepIndex: 2, activeStepID: "step_1", scaleFactor: 1, checkedIngredientIDs: [], checkedStepOutputIDs: []),
+            updatedAt: "t4"
+        )
+        #expect(byID.activeStepIndex == 0)
     }
 
     @Test("app snapshots remember the server state and still open without it")

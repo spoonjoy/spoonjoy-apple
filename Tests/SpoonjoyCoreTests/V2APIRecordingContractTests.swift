@@ -500,8 +500,8 @@ struct V2APIRecordingContractTests {
         #expect(started.progress == .initial)
         #expect(try Self.cookResult("cook-session-start-resume") == .state(started))
 
-        // The app sends the step by index (CookSyncChanges has no step id); the server answers with the step's
-        // id as well, which the app ignores, and drops a checked ingredient the recipe no longer has.
+        // The app sends a changed step by its index and its id; the server answers with the step's id as well, which
+        // the app keeps, and drops a checked ingredient the recipe no longer has.
         let written = try Self.snapshot(Self.cookResult("cook-session-patch"))
         #expect(written.attemptID == started.attemptID)
         #expect(written.revision == 1)
@@ -515,6 +515,7 @@ struct V2APIRecordingContractTests {
                 .flatMap { $0["progress"] as? [String: Any] }
         )
         #expect(progress["activeStepId"] is String)
+        #expect(written.progress.activeStepID == progress["activeStepId"] as? String)
 
         #expect(try Self.cookResult("cook-session-read") == .state(written))
         // A write against an older revision is refused with the newer state, which the app merges its changes onto.
