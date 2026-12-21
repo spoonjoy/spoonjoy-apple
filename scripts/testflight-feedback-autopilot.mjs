@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import {
   DEFAULT_MAX_LAUNCH_ATTEMPTS,
   classifyCodexExit,
-  normalizeOuroTimeoutMs,
+  OURO_DISPATCH_TIMEOUT_MS,
+  agentTurnArgs,
   launchdRepoIssues,
   reconcileEventId,
   shouldRelaunchFeedback,
@@ -29,10 +30,8 @@ const DEFAULT_THREAD_ID = process.env.SPOONJOY_CODEX_THREAD_ID || "019f2e25-2fc3
 const DEFAULT_CODEX = process.env.CODEX_CLI_PATH || "/opt/homebrew/bin/codex";
 const DEFAULT_CODEX_MODEL = process.env.SPOONJOY_CODEX_MODEL || "gpt-5.6-terra";
 const DEFAULT_REPO_MIN_COMMIT = process.env.SPOONJOY_NATIVE_REPO_MIN_COMMIT || "081856a0";
-const DEFAULT_OURO = process.env.OURO_CLI_PATH || "/opt/homebrew/bin/ouro";
-const DEFAULT_OURO_ENTRY = process.env.OURO_CLI_ENTRY || "";
+const DEFAULT_OURO = process.env.OURO_V2_CLI_PATH || path.join(homedir(), ".local/bin/ouro-v2");
 const DEFAULT_EVENT_AGENT = process.env.SPOONJOY_TESTFLIGHT_EVENT_AGENT || "slugger";
-const DEFAULT_EVENT_SOURCE = process.env.SPOONJOY_TESTFLIGHT_EVENT_SOURCE || "app-store-connect";
 const SUPPORT_DIR = path.join(homedir(), "Library/Application Support/Spoonjoy/TestFlightFeedbackAutopilot");
 const DEFAULT_SECRET_PATH = process.env.SPOONJOY_TESTFLIGHT_WEBHOOK_SECRET_PATH || path.join(SUPPORT_DIR, "webhook-secret");
 const DEFAULT_STATE_PATH = process.env.SPOONJOY_TESTFLIGHT_FEEDBACK_STATE_PATH || path.join(SUPPORT_DIR, "state.json");
@@ -110,8 +109,7 @@ Environment:
   SPOONJOY_NATIVE_REPO                     ${DEFAULT_REPO}
   SPOONJOY_TESTFLIGHT_EVENT_AGENT          ${DEFAULT_EVENT_AGENT}
   SPOONJOY_TESTFLIGHT_DELEGATED_STALE_AFTER_MS ${DELEGATED_STALE_AFTER_MS}
-  OURO_CLI_PATH                            ${DEFAULT_OURO}
-  OURO_CLI_ENTRY                           ${DEFAULT_OURO_ENTRY || "(unset)"}
+  OURO_V2_CLI_PATH                         ${DEFAULT_OURO}
   CODEX_CLI_PATH                           ${DEFAULT_CODEX}
 `);
 }
@@ -245,7 +243,7 @@ async function handleFeedbackEvent(event, rawPayload) {
     return;
   }
 
-  const ouroDispatch = submitOuroExternalEvent(event, eventDir, imagePaths, promptPath);
+  const ouroDispatch = askAgent(event, eventDir, imagePaths, promptPath);
   if (ouroDispatch.ok) {
     updateFeedbackRun(event.instance.id, {
       status: "delegated",
@@ -279,81 +277,23 @@ async function handleFeedbackEvent(event, rawPayload) {
   launchDirectCodex(event, eventDir, imagePaths, promptPath);
 }
 
-function submitOuroExternalEvent(event, eventDir, imagePaths, promptPath) {
-  const summary = [
-    `Spoonjoy TestFlight feedback ${event.instance.id}`,
-    `${event.instance.type} ${event.type}`,
-    imagePaths.length ? `${imagePaths.length} screenshot artifact(s)` : "no screenshot artifacts",
-  ].join("; ");
-  const eventArgs = [
-    "event",
-    "submit",
-    "--agent",
-    DEFAULT_EVENT_AGENT,
-    "--source",
-    DEFAULT_EVENT_SOURCE,
-    "--type",
-    event.type,
-    "--id",
-    event.instance.id,
-    "--summary",
-    summary,
-    "--payload",
-    path.join(eventDir, "event.json"),
-    "--evidence",
-    eventDir,
-    "--evidence",
-    path.join(eventDir, "detail.json"),
-    "--evidence",
-    promptPath,
-    "--priority",
-    "high",
-  ];
-  for (const imagePath of imagePaths) eventArgs.push("--evidence", imagePath);
-
-  const eventResult = runOuro(eventArgs);
-  if (eventResult.status === 0) {
-    return { ok: true, dispatcher: "ouro_event", output: safeOutput(eventResult.stdout || eventResult.stderr) };
-  }
-
-  const fallbackMessage = buildOuroMessageFallback(event, eventDir, imagePaths, promptPath, eventResult);
-  const msgResult = runOuro(["msg", "--to", DEFAULT_EVENT_AGENT, fallbackMessage]);
-
-  return {
-    ok: false,
-    error: safeOutput([
-      "ouro event submit failed:",
-      eventResult.stderr || eventResult.stdout || `exit ${eventResult.status}`,
-      msgResult.status === 0 ? "ouro msg fallback was queued but is not a verified wake:" : "ouro msg fallback failed:",
-      msgResult.stderr || msgResult.stdout || `exit ${msgResult.status}`,
-    ].join("\n")),
-  };
-}
-
-function runOuro(args) {
-  const command = DEFAULT_OURO_ENTRY ? process.execPath : DEFAULT_OURO;
-  const commandArgs = DEFAULT_OURO_ENTRY ? [DEFAULT_OURO_ENTRY, ...args] : args;
-  // `ouro event submit` and `ouro msg` block until the managed private-runtime
-  // child acknowledges the dispatch, and the daemon's own budget for that
-  // acknowledgement is 8 minutes. A shorter timeout here killed dispatches
-  // that were about to succeed, and the autopilot then misread the timeout as
-  // a dispatch failure and needlessly fell back to a direct Codex run.
-  const timeout = normalizeOuroTimeoutMs(args);
-  return spawnSync(command, commandArgs, {
+function askAgent(event, eventDir, imagePaths, promptPath) {
+  const message = buildAgentMessage(event, eventDir, imagePaths, promptPath);
+  const result = spawnSync(DEFAULT_OURO, agentTurnArgs({ agent: DEFAULT_EVENT_AGENT, home: homedir(), message }), {
     cwd: DEFAULT_REPO,
     encoding: "utf8",
-    timeout,
+    timeout: OURO_DISPATCH_TIMEOUT_MS,
     env: process.env,
   });
+  const output = safeOutput(result.stderr || result.stdout || result.error?.message || `exit ${result.status}`);
+  return result.status === 0
+    ? { ok: true, dispatcher: "ouro_turn", output: safeOutput(result.stdout) }
+    : { ok: false, error: `ouro-v2 run-turn failed: ${output}` };
 }
 
-function buildOuroMessageFallback(event, eventDir, imagePaths, promptPath, failedEventResult) {
+function buildAgentMessage(event, eventDir, imagePaths, promptPath) {
   const images = imagePaths.map((file) => `- ${file}`).join("\n") || "- none";
-  const eventError = safeOutput(failedEventResult.stderr || failedEventResult.stdout || `exit ${failedEventResult.status}`);
-  return `External event fallback: Spoonjoy TestFlight feedback needs handling.
-
-Ouro generic event submit was unavailable or failed:
-${eventError}
+  return `Spoonjoy TestFlight feedback needs handling.
 
 Feedback:
 - event type: ${event.type}
@@ -720,7 +660,7 @@ async function installLaunchd() {
   const uid = currentUserId();
   const nodePath = resolveExecutable("node", process.execPath);
   const codexPath = resolveExecutable("codex", DEFAULT_CODEX);
-  const ouroPath = resolveExecutable("ouro", DEFAULT_OURO);
+  const ouroPath = resolveExecutable("ouro-v2", DEFAULT_OURO);
   const cloudflaredPath = resolveExecutable("cloudflared", "/opt/homebrew/bin/cloudflared");
   const pathValue = process.env.PATH || "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
   mkdirSync(LAUNCH_AGENT_DIR, { recursive: true });
@@ -765,7 +705,7 @@ async function installLaunchd() {
 function launchAgentDefinitions({
   nodePath = resolveExecutable("node", process.execPath),
   codexPath = resolveExecutable("codex", DEFAULT_CODEX),
-  ouroPath = resolveExecutable("ouro", DEFAULT_OURO),
+  ouroPath = resolveExecutable("ouro-v2", DEFAULT_OURO),
   cloudflaredPath = resolveExecutable("cloudflared", "/opt/homebrew/bin/cloudflared"),
   pathValue = process.env.PATH || "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
   repo = DEFAULT_REPO,
@@ -786,7 +726,7 @@ function launchAgentDefinitions({
         EnvironmentVariables: {
           PATH: pathValue,
           CODEX_CLI_PATH: codexPath,
-          OURO_CLI_PATH: ouroPath,
+          OURO_V2_CLI_PATH: ouroPath,
           SPOONJOY_CODEX_THREAD_ID: threadId,
           SPOONJOY_NATIVE_REPO: repo,
           SPOONJOY_TESTFLIGHT_EVENT_AGENT: eventAgent,
@@ -825,7 +765,7 @@ function launchAgentDefinitions({
         EnvironmentVariables: {
           PATH: pathValue,
           CODEX_CLI_PATH: codexPath,
-          OURO_CLI_PATH: ouroPath,
+          OURO_V2_CLI_PATH: ouroPath,
           SPOONJOY_CODEX_THREAD_ID: threadId,
           SPOONJOY_NATIVE_REPO: repo,
           SPOONJOY_TESTFLIGHT_EVENT_AGENT: eventAgent,
@@ -1954,8 +1894,7 @@ function managedEnvironment(environment) {
   return Object.fromEntries(Object.entries(environment || {}).filter(([name]) =>
     name === "PATH"
     || name === "CODEX_CLI_PATH"
-    || name === "OURO_CLI_ENTRY"
-    || name === "OURO_CLI_PATH"
+    || name === "OURO_V2_CLI_PATH"
     || name === "APPLE_DISTRIBUTION_KIT_CONFIG"
     || name.startsWith("SPOONJOY_")
   ));
@@ -1968,7 +1907,7 @@ async function selfTestLaunchdValidation() {
   const definitions = launchAgentDefinitions({
     nodePath: "/opt/homebrew/bin/node",
     codexPath: "/opt/homebrew/bin/codex",
-    ouroPath: "/opt/homebrew/bin/ouro",
+    ouroPath: "/Users/tester/.local/bin/ouro-v2",
     cloudflaredPath: executable,
     pathValue: "/opt/homebrew/bin:/usr/bin:/bin",
     repo: workingDirectory,

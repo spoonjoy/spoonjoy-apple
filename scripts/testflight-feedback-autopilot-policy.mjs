@@ -14,12 +14,8 @@
 // the dedup entries, and the reconcile loop minted a fresh random eventId every
 // cycle, so one instance could be re-queued roughly every 10 minutes forever.
 
-export const OURO_FAST_TIMEOUT_MS = 60_000;
-
-// `ouro event submit` and `ouro msg` both wait for the private-runtime child to
-// acknowledge. The daemon's own budget for that acknowledgement is 8 minutes
-// (PRIVATE_RUNTIME_DISPATCH_ACK_TIMEOUT_MS in process-manager.js), so the
-// caller must outlast it or it will kill a dispatch that is about to succeed.
+// `ouro-v2 run-turn` ends when the agent has answered. Cutting it short stops the agent mid-answer and starts Codex on
+// the same feedback, so it gets longer than the 8 minutes an acknowledgement used to be allowed.
 export const OURO_DISPATCH_TIMEOUT_MS = 9 * 60_000;
 
 // Codex reports account-level quota exhaustion in prose, not as a distinct exit
@@ -37,10 +33,10 @@ const QUOTA_MARKERS = [
 
 const QUOTA_RESET_PATTERN = /(?:reset|until|resets?)\s*:?\s*([^\n]{0,60})/i;
 
-export function normalizeOuroTimeoutMs(args) {
-  const list = Array.isArray(args) ? args.map((arg) => String(arg)) : [];
-  const isDispatch = list[0] === "event" || list[0] === "msg";
-  return isDispatch ? OURO_DISPATCH_TIMEOUT_MS : OURO_FAST_TIMEOUT_MS;
+// The agent runs on ouro-v2: `ouro event submit` needs the old daemon and `ouro msg` a queue ouro-v2 never reads, so neither
+// reaches it (both tried on 2026-12-21). A turn does.
+export function agentTurnArgs({ agent, home, message }) {
+  return ["run-turn", "--bundle", `${home}/AgentBundles/${agent}.ouro`, "--session", "spoonjoy-testflight", "--message", message];
 }
 
 export function looksLikeCodexQuotaFailure(text) {
