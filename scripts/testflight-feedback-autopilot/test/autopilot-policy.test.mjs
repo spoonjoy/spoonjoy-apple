@@ -3,31 +3,22 @@ import { test } from "node:test";
 import {
   DEFAULT_MAX_LAUNCH_ATTEMPTS,
   OURO_DISPATCH_TIMEOUT_MS,
-  OURO_FAST_TIMEOUT_MS,
+  agentTurnArgs,
   classifyCodexExit,
   extractQuotaResetHint,
   failedEventState,
   launchdRepoIssues,
   looksLikeCodexQuotaFailure,
   nextLaunchAttemptCount,
-  normalizeOuroTimeoutMs,
   reconcileEventId,
   shouldRelaunchFeedback,
 } from "../../testflight-feedback-autopilot-policy.mjs";
 
-test("dispatch commands outlast the daemon's 8-minute acknowledgement budget", () => {
-  // `ouro event submit` blocks until the managed private-runtime child
-  // acknowledges. The daemon budget is 8 minutes (PRIVATE_RUNTIME_DISPATCH_ACK_TIMEOUT_MS);
-  // a shorter caller timeout kills a dispatch that is about to succeed.
-  assert.ok(OURO_DISPATCH_TIMEOUT_MS > 8 * 60_000, "must outlast the 8 minute ack budget");
-  assert.equal(normalizeOuroTimeoutMs(["event", "submit", "--agent", "slugger"]), OURO_DISPATCH_TIMEOUT_MS);
-  assert.equal(normalizeOuroTimeoutMs(["msg", "--to", "slugger", "hi"]), OURO_DISPATCH_TIMEOUT_MS);
-});
-
-test("fast ouro commands keep the short timeout", () => {
-  assert.equal(normalizeOuroTimeoutMs(["version"]), OURO_FAST_TIMEOUT_MS);
-  assert.equal(normalizeOuroTimeoutMs(["whoami"]), OURO_FAST_TIMEOUT_MS);
-  assert.equal(normalizeOuroTimeoutMs([]), OURO_FAST_TIMEOUT_MS);
+test("feedback reaches an agent on ouro-v2 as one turn, with time to finish it", () => {
+  assert.ok(OURO_DISPATCH_TIMEOUT_MS > 8 * 60_000);
+  assert.deepEqual(agentTurnArgs({ agent: "slugger", home: "/Users/t", message: "hi" }), [
+    "run-turn", "--bundle", "/Users/t/AgentBundles/slugger.ouro", "--session", "spoonjoy-testflight", "--message", "hi",
+  ]);
 });
 
 test("a quota wall is recognised in codex output prose", () => {
