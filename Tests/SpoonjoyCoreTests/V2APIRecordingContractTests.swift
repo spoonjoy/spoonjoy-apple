@@ -531,8 +531,8 @@ struct V2APIRecordingContractTests {
         #expect(row.title == "Lemon Pantry Pasta")
         #expect(row.coverURL == nil)
         #expect(row.activeStepID == "id_005")
-        // activeStepIndex is zero-based on the wire.
-        #expect(row.stepLabel == "Step 1 of 2")
+        // activeStepIndex is zero-based on the wire; id_005 is the recipe's second step.
+        #expect(row.stepLabel == "Step 2 of 2")
         #expect(row.checkedCount == 1)
         #expect(row.totalCount == 5)
         #expect(row.expiresAt == CookingNowBoard.date("2026-01-01T00:00:00.000Z"))
