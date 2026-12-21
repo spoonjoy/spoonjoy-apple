@@ -10,9 +10,9 @@ require "json"
 # index.html, so a gap is visible on the sheet instead of a pair silently disappearing.
 module ParitySheet
   # recipe-checked is the recipe with an ingredient checked; cook-finish is cook mode's last step with its Finish in view
-  # (#276); second-window is a recipe opened in a window of its own (iPad).
+  # (#276); search is Search for "lemon"; second-window is a recipe opened in a window of its own (iPad).
   SCREENS = %w[
-    kitchen recipe recipe-checked cook-step cook-finish shopping cookbooks cookbook chef sign-in kitchen-empty
+    kitchen recipe recipe-checked cook-step cook-finish shopping cookbooks cookbook chef search sign-in kitchen-empty
     sheet-add-to-list second-window cook-checked cook-next cook-back
   ].freeze
   # ipad-landscape is the iPad turned on its side, shot by ParityJourneys right after each portrait iPad shot.
