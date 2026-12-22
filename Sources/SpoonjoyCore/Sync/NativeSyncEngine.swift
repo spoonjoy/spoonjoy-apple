@@ -4012,6 +4012,12 @@ public enum NativeSceneSyncPolicy {
     public static func shouldSync(wasActive: Bool, isActive: Bool) -> Bool {
         !wasActive && isActive
     }
+
+    /// Leaving the app sends cook changes still waiting for their pause, so another device sees the step before
+    /// this one is suspended, as the web page does when its tab is hidden.
+    public static func sendsCookChanges(wasActive: Bool, isActive: Bool) -> Bool {
+        wasActive && !isActive
+    }
 }
 
 public protocol NativeSyncTriggerRunning: Sendable {

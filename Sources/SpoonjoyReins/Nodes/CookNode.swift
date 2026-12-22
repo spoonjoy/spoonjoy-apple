@@ -357,10 +357,14 @@ final class SpoonjoyReinsCook {
         openedURLs.append("app-settings:")
     }
 
-    /// Home: the scene goes to the background, which turns the mic off.
+    /// Home: the scene goes to the background, which turns the mic off, and the shell sends cook changes still waiting
+    /// for their pause (PlatformNavigationView's scene handler). `settle()` waits for that send.
     func leaveApp() {
         inBackground = true
         voice?.send(.sceneBackground)
+        if let send = shell.store.appLeavingForeground() {
+            pending.append(send)
+        }
     }
 
     func returnToApp() {

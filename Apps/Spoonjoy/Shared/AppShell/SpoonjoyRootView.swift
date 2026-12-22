@@ -10,6 +10,10 @@ import CoreSpotlight
 import Network
 #endif
 
+#if os(iOS)
+import UIKit
+#endif
+
 struct SpoonjoyRootView: View {
     @State private var navigation = AppNavigationState()
     @State private var search = SearchState()
@@ -509,6 +513,9 @@ struct SpoonjoyRootView: View {
             recordCookProgress: liveStore.recordCookProgress,
             savedCookProgress: { [liveStore] in liveStore.bootstrapState.contentState.cookProgress(for: $0) },
             cookModeOpened: liveStore.cookModeOpened(recipeID:),
+            appLeavingForeground: { [liveStore] in
+                AppLeavingForegroundWork.finish(liveStore.appLeavingForeground())
+            },
             recordCaptureDraft: liveStore.recordCaptureDraft,
             discardCaptureDraft: liveStore.discardCaptureDraft,
             recordCaptureImportRetry: liveStore.recordCaptureImportRetry,
@@ -1450,5 +1457,44 @@ private actor SpotlightMaintenanceQueue {
 extension Notification.Name {
     /// Posted by the Mac app menu's Settings… command.
     static let spoonjoyOpenSettings = Notification.Name("app.spoonjoy.openSettings")
+}
+#endif
+
+/// Work the app starts as it leaves the foreground: on iPhone and iPad it asks for background time, so iOS lets the
+/// work finish instead of suspending the app part-way through a send.
+@MainActor
+enum AppLeavingForegroundWork {
+    static func finish(_ work: Task<Void, Never>?) {
+#if os(iOS)
+        guard let work else { return }
+        let backgroundTime = BackgroundTime()
+        backgroundTime.begin()
+        Task { @MainActor in
+            await work.value
+            backgroundTime.end()
+        }
+#else
+        _ = work
+#endif
+    }
+}
+
+#if os(iOS)
+/// One request for background time, ended when the work finishes or when iOS runs out of time to give.
+@MainActor
+private final class BackgroundTime {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+
+    func begin() {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Send cook progress") { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
 }
 #endif
