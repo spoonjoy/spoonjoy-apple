@@ -1,0 +1,5 @@
+Aisles match the website: chicken stock is Pantry.
+
+Your Kitchen puts the recipe you're cooking up front, as the website does.
+
+The recipe page and cook mode share one set of ticks, and either starts a step's timer, once.
