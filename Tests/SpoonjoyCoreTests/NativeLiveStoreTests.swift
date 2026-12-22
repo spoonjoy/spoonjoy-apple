@@ -1553,6 +1553,14 @@ struct NativeLiveStoreTests {
         #expect(NativeSceneSyncPolicy.shouldSync(wasActive: false, isActive: false) == false)
     }
 
+    @Test("the app sends waiting cook changes when it stops being active, and only then")
+    func sceneSyncPolicySendsCookChangesWhenLeaving() {
+        #expect(NativeSceneSyncPolicy.sendsCookChanges(wasActive: true, isActive: false))
+        #expect(NativeSceneSyncPolicy.sendsCookChanges(wasActive: false, isActive: true) == false)
+        #expect(NativeSceneSyncPolicy.sendsCookChanges(wasActive: true, isActive: true) == false)
+        #expect(NativeSceneSyncPolicy.sendsCookChanges(wasActive: false, isActive: false) == false)
+    }
+
     @MainActor
     @Test("live store queue and conflict discard no-ops leave state untouched")
     func liveStoreQueueAndConflictDiscardNoopsLeaveStateUntouched() async throws {
@@ -8231,6 +8239,39 @@ extension NativeLiveStoreTests {
             #expect(Set(try #require(await server.progress(recipeID: Self.cookRecipe.id)).checkedIngredientIDs) == ["ing_a", "ing_b"])
             // One start, one send.
             #expect(await server.requestCount == 3)
+        }
+    }
+
+    @MainActor
+    @Test("leaving the app sends a step change still waiting for the pause, and nothing when the server has everything")
+    func cookChangeGoesWhenTheAppLeaves() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let appStateStore = NativeAppStateStore(fileURL: directory.appendingPathComponent("app.json"))
+            let server = FakeCookServer()
+            let syncData = try Self.sampleSyncData(recipe: Self.cookRecipe, shoppingItem: nil, accountID: "chef_ari")
+            // The pause outlasts the test, so only leaving the app can send the change.
+            let store = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue()),
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData)),
+                appStateStoreProvider: { appStateStore },
+                cookSessionClient: { _ in server.client(token: nil) },
+                cookSessionPushDelay: .seconds(3_600)
+            )
+            await store.bootstrap()
+
+            await store.appLeavingForeground()?.value
+            #expect(await server.requestCount == 0)
+
+            let current = CookModeProgress.starting(recipe: Self.cookRecipe, startedAt: Self.isoString(Self.now))
+            store.recordCookProgress(try current.selectingStep(id: "step_2", updatedAt: Self.isoString(Self.now)))
+            await store.appLeavingForeground()?.value
+
+            // The fake server keeps the step by index: step_2 is the recipe's second step.
+            #expect(await server.progress(recipeID: Self.cookRecipe.id)?.activeStepIndex == 1)
+            #expect(store.cookPushTask?.isCancelled == true)
         }
     }
 
