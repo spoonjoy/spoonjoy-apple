@@ -533,7 +533,9 @@ struct ImagePipelineTests {
     @Test("cancelling the only waiter cancels the download, after the grace period, and stores nothing")
     func cancelDoesNotPoisonCache() async {
         let directory = temporaryDirectory()
-        let slow = ScriptedFetcher(result: .success(makeImageData()), delay: .seconds(30))
+        // Far past the job's limit: a download that finished before the cancel arrived would leave
+        // `waitUntilCancelled()` waiting forever, and a starved runner has stalled for over 30 seconds (#550).
+        let slow = ScriptedFetcher(result: .success(makeImageData()), delay: .seconds(3600))
         let disk = ImageDiskCache(directory: directory)
         let cancelled = ImagePipeline(disk: disk, fetcher: slow, abandonGrace: .zero)
         let task = Task { await cancelled.image(for: coverURL, maxPixelSize: 256) }
