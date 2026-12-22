@@ -95,6 +95,7 @@ struct PlatformNavigationView: View {
     /// The cook's saved progress as the store holds it now, so the recipe page never reads a cook it has just replaced.
     private let savedCookProgress: @MainActor @Sendable (String) -> CookModeProgress?
     private let cookModeOpened: @MainActor @Sendable (String) -> Void
+    private let appLeavingForeground: @MainActor @Sendable () -> Void
     private let recordCaptureDraftHandler: @MainActor @Sendable (CaptureDraft) -> Void
     private let discardCaptureDraftHandler: @MainActor @Sendable (String) -> Void
     private let recordCaptureImportRetryHandler: @MainActor @Sendable (NativeQueuedMutation) -> Void
@@ -138,6 +139,7 @@ struct PlatformNavigationView: View {
         recordCookProgress: @escaping @MainActor @Sendable (CookModeProgress) -> Void,
         savedCookProgress: @escaping @MainActor @Sendable (String) -> CookModeProgress?,
         cookModeOpened: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        appLeavingForeground: @escaping @MainActor @Sendable () -> Void = {},
         recordCaptureDraft: @escaping @MainActor @Sendable (CaptureDraft) -> Void,
         discardCaptureDraft: @escaping @MainActor @Sendable (String) -> Void,
         recordCaptureImportRetry: @escaping @MainActor @Sendable (NativeQueuedMutation) -> Void,
@@ -181,6 +183,7 @@ struct PlatformNavigationView: View {
         self.recordCookProgress = recordCookProgress
         self.savedCookProgress = savedCookProgress
         self.cookModeOpened = cookModeOpened
+        self.appLeavingForeground = appLeavingForeground
         self.recordCaptureDraftHandler = recordCaptureDraft
         self.discardCaptureDraftHandler = discardCaptureDraft
         self.recordCaptureImportRetryHandler = recordCaptureImportRetry
@@ -338,6 +341,9 @@ struct PlatformNavigationView: View {
                     Task { @MainActor in
                         await runForegroundSync()
                     }
+                }
+                if NativeSceneSyncPolicy.sendsCookChanges(wasActive: oldPhase == .active, isActive: newPhase == .active) {
+                    appLeavingForeground()
                 }
             }
     }

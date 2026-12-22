@@ -3123,6 +3123,17 @@ public final class NativeLiveAppStore: ObservableObject {
         requestCookSync()
     }
 
+    /// The app is leaving the foreground: cook changes still waiting for their pause go now, before the app is
+    /// suspended. Sends nothing when the server has everything. Nil when signed out.
+    @discardableResult
+    public func appLeavingForeground() -> Task<Void, Never>? {
+        guard case .authenticated = currentContentState.authSessionState else {
+            return nil
+        }
+        cookPushTask?.cancel()
+        return requestCookSync()
+    }
+
     // A tap on an ingredient, then another, then a step: the exchange waits for a short pause so they go together.
     private func scheduleCookSessionPush(recipeID: String) {
         guard case .authenticated = currentContentState.authSessionState else {
