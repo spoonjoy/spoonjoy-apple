@@ -25,13 +25,15 @@ module PickMacRunner
   module_function
 
   # Only trusted runs may use the Mac, because this repository is public: the merge queue, pushes to main or release/**,
-  # and a pull request Ari opened and pushed from a branch of this repository. Never a fork's. The Mac's own job-started
-  # hook holds jobs to the same rule.
+  # and Ari opening, or pushing to, his own pull request from a branch of this repository. Reopening one or marking it
+  # ready doesn't count: someone else may have pushed its last commit. The Mac's job-started hook has the same rule, but a
+  # pull request that edits the workflow can get around both. What keeps strangers off the Mac is the repository setting
+  # that holds every outside contributor's workflow run for approval, so never approve one that touches runs-on.
   def trusted_event?(event, ref, repo: nil, payload: {})
     return true if event == "merge_group"
     if event == "pull_request"
       pull = payload.fetch("pull_request", {})
-      return !repo.nil? && pull.dig("head", "repo", "full_name") == repo &&
+      return !repo.nil? && %w[opened synchronize].include?(payload["action"]) && pull.dig("head", "repo", "full_name") == repo &&
              [pull.dig("user", "login"), payload.dig("sender", "login")] == [OWNER, OWNER]
     end
 

@@ -238,7 +238,12 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       calls << args
       case args.join(" ")
       when /actions\/runs\?status=(\w+)/ then JSON.generate("workflow_runs" => Regexp.last_match(1) == "pending" ? [run] : [])
-      when %r{runs/7/jobs} then JSON.generate([{ "jobs" => [stuck_job] }])
+      when %r{runs/7/jobs}
+        cancelled = calls.include?(%w[run cancel 7 --repo o/r])
+        others = [{ "id" => 5, "name" => "Mac runner", "status" => "completed", "conclusion" => "success" },
+                  { "name" => "App bundle", "status" => "in_progress" }, stuck_job]
+        others = others.map { |job| job["conclusion"] ? job : job.merge("status" => "completed", "conclusion" => "cancelled") } if cancelled
+        JSON.generate([{ "jobs" => others }])
       when %r{runs/7\z} then JSON.generate("status" => "completed")
       when %r{commits/abc/pulls} then JSON.generate([{ "state" => "closed" }, { "state" => "open" }])
       else ""
@@ -248,7 +253,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
     out, = capture_io { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") }
     assert_includes out, "run 7 (pull_request, g): restart"
-    assert_includes calls, ["run", "rerun", "7", "--failed", "--repo", "o/r"]
+    assert_includes calls, %w[run rerun 7 --repo o/r], "the sweep's cancel stopped App bundle too, so everything reruns"
   ensure
     RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
   end
@@ -256,13 +261,16 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # #553's App bundle and Reins went back to the same pool on every rerun, because --failed keeps Mac runner's old pick.
   def test_a_rerun_picks_app_bundles_runner_again
     pick = { "id" => 5, "name" => "Mac runner", "conclusion" => "success" }
-    { "cancelled" => %w[run rerun --job 5 --repo o/r], "success" => %w[run rerun 9 --failed --repo o/r],
-      "skipped" => %w[run rerun 9 --failed --repo o/r] }.each do |conclusion, expected|
+    [[{ "App bundle" => "cancelled" }, %w[run rerun --job 5 --repo o/r]],
+     [{ "App bundle" => "cancelled", "Swift tests" => "cancelled" }, %w[run rerun 9 --repo o/r]],
+     [{ "App bundle" => "success", "Swift tests" => "cancelled" }, %w[run rerun 9 --failed --repo o/r]],
+     [{ "App bundle" => "skipped", "Swift tests" => "cancelled" }, %w[run rerun 9 --failed --repo o/r]]].each do |conclusions, expected|
+      others = conclusions.map { |name, conclusion| { "name" => name, "conclusion" => conclusion } }
       calls = []
       original = RerunUnplacedMacJobs.method(:gh)
       RerunUnplacedMacJobs.define_singleton_method(:gh) { |*args| calls << args }
-      RerunUnplacedMacJobs.rerun_elsewhere("o/r", 9, [pick, { "name" => "App bundle", "conclusion" => conclusion }])
-      assert_equal [expected], calls, conclusion
+      RerunUnplacedMacJobs.rerun_elsewhere("o/r", 9, [pick, *others])
+      assert_equal [expected], calls, conclusions.inspect
     ensure
       RerunUnplacedMacJobs.define_singleton_method(:gh, original)
     end

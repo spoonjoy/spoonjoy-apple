@@ -26,8 +26,8 @@ concurrency:
 # with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job finds it idle, and on hosted xcode-27 otherwise. This repository is
-# public: only the merge queue, main and release pushes and Ari's own pull requests from this repository reach his Mac
-# (scripts/pick-mac-runner.rb), and the runner's own job-started hook refuses anything else.
+# public: the pick sends only the merge queue, main and release pushes and Ari's own pull requests to his Mac. What
+# keeps a fork that edits runs-on off it is the approval every outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
 # Required checks wait for nothing but a runner. Optional jobs (lane c, spoonjoy-macos-lane-c3) run one at a time, so
 # they leave the org's 5 macOS slots to the required checks. After TestFlight runs one main commit at a time.
@@ -242,8 +242,8 @@ jobs:
           ruby scripts/fail-on-warning.rb --log "$scenario_log"
 
   mac-runner:
-    # Picks where App bundle runs (see the note at the top of native.yml). It never skips: a skipped job skips every job downstream whose if has
-    # no status function, which on #334's first run skipped all the optional jobs behind App bundle.
+    # Picks where App bundle runs (see the note at the top). It never skips: a skipped job skips every job downstream
+    # whose if has no status function, which on #334's first run skipped all the optional jobs behind App bundle.
     name: Mac runner
     runs-on: ubuntu-24.04
     timeout-minutes: 5
