@@ -366,14 +366,12 @@ struct ParityCapture {
     /// Run after `cookStep`.
     func cookFinish() throws {
         // Only the page on screen carries the step-text identifier; a neighbouring page's preview does not. The open
-        // Duo's spread has none, so there its running head ("Step 3 of 3") says the last step is open (Duo journeys
-        // failed on cook.step.text in After TestFlight run 51053517979).
-        let stepCount = Self.riceSteps.count
-        let lastStep = journey.app.descendants(matching: .any).matching(NSPredicate(
-            format: "(identifier == %@ AND label CONTAINS %@) OR (identifier == %@ AND label CONTAINS[c] %@)",
-            JourneyID.cookStepText, Self.riceSteps.last?.description ?? "",
-            JourneyID.cookStepMeta, "Step \(stepCount) of \(stepCount)"
-        )).firstMatch
+        // Duo's spread gives its step text no identifier, so there the last step is its right page showing that text
+        // (Duo journeys failed on cook.step.text in After TestFlight run 51053517979).
+        let lastInstruction = Self.riceSteps.last?.description ?? ""
+        let lastStep = onCookSpread
+            ? journey.element(JourneyID.cookSpreadStepPage, descendantLabelContaining: lastInstruction)
+            : journey.element(JourneyID.cookStepText, labelContaining: lastInstruction)
         // The rice has three steps: two turns from the first.
         turnCookPage()
         turnCookPage()
@@ -419,11 +417,20 @@ struct ParityCapture {
         _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: JourneyApp.interactionTimeout)
     }
 
-    /// What changes when cook mode turns a page: the step's text, or on the open Duo's spread, which gives its step text
-    /// no identifier, the running head above it ("Step 2 of 3").
+    /// What changes when cook mode turns a page: on a single page, the step's text; on the open Duo's spread, which gives
+    /// its step text no identifier, the running head of its right page ("Step 2 of 3"). A single page's header line has
+    /// the same identifier, so the running head counts only inside the spread.
     private var currentStepMarker: XCUIElement {
-        let text = journey.element(JourneyID.cookStepText)
-        return text.exists ? text : journey.element(JourneyID.cookStepMeta)
+        onCookSpread
+            ? journey.element(JourneyID.cookSpreadStepPage).descendants(matching: .any)
+                .matching(identifier: JourneyID.cookStepMeta).firstMatch
+            : journey.element(JourneyID.cookStepText)
+    }
+
+    /// The open Duo lays cook mode out as a spread, whose right page is `cookSpread.stepPage`; every other layout is a
+    /// single page.
+    private var onCookSpread: Bool {
+        journey.element(JourneyID.cookSpreadStepPage).exists
     }
 
     /// On the iPad, the soup opened in a window of its own from its Kitchen row's menu: the second scene. Shot of the
