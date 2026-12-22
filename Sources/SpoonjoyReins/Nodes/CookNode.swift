@@ -367,9 +367,12 @@ final class SpoonjoyReinsCook {
         }
     }
 
-    func returnToApp() {
+    /// Back in the app: the mic comes back, and cook mode asks the store to read the session again
+    /// (CookModeRouteView's scene handler).
+    func returnToApp(_ recipeID: String) {
         inBackground = false
         voice?.send(.sceneActive)
+        shell.store.cookModeOpened(recipeID: recipeID)
     }
 
     func showStep() {
@@ -423,7 +426,7 @@ extension SpoonjoyReinsShell {
         let isLastStep = index == recipe.steps.count - 1
         if cook.inBackground {
             return ReinsNode("cook", state: ["recipe": .string(recipe.id), "app": "background"], actions: [
-                ReinsAction("returnToApp", "Open Spoonjoy again") { [unowned self] in self.cook.returnToApp() },
+                ReinsAction("returnToApp", "Open Spoonjoy again") { [unowned self] in self.cook.returnToApp(recipe.id) },
             ])
         }
         var actions: [ReinsAction] = []
