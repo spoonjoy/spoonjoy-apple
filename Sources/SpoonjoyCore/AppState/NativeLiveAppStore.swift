@@ -168,6 +168,8 @@ public struct NativeLiveAppStoreDependencies {
     public let cookSessionClient: @Sendable (APIClientConfiguration) -> any CookSessionClient
     /// How long a change to cook progress waits for more changes before a sync is requested.
     public let cookSessionPushDelay: Duration
+    /// The app's pause: a tap on an ingredient, then another, then a step go together.
+    public static let standardCookSessionPushDelay: Duration = .milliseconds(800)
     /// The features the server has switched off (`NativeKillSwitchCenter.current`), read each time a feature starts.
     public let killSwitches: @Sendable () -> NativeKillSwitches
     public let now: @Sendable () -> Date
@@ -198,7 +200,7 @@ public struct NativeLiveAppStoreDependencies {
         cookSessionClient: @escaping @Sendable (APIClientConfiguration) -> any CookSessionClient = { configuration in
             URLSessionCookSessionClient(configuration: configuration)
         },
-        cookSessionPushDelay: Duration = .milliseconds(800),
+        cookSessionPushDelay: Duration = NativeLiveAppStoreDependencies.standardCookSessionPushDelay,
         killSwitches: @escaping @Sendable () -> NativeKillSwitches = { .allOn },
         now: @escaping @Sendable () -> Date
     ) {

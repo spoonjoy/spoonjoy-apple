@@ -8343,6 +8343,7 @@ extension NativeLiveStoreTests {
             cookSessionClient: { _ in server.client(token: nil) }
         )
         await store.requestCookSync().value
+        #expect(store.appLeavingForeground() == nil, "leaving the app while signed out started a cook sync")
         #expect(await server.requestCount == 0)
     }
 

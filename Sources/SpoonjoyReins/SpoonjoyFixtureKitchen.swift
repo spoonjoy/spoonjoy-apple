@@ -60,6 +60,7 @@ public enum SpoonjoyFixtureKitchen {
             settingsSurfaceFetch: fixtures.settingsSurfaceFetch,
             bootstrapMode: bootstrapMode ?? fixtures.bootstrapMode,
             cookSessionClient: fixtures.cookSessionClient ?? { URLSessionCookSessionClient(configuration: $0) },
+            cookSessionPushDelay: fixtures.cookSessionPushDelay,
             now: now
         ))
     }
