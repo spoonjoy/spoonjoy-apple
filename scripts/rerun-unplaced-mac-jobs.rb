@@ -206,7 +206,8 @@ module RerunUnplacedMacJobs
       gh("run", "cancel", run["id"].to_s, "--repo", repo)
       next if action == :cancel
 
-      12.times do
+      # GitHub gives a cancelled job 5 minutes to stop, and refuses to rerun the run until then (#553 waited 5:01).
+      36.times do
         break if JSON.parse(gh("api", "repos/#{repo}/actions/runs/#{run['id']}"))["status"] == "completed"
 
         sleep 10
