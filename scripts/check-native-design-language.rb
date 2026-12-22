@@ -240,12 +240,13 @@ fail_check("#{display_path(shell_source)} compact tab bar must use .tabBarMinimi
 # bottom search field. The .searchable itself sits on the Search tab's NavigationStack only: attached to the
 # TabView, iOS also drew a "Search Spoonjoy" field over every other tab, including the shopping list.
 tab_stack = shell_source.read[/@ViewBuilder private func compactTabStack\(for tab: CompactTab\) -> some View \{.*?\n    \}\n/m].to_s
-# A capture run that asks for an unfocused search page keeps the system default through SearchTabActivation;
-# users always get .searchTabSelection.
+# A capture run that asks for an unfocused search page, and a Search tab that already holds a query (from a link or
+# Siri's Search Spoonjoy, so it shows those results), keep the system default through SearchTabActivation; selecting an
+# empty Search tab always gets .searchTabSelection.
 search_activation = shell_source.read[/private struct SearchTabActivation: ViewModifier \{.*?\n\}\n/m].to_s
 uses_search_activation = tab_shell.include?(".tabViewSearchActivation(.searchTabSelection)") ||
-  (tab_shell.include?(".modifier(SearchTabActivation(focusesOnSelection: shouldAutoFocusSearchField))") &&
-    search_activation.include?("content.tabViewSearchActivation(.searchTabSelection)"))
+  (tab_shell.include?(".modifier(SearchTabActivation(focusesOnSelection: shouldAutoFocusSearchField && !(searchTabSelectedHoldingQuery ?? searchTabHoldsQuery)))") &&
+    search_activation.include?("content.tabViewSearchActivation(focusesOnSelection ? .searchTabSelection : .automatic)"))
 fail_check("#{display_path(shell_source)} compact TabView must use .tabViewSearchActivation(.searchTabSelection)") unless uses_search_activation
 # The capture-only switch must not reach a Release build: outside DEBUG the gate returns true unconditionally,
 # and the screenshot environment key is read only inside the DEBUG branch.

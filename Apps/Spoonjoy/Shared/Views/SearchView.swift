@@ -16,6 +16,9 @@ struct SearchView: View {
     private let openRoute: (AppRoute) -> Void
     private let recipeCovers: [String: URL]
     private let cookbookCovers: [String: URL]
+    /// False when the page opens on a query (a link, Siri's Search Spoonjoy): it shows those results, which the
+    /// keyboard would cover. The shell passes it from the route, so it is right before `search` catches up.
+    private let focusesFieldOnOpen: Bool
     private let searchTask: @MainActor @Sendable (SearchState) async -> Void
     private let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
     private let debounce = SearchSurfaceDebouncePolicy(delayMilliseconds: 350, defaultLimit: 20)
@@ -30,6 +33,7 @@ struct SearchView: View {
         openRoute: @escaping (AppRoute) -> Void,
         recipeCovers: [String: URL] = [:],
         cookbookCovers: [String: URL] = [:],
+        focusesFieldOnOpen: Bool = true,
         searchTask: @escaping @MainActor @Sendable (SearchState) async -> Void = { _ in },
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {}
     ) {
@@ -38,6 +42,7 @@ struct SearchView: View {
         self.openRoute = openRoute
         self.recipeCovers = recipeCovers
         self.cookbookCovers = cookbookCovers
+        self.focusesFieldOnOpen = focusesFieldOnOpen
         self.searchTask = searchTask
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
     }
@@ -135,6 +140,8 @@ struct SearchView: View {
             isSearchFieldFocused = false
             return
         }
+        // This runs again on every keystroke, so a query leaves focus where the cook has it instead of taking it away.
+        guard focusesFieldOnOpen else { return }
         isSearchFieldFocused = true
     }
 

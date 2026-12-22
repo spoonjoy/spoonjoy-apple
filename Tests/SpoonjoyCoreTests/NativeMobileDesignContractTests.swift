@@ -27,7 +27,7 @@ struct NativeMobileDesignContractTests {
             in: navigationPath,
             contains: [
                 ".tabBarMinimizeBehavior(.onScrollDown)",
-                ".tabViewSearchActivation(.searchTabSelection)"
+                ".tabViewSearchActivation(focusesOnSelection ? .searchTabSelection : .automatic)"
             ],
             forbids: [
                 ".toolbarBackground(.regularMaterial, for: .tabBar)",

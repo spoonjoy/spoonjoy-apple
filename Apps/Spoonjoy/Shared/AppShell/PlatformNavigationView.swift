@@ -40,6 +40,9 @@ struct PlatformNavigationView: View {
 #if os(iOS)
     /// Where the tab bar's Cooking now accessory sits on screen, while it shows.
     @State private var cookingNowAccessoryFrame: CGRect?
+    /// Whether the Search tab held a query when it was selected, kept until another tab is, so typing (which changes the
+    /// tab's query) never changes how its field activates under the keyboard. Nil while another tab is selected.
+    @State private var searchTabSelectedHoldingQuery: Bool?
     /// Cook mode on the phone, kept while it closes, and where its Cook buttons are and how far open it is.
     @State private var cookSheet: CookSheet?
     @State private var cookLaunchSources = CookLaunchSources()
@@ -653,7 +656,10 @@ struct PlatformNavigationView: View {
                     cookingNowAccessoryFrame = frame
                 }
         })
-        .modifier(SearchTabActivation(focusesOnSelection: shouldAutoFocusSearchField))
+        .modifier(SearchTabActivation(focusesOnSelection: shouldAutoFocusSearchField && !(searchTabSelectedHoldingQuery ?? searchTabHoldsQuery)))
+        .onChange(of: compactTabs.selectedTab, initial: true) { _, tab in
+            searchTabSelectedHoldingQuery = tab == .search ? searchTabHoldsQuery : nil
+        }
 #endif
         // iOS draws unselected tabs in near-black, the same as the charcoal action color, so a charcoal
         // tint made the selected tab look like every other one. Brass (4.5:1 on bone) marks the
@@ -1155,6 +1161,12 @@ struct PlatformNavigationView: View {
         )
     }
 
+    /// Whether the Search tab holds a query, so selecting it shows that query's results with the keyboard down.
+    private var searchTabHoldsQuery: Bool {
+        guard case .search(let query, _) = compactTabs.root(for: .search) else { return false }
+        return !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func selectCompactTab(_ tab: CompactTab) {
         var runsSearch = false
         updateShell { runsSearch = $0.select(tab) }
@@ -1598,6 +1610,7 @@ struct PlatformNavigationView: View {
                 cookbookCovers: contentState.cookbooks.reduce(into: [:]) { covers, cookbook in
                     covers[cookbook.id] = cookbook.cover.primaryImageURL
                 },
+                focusesFieldOnOpen: !routeSearch.hasQuery,
                 searchTask: performSearch,
                 onDismissOfflineIndicator: dismissOfflineIndicator
             )
@@ -1606,7 +1619,8 @@ struct PlatformNavigationView: View {
                 if routeSearch.route != navigation.route {
                     navigation.navigate(to: routeSearch.route)
                 }
-                if shouldAutoFocusSearchField {
+                // A search that opens with its words already in shows its results; the keyboard would cover them.
+                if shouldAutoFocusSearchField && !routeSearch.hasQuery {
                     isSearchFieldFocused = true
                 }
             }
@@ -2927,17 +2941,17 @@ struct PlatformNavigationView: View {
 }
 
 #if os(iOS)
-/// Selecting the Search tab focuses its field. A capture run that asks for an unfocused search page
-/// (`SPOONJOY_SCREENSHOT_DISABLE_SEARCH_FOCUS`) keeps the system default, so the keyboard stays down.
+/// Selecting the Search tab focuses its field when the tab has no query yet. A Search tab holding a query (opened from a
+/// link or Siri's Search Spoonjoy, or come back to) shows its results with the keyboard down, and a capture run that
+/// asks for an unfocused search page (`SPOONJOY_SCREENSHOT_DISABLE_SEARCH_FOCUS`) does too: both keep the system
+/// default.
 private struct SearchTabActivation: ViewModifier {
     let focusesOnSelection: Bool
 
+    // One modifier whose value changes, never an if/else: switching branches would rebuild the whole TabView, dropping
+    // the keyboard and every tab's state.
     func body(content: Content) -> some View {
-        if focusesOnSelection {
-            content.tabViewSearchActivation(.searchTabSelection)
-        } else {
-            content.tabViewSearchActivation(.automatic)
-        }
+        content.tabViewSearchActivation(focusesOnSelection ? .searchTabSelection : .automatic)
     }
 }
 #endif
