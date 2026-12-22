@@ -89,6 +89,12 @@ actor FittingCookServer {
         revision += 1
     }
 
+    /// Another device turns to a step, which moves the session on a revision.
+    func turn(to stepID: String) {
+        self.stepID = stepID
+        revision += 1
+    }
+
     func snapshot() -> CookServerSnapshot? {
         let progress: [String: Any] = [
             "activeStepIndex": stepIDs.firstIndex(of: stepID) ?? 0,

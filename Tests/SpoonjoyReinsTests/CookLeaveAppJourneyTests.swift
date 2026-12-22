@@ -43,4 +43,27 @@ struct CookLeaveAppJourneyTests {
             #expect(await server.patchedSteps == [Self.season])
         }
     }
+
+    /// The other way round: while the cook is away from the phone, another device turns the step. Coming back to cook
+    /// mode reads the session again and shows that step, as the web page does when its tab is visible again.
+    @Test func testStepTurnedElsewhereWhileAwayShowsOnReturnJourney() async throws {
+        try await headless {
+            let server = FittingCookServer(stepIDs: [Self.zest, Self.season], step: Self.zest, scaleFactor: 2, checked: [])
+            let api = SpoonjoyFakeAPI(recipes: try Self.kitchen.recipeValues())
+            var fixtures = SpoonjoyReinsFixtures.online(api)
+            fixtures.cookSessionClient = { _ in FittingCookClient(server: server) }
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures)
+            try await app.journey.do("openRecipe", ["id": .string(Self.recipe)], until: { $0.focus == "recipe" })
+            try await app.journey.do("startCooking", until: { $0.focus == "cook" && $0.state["scale"] == .number(2) })
+            #expect(app.screen.state["step"] == "Step 1 of 2")
+
+            try await app.journey.do("leaveApp", until: { $0.state["app"] == "background" })
+            await app.shell.cook.settle()
+            await server.turn(to: Self.season)
+
+            let back = try await app.journey.do("returnToApp", until: { $0.focus == "cook" && $0.state["step"] == "Step 2 of 2" })
+            #expect(back.state["stepTitle"] == "Season")
+            #expect(await server.patchedSteps.isEmpty, "coming back sent the old step over the other device's turn")
+        }
+    }
 }
