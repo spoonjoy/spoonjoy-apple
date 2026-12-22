@@ -37,6 +37,7 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
             try capture.kitchen()
         }
         try capture.recipe(kitchen)
+        try capture.recipeChecked(kitchen)
         try capture.shopping()
         try capture.cookbooks()
         try capture.cookbook(kitchen)
@@ -46,5 +47,6 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         // A relaunch closes the Reminders sheet; cook mode comes last, as it puts the recipe under Cooking now.
         journey.relaunch()
         try capture.cookStep(kitchen)
+        try capture.cookFinish()
     }
 }
