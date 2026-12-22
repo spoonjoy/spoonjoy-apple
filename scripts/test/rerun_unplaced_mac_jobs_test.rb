@@ -229,7 +229,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # A run whose other jobs wait in their lanes reports "pending", not "queued": on 2026-12-14 #488's App bundle sat
   # queued with no runner for over an hour, holding lane a, while every Native run in the repository read "pending"
   # and the sweep, listing only queued and in-progress runs, found nothing.
-  def test_the_sweep_restarts_a_stuck_job_in_a_run_that_reads_pending
+  def sweep_run_seven(pushed_meanwhile: false)
     calls = []
     run = { "id" => 7, "event" => "pull_request", "head_branch" => "g", "head_sha" => "abc", "run_attempt" => 1,
             "path" => ".github/workflows/native.yml", "status" => "pending" }
@@ -244,18 +244,37 @@ class RerunUnplacedMacJobsTest < Minitest::Test
                   { "name" => "App bundle", "status" => "in_progress" }, stuck_job]
         others = others.map { |job| job["conclusion"] ? job : job.merge("status" => "completed", "conclusion" => "cancelled") } if cancelled
         JSON.generate([{ "jobs" => others }])
-      when %r{runs/7\z} then JSON.generate("status" => "completed")
-      when %r{commits/abc/pulls} then JSON.generate([{ "state" => "closed" }, { "state" => "open" }])
+      when %r{runs/7\z} then JSON.generate("status" => calls.count([:pause]) < 31 ? "in_progress" : "completed")
+      when %r{commits/abc/pulls} then 
+        later = { "state" => "open", "head" => { "sha" => pushed_meanwhile && calls.include?(%w[run cancel 7 --repo o/r]) ? "newer" : "abc" } }
+        JSON.generate([{ "state" => "closed", "head" => { "sha" => "abc" } }, later])
       else ""
       end
     end
     original = RerunUnplacedMacJobs.method(:gh)
     RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
+    original_pause = RerunUnplacedMacJobs.method(:pause)
+    RerunUnplacedMacJobs.define_singleton_method(:pause) { |_seconds| calls << [:pause] }
     out, = capture_io { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") }
-    assert_includes out, "run 7 (pull_request, g): restart"
-    assert_includes calls, %w[run rerun 7 --repo o/r], "the sweep's cancel stopped App bundle too, so everything reruns"
+    [out, calls]
   ensure
     RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
+    RerunUnplacedMacJobs.define_singleton_method(:pause, original_pause) if original_pause
+  end
+
+  # #553 took 5:01 to stop on 2026-12-22, and GitHub refuses to rerun a run that is still stopping.
+  def test_the_sweep_restarts_a_stuck_job_in_a_run_that_reads_pending_once_it_has_stopped
+    out, calls = sweep_run_seven
+    assert_includes out, "run 7 (pull_request, g): restart"
+    rerun = calls.index(%w[run rerun 7 --repo o/r])
+    assert rerun, "the sweep's cancel stopped App bundle too, so everything reruns"
+    assert_equal 31, calls.first(rerun).count([:pause])
+  end
+
+  def test_the_sweep_leaves_a_run_stopped_when_a_newer_commit_was_pushed_meanwhile
+    _, calls = sweep_run_seven(pushed_meanwhile: true)
+    assert_includes calls, %w[run cancel 7 --repo o/r]
+    refute(calls.any? { |call| call.first(2) == %w[run rerun] }, "its rerun would cancel the newer commit's checks")
   end
 
   # #553's App bundle and Reins went back to the same pool on every rerun, because --failed keeps Mac runner's old pick.
@@ -290,7 +309,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       when /actions\/runs\?status=/ then JSON.generate("workflow_runs" => [])
       when %r{runs/\d/jobs} then JSON.generate([{ "jobs" => [stuck_job] }])
       when %r{runs/\d\z} then JSON.generate("status" => "completed")
-      when %r{commits/abc/pulls} then JSON.generate([{ "state" => "open" }])
+      when %r{commits/abc/pulls} then JSON.generate([{ "state" => "open", "head" => { "sha" => "abc" } }])
       when /\Arun rerun 7/ then raise "gh run rerun 7 failed"
       else ""
       end

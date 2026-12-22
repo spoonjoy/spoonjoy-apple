@@ -8,7 +8,7 @@ name: Rerun unplaced macOS jobs
 # Sometimes GitHub neither places such a job nor cancels it (#460's Reins journeys, over an hour on 2026-11-24), and it
 # holds its lane's group meanwhile. Every 10 minutes the sweep restarts a pull request's Native run whose hosted macOS
 # job has waited over 20 minutes for a runner while fewer than 5 hosted macOS jobs run.
-# It also cancels a pull request's Native run once its pull request is closed, which pr-closed.yml can't do for a
+# It also cancels a pull request's Native run once its pull request is closed or has a newer commit, which pr-closed.yml can't do for a
 # conflicted one.
 on:
   workflow_run:
@@ -55,7 +55,7 @@ jobs:
   sweep:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     concurrency:
       group: rerun-unplaced-mac-jobs-sweep
     steps:
