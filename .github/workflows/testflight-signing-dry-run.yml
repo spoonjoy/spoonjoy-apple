@@ -15,6 +15,10 @@ concurrency:
   group: testflight-signing-dry-run-${{ github.ref }}
   cancel-in-progress: true
 
+# apple-distribution-kit asks who wanted each action that other people see, and logs the answer.
+env:
+  KIT_WHY: "Ari asked for continuous delivery instead of hand-run TestFlight releases (2026-10-02: 'shouldnt CD do this?'). This run comes from spoonjoy-apple's release workflows."
+
 jobs:
   sign-without-upload:
     name: Sign TestFlight IPA without upload
@@ -114,6 +118,7 @@ jobs:
         run: |
           set -euo pipefail
           node "$APPLE_DISTRIBUTION_KIT_BIN" signing profiles \
+            --why "$KIT_WHY" \
             --state "$ADK_SIGNING_DIR/state.json" \
             --team-id 743GT2AJ24 \
             --bundle-id app.spoonjoy \
@@ -145,7 +150,7 @@ jobs:
       - name: Revoke API-created development certificates (safety net)
         if: always() && steps.asc_credentials.outcome == 'success'
         continue-on-error: true
-        run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing revoke-api-certificates --best-effort --baseline "$RUNNER_TEMP/adk-signing/certificates-before.json"
+        run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing revoke-api-certificates --best-effort --baseline "$RUNNER_TEMP/adk-signing/certificates-before.json" --why "$KIT_WHY"
 
       - name: Delete signing keychain
         if: always() && steps.signing_identity.outcome != 'skipped'

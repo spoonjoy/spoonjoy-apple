@@ -57,6 +57,7 @@ ASC_API_ISSUER="$(jq -r '.issuerId' "$ASC_CONFIG")"
 ASC_P8_FILE="$(jq -r '.privateKeyPath' "$ASC_CONFIG")"
 
 scripts/apple-distribution-kit.sh xcode run \
+  --why "<who asked you, and what they said>" \
   --kind altool-upload \
   --mode apply \
   --package-path build/apple/testflight/Spoonjoy.ipa \
@@ -92,6 +93,7 @@ scripts/apple-distribution-kit.sh asc get \
   --json
 
 scripts/apple-distribution-kit.sh testflight publish \
+  --why "<who asked you, and what they said>" \
   --mode dry-run \
   --manifest distribution/apple-distribution.json \
   --channel ios-testflight \
@@ -103,6 +105,7 @@ scripts/apple-distribution-kit.sh testflight publish \
   --json
 
 scripts/apple-distribution-kit.sh testflight publish \
+  --why "<who asked you, and what they said>" \
   --mode apply \
   --manifest distribution/apple-distribution.json \
   --channel ios-testflight \
