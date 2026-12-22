@@ -109,10 +109,8 @@ NODE
 
 "$WRAPPER" manifest validate --manifest "$MANIFEST" >/dev/null
 "$WRAPPER" plan --manifest "$MANIFEST" --mode dry-run --json >/dev/null
-kit_help="$("$WRAPPER" --help)"
-grep -q "testflight plan" <<<"$kit_help" || fail "apple-distribution-kit must support testflight plan; update/build the shared kit first"
-grep -q "testflight publish" <<<"$kit_help" || fail "apple-distribution-kit must support testflight publish; update/build the shared kit first"
-grep -q "asc get" <<<"$kit_help" || fail "apple-distribution-kit must support asc get; update/build the shared kit first"
+"$WRAPPER" testflight publish --help >/dev/null || fail "apple-distribution-kit must support testflight publish; update/build the shared kit first"
+"$WRAPPER" asc get --help >/dev/null || fail "apple-distribution-kit must support asc get; update/build the shared kit first"
 "$WRAPPER" testflight plan --manifest "$MANIFEST" --channel ios-testflight --json >/dev/null
 
 printf 'apple distribution kit check ok\n'
