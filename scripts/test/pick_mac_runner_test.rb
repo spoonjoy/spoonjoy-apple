@@ -69,8 +69,9 @@ class PickMacRunnerTest < Minitest::Test
     calls.each { |call| assert_includes call, "-derivedDataPath \"$RUNNER_TEMP/DerivedData\"" }
   end
 
-  def trusted?(event, ref = "refs/pull/1/merge", head: "o/r", author: "arimendelow", sender: "arimendelow")
-    payload = { "pull_request" => { "head" => { "repo" => { "full_name" => head } }, "user" => { "login" => author } },
+  def trusted?(event, ref = "refs/pull/1/merge", head: "o/r", author: "arimendelow", sender: "arimendelow", action: "synchronize")
+    payload = { "action" => action,
+                "pull_request" => { "head" => { "repo" => { "full_name" => head } }, "user" => { "login" => author } },
                 "sender" => { "login" => sender } }
     PickMacRunner.trusted_event?(event, ref, repo: "o/r", payload: payload)
   end
@@ -80,6 +81,7 @@ class PickMacRunnerTest < Minitest::Test
     assert trusted?("push", "refs/heads/main")
     assert trusted?("push", "refs/heads/release/1.2.1")
     assert trusted?("pull_request")
+    assert trusted?("pull_request", action: "opened")
   end
 
   def test_trusts_no_fork_other_person_or_other_event
@@ -87,6 +89,7 @@ class PickMacRunnerTest < Minitest::Test
     refute trusted?("pull_request", head: nil), "the fork was deleted"
     refute trusted?("pull_request", author: "stranger")
     refute trusted?("pull_request", sender: "stranger"), "someone else pushed to Ari's pull request"
+    %w[reopened ready_for_review].each { |action| refute trusted?("pull_request", action: action), "#{action}: an app may have pushed" }
     refute PickMacRunner.trusted_event?("pull_request", "refs/pull/1/merge")
     refute trusted?("pull_request_target", "refs/heads/main")
     refute trusted?("workflow_dispatch", "refs/heads/main")

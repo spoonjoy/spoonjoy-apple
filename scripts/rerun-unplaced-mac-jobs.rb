@@ -13,7 +13,7 @@
 #
 # With --sweep (every 10 minutes, from the same workflow) it also catches a job GitHub neither places nor cancels: on
 # 2026-11-24 #460's Reins journeys sat queued with no runner for over an hour while other macos-26 jobs were placed,
-# and at the head of lane b's even group it held every even pull request's short checks. A pull request's Native run
+# and at the head of a lane it held other pull requests' checks. A pull request's Native run
 # whose hosted macOS job has been queued for a runner over STUCK_MINUTES, while fewer than HOSTED_MAC_CAP hosted macOS
 # jobs run, is cancelled and its failed jobs rerun. A job pending in its lane's concurrency group is waiting its turn,
 # not stuck, and is never touched. A pull request's Native run whose pull request is closed is cancelled: pr-closed.yml
@@ -94,15 +94,16 @@ module RerunUnplacedMacJobs
   end
 
   # Rerunning only the failed jobs keeps the Mac runner job's old pick, which sent App bundle back to the pool that never
-  # placed it on all five attempts of #553. Rerunning Mac runner picks again, and App bundle, which needs it, follows.
+  # placed it on all five attempts of #553. Rerunning Mac runner picks again, and App bundle, which needs it, follows, but
+  # no other job does: when another job failed too, the whole run is rerun.
   def rerun_elsewhere(repo, run_id, jobs)
-    app_bundle = jobs.find { |job| job["name"] == "App bundle" }
+    failed = jobs.reject { |job| %w[success skipped].include?(job["conclusion"]) }.map { |job| job["name"] }
     pick = jobs.find { |job| job["name"] == "Mac runner" }
-    if pick && app_bundle && !%w[success skipped].include?(app_bundle["conclusion"])
-      gh("run", "rerun", "--job", pick["id"].to_s, "--repo", repo)
-    else
-      gh("run", "rerun", run_id.to_s, "--failed", "--repo", repo)
-    end
+    how = if !pick || !failed.include?("App bundle") then [run_id.to_s, "--failed"]
+          elsif failed == ["App bundle"] then ["--job", pick["id"].to_s]
+          else [run_id.to_s]
+          end
+    gh("run", "rerun", *how, "--repo", repo)
   end
 
   def queued_pull_request(repo, branch, token)
@@ -209,7 +210,7 @@ module RerunUnplacedMacJobs
 
         sleep 10
       end
-      rerun_elsewhere(repo, run["id"], jobs[run["id"]])
+      rerun_elsewhere(repo, run["id"], gh_jobs(repo, run["id"]))
     end
   end
 end
