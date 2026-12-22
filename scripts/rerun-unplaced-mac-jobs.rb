@@ -211,6 +211,9 @@ module RerunUnplacedMacJobs
         sleep 10
       end
       rerun_elsewhere(repo, run["id"], gh_jobs(repo, run["id"]))
+    rescue RuntimeError => e
+      # For example, a run that is still cancelling. The other runs still get their turn.
+      puts "::warning::run #{run['id']} was not restarted (#{e.message}): rerun it by hand"
     end
   end
 end

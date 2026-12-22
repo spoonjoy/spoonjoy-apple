@@ -276,6 +276,34 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     end
   end
 
+  def test_the_sweep_goes_on_to_the_next_run_when_one_cannot_be_restarted
+    calls = []
+    runs = [7, 8].map do |id|
+      { "id" => id, "event" => "pull_request", "head_branch" => "g", "head_sha" => "abc", "run_attempt" => 1,
+        "path" => ".github/workflows/native.yml", "status" => "pending" }
+    end
+    stuck_job = queued("Swift tests", 90).merge("started_at" => "2000-01-01T00:00:00Z")
+    fake = lambda do |*args|
+      calls << args
+      case args.join(" ")
+      when /actions\/runs\?status=pending/ then JSON.generate("workflow_runs" => runs)
+      when /actions\/runs\?status=/ then JSON.generate("workflow_runs" => [])
+      when %r{runs/\d/jobs} then JSON.generate([{ "jobs" => [stuck_job] }])
+      when %r{runs/\d\z} then JSON.generate("status" => "completed")
+      when %r{commits/abc/pulls} then JSON.generate([{ "state" => "open" }])
+      when /\Arun rerun 7/ then raise "gh run rerun 7 failed"
+      else ""
+      end
+    end
+    original = RerunUnplacedMacJobs.method(:gh)
+    RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
+    out, = capture_io { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") }
+    assert_includes out, "::warning::run 7 was not restarted"
+    assert_includes calls, %w[run rerun 8 --failed --repo o/r]
+  ensure
+    RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
+  end
+
   def test_the_sweep_cancels_a_closed_pull_requests_run_without_rerunning_it
     calls = []
     run = { "id" => 8, "event" => "pull_request", "head_branch" => "g", "head_sha" => "def", "run_attempt" => 1,
