@@ -226,13 +226,10 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
   end
 
-  # A run whose other jobs wait in their lanes reports "pending", not "queued": on 2026-12-14 #488's App bundle sat
-  # queued with no runner for over an hour, holding lane a, while every Native run in the repository read "pending"
-  # and the sweep, listing only queued and in-progress runs, found nothing.
   def sweep_run_seven(pushed_meanwhile: false)
     calls = []
     run = { "id" => 7, "event" => "pull_request", "head_branch" => "g", "head_sha" => "abc", "run_attempt" => 1,
-            "path" => ".github/workflows/native.yml", "status" => "pending" }
+            "head_repository" => { "owner" => { "login" => "fork-owner" } }, "path" => ".github/workflows/native.yml", "status" => "pending" }
     stuck_job = queued("Swift tests", 90).merge("started_at" => "2000-01-01T00:00:00Z")
     fake = lambda do |*args|
       calls << args
@@ -245,9 +242,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
         others = others.map { |job| job["conclusion"] ? job : job.merge("status" => "completed", "conclusion" => "cancelled") } if cancelled
         JSON.generate([{ "jobs" => others }])
       when %r{runs/7\z} then JSON.generate("status" => calls.count([:pause]) < 31 ? "in_progress" : "completed")
-      when %r{commits/abc/pulls} then 
-        later = { "state" => "open", "head" => { "sha" => pushed_meanwhile && calls.include?(%w[run cancel 7 --repo o/r]) ? "newer" : "abc" } }
-        JSON.generate([{ "state" => "closed", "head" => { "sha" => "abc" } }, later])
+      when %r{repos/o/r/pulls .*head=fork-owner:g\z} then
+        JSON.generate([{ "head" => { "sha" => pushed_meanwhile && calls.include?(%w[run cancel 7 --repo o/r]) ? "newer" : "abc" } }])
       else ""
       end
     end
@@ -262,6 +258,9 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     RerunUnplacedMacJobs.define_singleton_method(:pause, original_pause) if original_pause
   end
 
+  # A run whose other jobs wait in their lanes reports "pending", not "queued": on 2026-12-14 #488's App bundle sat
+  # queued with no runner for over an hour, holding lane a, while every Native run in the repository read "pending"
+  # and the sweep, listing only queued and in-progress runs, found nothing.
   # #553 took 5:01 to stop on 2026-12-22, and GitHub refuses to rerun a run that is still stopping.
   def test_the_sweep_restarts_a_stuck_job_in_a_run_that_reads_pending_once_it_has_stopped
     out, calls = sweep_run_seven
@@ -309,7 +308,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       when /actions\/runs\?status=/ then JSON.generate("workflow_runs" => [])
       when %r{runs/\d/jobs} then JSON.generate([{ "jobs" => [stuck_job] }])
       when %r{runs/\d\z} then JSON.generate("status" => "completed")
-      when %r{commits/abc/pulls} then JSON.generate([{ "state" => "open", "head" => { "sha" => "abc" } }])
+      when %r{repos/o/r/pulls } then JSON.generate([{ "head" => { "sha" => "abc" } }])
       when /\Arun rerun 7/ then raise "gh run rerun 7 failed"
       else ""
       end
@@ -320,6 +319,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     capture_io { error = assert_raises(RuntimeError) { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") } }
     assert_includes error.message, "run 7: gh run rerun 7 failed"
     assert_includes calls, %w[run rerun 8 --failed --repo o/r]
+    assert_operator calls.index(%w[run cancel 8 --repo o/r]), :<, calls.index { |call| call.first(2) == %w[run rerun] },
+                    "stuck runs stop together, so their waits overlap"
   ensure
     RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
   end
@@ -333,7 +334,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       case args.join(" ")
       when /actions\/runs\?status=(\w+)/ then JSON.generate("workflow_runs" => Regexp.last_match(1) == "pending" ? [run] : [])
       when %r{runs/8/jobs} then JSON.generate([{ "jobs" => [] }])
-      when %r{commits/def/pulls} then JSON.generate([{ "state" => "closed" }])
+      when %r{repos/o/r/pulls } then JSON.generate([])
       else ""
       end
     end
