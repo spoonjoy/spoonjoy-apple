@@ -35,6 +35,7 @@ json_string() {
   jq -r "$1 // empty" "$2"
 }
 
+[[ -n "${KIT_WHY:-}" ]] || fail "KIT_WHY must say who asked for this release, and what they said"
 mkdir -p "$ARTIFACT_DIR"
 
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "SPOONJOY_MAC_SOURCE_SHA must be an exact lowercase 40-character SHA"
@@ -82,6 +83,7 @@ printf 'Packaging Spoonjoy Mac App Store build %s from this source revision\n' "
 require_file "$PKG_PATH" "exported Mac installer package"
 
 kit xcode run \
+  --why "$KIT_WHY" \
   --kind altool-upload \
   --mode apply \
   --package-path "$PKG_PATH" \

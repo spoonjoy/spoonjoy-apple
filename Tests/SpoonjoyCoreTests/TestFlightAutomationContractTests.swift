@@ -708,6 +708,32 @@ struct TestFlightAutomationContractTests {
         )
     }
 
+    @Test("every kit command other people see says who asked for it")
+    func kitCommandsOtherPeopleSeePassWhy() throws {
+        let gated = ["signing profiles", "signing revoke-api-certificates", "kit xcode run", "kit testflight publish"]
+        let callers = [
+            (".github/workflows/testflight.yml", 3),
+            (".github/workflows/testflight-signing-dry-run.yml", 2),
+            ("scripts/ci-publish-testflight.sh", 3),
+            ("scripts/ci-publish-mac-app-store.sh", 1)
+        ]
+        for (path, expectedCalls) in callers {
+            let commands = try readTestFlightAutomationRepoFile(path)
+                .replacingOccurrences(of: "\\\n", with: " ")
+                .components(separatedBy: "\n")
+                .filter { line in
+                    !line.trimmingCharacters(in: .whitespaces).hasPrefix("#") && gated.contains { line.contains($0) }
+                }
+            #expect(commands.count == expectedCalls, "\(path) kit calls changed; check each one passes --why")
+            for command in commands {
+                #expect(command.contains("--why \"$KIT_WHY\""), "\(path) must pass --why: \(command)")
+            }
+        }
+        for workflow in [".github/workflows/testflight.yml", ".github/workflows/testflight-signing-dry-run.yml"] {
+            #expect(try readTestFlightAutomationRepoFile(workflow).contains("\n  KIT_WHY: \""))
+        }
+    }
+
     @Test("signing dry run signs and exports the IPA the same way without uploading")
     func signingDryRunMatchesTestFlightSigning() throws {
         let dryRun = try readTestFlightAutomationRepoFile(".github/workflows/testflight-signing-dry-run.yml")

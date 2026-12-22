@@ -36,6 +36,7 @@ json_string() {
   jq -r "$1 // empty" "$2"
 }
 
+[[ -n "${KIT_WHY:-}" ]] || fail "KIT_WHY must say who asked for this release, and what they said"
 mkdir -p "$ARTIFACT_DIR"
 
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "SPOONJOY_TESTFLIGHT_SOURCE_SHA must be an exact lowercase 40-character SHA"
@@ -95,6 +96,7 @@ printf 'Publishing Spoonjoy TestFlight build %s from this source revision\n' "$B
 require_file "$IPA_PATH" "exported IPA"
 
 kit xcode run \
+  --why "$KIT_WHY" \
   --kind altool-upload \
   --mode apply \
   --package-path "$IPA_PATH" \
@@ -157,6 +159,7 @@ ASC_INTERNAL_GROUP_ID="$(jq -r --arg name "$GROUP_NAME" '
 
 printf 'Dry-running TestFlight publish for build %s\n' "$BUILD_NUMBER"
 kit testflight publish \
+  --why "$KIT_WHY" \
   --mode dry-run \
   --manifest "$MANIFEST_PATH" \
   --channel "$CHANNEL_ID" \
@@ -171,6 +174,7 @@ kit testflight publish \
 
 printf 'Applying TestFlight publish for build %s\n' "$BUILD_NUMBER"
 kit testflight publish \
+  --why "$KIT_WHY" \
   --mode apply \
   --manifest "$MANIFEST_PATH" \
   --channel "$CHANNEL_ID" \
