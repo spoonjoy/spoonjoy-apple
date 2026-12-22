@@ -93,6 +93,18 @@ module RerunUnplacedMacJobs
     out
   end
 
+  # Rerunning only the failed jobs keeps the Mac runner job's old pick, which sent App bundle back to the pool that never
+  # placed it on all five attempts of #553. Rerunning Mac runner picks again, and App bundle, which needs it, follows.
+  def rerun_elsewhere(repo, run_id, jobs)
+    app_bundle = jobs.find { |job| job["name"] == "App bundle" }
+    pick = jobs.find { |job| job["name"] == "Mac runner" }
+    if pick && app_bundle && !%w[success skipped].include?(app_bundle["conclusion"])
+      gh("run", "rerun", "--job", pick["id"].to_s, "--repo", repo)
+    else
+      gh("run", "rerun", run_id.to_s, "--failed", "--repo", repo)
+    end
+  end
+
   def queued_pull_request(repo, branch, token)
     number = branch[QUEUE_BRANCH, 1] or raise "#{branch} is not a merge-queue branch"
     owner, name = repo.split("/")
@@ -149,7 +161,7 @@ module RerunUnplacedMacJobs
     end
     action, reason = decide(event: run["event"], attempt: attempt, jobs: jobs, branch: run["head_branch"])
     puts "#{action}: #{reason}"
-    gh("run", "rerun", run_id.to_s, "--failed", "--repo", repo) if action == :rerun
+    rerun_elsewhere(repo, run_id, jobs) if action == :rerun
     return unless action == :requeue
 
     requeue(repo, without_failed_entry(repo, run["head_branch"], run["head_sha"], pr, token), reason, token)
@@ -197,7 +209,7 @@ module RerunUnplacedMacJobs
 
         sleep 10
       end
-      gh("run", "rerun", run["id"].to_s, "--failed", "--repo", repo)
+      rerun_elsewhere(repo, run["id"], jobs[run["id"]])
     end
   end
 end
