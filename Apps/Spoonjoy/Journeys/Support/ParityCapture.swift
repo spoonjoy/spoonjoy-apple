@@ -365,8 +365,15 @@ struct ParityCapture {
     /// a compact iPhone has no dock, so Finish cooking at the end of the last page is how a cook marks it done.
     /// Run after `cookStep`.
     func cookFinish() throws {
-        // Only the page on screen carries the step-text identifier; a neighbouring page's preview does not.
-        let lastStep = journey.element(JourneyID.cookStepText, labelContaining: Self.riceSteps.last?.description ?? "")
+        // Only the page on screen carries the step-text identifier; a neighbouring page's preview does not. The open
+        // Duo's spread has none, so there its running head ("Step 3 of 3") says the last step is open (Duo journeys
+        // failed on cook.step.text in After TestFlight run 51053517979).
+        let stepCount = Self.riceSteps.count
+        let lastStep = journey.app.descendants(matching: .any).matching(NSPredicate(
+            format: "(identifier == %@ AND label CONTAINS %@) OR (identifier == %@ AND label CONTAINS[c] %@)",
+            JourneyID.cookStepText, Self.riceSteps.last?.description ?? "",
+            JourneyID.cookStepMeta, "Step \(stepCount) of \(stepCount)"
+        )).firstMatch
         // The rice has three steps: two turns from the first.
         turnCookPage()
         turnCookPage()
@@ -382,7 +389,7 @@ struct ParityCapture {
     private func turnCookPage() {
         let dockNext = journey.element(JourneyID.cookDockNext)
         let spreadNext = journey.element(JourneyID.cookSpreadNext)
-        let page = journey.element(JourneyID.cookStepText)
+        let page = currentStepMarker
         let before = page.label
         if dockNext.exists {
             dockNext.tap()
@@ -399,7 +406,7 @@ struct ParityCapture {
     private func turnCookPageBack() {
         let dockPrevious = journey.element(JourneyID.cookDockPrevious)
         let spreadBack = journey.element(JourneyID.cookSpreadBack)
-        let page = journey.element(JourneyID.cookStepText)
+        let page = currentStepMarker
         let before = page.label
         if dockPrevious.exists {
             dockPrevious.tap()
@@ -410,6 +417,13 @@ struct ParityCapture {
         }
         let turned = NSPredicate { _, _ in page.exists && page.label != before }
         _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: JourneyApp.interactionTimeout)
+    }
+
+    /// What changes when cook mode turns a page: the step's text, or on the open Duo's spread, which gives its step text
+    /// no identifier, the running head above it ("Step 2 of 3").
+    private var currentStepMarker: XCUIElement {
+        let text = journey.element(JourneyID.cookStepText)
+        return text.exists ? text : journey.element(JourneyID.cookStepMeta)
     }
 
     /// On the iPad, the soup opened in a window of its own from its Kitchen row's menu: the second scene. Shot of the
