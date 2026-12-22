@@ -15,6 +15,8 @@ public struct SpoonjoyReinsFixtures: Sendable {
     public var cook = SpoonjoyReinsCookFixtures()
     /// Cook sessions (`NativeLiveAppStoreDependencies.cookSessionClient`); nil is the production URLSession one.
     public var cookSessionClient: (@Sendable (APIClientConfiguration) -> any CookSessionClient)?
+    /// How long a cook change waits for more before it goes (`NativeLiveAppStoreDependencies.cookSessionPushDelay`).
+    public var cookSessionPushDelay = NativeLiveAppStoreDependencies.standardCookSessionPushDelay
     /// Everyone's Recipes' transport (`LiveRecipeCatalogRepository(transport:)`); nil is the production URLSession one.
     public var catalogTransport: (any SpoonjoyAPITransport)?
     /// Where the recipe page keeps its scale and checks (`RecipePageProgressStore`); nil keeps them in the kitchen folder, so they survive a relaunch.
