@@ -256,7 +256,9 @@ struct ParityCapture {
         try shootBothSchemes("chef")
     }
 
-    /// Search for "lemon", as the web capture's /search?q=lemon, once Lemon Herb Rice is among the results.
+    /// Search for "lemon", as the web capture's /search?q=lemon, once Lemon Herb Rice is among the results. A search
+    /// that opens with its words already in (this link, Siri's Search Spoonjoy) shows its results, as the web does: the
+    /// keyboard stays down until the field is tapped. Checked after the shots, so a keyboard that rose late is in them.
     func search() throws {
         journey.openLink(try link("search?q=lemon"))
         wait(
@@ -264,6 +266,10 @@ struct ParityCapture {
             "Search for lemon does not list \(Self.recipeTitle)."
         )
         try shootBothSchemes("search")
+        XCTAssertFalse(
+            journey.app.keyboards.firstMatch.exists,
+            "Search opened with a query raised the keyboard over its results. Screen: \(journey.screen)"
+        )
     }
 
     /// Add to list sends the ingredients to Reminders, through the list picker sheet. Web has no sheet here.
