@@ -27,6 +27,7 @@ struct CookModeRouteView: View {
 
     @State private var recipe: Recipe?
     @State private var errorMessage: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     init(
         recipeID: String,
@@ -72,6 +73,13 @@ struct CookModeRouteView: View {
             // Asks the store to read this recipe's progress from the server at its next sync; it does not wait.
             cookModeOpened(recipeID)
             await loadRecipe()
+        }
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            // Coming back to cook mode reads the session again, so a step another device turned meanwhile shows, as the
+            // web page reads it again when its tab is visible.
+            if NativeSceneSyncPolicy.shouldSync(wasActive: oldPhase == .active, isActive: newPhase == .active) {
+                cookModeOpened(recipeID)
+            }
         }
     }
 
