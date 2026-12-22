@@ -41,8 +41,6 @@ module ParitySheet
     ["web", "cook-finish"] => [:capture, "Native frame for #276: where Mark step and Finish sit"],
     ["native", "second-window", "iphone"] => [:platform, "An iPhone shows one window"],
     ["native", "second-window", "ipad-landscape"] => [:capture, "Shot upright only"],
-    ["native", "recipe-checked", "duo-open"] => [:capture, "Duo canonical screens don't include it"],
-    ["native", "cook-finish", "duo-open"] => [:capture, "Duo canonical screens don't include it"],
     ["native", "second-window", "duo-open"] => [:capture, "Duo windows are in DuoJourney (11-two-windows)"],
     ["web", "sheet-add-to-list"] => [:platform, "The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"],
     ["native", "desktop"] => [:capture, "Mac capture comes with the Mac store frames (Task 10)"]
