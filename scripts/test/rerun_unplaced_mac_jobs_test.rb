@@ -297,8 +297,9 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     end
     original = RerunUnplacedMacJobs.method(:gh)
     RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
-    out, = capture_io { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") }
-    assert_includes out, "::warning::run 7 was not restarted"
+    error = nil
+    capture_io { error = assert_raises(RuntimeError) { RerunUnplacedMacJobs.sweep("GITHUB_REPOSITORY" => "o/r") } }
+    assert_includes error.message, "run 7: gh run rerun 7 failed"
     assert_includes calls, %w[run rerun 8 --failed --repo o/r]
   ensure
     RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original

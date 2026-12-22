@@ -195,6 +195,7 @@ module RerunUnplacedMacJobs
     end.uniq { |run| run["id"] }
     jobs = runs.to_h { |run| [run["id"], gh_jobs(repo, run["id"])] }
     busy = jobs.values.flatten.count { |job| job["status"] == "in_progress" && hosted_mac?(job) }
+    failed = []
     runs.select { |run| run["path"].to_s.start_with?(".github/workflows/native.yml") }.each do |run|
       open = run["event"] != "pull_request" || pull_request_open?(repo, run["head_sha"])
       action, reason = decide_sweep(event: run["event"], attempt: run["run_attempt"], stuck: stuck_jobs(jobs[run["id"]]),
@@ -213,8 +214,9 @@ module RerunUnplacedMacJobs
       rerun_elsewhere(repo, run["id"], gh_jobs(repo, run["id"]))
     rescue RuntimeError => e
       # For example, a run that is still cancelling. The other runs still get their turn.
-      puts "::warning::run #{run['id']} was not restarted (#{e.message}): rerun it by hand"
+      failed << "run #{run['id']}: #{e.message}"
     end
+    raise "Not cancelled or restarted, do it by hand: #{failed.join('; ')}" if failed.any?
   end
 end
 
