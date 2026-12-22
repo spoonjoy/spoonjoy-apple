@@ -24,7 +24,7 @@ jobs:
   discover:
     name: Find Xcode 27.1+ on the runner
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
@@ -65,7 +65,7 @@ jobs:
     name: Beta SDK build (${{ matrix.xcode }})
     needs: discover
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')

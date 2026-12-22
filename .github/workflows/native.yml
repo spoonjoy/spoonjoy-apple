@@ -2,7 +2,7 @@ name: Native
 
 on:
   pull_request:
-    # ready_for_review starts a full run on the same commit: a draft runs only lane b (see app-bundle below), so
+    # ready_for_review starts a full run on the same commit: a draft skips App bundle (see app-bundle below), so
     # marking it ready is what builds App bundle and starts the optional jobs.
     types: [opened, synchronize, reopened, ready_for_review]
   # main has a merge queue (ruleset "main merge queue"); branch protection is not strict, the queue keeps main current.
@@ -22,30 +22,15 @@ concurrency:
   group: native-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# macOS lanes. The spoonjoy org (GitHub Free) runs at most 5 macOS jobs at once, xcode-27 included. On 2026-11-11 pull
-# request jobs held all 5 for over 90 minutes while a merge-queue entry's jobs, queued earlier, got none. So the macOS
-# jobs of pull request, after-TestFlight and dispatch runs join one of three lanes and run one at a time within it,
-# waiting (queue: max) instead of queueing for a runner:
-#   lane a: App bundle (required)
-#   lane b: Swift tests, Native scenario verifier, Reins journeys (required, short)
-#   lane c: every optional job: App Intents X-ray, Journeys, Launch smoke, Feel, Beta SDK, Browser sign-in on the
-#           iOS simulator, Duo tour
-# A pull request's lane a and b jobs wait instead in one of two shared PR groups, spoonjoy-macos-pr-even or -odd, by the
-# parity of its number (Actions expressions have no %). One shared lane held about 10 PRs pending for hours on
-# 2026-11-12 while Macs sat free; a lane per PR then let about 15 open PRs take every macos-26 runner while the merge
-# queue's head waited 3 hours. So PR and lane work holds at most 3 macOS jobs (the two PR groups and lane c), and the
-# merge queue and main always have at least 2 Macs. Required checks never wait behind optional work. Merge-queue and
-# main or release push jobs take a group of their own and never wait in a lane; TestFlight, the signing dry run and
-# the review demo launch share the free Macs with them and are not laned. A lane holds at most 100 waiting jobs; past
-# that GitHub cancels the newest. After TestFlight runs one main commit at a time (after-testflight.yml), so main's
-# optional jobs in lane c are one commit's, not every merge's.
-
-# Ari's Mac. A self-hosted runner on Ari's Mac (labels: spoonjoy-local-mac only, registered to this repository alone)
-# takes App bundle, Reins journeys and Native scenario verifier on merge-queue and main or release push runs when it is
-# idle, so the merge queue doesn't wait hours for one of the org's few hosted Macs, or drop an entry whose hosted job
-# GitHub never placed (#454, 2026-11-24). The "Mac runner" job picks local or hosted (scripts/pick-mac-runner.rb);
-# pull requests never reach it, and the runner's own job-started hook refuses any other event or repository. The jobs
-# build with the Mac's own Xcode (27.2), which passes them with no warnings.
+# Where the macOS jobs run. GitHub often never places an arm64 job (macos-26, xcode-27) for this GitHub Free org, even
+# with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
+# macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
+# (spoonjoy-local-mac) when the Mac runner job finds it idle, and on hosted xcode-27 otherwise. This repository is
+# public: only the merge queue, main and release pushes and Ari's own pull requests from this repository reach his Mac
+# (scripts/pick-mac-runner.rb), and the runner's own job-started hook refuses anything else.
+#
+# Required checks wait for nothing but a runner. Optional jobs (lane c, spoonjoy-macos-lane-c3) run one at a time, so
+# they leave the org's 5 macOS slots to the required checks. After TestFlight runs one main commit at a time.
 
 permissions:
   contents: read
@@ -160,23 +145,9 @@ jobs:
 
   swift-tests:
     # One job runs the whole suite once, with coverage. It is the required "Swift tests" check.
-    # SwiftPM only, so it runs on the plentiful macos-26 image (Xcode 26.x) and leaves the scarce xcode-27 runners to the jobs that need the iOS 27 SDK.
     name: Swift tests
-    runs-on: macos-26
-    # Lane b of 3: see the note on macOS lanes at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('native-swift-tests-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || github.event_name == 'pull_request' && format('spoonjoy-macos-pr-{0}',
-        (endsWith(format('{0}', github.event.pull_request.number), '0') ||
-        endsWith(format('{0}', github.event.pull_request.number), '2') ||
-        endsWith(format('{0}', github.event.pull_request.number), '4') ||
-        endsWith(format('{0}', github.event.pull_request.number), '6') ||
-        endsWith(format('{0}', github.event.pull_request.number), '8')) && 'even' || 'odd')
-        || 'spoonjoy-macos-lane-b' }}
-      queue: max
-    timeout-minutes: 30
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -202,27 +173,8 @@ jobs:
     # The Journeys suite's behaviour, headless: Ouro Reins drives the shell over journey kitchens with every request
     # refused (ReinsNetworkGuard), so no simulator, QA server or account is involved. It is the required "Reins journeys" check.
     name: Reins journeys
-    needs: mac-runner
-    # !cancelled(): Reins journeys still runs when the Mac runner job it needs fails (then it runs hosted).
-    if: ${{ !cancelled() }}
-    # The local Mac only for merge-queue and main/release push runs whose Mac runner job picked it.
-    runs-on: >-
-      ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-      && needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26' }}
-    # Lane b of 3: see the note on macOS lanes at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('native-reins-journeys-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || github.event_name == 'pull_request' && format('spoonjoy-macos-pr-{0}',
-        (endsWith(format('{0}', github.event.pull_request.number), '0') ||
-        endsWith(format('{0}', github.event.pull_request.number), '2') ||
-        endsWith(format('{0}', github.event.pull_request.number), '4') ||
-        endsWith(format('{0}', github.event.pull_request.number), '6') ||
-        endsWith(format('{0}', github.event.pull_request.number), '8')) && 'even' || 'odd')
-        || 'spoonjoy-macos-lane-b' }}
-      queue: max
-    timeout-minutes: 20
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -258,47 +210,16 @@ jobs:
 
   native-scenario-verifier:
     name: Native scenario verifier
-    # Plutil/sips checks and SwiftPM executables only, no xcodebuild, so it runs on macos-26.
-    # On merge-queue and main/release push runs it takes the local Mac when the Mac runner job picked it: on
-    # 2026-11-24 its hosted job went unplaced twice under GitHub Free's macOS cap, and the merge queue dropped #454
-    # both times.
-    needs: mac-runner
-    # !cancelled(): the verifier still runs when the Mac runner job it needs fails (then it runs hosted).
-    if: ${{ !cancelled() }}
-    runs-on: >-
-      ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-      && needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26' }}
-    # Lane b of 3: see the note on macOS lanes at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('native-native-scenario-verifier-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || github.event_name == 'pull_request' && format('spoonjoy-macos-pr-{0}',
-        (endsWith(format('{0}', github.event.pull_request.number), '0') ||
-        endsWith(format('{0}', github.event.pull_request.number), '2') ||
-        endsWith(format('{0}', github.event.pull_request.number), '4') ||
-        endsWith(format('{0}', github.event.pull_request.number), '6') ||
-        endsWith(format('{0}', github.event.pull_request.number), '8')) && 'even' || 'odd')
-        || 'spoonjoy-macos-lane-b' }}
-      queue: max
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
-        if: runner.environment == 'github-hosted'
         with:
           ruby-version: '3.3'
           bundler-cache: true
-      # The local Mac's Homebrew Ruby 3.3 has the Gemfile's gems installed; bundle check fails the job early if not.
-      - name: Use the local Mac's Ruby 3.3
-        if: runner.environment == 'self-hosted'
-        run: |
-          set -euo pipefail
-          echo /opt/homebrew/opt/ruby@3.3/bin >> "$GITHUB_PATH"
-          /opt/homebrew/opt/ruby@3.3/bin/ruby -e 'abort "Ruby #{RUBY_VERSION} is not 3.3" unless RUBY_VERSION.start_with?("3.3.")'
-          /opt/homebrew/opt/ruby@3.3/bin/bundle check
       - uses: ./.github/actions/select-swift-toolchain
       - name: Check native project and surface contracts
         # These read the Xcode project with plutil, sips and sw_vers, so they stay on macOS.
@@ -321,9 +242,7 @@ jobs:
           ruby scripts/fail-on-warning.rb --log "$scenario_log"
 
   mac-runner:
-    # Picks where App bundle, Reins journeys and Native scenario verifier run on a merge-queue or main/release push run: the local Mac when it is
-    # up and idle, otherwise hosted xcode-27 and macos-26 runners (see the note on Ari's Mac at the top of native.yml).
-    # On pull requests it answers hosted at once. It never skips: a skipped job skips every job downstream whose if has
+    # Picks where App bundle runs (see the note at the top of native.yml). It never skips: a skipped job skips every job downstream whose if has
     # no status function, which on #334's first run skipped all the optional jobs behind App bundle.
     name: Mac runner
     runs-on: ubuntu-24.04
@@ -331,12 +250,6 @@ jobs:
     permissions:
       actions: read
       contents: read
-    # One pick at a time, so a pick sees the jobs the previous one sent to the Mac.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push') && 'spoonjoy-local-mac-pick'
-        || format('native-mac-runner-{0}-{1}', github.run_id, github.run_attempt) }}
-      queue: max
     outputs:
       mac: ${{ steps.pick.outputs.mac }}
     steps:
@@ -347,7 +260,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Pick the local Mac or a hosted runner
         id: pick
-        # A failed pick leaves the output empty, which means hosted: it never blocks App bundle or Reins journeys.
+        # A failed pick leaves the output empty, which means hosted: it never blocks App bundle.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -357,28 +270,12 @@ jobs:
   app-bundle:
     name: App bundle
     needs: mac-runner
-    # A draft pull request skips App bundle, and with it every optional job (they need it), so drafts fill only
-    # lane b and never the 15-20 min App bundle lane. A skipped check can't merge a draft, and ready_for_review
+    # A draft pull request skips App bundle, and with it every optional job (they need it), so drafts never
+    # hold a Mac for the 15-20 min App bundle. A skipped check can't merge a draft, and ready_for_review
     # reruns Native on the same commit with App bundle. Re-running an old draft run replays draft: true, so it skips again.
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    # The local Mac only for merge-queue and main/release push runs whose Mac runner job picked it.
-    runs-on: >-
-      ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-      && needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
-    # Lane a of 3: see the note on macOS lanes at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('native-app-bundle-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || github.event_name == 'pull_request' && format('spoonjoy-macos-pr-{0}',
-        (endsWith(format('{0}', github.event.pull_request.number), '0') ||
-        endsWith(format('{0}', github.event.pull_request.number), '2') ||
-        endsWith(format('{0}', github.event.pull_request.number), '4') ||
-        endsWith(format('{0}', github.event.pull_request.number), '6') ||
-        endsWith(format('{0}', github.event.pull_request.number), '8')) && 'even' || 'odd')
-        || 'spoonjoy-macos-lane-a' }}
-      queue: max
+    runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
     timeout-minutes: 30
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
     # and the index store is only for editors. Warnings are errors in the project's own settings.
@@ -484,15 +381,15 @@ jobs:
 
   app-intents-xray:
     # Ouro AX's X-ray (ourostack/ouro-ui-apple, the version Package.swift pins) checks the App Intents metadata the
-    # App bundle job built, on the free macos-26 image, and holds it to config/xray-expected.json.
+    # App bundle job built, and holds it to config/xray-expected.json.
     # Pull requests only: with strict, up-to-date merges main matches the PR that was checked, and Native's result on
     # main (which TestFlight waits for) stays free of the network fetch this job makes.
     name: App Intents X-ray
     if: github.event_name == 'pull_request'
     # Not required, so like the optional workflows below it waits for every required check before taking a runner.
     needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
-    runs-on: macos-26
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    runs-on: macos-26-intel
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
@@ -579,7 +476,7 @@ jobs:
     if: github.event_name == 'pull_request'
     needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')

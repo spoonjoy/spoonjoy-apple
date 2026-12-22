@@ -37,7 +37,7 @@ jobs:
     name: Live journeys
     if: ${{ !inputs.ax5 && !inputs.siri_only }}
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
@@ -225,7 +225,7 @@ jobs:
     # The iPhone Duo journey moves the simulator's hinge through Device Hub, so it runs on its own Duo simulator with
     # the posture driver beside it. Its screenshots of both Duo displays are the visual proof for the Duo.
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
@@ -366,7 +366,7 @@ jobs:
     # as ouro-ui-apple's X-ray probe does: unsigned, the test runner stays the xctrunner Apple signed, and every call is
     # refused (AppIntentsServicesSecurityErrorDomain 803, "Unable to run internal tests on a Customer build").
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
@@ -497,7 +497,7 @@ jobs:
     # shoots the open Duo. Not a required check. Dispatched with ax5, it runs alone at the largest accessibility text
     # size, for the "nothing truncates at AX5" check, and uploads only the light shots, named parity-<key>-light-ax5.png.
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
@@ -760,7 +760,7 @@ jobs:
     name: Shopping UI tests
     if: ${{ !inputs.ax5 && !inputs.siri_only }}
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')

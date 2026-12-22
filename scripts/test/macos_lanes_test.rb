@@ -2,11 +2,10 @@
 
 # Run: ruby scripts/test/macos_lanes_test.rb
 #
-# spoonjoy runs at most 5 macOS jobs at once (GitHub Free), xcode-27 included. Pull request, after-TestFlight and
-# dispatch work waits in three lanes (see the note at the top of native.yml), so the merge queue and main
-# always keep runners. A macOS job with no lane escapes that cap and takes a slot the merge queue is waiting for,
-# as a new Siri journey job did on 2026-11-11. These tests fail any such job, including in every reusable workflow
-# that a workflow_run workflow calls.
+# spoonjoy runs at most 5 macOS jobs at once (GitHub Free), xcode-27 included. Optional work waits in lane c, one job at
+# a time (see the note at the top of native.yml), so it leaves those slots to the required checks, which wait in no
+# lane. These tests fail an optional macOS job with no lane, as a new Siri journey job was on 2026-11-11, including in
+# every reusable workflow that a workflow_run workflow calls, and a required one that waits for anything but a runner.
 require "minitest/autorun"
 require "yaml"
 
@@ -15,18 +14,11 @@ class MacosLanesTest < Minitest::Test
   WORKFLOWS = File.join(ROOT, ".github/workflows")
   # Lane c's group is spoonjoy-macos-lane-c3. GitHub left spoonjoy-macos-lane-c held by a holder lost in the
   # 2026-11-12 outage (#309), and spoonjoy-macos-lane-c2 the same way on 2026-11-24, so no job in either starts again.
-  LANE = /spoonjoy-macos-lane-([ab]|c3)\b/
+  LANE = /spoonjoy-macos-lane-(c)3\b/
   STUCK_GROUPS = ["spoonjoy-macos-lane-c'", "spoonjoy-macos-lane-c2"].freeze
   # Tied to shipping, so never laned: they share the slots outside the lanes with the merge queue and main.
   UNLANED = %w[testflight.yml testflight-signing-dry-run.yml review-demo-launch.yml].freeze
-  # Native's required checks take lanes a and b; everything else waits in lane c, so no required check queues
-  # behind optional work.
-  REQUIRED_LANES = {
-    "app-bundle" => "a",
-    "swift-tests" => "b",
-    "reins-journeys" => "b",
-    "native-scenario-verifier" => "b"
-  }.freeze
+  REQUIRED = %w[app-bundle swift-tests reins-journeys native-scenario-verifier].freeze
 
   def workflow(name)
     YAML.safe_load(File.read(File.join(WORKFLOWS, name)), aliases: true)
@@ -52,7 +44,7 @@ class MacosLanesTest < Minitest::Test
     concurrency = job["concurrency"]
     return nil unless concurrency.is_a?(Hash) && concurrency["queue"] == "max"
 
-    concurrency["group"].to_s[LANE, 1]&.delete("3")
+    concurrency["group"].to_s[LANE, 1]
   end
 
   def called_workflows(name)
@@ -70,8 +62,10 @@ class MacosLanesTest < Minitest::Test
       next if UNLANED.include?(name)
 
       macos_jobs(name).each do |id, job|
+        next if name == "native.yml" && REQUIRED.include?(id)
+
         refute_nil lane_of(job), "#{name} job #{id} runs on macOS with no lane: give it concurrency " \
-                                 "group 'spoonjoy-macos-lane-c3' (or a/b for a required check) and queue: max"
+                                 "group 'spoonjoy-macos-lane-c3' and queue: max"
         refute job["concurrency"].key?("cancel-in-progress"), "#{name} job #{id}: a lane never cancels"
       end
     end
@@ -160,39 +154,17 @@ class MacosLanesTest < Minitest::Test
     assert_operator cleanups, :>, 0, "some After TestFlight job removes credentials"
   end
 
-  def test_required_checks_take_lanes_a_and_b_and_optional_work_takes_lane_c
-    macos_jobs("native.yml").each do |id, job|
-      assert_equal REQUIRED_LANES.fetch(id, "c"), lane_of(job), "native.yml job #{id}"
-    end
-  end
-
-# One shared lane a and b held about 10 PRs pending for hours on 2026-11-12 while Macs sat free; a lane per PR (#321)
-# then let about 15 open PRs take every macos-26 runner, and the merge queue's head waited 3 hours. So a PR's lane a
-# and b jobs share two PR groups, by the parity of its number (Actions expressions have no %). With lane c, PR work
-# holds at most 3 of the 5 macOS jobs, and the merge queue and main always have at least 2.
-  PR_POOL = "(endsWith(format('{0}', github.event.pull_request.number), '0') || " \
-            "endsWith(format('{0}', github.event.pull_request.number), '2') || " \
-            "endsWith(format('{0}', github.event.pull_request.number), '4') || " \
-            "endsWith(format('{0}', github.event.pull_request.number), '6') || " \
-            "endsWith(format('{0}', github.event.pull_request.number), '8')) && 'even' || 'odd'"
-
-  def test_pull_request_required_jobs_share_two_pr_groups
-    macos_jobs("native.yml").each do |id, job|
-      group = job.fetch("concurrency").fetch("group").to_s.gsub(/\s+/, " ")
-      lane = REQUIRED_LANES[id]
-      if lane
-        assert_includes group,
-                        "github.event_name == 'pull_request' && format('spoonjoy-macos-pr-{0}', #{PR_POOL})",
-                        "native.yml job #{id}: a pull request's required job waits in spoonjoy-macos-pr-even or -odd, by its number's parity"
-        refute_match(/spoonjoy-macos-lane-[ab]-pr-/, group, "native.yml job #{id}: a lane a or b group per PR lets PRs take more Macs")
-      else
-        refute_includes group, "pull_request.number", "native.yml job #{id}: optional work shares lane c"
-      end
+  # GitHub often never places an arm64 macOS job for this org (#333), so only a job that needs Xcode 27 asks for one.
+  def test_required_checks_wait_only_for_a_runner_and_leave_arm64_to_app_bundle
+    REQUIRED.each do |id|
+      job = workflow("native.yml").fetch("jobs").fetch(id)
+      refute job.key?("concurrency"), "native.yml job #{id}: a required check waits in no lane"
+      assert_equal "macos-26-intel", job["runs-on"], "native.yml job #{id}" unless id == "app-bundle"
     end
   end
 
   def test_merge_queue_and_push_jobs_skip_the_lanes
-    macos_jobs("native.yml").each do |id, job|
+    macos_jobs("native.yml").except(*REQUIRED).each do |id, job|
       group = job.fetch("concurrency").fetch("group").to_s
       assert_includes group, "github.event_name == 'merge_group' || github.event_name == 'push'",
                       "native.yml job #{id}: merge-queue and push jobs take a group of their own"

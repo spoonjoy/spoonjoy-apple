@@ -233,7 +233,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     calls = []
     run = { "id" => 7, "event" => "pull_request", "head_branch" => "g", "head_sha" => "abc", "run_attempt" => 1,
             "path" => ".github/workflows/native.yml", "status" => "pending" }
-    stuck_job = queued("App bundle", 90, labels: ["xcode-27"]).merge("started_at" => "2000-01-01T00:00:00Z")
+    stuck_job = queued("Swift tests", 90).merge("started_at" => "2000-01-01T00:00:00Z")
     fake = lambda do |*args|
       calls << args
       case args.join(" ")
@@ -251,6 +251,21 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_includes calls, ["run", "rerun", "7", "--failed", "--repo", "o/r"]
   ensure
     RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
+  end
+
+  # #553's App bundle and Reins went back to the same pool on every rerun, because --failed keeps Mac runner's old pick.
+  def test_a_rerun_picks_app_bundles_runner_again
+    pick = { "id" => 5, "name" => "Mac runner", "conclusion" => "success" }
+    { "cancelled" => %w[run rerun --job 5 --repo o/r], "success" => %w[run rerun 9 --failed --repo o/r],
+      "skipped" => %w[run rerun 9 --failed --repo o/r] }.each do |conclusion, expected|
+      calls = []
+      original = RerunUnplacedMacJobs.method(:gh)
+      RerunUnplacedMacJobs.define_singleton_method(:gh) { |*args| calls << args }
+      RerunUnplacedMacJobs.rerun_elsewhere("o/r", 9, [pick, { "name" => "App bundle", "conclusion" => conclusion }])
+      assert_equal [expected], calls, conclusion
+    ensure
+      RerunUnplacedMacJobs.define_singleton_method(:gh, original)
+    end
   end
 
   def test_the_sweep_cancels_a_closed_pull_requests_run_without_rerunning_it

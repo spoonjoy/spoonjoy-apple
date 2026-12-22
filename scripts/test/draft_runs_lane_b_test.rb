@@ -2,7 +2,7 @@
 
 # Run: ruby scripts/test/draft_runs_lane_b_test.rb
 #
-# A draft pull request runs only the short required checks (lane b). App bundle, and every optional job that needs
+# A draft pull request runs only the short required checks (no App bundle). App bundle, and every optional job that needs
 # it, waits until the pull request is marked ready, which reruns Native on the same commit. So five drafts never
 # fill the App bundle lane ahead of a pull request that is ready, and no ready pull request lacks an App bundle result.
 require "minitest/autorun"

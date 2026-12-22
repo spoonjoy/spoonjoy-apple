@@ -63,7 +63,7 @@ jobs:
     needs: paths
     if: needs.paths.outputs.run == 'true'
     runs-on: xcode-27
-    # Lane c of 3: see the note on macOS lanes at the top of native.yml.
+    # Lane c: see the note at the top of native.yml.
     concurrency:
       group: >-
         ${{ (github.event_name == 'merge_group' || github.event_name == 'push')

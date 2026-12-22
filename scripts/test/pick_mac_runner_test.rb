@@ -2,9 +2,8 @@
 
 # Run: ruby scripts/test/pick_mac_runner_test.rb
 #
-# spoonjoy-apple is public, so a self-hosted runner must never run pull request code. Ari's Mac (label
-# spoonjoy-local-mac) takes the LOCAL_JOBS below only on merge-queue and main/release push runs, and only when its Mac runner job
-# picked it. These tests hold the workflows to that and check the pick itself.
+# spoonjoy-apple is public, so a self-hosted runner must never run a stranger's code. Ari's Mac (label
+# spoonjoy-local-mac) takes App bundle only, and only on a trusted run whose Mac runner job picked it.
 require "minitest/autorun"
 require "minitest/mock"
 require "stringio"
@@ -16,19 +15,12 @@ class PickMacRunnerTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
   WORKFLOWS = File.join(ROOT, ".github/workflows")
   NOW = 1_800_000_000
-  # The jobs that may run on the local Mac, with the hosted label each falls back to.
-  # Native scenario verifier joined on 2026-11-24: on GitHub Free's macOS cap its hosted job went unplaced twice in a
-  # day and the merge queue dropped #454 both times.
-  LOCAL_JOBS = { "app-bundle" => "xcode-27", "reins-journeys" => "macos-26",
-                 "native-scenario-verifier" => "macos-26" }.freeze
-
   def native
     @native ||= YAML.safe_load(File.read(File.join(WORKFLOWS, "native.yml")))
   end
 
-  def pick(event: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-1", heartbeat: "v1 #{NOW - 30} ready 40",
-           active: 0, run_started: nil)
-    PickMacRunner.choose(event: event, ref: ref, heartbeat: heartbeat, now: NOW, active_local_jobs: active,
+  def pick(trusted: true, heartbeat: "v1 #{NOW - 30} ready 40", active: 0, run_started: nil)
+    PickMacRunner.choose(trusted: trusted, heartbeat: heartbeat, now: NOW, active_local_jobs: active,
                          run_started: run_started).first
   end
 
@@ -37,41 +29,32 @@ class PickMacRunnerTest < Minitest::Test
       YAML.safe_load(File.read(path), aliases: true).fetch("jobs").each do |id, job|
         runs_on = job["runs-on"].to_s
         refute_match(/self-hosted/, runs_on, "#{File.basename(path)} job #{id}: no job asks for any self-hosted runner")
-        next if File.basename(path) == "native.yml" && LOCAL_JOBS.key?(id)
+        next if File.basename(path) == "native.yml" && id == "app-bundle"
 
         refute_includes runs_on, "spoonjoy-local-mac", "#{File.basename(path)} job #{id} must not run on the local Mac"
       end
     end
   end
 
-  def test_local_jobs_use_the_local_mac_only_on_trusted_events_it_was_picked_for
-    LOCAL_JOBS.each do |id, hosted|
-      job = native.fetch("jobs").fetch(id)
-      assert_equal "${{ (github.event_name == 'merge_group' || github.event_name == 'push') " \
-                   "&& needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || '#{hosted}' }}",
-                   job.fetch("runs-on").gsub(/\s+/, " ").strip, id
-      assert_equal "mac-runner", job.fetch("needs"), id
-      assert job.fetch("if").start_with?("${{ !cancelled()"), "#{id} runs even when Mac runner is skipped or fails"
-    end
+  def test_app_bundle_uses_the_local_mac_only_when_picked
+    job = native.fetch("jobs").fetch("app-bundle")
+    assert_equal "${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}", job.fetch("runs-on")
+    assert_equal "mac-runner", job.fetch("needs")
+    assert job.fetch("if").start_with?("${{ !cancelled()"), "App bundle runs even when Mac runner fails"
   end
 
-  # setup-ruby's prebuilt Rubies only run from the hosted toolcache path, so on the local Mac a job uses its Homebrew
-  # Ruby 3.3 (with the Gemfile's gems installed) instead.
-  def test_local_jobs_set_up_ruby_only_on_hosted_runners
-    LOCAL_JOBS.each_key do |id|
-      steps = native.fetch("jobs").fetch(id).fetch("steps")
-      ruby = steps.select { |step| step["uses"].to_s.start_with?("ruby/setup-ruby@") }
-      ruby.each { |step| assert_equal "runner.environment == 'github-hosted'", step["if"], "#{id}: setup-ruby only on hosted" }
-      next if ruby.empty?
-
-      local = steps.find { |step| step["name"] == "Use the local Mac's Ruby 3.3" }
-      refute_nil local, "#{id} needs the local Mac's Ruby when it runs there"
-      assert_equal "runner.environment == 'self-hosted'", local["if"], id
-    end
+  # setup-ruby's prebuilt Rubies only run from the hosted toolcache path, so on the local Mac App bundle uses its
+  # Homebrew Ruby 3.3 instead.
+  def test_app_bundle_sets_up_ruby_only_on_hosted_runners
+    steps = native.fetch("jobs").fetch("app-bundle").fetch("steps")
+    ruby = steps.find { |step| step["uses"].to_s.start_with?("ruby/setup-ruby@") }
+    assert_equal "runner.environment == 'github-hosted'", ruby["if"]
+    local = steps.find { |step| step["name"] == "Use the local Mac's Ruby 3.3" }
+    assert_equal "runner.environment == 'self-hosted'", local["if"]
   end
 
   # A skipped job skips every job downstream whose if has no status function, so a Mac runner job skipped on pull
-  # requests skipped all the optional jobs behind App bundle. It always runs, and on a pull request it answers hosted.
+  # requests skipped all the optional jobs behind App bundle.
   def test_the_mac_runner_job_never_skips
     job = native.fetch("jobs").fetch("mac-runner")
     refute job.key?("if"), "Mac runner must not skip, or the optional jobs behind App bundle skip with it"
@@ -86,17 +69,33 @@ class PickMacRunnerTest < Minitest::Test
     calls.each { |call| assert_includes call, "-derivedDataPath \"$RUNNER_TEMP/DerivedData\"" }
   end
 
-  def test_picks_the_idle_local_mac_for_the_merge_queue_and_main
-    assert_equal "local", pick
-    assert_equal "local", pick(event: "push", ref: "refs/heads/main")
-    assert_equal "local", pick(event: "push", ref: "refs/heads/release/1.2.1")
+  def trusted?(event, ref = "refs/pull/1/merge", head: "o/r", author: "arimendelow", sender: "arimendelow")
+    payload = { "pull_request" => { "head" => { "repo" => { "full_name" => head } }, "user" => { "login" => author } },
+                "sender" => { "login" => sender } }
+    PickMacRunner.trusted_event?(event, ref, repo: "o/r", payload: payload)
   end
 
-  def test_never_picks_the_local_mac_for_untrusted_events
-    assert_equal "hosted", pick(event: "pull_request", ref: "refs/pull/1/merge")
-    assert_equal "hosted", pick(event: "pull_request_target", ref: "refs/heads/main")
-    assert_equal "hosted", pick(event: "workflow_dispatch", ref: "refs/heads/main")
-    assert_equal "hosted", pick(event: "push", ref: "refs/heads/feature")
+  def test_trusts_the_merge_queue_main_release_branches_and_aris_own_pull_requests
+    assert trusted?("merge_group", "refs/heads/gh-readonly-queue/main/pr-1")
+    assert trusted?("push", "refs/heads/main")
+    assert trusted?("push", "refs/heads/release/1.2.1")
+    assert trusted?("pull_request")
+  end
+
+  def test_trusts_no_fork_other_person_or_other_event
+    refute trusted?("pull_request", head: "stranger/r")
+    refute trusted?("pull_request", head: nil), "the fork was deleted"
+    refute trusted?("pull_request", author: "stranger")
+    refute trusted?("pull_request", sender: "stranger"), "someone else pushed to Ari's pull request"
+    refute PickMacRunner.trusted_event?("pull_request", "refs/pull/1/merge")
+    refute trusted?("pull_request_target", "refs/heads/main")
+    refute trusted?("workflow_dispatch", "refs/heads/main")
+    refute trusted?("push", "refs/heads/feature")
+  end
+
+  def test_picks_the_idle_local_mac_only_for_a_trusted_run
+    assert_equal "local", pick
+    assert_equal "hosted", pick(trusted: false)
   end
 
   def test_picks_hosted_when_the_mac_is_busy_stale_low_on_disk_or_unknown
@@ -123,8 +122,7 @@ class PickMacRunnerTest < Minitest::Test
 
   def test_picks_hosted_when_the_run_attempt_started_too_long_ago_to_trust_its_heartbeat
     started = NOW - 1801
-    runner, reason = PickMacRunner.choose(event: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-1",
-                                          heartbeat: "v1 #{started - 10} ready 40", now: NOW, active_local_jobs: 0,
+    runner, reason = PickMacRunner.choose(trusted: true, heartbeat: "v1 #{started - 10} ready 40", now: NOW, active_local_jobs: 0,
                                           run_started: started)
     assert_equal "hosted", runner
     assert_includes reason, "30 min"
@@ -150,7 +148,7 @@ class PickMacRunnerTest < Minitest::Test
     end
   end
 
-  def test_main_writes_hosted_for_a_pull_request_without_calling_github
+  def test_main_writes_hosted_for_an_untrusted_pull_request_without_calling_github
     Dir.mktmpdir do |dir|
       output = File.join(dir, "out")
       env = { "GITHUB_EVENT_NAME" => "pull_request", "GITHUB_REF" => "refs/pull/1/merge", "GITHUB_OUTPUT" => output }

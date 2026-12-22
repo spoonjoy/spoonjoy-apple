@@ -1346,7 +1346,7 @@ struct NativeScenarioTests {
         // SwiftPM with the classic build system writes modules under debug/Modules; the Swift 6.4 (Xcode 27)
         // default build system writes them under out/Products/Debug. Search whichever layout exists.
         let moduleDirectories = [
-            ".build/arm64-apple-macosx/debug/Modules",
+            ".build/debug/Modules",
             ".build/out/Products/Debug"
         ].map { repoURL.appendingPathComponent($0).path }
             .filter { FileManager.default.fileExists(atPath: $0) }
