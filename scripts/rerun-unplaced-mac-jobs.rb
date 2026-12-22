@@ -16,9 +16,10 @@
 # and at the head of a lane it held other pull requests' checks. A pull request's Native run
 # whose hosted macOS job has been queued for a runner over STUCK_MINUTES, while fewer than HOSTED_MAC_CAP hosted macOS
 # jobs run, is cancelled and its failed jobs rerun. A job pending in its lane's concurrency group is waiting its turn,
-# not stuck, and is never touched. A pull request's Native run whose pull request is closed, or has a newer commit, is cancelled: pr-closed.yml
-# stops those, but GitHub runs no pull_request workflow for a conflicted pull request, closing included (#497's run
-# held lane c3 for over two hours on 2026-12-15).
+# not stuck, and is never touched. A Native run whose pull request is closed, or has a
+# newer commit, is cancelled: GitHub runs no pull_request workflow for a conflicted pull request, closing included, so
+# neither pr-closed.yml nor Native's own cancel-in-progress stops those (#497's run held lane c3 for over two hours on
+# 2026-12-15).
 require "json"
 require "open3"
 require "time"
@@ -178,8 +179,11 @@ module RerunUnplacedMacJobs
   end
 
   # When GitHub can't say, the run is left open: cancelling a live pull request's checks is the worse mistake.
-  def pull_request_open?(repo, sha)
-    JSON.parse(gh("api", "repos/#{repo}/commits/#{sha}/pulls")).any? { |pr| pr["state"] == "open" && pr.dig("head", "sha") == sha }
+  def pull_request_open?(repo, run)
+    # By branch, because GitHub lists no pull requests for a fork's commit.
+    head = "#{run.dig('head_repository', 'owner', 'login')}:#{run['head_branch']}"
+    JSON.parse(gh("api", "-X", "GET", "repos/#{repo}/pulls", "-f", "state=open", "-f", "head=#{head}"))
+        .any? { |pr| pr.dig("head", "sha") == run["head_sha"] }
   rescue RuntimeError, JSON::ParserError
     true
   end
@@ -198,7 +202,7 @@ module RerunUnplacedMacJobs
     cancelled = []
     failed = []
     runs.select { |run| run["path"].to_s.start_with?(".github/workflows/native.yml") }.each do |run|
-      open = run["event"] != "pull_request" || pull_request_open?(repo, run["head_sha"])
+      open = run["event"] != "pull_request" || pull_request_open?(repo, run)
       action, reason = decide_sweep(event: run["event"], attempt: run["run_attempt"], stuck: stuck_jobs(jobs[run["id"]]),
                                     busy_hosted_macs: busy, pull_request_open: open)
       puts "run #{run['id']} (#{run['event']}, #{run['head_branch']}): #{action}: #{reason}"
@@ -217,7 +221,9 @@ module RerunUnplacedMacJobs
         pause 10
       end
       # Rerunning an old commit's run would cancel the checks of one pushed meanwhile.
-      rerun_elsewhere(repo, run["id"], gh_jobs(repo, run["id"])) if pull_request_open?(repo, run["head_sha"])
+      next puts("run #{run['id']}: not rerun: its pull request closed or has a newer commit") unless pull_request_open?(repo, run)
+
+      rerun_elsewhere(repo, run["id"], gh_jobs(repo, run["id"]))
     rescue RuntimeError => e
       failed << "run #{run['id']}: #{e.message}"
     end
