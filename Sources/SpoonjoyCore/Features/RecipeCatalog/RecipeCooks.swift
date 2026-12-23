@@ -24,15 +24,15 @@ public extension Recipe {
     }
 
     /// This recipe with the cooks a page already loaded for it. The server's account sync sends recipes without their
-    /// cooks, so a saved copy would otherwise empty the list. The copy's own version of a cook wins, since it holds
-    /// changes still waiting to be sent.
+    /// cooks, so a saved copy would otherwise empty the list. The loaded version of a cook wins, since a saved copy can
+    /// hold an older one. Changes still waiting to be sent are made by `SpoonCookLogViewModel.rows`.
     func keepingCooks(_ loaded: [RecipeDetailRecentSpoon]) -> Recipe {
-        let known = Set(recentSpoons.map(\.id))
-        let missing = loaded.filter { $0.recipeID == id && !known.contains($0.id) }
-        guard !missing.isEmpty else {
+        let ours = loaded.filter { $0.recipeID == id }
+        guard !ours.isEmpty else {
             return self
         }
-        return replacingRecentSpoons((recentSpoons + missing).sorted {
+        let known = Set(ours.map(\.id))
+        return replacingRecentSpoons((ours + recentSpoons.filter { !known.contains($0.id) }).sorted {
             let lhs = $0.cookedAt ?? $0.createdAt
             let rhs = $1.cookedAt ?? $1.createdAt
             return lhs == rhs ? $0.id > $1.id : lhs > rhs
