@@ -181,7 +181,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: c02cdb352ceb0cebe554823f5ef0fcdf57c35bc1
+          ref: 9fa657d7c29ebdd158939874f25f53bc28765fc0
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -197,7 +197,7 @@ jobs:
         if: steps.candidate.outputs.superseded != 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: b49093894fe012d68afe08ca1d9672877d3fef2543e27dec513802438b37601c
+          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 4b665855a7e50c142280ccb5423fce0debd5ab6213fb6e9a156593c6e2869517
         run: |
           set -euo pipefail
           npm ci --loglevel=error
@@ -353,6 +353,7 @@ jobs:
               jq -r '
                 "- Source SHA: \(.sourceSha)",
                 "- App Store Connect app id: \(.appId)",
+                "- Version: \(.version)",
                 "- Build: \(.buildNumber) (\(.buildId))",
                 "- Build beta detail id: \(.buildBetaDetailId)",
                 "- Group: \(.groupName) (\(.groupId))",
@@ -448,7 +449,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: c02cdb352ceb0cebe554823f5ef0fcdf57c35bc1
+          ref: 9fa657d7c29ebdd158939874f25f53bc28765fc0
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -464,7 +465,7 @@ jobs:
         if: steps.mac_target.outputs.build == 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: b49093894fe012d68afe08ca1d9672877d3fef2543e27dec513802438b37601c
+          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 4b665855a7e50c142280ccb5423fce0debd5ab6213fb6e9a156593c6e2869517
         run: |
           set -euo pipefail
           npm ci --loglevel=error
@@ -623,7 +624,7 @@ jobs:
             {
               echo "## Mac App Store upload"
               echo
-              jq -r '"- Source SHA: \(.sourceSha)", "- Build: \(.buildNumber) (\(.buildId))", "- State: \(.processingState)"' "$summary_path"
+              jq -r '"- Source SHA: \(.sourceSha)", "- Version: \(.version)", "- Build: \(.buildNumber) (\(.buildId))", "- State: \(.processingState)"' "$summary_path"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 

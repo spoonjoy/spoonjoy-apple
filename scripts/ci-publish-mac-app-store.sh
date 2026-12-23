@@ -77,7 +77,11 @@ fi
 [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || fail "resolved build number is not numeric"
 export SPOONJOY_MAC_BUILD_NUMBER="$BUILD_NUMBER"
 
-printf 'Packaging Spoonjoy Mac App Store build %s from this source revision\n' "$BUILD_NUMBER"
+# The version number comes from the kit, because Apple closes each number it approves (scripts/next-app-version.sh).
+APP_VERSION="$("$CONTROL_ROOT/scripts/next-app-version.sh" "$ROOT_DIR" "$BUNDLE_ID" "$ASC_CONFIG" "${SPOONJOY_MAC_SIGNING_XCCONFIG:-}")" \
+  || fail "could not work out the version number for this build"
+
+printf 'Packaging Spoonjoy %s Mac App Store build %s from this source revision\n' "$APP_VERSION" "$BUILD_NUMBER"
 "$ROOT_DIR/scripts/check-apple-distribution-kit.sh" | tee "$ARTIFACT_DIR/check-apple-distribution-kit.log"
 "$ROOT_DIR/scripts/package-mac-app-store.sh" | tee "$ARTIFACT_DIR/package-mac-app-store.log"
 require_file "$PKG_PATH" "exported Mac installer package"
@@ -129,8 +133,9 @@ done
 jq -n \
   --arg sourceSha "$SOURCE_SHA" \
   --arg appId "$ASC_APP_ID" \
+  --arg version "$APP_VERSION" \
   --arg buildNumber "$BUILD_NUMBER" \
   --arg buildId "$BUILD_ID" \
-  '{schemaVersion: 1, platform: "MAC_OS", sourceSha: $sourceSha, appId: $appId, buildNumber: $buildNumber, buildId: $buildId, processingState: "VALID"}' \
+  '{schemaVersion: 1, platform: "MAC_OS", sourceSha: $sourceSha, appId: $appId, version: $version, buildNumber: $buildNumber, buildId: $buildId, processingState: "VALID"}' \
   > "$ARTIFACT_DIR/mac-app-store-publish-summary.json"
 printf 'Mac build %s (%s) is VALID in App Store Connect\n' "$BUILD_NUMBER" "$BUILD_ID"
