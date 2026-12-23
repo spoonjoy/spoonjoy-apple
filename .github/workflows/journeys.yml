@@ -287,8 +287,8 @@ jobs:
           echo "posture driver started"
       - name: Create disposable QA accounts
         if: env.SPOONJOY_SUPERSEDED != 'true'
-        # One for DuoJourney, one for the parity capture (DuoCanonicalScreensJourney).
-        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 2 --out "$RUNNER_TEMP/duo-secrets/accounts.json"
+        # One for DuoJourney, one for the parity capture (DuoCanonicalScreensJourney), one for DuoFoldKeepsWorkJourney.
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 3 --out "$RUNNER_TEMP/duo-secrets/accounts.json"
       - name: Run the Duo journeys
         if: env.SPOONJOY_SUPERSEDED != 'true'
         timeout-minutes: 60

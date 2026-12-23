@@ -198,7 +198,9 @@ struct SpoonCookLogView: View {
         let hasStagedPhoto = stagedPhoto != nil
         return VStack(alignment: .leading, spacing: 12) {
             cookLogField("What changed?", text: $note, lines: 2...4)
+                .accessibilityIdentifier("cookLog.note")
             cookLogField("Next time", text: $nextTime, lines: 1...3)
+                .accessibilityIdentifier("cookLog.nextTime")
 
             cookLogPhotoSlot
             cookLogActionBar

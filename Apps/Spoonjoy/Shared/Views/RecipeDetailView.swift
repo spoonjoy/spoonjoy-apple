@@ -1012,6 +1012,7 @@ struct RecipeDetailView: View {
         } label: {
             Label("Log", systemImage: "fork.knife.circle")
         }
+        .accessibilityIdentifier("recipeDetail.logCook")
     }
 
     private var cookLogSheet: some View {
@@ -1028,6 +1029,7 @@ struct RecipeDetailView: View {
                     Button("Done") {
                         isCookLogSheetPresented = false
                     }
+                    .accessibilityIdentifier("cookLog.done")
                 }
             }
         }

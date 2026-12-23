@@ -104,6 +104,14 @@ enum JourneyID {
     /// The "Edit recipe" item in the detail page's actions menu.
     static let recipeDetailEdit = "recipeDetail.edit"
 
+    /// "Log" in the detail page's actions menu, which opens the Cooks sheet; the sheet's "I cooked this" button and
+    /// its "What changed?" note.
+    static let recipeDetailLogCook = "recipeDetail.logCook"
+    static let cookLogStart = "cookLog.start"
+    static let cookLogNote = "cookLog.note"
+    /// The Cooks sheet's Done button; only the sheet has it, while the recipe page shows the same note field.
+    static let cookLogDone = "cookLog.done"
+
     /// The banner over a recipe page when a saved edit was held, and its two choices when the recipe was
     /// changed elsewhere in a field the edit changes too.
     static let heldChangeTitle = "recipe.heldChange.title"
