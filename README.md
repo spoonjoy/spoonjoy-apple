@@ -69,7 +69,7 @@ In short: a pull request runs five required checks, then the optional checks, th
 - `changelog.yml` (**Changelog**): the `Changelog fragment` check. An app change needs a fragment in `changes/` or the `no-user-facing-change` label; it reruns on its own when a label changes, and checks every waiting fragment and What's New's length.
 - `testflight.yml` (**TestFlight**): publishes to internal TestFlight after Native succeeds on a `main` push.
 - `store-scenes.yml` (**Store scenes**) and `store-frames.yml` (**Store frames**): Store scenes photographs the App Store scenes in the App Store build on the review demo kitchen, on demand at release and only when the screens changed. Store frames tests the deterministic frame renderer when it or its spec changes ([App Store screenshots](docs/apple-distribution.md#app-store-screenshots)). Not required checks.
-- `submit-app-store-review.yml`, `app-store-release.yml` and `app-review-watch.yml` (**App Store**): submit a version to App Review, release it, and keep one `app-review` issue per platform and version while it is in review ([App Review](docs/apple-distribution.md#app-review)).
+- `app-store.yml` (**App Store**): sends every green TestFlight build of `main` to App Review by itself, on iPhone and Mac, with automatic release, and turns a rejection into an `app-review` issue ([how](docs/apple-distribution.md#every-green-build-reaches-the-app-store)). `app-store-release.yml` reads a version's state and App Review's messages ([App Review](docs/apple-distribution.md#app-review)).
 
 To X-ray a local build:
 

@@ -2,7 +2,7 @@
 
 # Publish only from green: a commit goes to TestFlight or the App Store only after its own Native push run on that
 # branch passed every check main's branch protection requires. TestFlight's candidate verifier and the gate in
-# front of "Stage App Store listing" and "Submit for App Review" both read this list.
+# front of "Stage App Store listing" reads this list.
 module GreenCommit
   # Native's jobs for the required checks on main, by name. Keep in step with the branch protection and AGENTS.md.
   REQUIRED_CHECKS = [

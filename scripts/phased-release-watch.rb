@@ -8,6 +8,7 @@
 require "base64"
 require "json"
 require_relative "lib/phased_release_watch"
+require_relative "lib/github_issues"
 
 root = File.expand_path("..", __dir__)
 %w[ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_BASE64 GITHUB_TOKEN GITHUB_REPOSITORY].each do |name|
@@ -18,7 +19,7 @@ asc = AppStoreListing::Client.new(
   key_id: ENV.fetch("ASC_KEY_ID"), issuer_id: ENV.fetch("ASC_ISSUER_ID"),
   private_key_pem: Base64.strict_decode64(ENV.fetch("ASC_KEY_BASE64").strip)
 )
-issues = AppReviewWatch::GitHubIssues.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GITHUB_TOKEN"),
+issues = GitHubIssues.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GITHUB_TOKEN"),
                                           label: PhasedReleaseWatch::LABEL,
                                           description: "An App Store phased release, watched for crashes")
 begin

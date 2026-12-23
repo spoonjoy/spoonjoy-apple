@@ -2,7 +2,7 @@
 
 # Run: ruby scripts/test/green_commit_test.rb
 #
-# Publish only from green: TestFlight, "Stage App Store listing" and "Submit for App Review" act on a commit only
+# Publish only from green: TestFlight, "Stage App Store listing" act on a commit only
 # after its own Native push run passed every check main requires.
 require "minitest/autorun"
 require "yaml"
@@ -80,7 +80,7 @@ class GreenCommitTest < Minitest::Test
 
   # Every workflow that publishes reads the green commit before it touches App Store Connect.
   def test_publishing_workflows_gate_on_a_green_commit
-    %w[stage-app-store-listing.yml submit-app-store-review.yml].each do |name|
+    %w[stage-app-store-listing.yml].each do |name|
       doc = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows", name)))
       assert_equal "read", doc.fetch("permissions").fetch("actions"), name
       steps = doc.fetch("jobs").values.first.fetch("steps")
