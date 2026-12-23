@@ -233,7 +233,8 @@ final class FeelUITests: XCTestCase {
         let rows = app.descendants(matching: .any).matching(identifier: "recipeDetail.ingredient")
         let last = rows.matching(NSPredicate(format: "label BEGINSWITH 'olive oil'")).firstMatch
         // A third of a screen at a time, so the list isn't flung past.
-        for _ in 0..<12 where !(last.exists && last.isHittable) {
+        for _ in 0..<12 {
+            if last.exists, last.isHittable { break }
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
             Thread.sleep(forTimeInterval: 1)
