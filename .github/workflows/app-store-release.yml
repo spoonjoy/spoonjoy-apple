@@ -1,9 +1,8 @@
 name: App Store release
 
-# Reads a version's state, release type and age rating, or changes how it releases. "review-messages" also reads
-# review submissions and, where Apple answers, App Review's message text (read-only). "set-release-type" applies
-# version.releaseType from listing.json; "release" releases a version that is Pending Developer Release. Both write
-# only when confirm reads exactly "<action> <platform> <version>"; with confirm empty they print the plan.
+# Reads a version's state, release type and age rating. "review-messages" also reads review submissions and, where
+# Apple answers, App Review's message text. Every action only reads: the App Store workflow (app-store.yml) is the
+# one way a version is sent and released.
 on:
   workflow_dispatch:
     inputs:
@@ -22,11 +21,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, set-release-type, release, review-messages, crash-diagnostics, submission-diagnostics]
-      confirm:
-        description: Type "<action> <platform> <version>" to apply; leave empty for a dry run
-        required: false
-        type: string
+        options: [status, review-messages, crash-diagnostics, submission-diagnostics]
 
 permissions:
   contents: read
@@ -57,13 +52,4 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
           VERSION: ${{ inputs.version }}
           ACTION: ${{ inputs.action }}
-          CONFIRM: ${{ inputs.confirm }}
-        run: |
-          apply=
-          if [ "$CONFIRM" = "$ACTION $PLATFORM $VERSION" ]; then
-            apply=--apply
-          elif [ -n "$CONFIRM" ]; then
-            echo "::error::confirm must read exactly \"$ACTION $PLATFORM $VERSION\" (or be empty for a dry run)"
-            exit 1
-          fi
-          ruby scripts/app-store-release.rb --platform "$PLATFORM" --version "$VERSION" --action "$ACTION" $apply
+        run: ruby scripts/app-store-release.rb --platform "$PLATFORM" --version "$VERSION" --action "$ACTION"
