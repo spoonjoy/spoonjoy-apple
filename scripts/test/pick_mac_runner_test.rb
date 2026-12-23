@@ -115,7 +115,7 @@ class PickMacRunnerTest < Minitest::Test
   # #578's merge-queue run on 2026-12-23 went back to the hosted runners that never place it, because #580's App bundle
   # had started here 5 minutes before.
   def test_the_merge_queue_waits_behind_one_job_on_the_local_mac_and_nothing_else_does
-    busy = "v1 #{NOW - 10} busy 40 30"
+    busy = "v1 #{NOW - 10} busy 40 60"
     assert_equal "local", pick(merge_queue: true, heartbeat: busy, active: 1)
     assert_equal "local", pick(merge_queue: true, active: 1), "the job ahead started after the heartbeat"
     assert_equal "local", pick(merge_queue: true, heartbeat: busy, active: 0), "the job ahead just finished"
@@ -127,7 +127,7 @@ class PickMacRunnerTest < Minitest::Test
 
   def test_the_merge_queue_still_skips_a_mac_that_is_full_loaded_offline_or_silent
     assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 19 5", active: 1)
-    assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40 31", active: 1), "a build here would crawl"
+    assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40 61", active: 1), "a build here would crawl"
     assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40", active: 1), "the load is unknown"
     %w[low-disk loaded offline].each { |state| assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} #{state} 40") }
     assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 301} busy 40 5", active: 1)

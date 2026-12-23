@@ -20,10 +20,11 @@ module PickMacRunner
   # The heartbeat writes at least every 2 minutes; a sleeping or unplugged Mac stops writing.
   MAX_AGE_SECONDS = 300
   MAX_RUN_WAIT_SECONDS = 1800
-  # The heartbeat's own limits for low-disk and loaded, which it doesn't report while the Mac is busy. An App bundle
-  # build alone usually stays within this load: the Mac read ready 34 seconds after #569's ended on 2026-12-23.
+  # The heartbeat's own limit for low-disk, which it doesn't report while the Mac is busy.
   MIN_FREE_GIB = 20
-  MAX_LOAD = 30
+  # For a busy Mac only; the heartbeat calls an idle one loaded above 30. The build it is running raises the load: on
+  # 2026-12-23 two reached 38 and 56 and still took about 7 minutes. Above about 85 one took 32, past the job's timeout.
+  MAX_BUSY_LOAD = 60
   ACTIVE_JOB_STATUSES = %w[queued in_progress waiting pending requested].freeze
 
   OWNER = "arimendelow"
@@ -63,7 +64,7 @@ module PickMacRunner
 
     age = read_at - at.to_i
     return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    has_room = free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= MAX_LOAD
+    has_room = free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= MAX_BUSY_LOAD
     usable = state == "ready" || (merge_queue && state == "busy" && has_room)
     return ["hosted", "the local Mac is #{state} (#{free} GiB free, load #{load || 'unknown'})"] unless usable
     return ["hosted", "the local Mac's state is unknown"] if active_local_jobs.nil?
