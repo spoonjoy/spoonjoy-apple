@@ -5,7 +5,9 @@
 # closing once you pick a section.
 # Reports land in FEEL_REPORT_DIR (default .build/feel-reports) as text and JSON.
 #
-#   scripts/check-feel.sh <simulator udid> <derived data path> [test name]
+#   scripts/check-feel.sh <simulator udid> <derived data path> [test name | --seed-only]
+#
+# --seed-only installs the app and writes the fixture kitchen, and leaves the tests to the caller (feel-phones.yml).
 #
 # For a cold start on a fresh simulator each run, use ouro-ui-apple's scripts/ouro-feel-cold.sh instead.
 #
@@ -41,6 +43,8 @@ write_app_state "$state/native-app-state.json" kitchen
 write_cache_state "$state/native-durable-cache.json" kitchen
 # The kitchen chef owns the fixture recipes here, so the Recipes tab has rows to open without the network.
 SPOONJOY_FIXTURE_CHEF_OWNS_RECIPES=1 write_sync_store "$state/native-sync-store.json" kitchen
+
+[[ "$only" != --seed-only ]] || exit 0
 
 target="SpoonjoyShoppingUITests/FeelUITests${only:+/$only}"
 TEST_RUNNER_SPOONJOY_FEEL_CHECK=1 \
