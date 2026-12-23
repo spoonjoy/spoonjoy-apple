@@ -2,35 +2,9 @@
 
 require_relative "app_store_listing"
 
-# Reads a version's release state and age rating, sets how it releases, and releases an approved version.
-# Kept apart from staging because staging only sees editable versions, and these work on versions in review.
+# Reads a version's release state and age rating. It only reads: the App Store workflow (app-store.yml) is the one
+# way a version is sent and released.
 module AppStoreRelease
-  RELEASE_TYPES = %w[MANUAL AFTER_APPROVAL SCHEDULED].freeze
-
-  # Pure decision. version: {id, state, releaseType}|nil. Returns {steps: [...]} or {error: "..."}.
-  def self.plan(action:, version:, platform:, version_string:, release_type: nil)
-    return { "error" => "No #{platform} version #{version_string} in App Store Connect" } if version.nil?
-
-    case action
-    when "status"
-      { "steps" => [] }
-    when "set-release-type"
-      return { "error" => "Unknown release type #{release_type.inspect}" } unless RELEASE_TYPES.include?(release_type)
-      return { "steps" => [] } if version["releaseType"] == release_type
-
-      { "steps" => [{ "action" => "patch_release_type", "releaseType" => release_type,
-                      "summary" => "Change #{platform} #{version_string} release from #{version['releaseType']} to #{release_type}" }] }
-    when "release"
-      unless version["state"] == "PENDING_DEVELOPER_RELEASE"
-        return { "error" => "#{platform} #{version_string} is #{version['state']}; only PENDING_DEVELOPER_RELEASE can be released" }
-      end
-
-      { "steps" => [{ "action" => "release", "summary" => "Release #{platform} #{version_string} to the App Store" }] }
-    else
-      { "error" => "Unknown action #{action.inspect}" }
-    end
-  end
-
   class Runner
     def initialize(client, bundle_id:, platform:, version_string:, log: $stdout)
       @client = client
@@ -70,34 +44,9 @@ module AppStoreRelease
       age_ratings.each { |line| @log.puts "Age rating (app info #{line})" }
     end
 
-    def run(action:, apply:, release_type: nil)
-      v = version
-      result = AppStoreRelease.plan(action: action, version: v, platform: @platform, version_string: @version_string,
-                                    release_type: release_type)
-      raise AppStoreListing::Error, result["error"] if result["error"]
-
-      report(v)
-      result["steps"].each { |step| @log.puts "- #{step['summary']}" }
-      return result["steps"] if result["steps"].empty?
-
-      unless apply
-        @log.puts "Dry run: nothing was changed."
-        return result["steps"]
-      end
-
-      result["steps"].each do |step|
-        case step["action"]
-        when "patch_release_type"
-          @client.patch("/v1/appStoreVersions/#{v['id']}", { "data" => { "type" => "appStoreVersions", "id" => v["id"],
-            "attributes" => { "releaseType" => step["releaseType"] } } })
-        when "release"
-          @client.post("/v1/appStoreVersionReleaseRequests", { "data" => { "type" => "appStoreVersionReleaseRequests",
-            "relationships" => { "appStoreVersion" => { "data" => { "type" => "appStoreVersions", "id" => v["id"] } } } } })
-        end
-      end
-      @log.puts "After:"
-      report(version)
-      result["steps"]
+    # Prints the version's state, release type and age rating.
+    def status
+      report(version || raise(AppStoreListing::Error, "No #{@platform} version #{@version_string} in App Store Connect"))
     end
   end
 end
