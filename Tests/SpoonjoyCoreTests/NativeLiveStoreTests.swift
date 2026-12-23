@@ -8710,33 +8710,19 @@ struct OffCookSessionClient: CookSessionClient {
 private actor LaunchNetworkGate {
     private var waiter: CheckedContinuation<Void, Never>?
     private var isReleased = false
-    private var wasReached: Bool?
-    private var watcher: CheckedContinuation<Bool, Never>?
+    private(set) var isWaiting = false
 
     /// Returns at once after `release()`, so a test that gives up early can never leave a call parked forever.
     func wait() async {
         guard !isReleased else {
             return
         }
-        settle(reached: true)
+        isWaiting = true
         await withCheckedContinuation { waiter = $0 }
-    }
-
-    /// Whether the network call was made: true once it waits here, false when the gate opened before it came.
-    func reached() async -> Bool {
-        if let wasReached { return wasReached }
-        return await withCheckedContinuation { watcher = $0 }
-    }
-
-    private func settle(reached: Bool) {
-        guard wasReached == nil else { return }
-        wasReached = reached
-        watcher?.resume(returning: reached)
-        watcher = nil
+        isWaiting = false
     }
 
     func release() {
-        settle(reached: false)
         isReleased = true
         waiter?.resume()
         waiter = nil
@@ -8763,12 +8749,15 @@ private actor GatedLaunchSyncTransport: NativeSyncTransport {
 }
 
 extension NativeLiveStoreTests {
-    /// Waits for the network call itself, however busy the Mac is. A launch that ends without making it opens the gate.
-    private static func waitForGate(_ gate: LaunchNetworkGate, during launch: Task<Void, Never>? = nil) async throws {
-        if let launch { Task { await launch.value; await gate.release() } }
-        guard await gate.reached() else {
-            Issue.record("The launch never reached the network call it was meant to wait on.")
-            throw CancellationError()
+    /// Waits on the clock, not a yield count, so a busy parallel run cannot look at the screen too early.
+    private static func waitForGate(_ gate: LaunchNetworkGate) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !(await gate.isWaiting) {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("The launch never reached the network call it was meant to wait on.")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(5))
         }
     }
 
@@ -8853,7 +8842,7 @@ extension NativeLiveStoreTests {
             )
 
             let launch = relaunch.requestSync(trigger: .launch)
-            try await Self.waitForGate(gate, during: launch)
+            try await Self.waitForGate(gate)
 
             guard case .liveSynced(let shown) = relaunch.bootstrapState else {
                 Issue.record("Expected the saved kitchen while the sync waits; got \(relaunch.bootstrapState)")
@@ -8896,7 +8885,7 @@ extension NativeLiveStoreTests {
 
             // The saved kitchen is on screen and the launch sync is waiting on the network: the user signs out.
             let launch = relaunch.requestSync(trigger: .launch)
-            try await Self.waitForGate(gate, during: launch)
+            try await Self.waitForGate(gate)
             let signOut = Task { @MainActor in
                 try await relaunch.performSettingsSessionOperation(.logout)
             }
@@ -8943,7 +8932,7 @@ extension NativeLiveStoreTests {
                 transport: GatedLaunchSyncTransport(gate: gate, syncData: syncData)
             )
             let launch = relaunch.requestSync(trigger: .launch)
-            try await Self.waitForGate(gate, during: launch)
+            try await Self.waitForGate(gate)
 
             #expect(relaunch.bootstrapState.contentState.recipes.isEmpty, "An unbound session showed a saved kitchen before the sync named the account.")
 
@@ -8975,7 +8964,7 @@ extension NativeLiveStoreTests {
             )
 
             let launch = liveStore.requestSync(trigger: .launch)
-            try await Self.waitForGate(gate, during: launch)
+            try await Self.waitForGate(gate)
 
             guard case .liveSynced(let shown) = liveStore.bootstrapState else {
                 Issue.record("Expected the synced kitchen while settings load; got \(liveStore.bootstrapState)")
