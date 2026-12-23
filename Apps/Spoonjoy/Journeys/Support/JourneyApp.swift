@@ -597,6 +597,11 @@ final class JourneyApp {
 
     private func fieldQuery(_ id: String) -> XCUIElementQuery {
         let named = NSPredicate(format: "identifier == %@", id)
+        if id == JourneyID.cookLogNote {
+            // A SwiftUI field that grows down the page can report itself as a text view.
+            let kinds = [XCUIElement.ElementType.textField, .textView].map(\.rawValue)
+            return app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND elementType IN %@", id, kinds))
+        }
         let isTextView = id == JourneyID.editorPasteText
         return (isTextView ? app.textViews : app.textFields).matching(named)
     }

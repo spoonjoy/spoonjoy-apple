@@ -231,7 +231,7 @@ jobs:
           ruby scripts/check-cook-shopping-surfaces.rb
           ruby scripts/check-search-capture-settings-surfaces.rb
       - name: Check journey house rules
-        run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
+        run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
       - name: Generate AASA validation or blocker artifact
         run: ruby scripts/validate-aasa.rb --artifact-root "$RUNNER_TEMP/aasa"
       - name: Run native scenario verifier
@@ -466,6 +466,13 @@ jobs:
     if: github.event_name == 'pull_request'
     needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     uses: ./.github/workflows/self-hosted-server.yml
+
+  # Two people on two simulators at once: the cook logs the chef's recipe, and the chef has to see it on their own phone.
+  two-phones:
+    name: Two phones
+    if: github.event_name == 'pull_request'
+    needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
+    uses: ./.github/workflows/two-phones.yml
 
   # Continue with Google or GitHub on an iOS simulator: SpoonjoyBrowserSignInTests (fresh state per tap, one sheet
   # open app-wide, the callback checked against its own attempt, the server's exact code and error returns) with a

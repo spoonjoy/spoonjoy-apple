@@ -11,6 +11,7 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
     case recipeTitleNotSynced(expected: String, last: String)
     case cookSessionNotSynced(String)
     case blockNotStored(username: String)
+    case cookNotStored(username: String)
 
     var description: String {
         switch self {
@@ -26,6 +27,8 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
             "QA returned recipe \(id) without data.recipe.title."
         case .blockNotStored(let username):
             "QA never listed @\(username) among this account's blocks."
+        case .cookNotStored(let username):
+            "QA never listed a cook of the recipe by @\(username)."
         case .recipeTitleNotSynced(let expected, let last):
             "QA's recipe title never became \"\(expected)\". Last reading: \"\(last)\"."
         case .missingIngredient(let name):
@@ -152,6 +155,21 @@ struct JourneyQAClient: Sendable {
         }
         try await Task.sleep(for: .seconds(1))
         return try await recipeTitle(recipeID, waitingFor: expected, attempts: attempts - 1)
+    }
+
+    /// Waits for a cook the app logged to reach QA, then returns who QA says cooked the recipe: reads its cooks once a
+    /// second, up to `attempts` times. Recursion instead of a loop keeps the journey rules simple.
+    func cooks(of recipeID: String, waitingFor username: String, attempts: Int = 30) async throws -> [String] {
+        let data = try await Self.send(RecipeSpoonRequests.listSpoons(recipeID: recipeID, cursor: nil, limit: 50), configuration: configuration)
+        let usernames = try APIEnvelope<SpoonCookLogListData>.decode(data).data.spoons.map(\.chef.username)
+        if usernames.contains(username) {
+            return usernames
+        }
+        guard attempts > 1 else {
+            throw JourneyQAClientError.cookNotStored(username: username)
+        }
+        try await Task.sleep(for: .seconds(1))
+        return try await cooks(of: recipeID, waitingFor: username, attempts: attempts - 1)
     }
 
     /// The chefs QA holds as blocked by this account (GET /api/v1/blocks).
