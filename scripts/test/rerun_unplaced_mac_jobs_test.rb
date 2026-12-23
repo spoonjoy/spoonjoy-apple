@@ -168,18 +168,19 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   end
 
   def test_finds_a_hosted_mac_job_queued_for_a_runner_past_the_limit
-    assert_equal ["Reins journeys"], stuck([queued("Reins journeys", 56), queued("Swift tests", 5)]).map { |j| j["name"] }
-    assert_equal ["App bundle"], stuck([queued("App bundle", 31, labels: ["xcode-27"])]).map { |j| j["name"] }
+    assert_equal ["Reins journeys"], stuck([queued("Reins journeys", 66), queued("Swift tests", 59)]).map { |j| j["name"] }
+    assert_equal ["App bundle"], stuck([queued("App bundle", 61, labels: ["xcode-27"])]).map { |j| j["name"] }
   end
 
   def test_ignores_jobs_waiting_in_a_lane_running_or_off_the_hosted_macs
-    assert_empty stuck([queued("Feel", 300, status: "pending")]), "a job pending in its lane's concurrency group is waiting its turn"
-    assert_empty stuck([queued("Swift tests", 60, status: "in_progress", runner: "GitHub Actions 1")])
+    # Duo journeys left its lane at 23:16Z on 2026-12-22, created at 14:53Z, and got a Mac at 23:49Z (run 51062237734).
+    assert_empty stuck([queued("Journeys / Duo journeys", 512, labels: ["xcode-27"])]), "its wait was for its lane"
+    assert_empty stuck([queued("Swift tests", 90, status: "in_progress", runner: "GitHub Actions 1")])
     assert_empty stuck([queued("Contracts", 60, labels: ["ubuntu-24.04"])])
-    assert_empty stuck([queued("App bundle", 60, labels: ["spoonjoy-local-mac"])]), "the local Mac is not GitHub's pool"
+    assert_empty stuck([queued("App bundle", 90, labels: ["spoonjoy-local-mac"])]), "the local Mac is not GitHub's pool"
   end
 
-  def sweep(event: "pull_request", attempt: 1, stuck: [queued("Reins journeys", 56)], busy: 1, open: true)
+  def sweep(event: "pull_request", attempt: 1, stuck: [queued("Reins journeys", 66)], busy: 1, open: true)
     RerunUnplacedMacJobs.decide_sweep(event: event, attempt: attempt, stuck: stuck, busy_hosted_macs: busy,
                                       pull_request_open: open)
   end
@@ -353,6 +354,10 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     wf = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/rerun-unplaced-mac-jobs.yml")))
     on = wf["on"] || wf[true]
     assert_equal [{ "cron" => "*/10 * * * *" }], on["schedule"]
+    native = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/native.yml")))["jobs"].values
+    required = native.select { |job| RerunUnplacedMacJobs::REQUIRED_MAC_JOBS.include?(job["name"]) }
+    assert_equal RerunUnplacedMacJobs::REQUIRED_MAC_JOBS, required.map { |job| job["name"] }
+    assert(required.none? { |job| job.key?("concurrency") }, "a lane's wait would read as stuck")
     assert on.key?("workflow_dispatch"), "a person can run the sweep at once"
     job = wf["jobs"].fetch("sweep")
     assert_match(/ubuntu/, job["runs-on"])
