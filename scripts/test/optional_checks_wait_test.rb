@@ -20,6 +20,8 @@ class OptionalChecksWaitTest < Minitest::Test
     "app-bundle" => "App bundle"
   }.freeze
   OPTIONAL_WORKFLOWS = %w[journeys.yml launch-smoke.yml feel.yml beta-sdk.yml].freeze
+  # Native calls these on pull requests only; after-testflight.yml doesn't run them again for main.
+  PULL_REQUEST_ONLY_WORKFLOWS = %w[self-hosted-server.yml two-phones.yml].freeze
 
   def workflow(name)
     YAML.safe_load(File.read(File.join(WORKFLOWS, name)))
@@ -61,7 +63,7 @@ class OptionalChecksWaitTest < Minitest::Test
   end
 
   def test_native_calls_each_optional_workflow_after_every_required_check
-    OPTIONAL_WORKFLOWS.each do |name|
+    (OPTIONAL_WORKFLOWS + PULL_REQUEST_ONLY_WORKFLOWS).each do |name|
       callers = native_jobs.select { |_, job| job["uses"] == "./.github/workflows/#{name}" }
       assert_equal 1, callers.size, "Native calls #{name} once"
       id, job = callers.first

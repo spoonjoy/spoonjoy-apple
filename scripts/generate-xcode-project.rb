@@ -19,6 +19,7 @@ DUO_JOURNEYS_TARGET_NAME = "SpoonjoyDuoJourneys"
 PARITY_JOURNEYS_TARGET_NAME = "SpoonjoyParityJourneys"
 SIRI_JOURNEYS_TARGET_NAME = "SpoonjoySiriJourneys"
 SELF_HOSTED_JOURNEYS_TARGET_NAME = "SpoonjoySelfHostedJourneys"
+TWO_PHONES_JOURNEYS_TARGET_NAME = "SpoonjoyTwoPhonesJourneys"
 IOS_BUNDLE_ID = "app.spoonjoy"
 # The Mac app shares the iOS bundle ID so one App Store record sells both (universal purchase).
 MAC_BUNDLE_ID = "app.spoonjoy"
@@ -29,6 +30,7 @@ DUO_JOURNEYS_BUNDLE_ID = "app.spoonjoy.duo-journeys"
 PARITY_JOURNEYS_BUNDLE_ID = "app.spoonjoy.parity-journeys"
 SIRI_JOURNEYS_BUNDLE_ID = "app.spoonjoy.siri-journeys"
 SELF_HOSTED_JOURNEYS_BUNDLE_ID = "app.spoonjoy.self-hosted-journeys"
+TWO_PHONES_JOURNEYS_BUNDLE_ID = "app.spoonjoy.two-phones-journeys"
 WIDGET_TARGET_NAME = "SpoonjoyCookTimerWidget"
 WIDGET_BUNDLE_ID = "app.spoonjoy.cook-timer-widget"
 WIDGET_INFO_PLIST = "Apps/Spoonjoy/LiveActivity/Widget/Info.plist"
@@ -86,7 +88,10 @@ SIRI_JOURNEYS_SWIFT = swift_sources_under("Apps/Spoonjoy/Journeys/Siri").freeze
 # The self-hosted journey signs in to a Spoonjoy server the workflow runs beside the simulator, not QA, so only the
 # Self-hosted server job runs it, as its own target. It shares Journeys/Support.
 SELF_HOSTED_JOURNEYS_SWIFT = swift_sources_under("Apps/Spoonjoy/Journeys/SelfHosted").freeze
-JOURNEYS_SWIFT = (swift_sources_under("Apps/Spoonjoy/Journeys") - WIDE_JOURNEYS_SWIFT - DUO_JOURNEYS_SWIFT - PARITY_JOURNEYS_SWIFT - SELF_HOSTED_JOURNEYS_SWIFT - SIRI_JOURNEYS_SWIFT).freeze
+# The two-phone walk's tests run at the same time on two simulators and wait for each other, so only the Two phones job
+# runs them, as their own target. They share Journeys/Support, and OuroHXTesting carries word between the phones.
+TWO_PHONES_JOURNEYS_SWIFT = swift_sources_under("Apps/Spoonjoy/Journeys/TwoPhones").freeze
+JOURNEYS_SWIFT = (swift_sources_under("Apps/Spoonjoy/Journeys") - WIDE_JOURNEYS_SWIFT - DUO_JOURNEYS_SWIFT - PARITY_JOURNEYS_SWIFT - SELF_HOSTED_JOURNEYS_SWIFT - SIRI_JOURNEYS_SWIFT - TWO_PHONES_JOURNEYS_SWIFT).freeze
 JOURNEY_SUPPORT_SWIFT = swift_sources_under("Apps/Spoonjoy/Journeys/Support").freeze
 LAYOUT_AUDIT_COLLECTOR = "Apps/Spoonjoy/UITests/LayoutAuditCollector.swift"
 # The Live Activity code the app and the widget extension both compile (attributes and button intents).
@@ -253,6 +258,7 @@ duo_journeys_target = project.new_target(:ui_test_bundle, DUO_JOURNEYS_TARGET_NA
 parity_journeys_target = project.new_target(:ui_test_bundle, PARITY_JOURNEYS_TARGET_NAME, :ios, "26.5")
 siri_journeys_target = project.new_target(:ui_test_bundle, SIRI_JOURNEYS_TARGET_NAME, :ios, "26.5")
 self_hosted_journeys_target = project.new_target(:ui_test_bundle, SELF_HOSTED_JOURNEYS_TARGET_NAME, :ios, "26.5")
+two_phones_journeys_target = project.new_target(:ui_test_bundle, TWO_PHONES_JOURNEYS_TARGET_NAME, :ios, "26.5")
 widget_target = project.new_target(:app_extension, WIDGET_TARGET_NAME, :ios, "26.5")
 ios_target.frameworks_build_phase.files.clear
 widget_target.frameworks_build_phase.files.clear
@@ -349,6 +355,7 @@ apply_ui_test_settings(duo_journeys_target, bundle_id: DUO_JOURNEYS_BUNDLE_ID)
 apply_ui_test_settings(parity_journeys_target, bundle_id: PARITY_JOURNEYS_BUNDLE_ID)
 apply_ui_test_settings(siri_journeys_target, bundle_id: SIRI_JOURNEYS_BUNDLE_ID)
 apply_ui_test_settings(self_hosted_journeys_target, bundle_id: SELF_HOSTED_JOURNEYS_BUNDLE_ID)
+apply_ui_test_settings(two_phones_journeys_target, bundle_id: TWO_PHONES_JOURNEYS_BUNDLE_ID)
 
 apply_common_settings(
   mac_target,
@@ -424,6 +431,12 @@ add_package_product(project, self_hosted_journeys_target, "SpoonjoyCore")
 self_hosted_journeys_target.add_dependency(ios_target)
 self_hosted_journeys_dependency = self_hosted_journeys_target.dependencies[0]
 self_hosted_journeys_dependency_proxy = self_hosted_journeys_dependency.target_proxy
+add_sources(project, two_phones_journeys_target, TWO_PHONES_JOURNEYS_SWIFT + JOURNEY_SUPPORT_SWIFT + [LAYOUT_AUDIT_COLLECTOR])
+add_package_product(project, two_phones_journeys_target, "SpoonjoyCore")
+add_remote_package_product(project, two_phones_journeys_target, OURO_HX_URL, OURO_HX_REQUIREMENT, "OuroHXTesting")
+two_phones_journeys_target.add_dependency(ios_target)
+two_phones_journeys_dependency = two_phones_journeys_target.dependencies[0]
+two_phones_journeys_dependency_proxy = two_phones_journeys_dependency.target_proxy
 
 project.sort
 project.predictabilize_uuids
@@ -462,7 +475,7 @@ end
     assign_stable_uuid(project, build_file, "#{target.name}/resources/#{path}")
   end
 end
-[journeys_target, wide_journeys_target, duo_journeys_target, parity_journeys_target, siri_journeys_target, self_hosted_journeys_target].each do |target|
+[journeys_target, wide_journeys_target, duo_journeys_target, parity_journeys_target, siri_journeys_target, self_hosted_journeys_target, two_phones_journeys_target].each do |target|
   target.source_build_phase.files.each do |build_file|
     path = build_file.file_ref&.hierarchy_path&.delete_prefix("/")
     next unless path && JOURNEY_SUPPORT_SWIFT.include?(path)
@@ -497,6 +510,9 @@ siri_journeys_dependency.target_proxy = siri_journeys_dependency_proxy
 assign_stable_uuid(project, self_hosted_journeys_dependency_proxy, "SpoonjoySelfHostedJourneys/app-proxy")
 assign_stable_uuid(project, self_hosted_journeys_dependency, "SpoonjoySelfHostedJourneys/app-dependency")
 self_hosted_journeys_dependency.target_proxy = self_hosted_journeys_dependency_proxy
+assign_stable_uuid(project, two_phones_journeys_dependency_proxy, "SpoonjoyTwoPhonesJourneys/app-proxy")
+assign_stable_uuid(project, two_phones_journeys_dependency, "SpoonjoyTwoPhonesJourneys/app-dependency")
+two_phones_journeys_dependency.target_proxy = two_phones_journeys_dependency_proxy
 
 def save_app_scheme(project_path, scheme_name, target, test_targets: [])
   scheme = Xcodeproj::XCScheme.new
@@ -507,7 +523,7 @@ def save_app_scheme(project_path, scheme_name, target, test_targets: [])
   scheme.save_as(project_path, scheme_name, true)
 end
 
-save_app_scheme(project_path, IOS_SCHEME_NAME, ios_target, test_targets: [ui_test_target, journeys_target, wide_journeys_target, duo_journeys_target, parity_journeys_target, siri_journeys_target, self_hosted_journeys_target])
+save_app_scheme(project_path, IOS_SCHEME_NAME, ios_target, test_targets: [ui_test_target, journeys_target, wide_journeys_target, duo_journeys_target, parity_journeys_target, siri_journeys_target, self_hosted_journeys_target, two_phones_journeys_target])
 save_app_scheme(project_path, MAC_SCHEME_NAME, mac_target)
 
 project.save

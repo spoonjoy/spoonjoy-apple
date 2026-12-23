@@ -113,6 +113,10 @@ enum JourneyID {
 
     /// The recipe detail page's More menu, in the bar over the photo.
     static let recipeDetailActions = "recipeDetail.actions"
+    /// The recipe page's "I cooked this", then the form's note and its Log cook button (`SpoonCookLogView`).
+    static let cookLogStart = "cookLog.start"
+    static let cookLogNote = "cookLog.note"
+    static let cookLogSave = "cookLog.save"
     static let recipeDetailRemindersSend = "recipeDetail.remindersSend"
     /// The success or error line under the recipe's actions.
     static let recipeDetailStatus = "recipeDetail.status"

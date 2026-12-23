@@ -107,6 +107,16 @@
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "4CFE1D6718EEC493BCC0AE45FB332995"
+               BuildableName = "SpoonjoyTwoPhonesJourneys.xctest"
+               BlueprintName = "SpoonjoyTwoPhonesJourneys"
+               ReferencedContainer = "container:Spoonjoy.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction
