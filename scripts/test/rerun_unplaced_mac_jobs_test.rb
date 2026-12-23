@@ -348,14 +348,15 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
   end
 
-  def test_the_workflow_sweeps_for_stuck_jobs_on_a_schedule
+  # GitHub started the 10-minute schedule only 1 to 6 times a day (#562), so every finished Native run sweeps too.
+  def test_the_workflow_sweeps_for_stuck_jobs_after_every_native_run
     wf = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/rerun-unplaced-mac-jobs.yml")))
     on = wf["on"] || wf[true]
     assert_equal [{ "cron" => "*/10 * * * *" }], on["schedule"]
     assert on.key?("workflow_dispatch"), "a person can run the sweep at once"
     job = wf["jobs"].fetch("sweep")
     assert_match(/ubuntu/, job["runs-on"])
-    assert_equal "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", job["if"]
+    refute job.key?("if"), "every trigger sweeps, a finished Native run included"
     assert_includes job["steps"].last["run"], "ruby scripts/rerun-unplaced-mac-jobs.rb --sweep"
     assert_equal "rerun-unplaced-mac-jobs-sweep", job.dig("concurrency", "group"), "one sweep at a time"
   end
