@@ -7,6 +7,7 @@
 # dropped its pull request from the queue, so the pull request is put back in it instead, with a comment that counts
 # toward the same 3 attempts (#514). The Ouro Current app enqueues: an entry the workflow's own token enqueues starts no
 # merge_group run (ourostack/gatefold's requeue.yml), so it would stall.
+# A job whose machine died partway counts the same as one never placed (#558).
 #
 # Run: ruby scripts/rerun-unplaced-mac-jobs.rb (in rerun-unplaced-mac-jobs.yml; tests in
 # scripts/test/rerun_unplaced_mac_jobs_test.rb)
@@ -26,6 +27,7 @@ require "time"
 
 module RerunUnplacedMacJobs
   UNPLACED = "was not acquired by Runner"
+  TIMED_OUT = "exceeded the maximum execution time"
   LAST_ATTEMPT = 3
   STUCK_MINUTES = 20
   # GitHub Free runs at most 5 macOS jobs at once across the org (xcode-27 included); at the cap, waiting is expected.
@@ -65,6 +67,13 @@ module RerunUnplacedMacJobs
       job["messages"].any? { |message| message.include?(UNPLACED) }
   end
 
+  # A Mac that dies mid-job (#558) never closes the step it was in, and GitHub stops the job past its time limit. Both
+  # signs are needed: a job somebody cancelled can leave a step open too, and an ordinary timeout closes them all.
+  def machine_died?(job)
+    job["conclusion"] == "cancelled" && Array(job["steps"]).any? { |step| step["status"] == "in_progress" } &&
+      job["messages"].any? { |message| message.include?(TIMED_OUT) }
+  end
+
   REQUEUE_MARKER = "<!-- rerun-unplaced-mac-jobs:requeued -->"
   QUEUE_BRANCH = %r{\Agh-readonly-queue/[^/]+/pr-(\d+)-}
 
@@ -79,12 +88,17 @@ module RerunUnplacedMacJobs
     return [:none, "#{event} runs of #{branch} are not rerun: nothing waits on them"] unless waited_on?(event, branch)
 
     failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
-    unplaced, other = failed.partition { |job| unplaced?(job) }
-    return [:none, "no job went unplaced"] if unplaced.empty?
-    return [:none, "#{other.map { |job| job['name'] }.join(', ')} failed for another reason"] unless other.empty?
-    return [:none, "attempt #{attempt} was the last: #{unplaced.map { |job| job['name'] }.join(', ')} still went unplaced"] if attempt >= LAST_ATTEMPT
+    unplaced, rest = failed.partition { |job| unplaced?(job) }
+    died, other = rest.partition { |job| machine_died?(job) }
+    names = ->(list) { list.map { |job| job["name"] }.join(", ") }
+    return [:none, "no job went unplaced or lost its machine"] if unplaced.empty? && died.empty?
+    return [:none, "#{names[other]} failed for another reason"] unless other.empty?
 
-    [event == "merge_group" ? :requeue : :rerun, "GitHub never placed #{unplaced.map { |job| job['name'] }.join(', ')} on attempt #{attempt}"]
+    what = [("GitHub never placed #{names[unplaced]}" if unplaced.any?),
+            ("the machine running #{names[died]} died (#558)" if died.any?)].compact.join(" and ")
+    return [:none, "attempt #{attempt} was the last: #{what}"] if attempt >= LAST_ATTEMPT
+
+    [event == "merge_group" ? :requeue : :rerun, "#{what} on attempt #{attempt}"]
   end
 
   def gh(*args, token: nil)
@@ -148,7 +162,7 @@ module RerunUnplacedMacJobs
                .flat_map { |page| page["jobs"] }
     jobs.each do |job|
       job["messages"] = []
-      next unless job["conclusion"] == "cancelled" && job["runner_name"].to_s.empty?
+      next unless job["conclusion"] == "cancelled"
 
       annotations = JSON.parse(gh("api", "repos/#{repo}/check-runs/#{job['id']}/annotations"))
       job["messages"] = annotations.map { |annotation| annotation["message"].to_s }
@@ -163,7 +177,12 @@ module RerunUnplacedMacJobs
     end
     action, reason = decide(event: run["event"], attempt: attempt, jobs: jobs, branch: run["head_branch"])
     puts "#{action}: #{reason}"
-    rerun_elsewhere(repo, run_id, jobs) if action == :rerun
+    if action == :rerun
+      # Rerunning an old commit's run would cancel the checks of a newer one.
+      return puts("not rerun: its pull request closed or has a newer commit") if run["event"] == "pull_request" && !pull_request_open?(repo, run)
+
+      rerun_elsewhere(repo, run_id, jobs)
+    end
     return unless action == :requeue
 
     requeue(repo, without_failed_entry(repo, run["head_branch"], run["head_sha"], pr, token), reason, token)

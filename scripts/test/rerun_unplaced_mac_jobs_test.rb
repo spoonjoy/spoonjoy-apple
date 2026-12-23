@@ -20,6 +20,14 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     { "name" => name, "conclusion" => conclusion, "runner_name" => runner, "messages" => messages }
   end
 
+  TIME_LIMIT = "The job has exceeded the maximum execution time of 30m0s"
+
+  # A job whose machine died: GitHub stops it past its time limit, and the step it was in never ends.
+  def dead(name, messages: [TIME_LIMIT], step: "in_progress")
+    job(name, "cancelled", runner: "GitHub Actions 7", messages: messages)
+      .merge("steps" => [{ "name" => "Set up job", "status" => "completed" }, { "name" => "Run it", "status" => step }])
+  end
+
   def decide(event: "pull_request", attempt: 1, jobs:, branch: "g")
     RerunUnplacedMacJobs.decide(event: event, attempt: attempt, jobs: jobs, branch: branch)
   end
@@ -41,6 +49,40 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   def test_leaves_a_job_cancelled_for_another_reason_alone
     assert_equal :none, decide(jobs: [job("Swift tests", "cancelled", runner: "", messages: [])]).first
     assert_equal :none, decide(jobs: [job("Swift tests", "cancelled", runner: "GitHub Actions 1", messages: [UNPLACED])]).first
+  end
+
+  # Reins journeys' Mac died in #578's merge-queue run on 2026-12-23 (#558, job 158958688372). That run's App bundle was
+  # then cancelled by hand; this is the run without that.
+  def test_a_job_whose_machine_died_counts_as_unplaced
+    action, reason = decide(event: "merge_group", jobs: [dead("Reins journeys"), job("Contracts", "success", runner: "GitHub Actions 1")])
+    assert_equal :requeue, action
+    assert_includes reason, "Reins journeys"
+    assert_includes reason, "#558"
+    both = [dead("Reins journeys"), job("App bundle", "cancelled", runner: "", messages: [UNPLACED])]
+    action, reason = decide(event: "merge_group", jobs: both)
+    assert_equal :requeue, action, "#569's run on 2026-12-23 had one of each"
+    assert_includes reason, "never placed App bundle"
+    assert_equal :rerun, decide(event: "push", branch: "main", jobs: [dead("Swift tests")]).first
+    assert_equal :none, decide(attempt: 3, jobs: [dead("Swift tests")]).first
+    assert_equal :none, decide(jobs: [dead("Reins journeys"), job("Contracts", "failure", runner: "GitHub Actions 1")]).first
+  end
+
+  # In 12 days of runs a step was also left open in 5 jobs somebody or a newer commit cancelled, and 6 ordinary timeouts
+  # had the same message; only the 14 whose machine died had both.
+  def test_an_ordinary_timeout_or_a_cancelled_job_is_not_a_dead_machine
+    assert_equal :none, decide(jobs: [dead("App bundle", step: "completed")]).first, "it was slow: the machine closed its steps"
+    ["The run was canceled by @arimendelow.",
+     "Canceling since a higher priority waiting request for native-refs/pull/531/merge exists"].each do |message|
+      assert_equal :none, decide(jobs: [dead("Reins journeys", messages: [message])]).first
+      assert_equal :none, decide(jobs: [dead("Reins journeys"), job("App bundle", "cancelled", runner: "", messages: [message])]).first
+    end
+  end
+
+  # Cancelling a run in the 5 minutes a dead job runs past its limit leaves no message on that job, only jobs cancelled
+  # before they started: #557's run 51104868730 was cancelled that way on 2026-12-22. Without a cancel they are skipped.
+  def test_a_run_cancelled_while_a_dead_job_was_stopping_is_left_alone
+    assert_equal :none, decide(jobs: [dead("Reins journeys"), job("App Intents X-ray", "cancelled", runner: "")]).first
+    assert_equal :rerun, decide(jobs: [dead("Reins journeys"), job("App Intents X-ray", "skipped", runner: "")]).first
   end
 
   def test_stops_after_the_third_attempt
@@ -69,7 +111,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
 
   # Runs main against a fake gh: the run's jobs failed as given, and #511 is in the given state with the given comments.
   # Later reads of the pull request return the states in `later`, one per read, then keep the last.
-  def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" }, later: [])
+  def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" }, later: [], messages: {}, run: QUEUE_RUN, head: "failedsha")
     calls = []
     pull = { "id" => "PR_511", "number" => 511, "state" => "OPEN", "isInMergeQueue" => false, "mergeQueueEntry" => nil,
              "comments" => { "nodes" => comments.map { |body| { "body" => body } } } }.merge(pr)
@@ -78,8 +120,9 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       calls << args
       case args.join(" ")
       when %r{runs/9/attempts/1/jobs} then JSON.generate([{ "jobs" => jobs }])
-      when %r{runs/9\z} then JSON.generate(QUEUE_RUN)
-      when /check-runs/ then JSON.generate([{ "message" => UNPLACED }])
+      when %r{runs/9\z} then JSON.generate(run)
+      when %r{check-runs/(\d+)/} then JSON.generate([{ "message" => messages.fetch(Regexp.last_match(1).to_i, UNPLACED) }])
+      when %r{repos/o/r/pulls } then JSON.generate([{ "head" => { "sha" => head } }])
       when /pullRequest\(number/
         JSON.generate("data" => { "repository" => { "pullRequest" => reads.size > 1 ? reads.shift : reads.first } })
       else ""
@@ -128,6 +171,23 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal "511", comment[2]
     assert_includes comment[comment.index("--body") + 1], RerunUnplacedMacJobs::REQUEUE_MARKER
     refute(calls.any? { |call| call.first(2) == %w[run rerun] }, "rerunning a merge-group run doesn't requeue")
+  end
+
+  def test_puts_a_pull_request_back_when_a_machine_died_unless_somebody_cancelled_another_job
+    jobs = [dead("Reins journeys").merge("id" => 2), unplaced_job]
+    out, calls = run_main(jobs: jobs, messages: { 2 => TIME_LIMIT })
+    assert enqueued?(calls), out
+    assert_includes calls.find { |call| call.first(2) == %w[pr comment] }.join(" "), "Reins journeys"
+    out, calls = run_main(jobs: jobs, messages: { 1 => "The run was canceled by @arimendelow.", 2 => TIME_LIMIT })
+    refute enqueued?(calls), out
+  end
+
+  def test_reruns_a_pull_requests_run_only_while_it_is_for_the_newest_commit
+    run = { "event" => "pull_request", "run_attempt" => 1, "head_sha" => "abc", "head_branch" => "g",
+            "head_repository" => { "owner" => { "login" => "o" } } }
+    reran = ->(calls) { calls.any? { |call| call.first(2) == %w[run rerun] } }
+    assert reran.(run_main(jobs: [unplaced_job], run: run, head: "abc").last)
+    refute reran.(run_main(jobs: [unplaced_job], run: run, head: "newer").last), "it would cancel the newer commit's checks"
   end
 
   def test_counts_earlier_requeues_toward_the_attempt_limit
@@ -220,6 +280,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     job = wf["jobs"].fetch("rerun")
     assert_match(/ubuntu/, job["runs-on"])
     assert_includes job["if"], %(["pull_request","merge_group"])
+    assert_includes job["if"], %(["failure","cancelled"]), "a run whose machine died ends as cancelled"
     assert_includes job["if"], "github.event.workflow_run.event == 'push'"
     app = job["steps"].find { |step| step["id"] == "app-token" }
     assert_match(%r{\Aactions/create-github-app-token@\h{40} }, "#{app['uses']} ")
