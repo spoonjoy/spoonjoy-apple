@@ -21,7 +21,7 @@ module PickMacRunner
   MAX_AGE_SECONDS = 300
   MAX_RUN_WAIT_SECONDS = 1800
   # The heartbeat's own limits for low-disk and loaded, which it doesn't report while the Mac is busy. An App bundle
-  # build alone stays within this load: the Mac read ready 34 seconds after #569's ended on 2026-12-23.
+  # build alone usually stays within this load: the Mac read ready 34 seconds after #569's ended on 2026-12-23.
   MIN_FREE_GIB = 20
   MAX_LOAD = 30
   ACTIVE_JOB_STATUSES = %w[queued in_progress waiting pending requested].freeze
@@ -49,7 +49,7 @@ module PickMacRunner
   # Returns [runner, reason]; runner is "local" or "hosted".
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts (run_started), not when this job runs, so the heartbeat's
   # age is measured from then. A heartbeat read more than MAX_RUN_WAIT_SECONDS ago says too little about the Mac now.
-  # A merge-queue run may wait for one job ahead of it, so a busy Mac is fine for it too.
+  # A merge-queue run may wait for one job ahead of it, so a busy Mac with disk and load to spare is fine for it too.
   def choose(trusted:, heartbeat:, now:, active_local_jobs:, run_started: nil, merge_queue: false)
     return ["hosted", "this run may not use the local Mac"] unless trusted
 
