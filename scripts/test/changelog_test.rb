@@ -120,16 +120,6 @@ class ChangelogTest < Minitest::Test
     end
   end
 
-  def test_whats_new_over_the_app_store_limit_fails_validation
-    Dir.mktmpdir do |dir|
-      fragment(dir, "one.md", "testflight: one", "a" * 2500)
-      fragment(dir, "two.md", "testflight: two\nplatforms: [ios]", "b" * 2500)
-      errors = Changelog.load(dir).last
-      assert_equal 1, errors.length
-      assert_match(/ios What's New is 5002 characters/, errors.first)
-    end
-  end
-
   def test_one_prologue_per_platform
     Dir.mktmpdir do |dir|
       fragment(dir, "p1.md", "kind: prologue", "One.")
@@ -145,17 +135,16 @@ class ChangelogTest < Minitest::Test
       fragment(dir, "ipad.md", "testflight: Titles use the display serif.\nplatforms: [ios]")
       fragment(dir, "intro.md", "kind: prologue")
       fragments = Changelog.load!(dir)
-      notes = Changelog.testflight_notes(fragments, added_slugs: ["amber"], version: "1.2", subject: "Amber (#270)")
-      assert_equal "New in this build:\n• Buttons fill amber at night.\n\nAlso new in 1.2 so far:\n• Titles wrap.\n" \
+      notes = Changelog.testflight_notes(fragments, added_slugs: ["amber"], subject: "Amber (#270)")
+      assert_equal "New in this build:\n• Buttons fill amber at night.\n\nNot on the App Store yet:\n• Titles wrap.\n" \
                    "• Titles use the display serif. (iPhone and iPad only)", notes
-      quiet = Changelog.testflight_notes(fragments, added_slugs: [], version: "1.2", subject: "Faster CI (#1)")
-      assert quiet.start_with?("No change you can see in this build: Faster CI (#1)\n\nAlso new in 1.2 so far:")
+      quiet = Changelog.testflight_notes(fragments, added_slugs: [], subject: "Faster CI (#1)")
+      assert quiet.start_with?("No change you can see in this build: Faster CI (#1)\n\nNot on the App Store yet:")
     end
   end
 
-  def check(changes, labels: [], base_version: "1.2", head_version: "1.2", base_fragments: [], head_fragments: [])
-    Changelog.check_pull_request(changes: changes, labels: labels, base_version: base_version, head_version: head_version,
-                                 base_fragments: base_fragments, head_fragments: head_fragments)
+  def check(changes, labels: [])
+    Changelog.check_pull_request(changes: changes, labels: labels)
   end
 
   def test_an_app_change_needs_a_fragment_or_the_skip_label
@@ -180,105 +169,62 @@ class ChangelogTest < Minitest::Test
     end
   end
 
-  def test_a_version_change_must_archive_the_old_fragments
-    errors = check([%w[M distribution/app-store/listing.json]], base_version: "1.2", head_version: "1.3",
-                                                                 base_fragments: %w[amber wrap], head_fragments: %w[amber wrap])
-    assert_match(/archive --version 1.2 \(still waiting: amber, wrap\)/, errors.join)
-    assert_equal [], check([%w[M distribution/app-store/listing.json]], base_version: "1.2", head_version: "1.3",
-                                                                         base_fragments: %w[amber wrap], head_fragments: [])
-    # In the merge queue only the version rule runs.
-    queue = Changelog.check_pull_request(changes: [%w[M Apps/Spoonjoy/Shared/A.swift]], labels: [], base_version: "1.2",
-                                         head_version: "1.3", base_fragments: %w[late], head_fragments: %w[late],
-                                         require_fragment: false)
-    assert_equal 1, queue.length
-    assert_match(/still waiting: late/, queue.first)
-  end
-
-  def test_a_version_change_may_leave_the_next_versions_fragments_waiting
-    # 1.3 shipped from release/1.3 while main gained fragments for the next version: archiving 1.3 leaves them waiting.
-    base = { changes: [%w[M distribution/app-store/listing.json]], labels: [], base_version: "1.3", head_version: "1.4",
-             base_fragments: %w[amber next wrap], head_fragments: %w[next] }
-    assert_empty Changelog.check_pull_request(**base, archived: %w[amber wrap])
-    errors = Changelog.check_pull_request(**base, head_fragments: %w[next wrap], archived: %w[amber wrap])
-    assert_match(/still waiting: wrap/, errors.join, "a fragment archived as shipped can't wait for the next version too")
-    errors = Changelog.check_pull_request(**base, archived: nil)
-    assert_match(/still waiting: next/, errors.join, "with nothing archived, every waiting fragment is the old version's")
-  end
-
-  def test_archive_from_a_release_branch_takes_only_what_it_shipped_as_it_shipped
+  # Each build is its own version now, so the waiting tales are never one What's New: the App Store workflow tells
+  # only the ones since the live build and cuts at the limit (app_store_candidate.rb). While App Review holds a
+  # platform, tales pile up here, and that must not fail every pull request that adds one more.
+  def test_waiting_tales_may_outgrow_one_whats_new
     Dir.mktmpdir do |dir|
-      shipped = Dir.mktmpdir
-      fragment(shipped, "amber.md", "testflight: a", "Amber, as it shipped.")
-      fragment(shipped, "ipad.md", "testflight: i\nplatforms: [ios]", "iPad.")
-      fragment(dir, "amber.md", "testflight: a", "Amber, tightened since.")
-      fragment(dir, "ipad.md", "testflight: i\nplatforms: [ios]", "iPad.")
-      fragment(dir, "next.md", "testflight: n", "Next.")
-      target = Changelog.archive(dir, "1.3", shipped: shipped)
-      assert_equal %w[amber.md ipad.md whats-new-ios.txt whats-new-mac.txt], Dir.children(target).sort
-      assert_equal "Amber, as it shipped.\n\niPad.\n", File.read(File.join(target, "whats-new-ios.txt"))
-      assert_includes File.read(File.join(target, "amber.md")), "as it shipped"
-      assert_equal %w[next], Changelog.load!(dir).map(&:slug)
+      fragment(dir, "one.md", "testflight: one", "a" * 2500)
+      fragment(dir, "two.md", "testflight: two\nplatforms: [ios]", "b" * 2500)
+      fragments, errors = Changelog.load(dir)
+      assert_equal [], errors
+      assert_equal "a" * 2500, Changelog.whats_new(fragments, "ios"), "What's New stops before the tale that would not fit"
+      fragment(dir, "z-lines.md", "testflight: lines\nplatforms: [mac]", (["• a line"] * 300).join("\n"))
+      assert_equal "a" * 2500, Changelog.whats_new(Changelog.load!(dir), "mac"), "a tale is told whole or not at all"
+      fragment(dir, "huge.md", "testflight: huge\nplatforms: [mac]\norder: 0", "word " * 1000)
+      huge = Changelog.whats_new(Changelog.load!(dir), "mac")
+      assert_operator huge.length, :<=, 4000
+      assert huge.end_with?(" word"), "a tale too long on its own ends on a whole word"
     end
   end
 
-  def test_archive_moves_fragments_beside_the_text_each_platform_shipped
+  def shipped_folder(files)
+    folder = Dir.mktmpdir("shipped-")
+    files.each { |name, (meta, body)| fragment(folder, name, meta, body) }
+    folder
+  end
+
+  # A tale leaves changes/ once every platform it is for has it live, word for word.
+  def test_retire_deletes_a_tale_once_every_platform_it_is_for_has_shipped_it
+    both = ["testflight: b", "Both."]
+    ipad = ["testflight: i\nplatforms: [ios]", "iPad."]
+    mac = ["testflight: m\nplatforms: [mac]", "Mac."]
     Dir.mktmpdir do |dir|
-      fragment(dir, "amber.md", "testflight: a", "Amber.")
-      fragment(dir, "ipad.md", "testflight: i\nplatforms: [ios]", "iPad.")
       File.write(File.join(dir, "README.md"), "Readme stays.")
-      target = Changelog.archive(dir, "1.2")
-      assert_equal File.join(dir, "released", "1.2"), target
-      assert_equal %w[README.md released], Dir.children(dir).sort
-      assert_equal %w[amber.md ipad.md whats-new-ios.txt whats-new-mac.txt], Dir.children(target).sort
-      assert_equal "Amber.\n\niPad.\n", File.read(File.join(target, "whats-new-ios.txt"))
-      assert_equal "Amber.\n", File.read(File.join(target, "whats-new-mac.txt"))
-      assert_equal [], Changelog.load!(dir)
-      assert_raises(Changelog::Error) { Changelog.archive(dir, "1.2") }
-      assert_raises(Changelog::Error) { Changelog.archive(dir, "next") }
+      { "both.md" => both, "ipad.md" => ipad, "mac.md" => mac, "edited.md" => ["testflight: e", "Told better since."],
+        "new.md" => ["testflight: n", "New."] }.each { |name, (meta, body)| fragment(dir, name, meta, body) }
+      ios_live = shipped_folder("both.md" => both, "ipad.md" => ipad, "edited.md" => ["testflight: e", "As it shipped."])
+      mac_behind = shipped_folder("mac.md" => mac)
+
+      assert_equal %w[ipad mac], Changelog.retire(dir, shipped: { "ios" => ios_live, "mac" => mac_behind })
+      assert_equal %w[both edited new], Changelog.load!(dir).map(&:slug).sort,
+                   "the Mac has not shipped both.md, and edited.md changed after it shipped"
+
+      mac_caught_up = shipped_folder("mac.md" => mac, "both.md" => both)
+      assert_equal %w[both], Changelog.retire(dir, shipped: { "ios" => ios_live, "mac" => mac_caught_up })
+      assert_equal [], Changelog.retire(dir, shipped: { "ios" => ios_live, "mac" => mac_caught_up })
+      assert_equal %w[README.md edited.md new.md], Dir.children(dir).sort, "deleted, not moved: an edit merged meanwhile must conflict"
     end
   end
 
-  def test_archive_records_a_whats_new_written_in_the_listing_and_removes_it
+  def test_retire_leaves_a_platform_with_nothing_live_alone
     Dir.mktmpdir do |dir|
-      fragment(dir, "amber.md", "testflight: a", "Amber.")
-      listing = File.join(Dir.mktmpdir, "listing.json")
-      File.write(listing, JSON.pretty_generate("localizations" => { "en-US" => { "keywords" => "k", "whatsNew" => "THE TALE" } },
-                                                "mac" => { "localizations" => { "en-US" => { "keywords" => "m" } } }) + "\n")
-      target = Changelog.archive(dir, "1.2", listing_path: listing)
-      assert_equal "THE TALE\n", File.read(File.join(target, "whats-new-ios.txt"))
-      assert_equal "Amber.\n", File.read(File.join(target, "whats-new-mac.txt"))
-      kept = JSON.parse(File.read(listing))
-      assert_equal({ "keywords" => "k" }, kept.dig("localizations", "en-US"))
-      assert_equal({ "keywords" => "m" }, kept.dig("mac", "localizations", "en-US"))
-    end
-  end
+      fragment(dir, "both.md", "testflight: b", "Both.")
+      fragment(dir, "ipad.md", "testflight: i\nplatforms: [ios]", "iPad.")
+      live = shipped_folder("both.md" => ["testflight: b", "Both."], "ipad.md" => ["testflight: i\nplatforms: [ios]", "iPad."])
 
-  def test_archive_keeps_a_null_whats_new_and_runs_for_a_written_tale_alone
-    Dir.mktmpdir do |dir|
-      listing = File.join(Dir.mktmpdir, "listing.json")
-      File.write(listing, JSON.pretty_generate("localizations" => { "en-US" => { "whatsNew" => "SHIPPED \u2022 TALE" } },
-                                                "mac" => { "localizations" => { "en-US" => { "whatsNew" => nil } } },
-                                                "arrow" => "\u2192") + "\n")
-      target = Changelog.archive(dir, "1.2", listing_path: listing)
-      assert_equal %w[whats-new-ios.txt], Dir.children(target)
-      assert_equal "SHIPPED \u2022 TALE\n", File.read(File.join(target, "whats-new-ios.txt"))
-      kept = File.read(listing)
-      assert_includes kept, '"whatsNew": null', "a first version's null is neither recorded nor removed"
-      assert_includes kept, '"\\u2192"', "the listing keeps its escapes"
-      refute_includes kept, "SHIPPED"
-      assert_raises(Changelog::Error) { Changelog.archive(dir, "1.3", listing_path: listing) }
+      assert_equal %w[ipad], Changelog.retire(dir, shipped: { "ios" => live, "mac" => nil })
     end
-  end
-
-  def test_a_version_change_must_not_leave_a_written_whats_new_behind
-    written = { "ios" => "THE TALE", "mac" => nil }
-    base = { changes: [%w[M distribution/app-store/listing.json]], labels: [], base_version: "1.2", head_version: "1.3",
-             base_fragments: [], head_fragments: [], base_written: written }
-    errors = Changelog.check_pull_request(**base, head_written: written)
-    assert_equal 1, errors.length
-    assert_match(/still writes 1.2's What's New for ios/, errors.first)
-    assert_empty Changelog.check_pull_request(**base, head_written: { "mac" => nil })
-    assert_empty Changelog.check_pull_request(**base, base_version: "1.3", head_written: written), "no version change"
   end
 
   # #603 was opened with a label, so two runs started. One cancelled the other, GitHub counted the cancelled one, and the
@@ -294,7 +240,7 @@ class ChangelogTest < Minitest::Test
   def test_the_command_line_validates_and_prints
     out, status = Open3.capture2e(RbConfig.ruby, File.join(ROOT, "scripts/changelog.rb"), "validate")
     assert status.success?, out
-    assert_match(/ios: \d+ fragment\(s\), \d+\/4000 characters/, out)
+    assert_match(/^ios: \d+ fragment\(s\) waiting$/, out)
     out, status = Open3.capture2e(RbConfig.ruby, File.join(ROOT, "scripts/changelog.rb"), "whats-new", "--platform", "MAC_OS")
     assert status.success?, out
     assert_equal Changelog.whats_new(Changelog.load!(File.join(ROOT, "changes")), "mac"), out.chomp

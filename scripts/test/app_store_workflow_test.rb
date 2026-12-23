@@ -1,0 +1,229 @@
+# frozen_string_literal: true
+
+# Run: ruby scripts/test/app_store_workflow_test.rb
+#
+# Runs the App Store workflow's own shell, word for word, against a made-up GitHub: a bare repository for origin and a
+# small gh that remembers pull requests in files.
+require "minitest/autorun"
+require "fileutils"
+require "json"
+require "open3"
+require "rbconfig"
+require "tmpdir"
+require "yaml"
+
+# Git's background upkeep would still be writing to a repository while the test deletes it.
+ENV.update("GIT_CONFIG_COUNT" => "2", "GIT_CONFIG_KEY_0" => "maintenance.auto", "GIT_CONFIG_VALUE_0" => "false",
+           "GIT_CONFIG_KEY_1" => "gc.auto", "GIT_CONFIG_VALUE_1" => "0")
+
+class AppStoreWorkflowTest < Minitest::Test
+  ROOT = File.expand_path("../..", __dir__)
+  WORKFLOW = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/app-store.yml")), aliases: true)
+  BRANCH = "changelog/retire-live-tales"
+
+  # Fails once for the command named in $GH_STATE/fail. A pull request is open while $GH_STATE/open exists.
+  GH = <<~'BASH'
+    #!/bin/bash
+    set -euo pipefail
+    echo "$1 ${2:-} ${3:-}" >> "$GH_STATE/calls"
+    if [[ -f "$GH_STATE/fail" && "$(cat "$GH_STATE/fail")" == "$1 $2" ]]; then rm "$GH_STATE/fail"; echo "HTTP 502" >&2; exit 1; fi
+    case "$1 $2" in
+      "pr list")
+        [[ -f "$GH_STATE/open" ]] && ours='{"number":7,"isCrossRepository":false}' || ours=""
+        filter="${@: -1}"
+        echo "[{\"number\":666,\"isCrossRepository\":true}${ours:+,$ours}]" | jq -r "$filter" ;;
+      "pr create") touch "$GH_STATE/open"; echo "https://github.com/spoonjoy/spoonjoy-apple/pull/7" ;;
+      "pr merge") [[ "$3" == 7 && "$4" == --auto ]] ;;
+      "api /users/ouro-current[bot]") echo 42 ;;
+      *) echo "unexpected gh $*" >&2; exit 1 ;;
+    esac
+  BASH
+
+  def step(job, name)
+    WORKFLOW.dig("jobs", job, "steps").find { |found| found["name"] == name } || flunk("no step #{name}")
+  end
+
+  def setup
+    @tmp = Dir.mktmpdir("app-store-workflow-")
+    @repo = File.join(@tmp, "repo")
+    @state = File.join(@tmp, "state")
+    bin = File.join(@tmp, "bin")
+    [@repo, @state, bin].each { |dir| FileUtils.mkdir_p(dir) }
+    File.write(File.join(bin, "gh"), GH, perm: 0o755)
+    @env = { "PATH" => "#{bin}:#{File.dirname(RbConfig.ruby)}:#{ENV.fetch('PATH')}", "GH_STATE" => @state, "GH_TOKEN" => "x",
+             "APP_SLUG" => "ouro-current", "GITHUB_STEP_SUMMARY" => File.join(@tmp, "summary") }
+             .merge(WORKFLOW.dig("jobs", "retire", "env"))
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    FileUtils.mkdir_p(File.join(@repo, "scripts/lib"))
+    %w[scripts/changelog.rb scripts/lib/changelog.rb].each { |path| FileUtils.cp(File.join(ROOT, path), File.join(@repo, path)) }
+    write_tale("live", "A tale that is live.")
+    write_tale("waiting", "A tale the Mac waits for.")
+    @live = commit("live")
+    write_tale("waiting", "A tale told better since.")
+    commit("newer")
+    system("git", "clone", "-q", "--bare", @repo, File.join(@tmp, "origin.git"), exception: true)
+    git("remote", "add", "origin", File.join(@tmp, "origin.git"))
+    git("fetch", "-q", "origin")
+  end
+
+  def teardown
+    FileUtils.remove_entry(@tmp)
+  end
+
+  def git(*args)
+    out, status = Open3.capture2e("git", "-C", @repo, *args)
+    raise "git #{args.join(' ')}: #{out}" unless status.success?
+
+    out.strip
+  end
+
+  def write_tale(slug, body)
+    FileUtils.mkdir_p(File.join(@repo, "changes"))
+    File.write(File.join(@repo, "changes/#{slug}.md"), "---\ntestflight: #{body}\n---\n#{body}\n")
+  end
+
+  def commit(message)
+    git("add", "-A")
+    git("commit", "-q", "-m", message)
+    git("rev-parse", "HEAD")
+  end
+
+  # What a fresh checkout of main sees, then the job's two shell steps.
+  def run_retire(ios: @live, mac: @live)
+    git("switch", "-q", "main")
+    git("fetch", "-q", "--prune", "origin")
+    git("reset", "-q", "--hard", "origin/main")
+    ["Take the live tales out of changes", "Open or update the pull request"].each do |name|
+      answers = { "${{ needs.release.outputs.ios_live_sha }}" => ios, "${{ needs.release.outputs.mac_live_sha }}" => mac }
+      env = @env.merge(step("retire", name)["env"].slice("IOS_SHA", "MAC_SHA").transform_values { |value| answers.fetch(value) })
+      out, status = Open3.capture2e(env, "bash", "-c", step("retire", name)["run"], chdir: @repo)
+      return [out, status] unless status.success?
+
+      @last = [out, status]
+    end
+    @last
+  end
+
+  def assert_ran(result)
+    assert result.last.success?, result.first
+  end
+
+  def branch_sha
+    out, = Open3.capture2("git", "-C", File.join(@tmp, "origin.git"), "rev-parse", "--verify", "-q", "refs/heads/#{BRANCH}")
+    out.strip
+  end
+
+  def calls(name)
+    path = File.join(@state, "calls")
+    File.exist?(path) ? File.readlines(path, chomp: true).grep(/\A#{name}/) : []
+  end
+
+  def test_it_opens_one_pull_request_and_leaves_it_alone_while_it_is_right
+    assert_ran run_retire
+    assert_equal "D\tchanges/live.md", git("diff", "--name-status", "main", branch_sha)
+    first = branch_sha
+    git("switch", "-q", "main")
+    write_tale("other", "Something else merged.")
+    commit("main moves on")
+    git("push", "-q", "origin", "main")
+
+    assert_ran run_retire
+    assert_equal first, branch_sha, "pushing again would lose its place in the merge queue"
+    assert_equal 1, calls("pr create").length
+    assert_equal 2, calls("pr merge 7").length
+  end
+
+  def test_an_open_pull_request_follows_a_tale_edited_on_main
+    write_tale("second", "Another live tale.")
+    live = commit("another")
+    git("push", "-q", "origin", "main")
+    assert_ran run_retire(ios: live, mac: live)
+    assert_equal "changes/live.md\nchanges/second.md\nchanges/waiting.md", git("diff", "--name-only", "main", branch_sha)
+    git("switch", "-q", "main")
+    write_tale("live", "A tale told again.")
+    commit("tell it again")
+    git("push", "-q", "origin", "main")
+
+    assert_ran run_retire(ios: live, mac: live)
+    assert_equal "changes/second.md\nchanges/waiting.md", git("diff", "--name-only", "main", branch_sha)
+    assert_equal 1, calls("pr create").length
+  end
+
+  def test_each_platform_is_compared_with_its_own_live_build
+    %w[ios mac].each do |platform|
+      write_tale("#{platform}-only", "A tale for one.")
+      path = File.join(@repo, "changes/#{platform}-only.md")
+      File.write(path, File.read(path).sub("---\n", "---\nplatforms: [#{platform}]\n"))
+    end
+    newer = commit("two tales for one platform each")
+    git("push", "-q", "origin", "main")
+
+    { "ios-only" => { ios: newer, mac: @live }, "mac-only" => { ios: @live, mac: newer } }.each do |slug, live|
+      assert_ran run_retire(**live)
+      assert_equal ["changes/live.md", "changes/#{slug}.md"].sort, git("diff", "--name-only", "main", branch_sha).split("\n")
+    end
+  end
+
+  def test_a_run_that_failed_half_way_is_finished_by_the_next_one
+    ["pr create", "pr merge"].each do |command|
+      FileUtils.rm_rf(Dir.glob(File.join(@state, "*")))
+      File.write(File.join(@state, "fail"), command)
+      refute run_retire.last.success?, command
+      assert_ran run_retire
+      assert_path_exists File.join(@state, "open")
+      assert_equal "pr merge 7", calls("pr").last
+    end
+  end
+
+  def test_the_branch_goes_once_nothing_is_left_to_retire
+    assert_ran run_retire
+    git("push", "-q", "origin", "#{branch_sha}:refs/heads/main")
+    assert_ran run_retire
+    assert_empty branch_sha
+  end
+
+  # A pull request that edits a tale while the retirement waits must not lose its words, whichever merges first.
+  def test_an_edit_merged_at_the_same_time_conflicts_and_is_not_lost
+    assert_ran run_retire
+    retirement = branch_sha
+    git("switch", "-q", "-C", "edit", "origin/main")
+    write_tale("live", "A tale told again.")
+    edit = commit("tell it again")
+    [[retirement, edit], [edit, retirement]].each do |first, second|
+      git("switch", "-q", "-C", "queue", first)
+      _, status = Open3.capture2e("git", "-C", @repo, "cherry-pick", second)
+      refute status.success?, "the queue must refuse the second one"
+      git("cherry-pick", "--abort")
+    end
+  end
+
+  def test_each_platform_is_sent_on_its_own_answer
+    release = WORKFLOW.dig("jobs", "release")
+    script = step("release", "Choose each platform's build and write its What's New")["run"]
+    fake = File.join(@tmp, "bin", "ruby")
+    File.write(fake, <<~'BASH', perm: 0o755)
+      #!/bin/bash
+      while [[ $# -gt 0 ]]; do case "$1" in --platform) platform="$2" ;; --github-output) out="$2" ;; esac; shift; done
+      [[ "$platform" == IOS ]] && printf 'send=true\nlive_sha=abc\n' >> "$out" || printf 'send=false\nlive_sha=\n' >> "$out"
+    BASH
+    env = @env.merge("RUNNER_TEMP" => @tmp, "GITHUB_OUTPUT" => File.join(@tmp, "outputs"))
+    out, status = Open3.capture2e(env, "bash", "-c", script, chdir: @repo)
+    assert status.success?, out
+    outputs = File.readlines(File.join(@tmp, "outputs"), chomp: true).to_h { |line| line.split("=", 2) }
+
+    assert_equal({ "ios_send" => "true", "ios_live_sha" => "abc", "mac_send" => "false", "mac_live_sha" => "" }, outputs)
+    read = release["outputs"].values + release["steps"].map { |step| step["if"].to_s }
+    used = read.join(" ").scan(/steps\.candidate\.outputs\.(\w+)/).flatten
+    assert_equal outputs.keys.sort, used.sort, "every answer is read, and nothing is read that isn't written"
+    assert_match(/ios_send == 'true'/, step("release", "iPhone and iPad")["if"])
+    assert_match(/mac_send == 'true'/, step("release", "Mac")["if"])
+  end
+
+  def test_the_action_that_sends_reads_the_tags_of_its_own_platform
+    { "iPhone and iPad" => %w[IOS testflight/ios/], "Mac" => %w[MAC_OS testflight/mac/] }.each do |name, expected|
+      assert_equal expected, step("release", name)["with"].values_at("platforms", "build-tags")
+    end
+  end
+end

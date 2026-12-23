@@ -14,9 +14,11 @@ require_relative "changelog"
 #    crash that Launch smoke now catches before the build is recorded, and phased release with its automatic pause
 #    (phased_release_watch.rb) limits what gets past both. A build nobody has opened yet passes, as it did before.
 # 2. What's New for that build: the tales in changes/ that were added or changed between the commit of the build
-#    live now and the commit of the build being sent. Nothing has to be archived by hand for old tales to stop
-#    repeating. A whatsNew written in the listing since the live build wins, as it always has. A build with no tale
-#    (nothing in it that someone could notice) says so in one plain line.
+#    live now and the commit of the build being sent, so an old tale never repeats, even before the workflow has
+#    retired it (changelog.rb retire). A whatsNew written in the listing since the live build wins, as it always has.
+#    A build with no tale (nothing in it that someone could notice) says so in one plain line.
+# 3. A build that differs from the live one only in changes/ is not sent, because retiring a tale must not cause a
+#    release. Nor is any build before it: main has since taken back whatever that one changed.
 module AppStoreCandidate
   PLAIN = "Small fixes and polish."
   # How many of the newest builds are looked at. Each costs three App Store Connect reads.
@@ -25,7 +27,8 @@ module AppStoreCandidate
 
   class Error < StandardError; end
 
-  Plan = Struct.new(:build, :whats_new, :listing, :warnings, keyword_init: true)
+  # live_sha is the commit of the build that is live now, or nil when nothing is live or the live build has no record.
+  Plan = Struct.new(:build, :whats_new, :listing, :warnings, :live_sha, keyword_init: true)
 
   # Why a build must not go to the App Store, from TestflightCrashGate::Reader's facts; empty when nothing says so.
   def self.crash_reasons(facts)
@@ -49,7 +52,11 @@ module AppStoreCandidate
     live = store.live_build(platform)
     builds = git.call("tag", "--merged", "origin/main", "--list", "testflight/#{short}/*").split("\n")
                 .map { |tag| tag.split("/").last }.grep(/\A[0-9]+\z/).sort_by(&:to_i).reverse
+    base = live && builds.include?(live) ? git.call("rev-parse", "testflight/#{short}/#{live}^{commit}") : nil
     newer = builds.select { |build| live.nil? || build.to_i > live.to_i }
+    # The newest build that is the live app again, and every build before it, which main has taken back since.
+    same = base && newer.index { |build| git.call("diff", "--name-only", base, "testflight/#{short}/#{build}", "--", ".", ":(exclude)changes").empty? }
+    newer.slice!(same..).each { |build| git.call("tag", "--delete", "testflight/#{short}/#{build}") } if same
     chosen = nil
     newer.each_with_index do |build, index|
       reasons = index < CHECKED ? store.crash_reasons(platform, build) : ["it is older than the #{CHECKED} newest builds, which all crashed"]
@@ -61,13 +68,12 @@ module AppStoreCandidate
       git.call("tag", "--delete", "testflight/#{short}/#{build}")
     end
     phased = { "version" => { "phasedRelease" => JSON.parse(File.read(File.join(root, LISTING))).dig("version", "phasedRelease") == true } }
-    return Plan.new(build: nil, whats_new: nil, listing: phased, warnings: warnings) unless chosen
+    return Plan.new(build: nil, whats_new: nil, listing: phased, warnings: warnings, live_sha: base) unless chosen
 
     head = git.call("rev-parse", "testflight/#{short}/#{chosen}^{commit}")
-    base = live && builds.include?(live) ? git.call("rev-parse", "testflight/#{short}/#{live}^{commit}") : nil
     warnings << "#{platform} build #{live}, which is live, has no record, so What's New tells every waiting tale." if live && base.nil?
     text = whats_new(git, short, base, head)
-    Plan.new(build: chosen, whats_new: text, warnings: warnings,
+    Plan.new(build: chosen, whats_new: text, warnings: warnings, live_sha: base,
              listing: phased.merge("localizations" => { "en-US" => { "whatsNew" => text } }))
   end
 
@@ -84,7 +90,6 @@ module AppStoreCandidate
     fragments = paths.split("\n").select { |path| path.match?(%r{\Achanges/[^/]+\.md\z}) && path != "changes/README.md" }
                      .map { |path| Changelog.parse(path, git.call("show", "#{head}:#{path}")) }
     text = Changelog.whats_new(fragments, short)
-    text = text[0, Changelog::WHATS_NEW_LIMIT - 1].sub(/\n\n[^\n]*\z/m, "") if text.length > Changelog::WHATS_NEW_LIMIT
     text.empty? ? PLAIN : text
   rescue Changelog::Error => e
     raise Error, "A tale in changes/ at #{head[0, 7]} cannot be read: #{e.message}"

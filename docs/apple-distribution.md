@@ -181,7 +181,7 @@ journeys` existed may lack that one job, but never skip or fail it). A fifth job
 `testflight-release-notes-<source_sha>`. The note JSON embeds its source SHA,
 Native run ID and attempt, generation time, and What to Test from the changelog
 fragments (`ruby scripts/changelog.rb testflight-notes`: the lines this commit
-added, then the rest of the version's; see `changes/README.md`). The
+added, then the others still waiting; see `changes/README.md`). The
 release fails closed when the run, a required job, the artifact, or any embedded
 provenance is missing, unsuccessful, expired, stale, or mismatched.
 
@@ -361,7 +361,8 @@ Nobody sends a build to App Review. `.github/workflows/app-store.yml` runs after
 
 - **Only a real rejection stops it.** The action opens an `app-review` issue with Apple's state and holds that platform's releases until the issue closes. Close it with the pull request that fixes it ("Fixes #n") and the first build containing the fix is sent; close it by hand after a listing fix or a reply to Apple and the newest build is sent. Anything else Apple refuses opens an "App Store release is stuck" issue that closes itself when the next run works. These issues are for agents. TestFlight carries on throughout.
 - **Which build** (`scripts/app-store-candidate.rb`): a build TestFlight counted a crash on, or that a tester sent a crash report for, is left out, and the one before it is sent. See the decisions below.
-- **What's New** (`scripts/lib/app_store_candidate.rb`): the tales in `changes/` that were added or changed between the commit of the build that is live and the commit of the build being sent, so each platform tells exactly what is new to the people who have it. Nothing is archived by hand for this. A `whatsNew` written in the listing since the live build wins over the tales. A build with no tale gets "Small fixes and polish."
+- **What's New** (`scripts/lib/app_store_candidate.rb`): the tales in `changes/` that were added or changed between the commit of the build that is live and the commit of the build being sent, so each platform tells exactly what is new to the people who have it, cut at the App Store's 4000 characters. A `whatsNew` written in the listing since the live build wins over the tales. A build with no tale gets "Small fixes and polish."
+- **Retiring the tales** (`retire` in `app-store.yml`, `ruby scripts/changelog.rb retire`): once a tale is live on every platform it is for, word for word, the workflow opens a pull request, as the Ouro Current app and with auto-merge on, that deletes it from `changes/`. It deletes and never moves a tale, because git follows a move: an edit merged at the same time would land in the moved copy and never be told. What's New never depends on retiring, and a build that differs from the live one only in `changes/` is not sent.
 - **Version numbers** come from the kit (`scripts/next-app-version.sh`), so a number Apple has closed is never reused.
 - **Phased release** stays on (`version.phasedRelease` in the listing), and the phased release watch below still pauses a rollout that starts crashing.
 
@@ -374,6 +375,7 @@ Ari asked that fixes reach the App Store without being sent ("keep the fixes flo
 - **Launch smoke is part of "green".** A build whose commit failed it is never recorded, so it is never sent.
 - **Phased release and its automatic pause stay.** They limit the harm of a crash that only real devices show.
 - **One report of a rejection.** The action's `app-review` issues replace the App Review watch, which reported the same states in a second place every half hour.
+- **Nobody archives the tales (2026-12-23).** The pull request that raised the project's version used to move the shipped tales to `changes/released/`, and a check refused a version change that left them behind. With the kit numbering each build nobody raises the version, so nothing moved them, and the check that the waiting tales fit one What's New (iPhone was at 2,277 of 4,000 characters) would soon have failed every pull request that added a tale, most of all while App Review held a platform. The workflow now retires them itself, that check and the version rule are gone, and What's New is cut at 4000 characters where it is assembled (`Changelog.whats_new`).
 - **Sending by hand is gone.** "Submit for App Review", its crash-gate override and its Launch smoke lookup are deleted, so there is one way to the App Store and it is main.
 
 
