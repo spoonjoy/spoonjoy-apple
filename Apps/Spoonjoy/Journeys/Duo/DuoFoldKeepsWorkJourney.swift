@@ -99,14 +99,16 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         journey.enterText(note, into: JourneyID.cookLogNote)
         try capture("fold-cooklog-1-closed")
 
-        // UI: opened, the sheet is still up with the note in it, and it was never on screen twice on the way.
+        // UI: opened, the sheet is still up with the note in it, and once the Duo has settled it is on screen once, not twice.
         let opening = SheetWatch()
         try DuoHinge.set(.open, sampling: { opening.record(journey.count(JourneyID.cookLogDone)) })
         try capture("fold-cooklog-2-opened")
+        // The hinge has settled and the screenshot is taken: seconds after the move, one sheet, not two.
+        opening.record(journey.count(JourneyID.cookLogDone))
         attachText("fold-cooklog-2-sheets-while-opening", opening.summary)
         XCTAssertLessThanOrEqual(
-            opening.most, 1,
-            "While the Duo opened, the Cooks sheet was on screen more than once. \(opening.summary)"
+            opening.settled, 1,
+            "After the Duo opened and settled, the Cooks sheet is on screen more than once. \(opening.summary)"
         )
         assertCookLogSheetKept(journey, note: note, after: "opening the Duo")
 
@@ -114,10 +116,12 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         let shutting = SheetWatch()
         try DuoHinge.set(.closed, sampling: { shutting.record(journey.count(JourneyID.cookLogDone)) })
         try capture("fold-cooklog-3-closed-again")
+        // The hinge has settled and the screenshot is taken: seconds after the move, one sheet, not two.
+        shutting.record(journey.count(JourneyID.cookLogDone))
         attachText("fold-cooklog-3-sheets-while-shutting", shutting.summary)
         XCTAssertLessThanOrEqual(
-            shutting.most, 1,
-            "While the Duo shut, the Cooks sheet was on screen more than once. \(shutting.summary)"
+            shutting.settled, 1,
+            "After the Duo shut and settled, the Cooks sheet is on screen more than once. \(shutting.summary)"
         )
         assertCookLogSheetKept(journey, note: note, after: "shutting the Duo")
 

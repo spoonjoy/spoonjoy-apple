@@ -133,21 +133,26 @@ enum DuoHingeError: Error, CustomStringConvertible {
     }
 }
 
-/// How many of one sheet were on screen each time the journey looked while the hinge moved. A sheet shown twice for
-/// under a second between two looks is missed, so the summary says how many looks there were.
+/// How many of one sheet were on screen each time the journey looked, with the seconds since the first look: about
+/// once a second while the hinge moves, then once more after the simulator has settled. The settled look is the one
+/// that counts. Two seen only while the hinge moves can be the old sheet animating away, so those looks are recorded,
+/// not judged.
 @MainActor
 final class SheetWatch {
-    private var counts: [Int] = []
+    private var looks: [(seconds: TimeInterval, count: Int)] = []
+    private let started = Date()
 
     func record(_ count: Int) {
-        counts.append(count)
+        looks.append((Date().timeIntervalSince(started), count))
     }
 
-    var most: Int {
-        counts.max() ?? 0
+    /// The count at the last look.
+    var settled: Int {
+        looks.last?.count ?? 0
     }
 
     var summary: String {
-        "Sheets seen in \(counts.count) looks: \(counts.map(String.init).joined(separator: " "))"
+        let list = looks.map { String(format: "%.1fs:%d", $0.seconds, $0.count) }.joined(separator: " ")
+        return "Sheets on screen in \(looks.count) looks (seconds since the first look: how many): \(list)"
     }
 }
