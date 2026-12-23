@@ -93,7 +93,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_includes reason, "attempt 3"
   end
 
-  # A merge-queue entry is already out of the queue when its run fails, so a rerun can't put it back: its pull request
+  # A rerun can't put a merge-queue entry whose run failed back in line: its pull request
   # goes back in the queue instead (#511 dropped three times on 2026-12-15 for this alone, #514). A push to main or a
   # release branch has TestFlight waiting on it: on 2026-12-15 Native #2036, #2038 and #2048 on main each lost a job to
   # an unplaced runner and stayed red, holding TestFlight, until someone reran them by hand.
@@ -111,7 +111,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
 
   # Runs main against a fake gh: the run's jobs failed as given, and #511 is in the given state with the given comments.
   # Later reads of the pull request return the states in `later`, one per read, then keep the last.
-  def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" }, later: [], messages: {}, run: QUEUE_RUN, head: "failedsha")
+  def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" }, later: [], messages: {}, run: QUEUE_RUN, head: "failedsha",
+               dequeue_fails: false)
     calls = []
     pull = { "id" => "PR_511", "number" => 511, "state" => "OPEN", "isInMergeQueue" => false, "mergeQueueEntry" => nil,
              "comments" => { "nodes" => comments.map { |body| { "body" => body } } } }.merge(pr)
@@ -123,6 +124,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       when %r{runs/9\z} then JSON.generate(run)
       when %r{check-runs/(\d+)/} then JSON.generate([{ "message" => messages.fetch(Regexp.last_match(1).to_i, UNPLACED) }])
       when %r{repos/o/r/pulls } then JSON.generate([{ "head" => { "sha" => head } }])
+      when /dequeuePullRequest/ then dequeue_fails ? raise("gh api graphql -f failed") : ""
       when /pullRequest\(number/
         JSON.generate("data" => { "repository" => { "pullRequest" => reads.size > 1 ? reads.shift : reads.first } })
       else ""
@@ -156,6 +158,13 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert dequeue && enqueue && dequeue < enqueue, out
     assert_includes calls[dequeue], "id=PR_511"
     assert_equal({ token: "app" }, calls[dequeue].last)
+  end
+
+  def test_requeues_when_github_dropped_the_failed_entry_just_before_it_was_taken_out
+    failing_entry = { "isInMergeQueue" => true, "mergeQueueEntry" => { "headCommit" => { "oid" => "failedsha" } } }
+    out, calls = run_main(jobs: [unplaced_job], pr: failing_entry, dequeue_fails: true,
+                          later: [failing_entry] * 8 + [{ "isInMergeQueue" => false }])
+    assert enqueued?(calls), out
   end
 
   def test_never_takes_out_an_entry_someone_put_back

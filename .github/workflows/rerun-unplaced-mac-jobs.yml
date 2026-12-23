@@ -2,8 +2,8 @@ name: Rerun unplaced macOS jobs
 
 # GitHub's hosted macOS pool sometimes never places a job and cancels it after 15 to 35 minutes (#450). When the
 # Native run of a pull request, or of a push to main or a release branch (TestFlight waits on those), fails only that
-# way, this reruns its failed jobs, up to attempt 3 (scripts/rerun-unplaced-mac-jobs.rb). A merge-queue entry is
-# already out of the queue by then, so the Ouro Current app puts its pull request back in the queue instead.
+# way, this reruns its failed jobs, up to attempt 3 (scripts/rerun-unplaced-mac-jobs.rb). A merge-queue entry
+# that fails that way can't merge, so the Ouro Current app puts its pull request back in the queue instead.
 # A job whose Mac died partway is treated the same (#558); a run that has one usually ends as cancelled, not failure.
 #
 # Sometimes GitHub neither places such a job nor cancels it (#460's Reins journeys, over an hour on 2026-11-24).

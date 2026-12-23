@@ -3,9 +3,9 @@
 # Reruns a Native run of a pull request, or of a push to main or a release branch (TestFlight waits on those), when its
 # only failures are jobs GitHub's hosted macOS pool never placed: they wait 15 to 35 minutes with no runner, then GitHub
 # cancels them with "The job was not acquired by Runner of type hosted even after multiple attempts" (#450). Up to
-# attempt 3; a run with any other failure is left for a person. A merge-queue run that fails only that way has already
-# dropped its pull request from the queue, so the pull request is put back in it instead, with a comment that counts
-# toward the same 3 attempts (#514). The Ouro Current app enqueues: an entry the workflow's own token enqueues starts no
+# attempt 3; a run with any other failure is left for a person. A merge-queue run that fails only that way costs
+# its pull request its place, so the pull request is put back in the queue instead, with a comment that counts toward
+# the same 3 attempts (#514). The Ouro Current app enqueues: an entry the workflow's own token enqueues starts no
 # merge_group run (ourostack/gatefold's requeue.yml), so it would stall.
 # A job whose machine died partway counts the same as one never placed (#558).
 #
@@ -153,11 +153,16 @@ module RerunUnplacedMacJobs
       next if round == 1
 
       puts "The queue still holds ##{pr['number']}'s failed entry after 2 minutes: taking it out"
-      gh("api", "graphql", "-f", "query=mutation($id:ID!){dequeuePullRequest(input:{id:$id}){mergeQueueEntry{id}}}",
-         "-f", "id=#{pr['id']}", token: token)
+      begin
+        gh("api", "graphql", "-f", "query=mutation($id:ID!){dequeuePullRequest(input:{id:$id}){mergeQueueEntry{id}}}",
+           "-f", "id=#{pr['id']}", token: token)
+      rescue RuntimeError => e
+        # GitHub may have dropped it, or merged the pull request, since the last read: the next read tells.
+        puts "Taking it out failed: #{e.message}"
+      end
       pr = queued_pull_request(repo, branch, token)
     end
-    raise "The merge queue still holds ##{pr['number']}'s failed entry after taking it out: put it back by hand"
+    raise "The merge queue still holds ##{pr['number']}'s failed entry: take it out and put it back by hand"
   end
 
   def requeue(repo, pr, reason, token)
@@ -167,7 +172,7 @@ module RerunUnplacedMacJobs
     gh("api", "graphql", "-f", "query=mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{position}}}",
        "-f", "id=#{pr['id']}", token: token)
     gh("pr", "comment", pr["number"].to_s, "--repo", repo, "--body",
-       "Put back in the merge queue: #{reason}, so the queue dropped it (#514).\n\n#{REQUEUE_MARKER}", token: token)
+       "Put back in the merge queue: #{reason}, so its queue entry failed (#514).\n\n#{REQUEUE_MARKER}", token: token)
   end
 
   def main(env = ENV)
