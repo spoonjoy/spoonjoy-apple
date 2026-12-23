@@ -68,7 +68,7 @@ final class TwoPhonesJourney: JourneyTestCase {
         assertShowsTheCook(by: cook, in: journey)
         phone.shot("cook-logged")
 
-        // The app shows a cook before the server has it, so the chef's phone is told only once QA holds it.
+        // The chef's phone is told only once QA itself lists the cook.
         let chefs = try await JourneyQAClient.signIn(cook).cooks(of: recipeID, waitingFor: cook.username)
         XCTAssertEqual(chefs, [cook.username], "QA should hold one cook of the recipe.")
         try phone.post(Self.cookedSignal)
