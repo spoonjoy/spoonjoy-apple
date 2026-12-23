@@ -197,7 +197,11 @@ final class FeelUITests: XCTestCase {
                 if found == nil {
                     // Once, a simulator left every tab out of the accessibility tree until the next launch (iPhone Air,
                     // ouro-ui-apple run 51297358325). Missing on a second launch too, it is the app's.
-                    print("::warning::\(screen.name): its way in was missing, so the app was opened again")
+                    // If one phone keeps doing it, VoiceOver may lose the tabs there too, so the warning names the phone.
+                    let phone = ProcessInfo.processInfo.environment
+                    print("::warning title=Way in missing, app opened again::\(screen.name) on "
+                          + "\(phone["SIMULATOR_DEVICE_NAME"] ?? "an unnamed phone"), iOS \(phone["SIMULATOR_RUNTIME_VERSION"] ?? "unknown"). "
+                          + "If this keeps happening on one phone, VoiceOver may lose it too.")
                     app.terminate()
                     openApp()
                     screen.parent(app)
