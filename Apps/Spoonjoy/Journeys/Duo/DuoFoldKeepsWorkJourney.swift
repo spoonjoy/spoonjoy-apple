@@ -277,22 +277,3 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         add(attachment)
     }
 }
-
-/// How many Cooks sheets were on screen each time the journey looked while the hinge moved. A sheet shown twice for
-/// under a second between two looks is missed, so the summary says how many looks there were.
-@MainActor
-private final class SheetWatch {
-    private var counts: [Int] = []
-
-    func record(_ count: Int) {
-        counts.append(count)
-    }
-
-    var most: Int {
-        counts.max() ?? 0
-    }
-
-    var summary: String {
-        "Sheets seen in \(counts.count) looks: \(counts.map(String.init).joined(separator: " "))"
-    }
-}
