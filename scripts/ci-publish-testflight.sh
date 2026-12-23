@@ -90,7 +90,11 @@ fi
 [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || fail "resolved build number is not numeric"
 export SPOONJOY_TESTFLIGHT_BUILD_NUMBER="$BUILD_NUMBER"
 
-printf 'Publishing Spoonjoy TestFlight build %s from this source revision\n' "$BUILD_NUMBER"
+# The version number comes from the kit, because Apple closes each number it approves (scripts/next-app-version.sh).
+APP_VERSION="$("$CONTROL_ROOT/scripts/next-app-version.sh" "$ROOT_DIR" "$BUNDLE_ID" "$ASC_CONFIG" "${SPOONJOY_SIGNING_XCCONFIG:-}")" \
+  || fail "could not work out the version number for this build"
+
+printf 'Publishing Spoonjoy %s TestFlight build %s from this source revision\n' "$APP_VERSION" "$BUILD_NUMBER"
 "$ROOT_DIR/scripts/check-apple-distribution-kit.sh" | tee "$ARTIFACT_DIR/check-apple-distribution-kit.log"
 "$ROOT_DIR/scripts/package-testflight-ios.sh" | tee "$ARTIFACT_DIR/package-testflight-ios.log"
 require_file "$IPA_PATH" "exported IPA"
@@ -237,6 +241,7 @@ jq -n \
   --arg releaseNotesArtifact "$RELEASE_NOTES_PATH" \
   --arg bundleId "$BUNDLE_ID" \
   --arg appId "$ASC_APP_ID" \
+  --arg version "$APP_VERSION" \
   --arg buildNumber "$BUILD_NUMBER" \
   --arg buildId "$BUILD_ID" \
   --arg buildBetaDetailId "$BUILD_BETA_DETAIL_ID" \
@@ -250,6 +255,7 @@ jq -n \
     releaseNotesArtifact: $releaseNotesArtifact,
     bundleId: $bundleId,
     appId: $appId,
+    version: $version,
     buildNumber: $buildNumber,
     buildId: $buildId,
     buildBetaDetailId: $buildBetaDetailId,

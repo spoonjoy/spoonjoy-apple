@@ -41,6 +41,15 @@ that is newer than the checked-in `CURRENT_PROJECT_VERSION`. CI uses a dynamic
 build number so TestFlight publishing does not require source-only build bump
 commits.
 
+CI also takes the version number from the kit. Apple closes a number once it
+approves it, and then refuses every build that carries it (error 90186, "The
+train version '1.3.1' is closed for new build submissions"), so
+`scripts/next-app-version.sh` asks `store next-version` before each archive: it
+answers the project's own `MARKETING_VERSION` while Apple still takes it, and
+the next one up after that (1.3.1, then 1.3.2). The iPhone and Mac builds of a
+commit ask separately and get the same number. Raise `MARKETING_VERSION` by hand
+only to name a bigger release, such as 1.4.
+
 ```bash
 scripts/check-apple-distribution-kit.sh
 
@@ -181,7 +190,7 @@ The workflow pins every external action to a full commit SHA. Its checkout of
 then built with pinned Node `22.17.1` from its lockfile under
 `.ci/apple-distribution-kit`. The complete generated `dist/` tree must match the
 audited aggregate SHA-256
-`b49093894fe012d68afe08ca1d9672877d3fef2543e27dec513802438b37601c`.
+`4b665855a7e50c142280ccb5423fce0debd5ab6213fb6e9a156593c6e2869517`.
 Only after the
 candidate verifier succeeds does the job prepare App Store Connect credentials,
 compute the next dynamic build number, archive the exact source, upload the IPA,
