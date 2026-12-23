@@ -60,9 +60,9 @@ struct PlatformNavigationView: View {
     @State private var isAddRecipePresented = false
     /// What someone has open that must outlast a change of layout. Folding an iPhone Duo or resizing an iPad window
     /// swaps the shell below and rebuilds every page, so a page's own state starts again. These are held here, above
-    /// that choice: the open editors' drafts, and the recipe whose Cooks sheet is up.
+    /// that choice: the open editors' drafts, and where the Cooks sheet is up.
     @State private var editorVisits = RecipeEditorVisitStore()
-    @State private var cookLogSheetRecipeID: String?
+    @State private var cookLogSheet: CookLogSheetPlace?
     /// What happened after a recipe row's Add to list, shown briefly over the page.
     @State private var listAddNotice: RecipeListAddNotice?
 #if os(iOS)
@@ -234,15 +234,11 @@ struct PlatformNavigationView: View {
         .onChange(of: currentShell.openEditorIdentities) { _, open in
             editorVisits.keep(only: open)
         }
-        // The Cooks sheet belongs to the recipe page on screen, so leaving that page closes it.
-        .onChange(of: navigation.route) { _, route in
-            guard let recipeID = cookLogSheetRecipeID else {
-                return
+        // The Cooks sheet belongs to the recipe page on screen, so going back or switching tabs closes it.
+        .onChange(of: cookLogSheet.map(currentShell.keeps) ?? true) { _, keeps in
+            if !keeps {
+                cookLogSheet = nil
             }
-            if case .recipeDetail(let id, _) = route, id == recipeID {
-                return
-            }
-            cookLogSheetRecipeID = nil
         }
         .overlay(alignment: .bottom) {
             if let listAddNotice {
@@ -725,7 +721,7 @@ struct PlatformNavigationView: View {
             compactTabRoot(for: tab)
                 // Must stay inside this NavigationStack's closure (see swappingRouteNavigationStack).
                 .navigationDestination(for: AppRoute.self) { route in
-                    compactPushedPage(for: route, recipeZoom: zoom)
+                    compactPushedPage(for: route, tab: tab, recipeZoom: zoom)
                 }
         }
         .environment(\.recipeZoomNamespace, zoom)
@@ -756,7 +752,7 @@ struct PlatformNavigationView: View {
     }
 
     @ViewBuilder private func compactTabRoot(for tab: CompactTab) -> some View {
-        let root = compactPage(for: compactTabs.root(for: tab))
+        let root = compactPage(for: compactTabs.root(for: tab), tab: tab)
             .navigationTitle(compactTabTitle(for: tab))
 #if os(iOS)
             // Every root but the Kitchen opens on its large display title, as web's pages do; it collapses inline as
@@ -791,8 +787,8 @@ struct PlatformNavigationView: View {
         }
     }
 
-    @ViewBuilder private func compactPushedPage(for route: AppRoute, recipeZoom: Namespace.ID) -> some View {
-        let page = compactPage(for: route)
+    @ViewBuilder private func compactPushedPage(for route: AppRoute, tab: CompactTab, recipeZoom: Namespace.ID) -> some View {
+        let page = compactPage(for: route, tab: tab)
             .navigationTitle(compactPushedTitle(for: route))
 #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -876,8 +872,8 @@ struct PlatformNavigationView: View {
         }
     }
 
-    private func compactPage(for route: AppRoute) -> some View {
-        destinationContent(for: route)
+    private func compactPage(for route: AppRoute, tab: CompactTab) -> some View {
+        destinationContent(for: route, tab: tab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if route == navigation.route && shouldShowShellOfflineStatus {
@@ -1436,7 +1432,8 @@ struct PlatformNavigationView: View {
         .background(KitchenTableTheme.page.ignoresSafeArea())
     }
 
-    private func recipeDetailRoute(id: String) -> some View {
+    /// `tab` is the tab whose stack holds the page, or nil for the wide layout's only page.
+    private func recipeDetailRoute(id: String, tab: CompactTab?) -> some View {
         RecipeDetailRouteView(
             recipeID: id,
             repository: recipeCatalogRepository,
@@ -1461,30 +1458,31 @@ struct PlatformNavigationView: View {
             shellOfflineIndicatorDisplay: offlineIndicatorState.display,
             cookLink: RecipePageCookLink(saved: savedCookProgress, record: recordCookProgress),
             isCookLogSheetPresented: Binding(
-                get: { cookLogSheetRecipeID == id },
+                get: { currentShell.presents(cookLogSheet, onPageFor: id, tab: tab) },
                 set: { isPresented in
                     if isPresented {
-                        cookLogSheetRecipeID = id
-                    } else if cookLogSheetRecipeID == id {
-                        cookLogSheetRecipeID = nil
+                        cookLogSheet = currentShell.cookLogSheetPlace(for: id)
+                    } else if currentShell.presents(cookLogSheet, onPageFor: id, tab: tab) {
+                        // Only the page showing the sheet closes it.
+                        cookLogSheet = nil
                     }
                 }
             )
         )
     }
 
-    private func destinationContent(for route: AppRoute) -> some View {
+    private func destinationContent(for route: AppRoute, tab: CompactTab? = nil) -> some View {
         // Type-erased on purpose. Unerased, every page's view type nests inside every tab's, and decoding that one
         // type name at launch overflowed an iPhone's 1 MB main-thread stack (1.2 to 1.3; the simulator's 8 MB hid it).
         // Erasing here keeps the shell's type shallow whatever the pages grow into.
-        AnyView(destinationRoute(for: route))
+        AnyView(destinationRoute(for: route, tab: tab))
             // A missing page offers the way back to the recipes.
             .environment(\.spoonjoyBackToRecipes) { openRoute(.recipes) }
             // A recipe row's long-press menu adds its ingredients to the shopping list.
             .environment(\.spoonjoyAddRecipeToList, addRecipeToList)
     }
 
-    @ViewBuilder private func destinationRoute(for route: AppRoute) -> some View {
+    @ViewBuilder private func destinationRoute(for route: AppRoute, tab: CompactTab?) -> some View {
         switch route {
         case .kitchen:
             KitchenView(
@@ -1529,7 +1527,7 @@ struct PlatformNavigationView: View {
                         dismiss: { pendingCoverUploads[id] = nil }
                     )
                 }
-                recipeDetailRoute(id: id)
+                recipeDetailRoute(id: id, tab: tab)
             }
         case .recipeDetail(let id, .cook):
             CookModeRouteView(

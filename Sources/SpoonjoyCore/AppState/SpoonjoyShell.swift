@@ -112,6 +112,43 @@ public struct SpoonjoyShell: Equatable {
     }
 }
 
+// MARK: - The Cooks sheet
+
+/// Where the Cooks sheet is up: the recipe, and the tab whose page opened it. The shell holds this above its choice of
+/// layout, so the sheet outlasts a page that a fold or a window resize rebuilds.
+public struct CookLogSheetPlace: Equatable, Sendable {
+    public let recipeID: String
+    public let tab: CompactTab
+
+    public init(recipeID: String, tab: CompactTab) {
+        self.recipeID = recipeID
+        self.tab = tab
+    }
+}
+
+extension SpoonjoyShell {
+    /// The place a recipe page on screen opens its Cooks sheet from: that recipe, on the selected tab.
+    public func cookLogSheetPlace(for recipeID: String) -> CookLogSheetPlace {
+        CookLogSheetPlace(recipeID: recipeID, tab: compactTabs.selectedTab)
+    }
+
+    /// Whether the sheet stays up: its recipe page is still the page on screen, on the tab that opened it. Going back,
+    /// switching tabs or opening anything else closes it.
+    public func keeps(_ sheet: CookLogSheetPlace) -> Bool {
+        route == .recipeDetail(id: sheet.recipeID, presentation: .detail) && compactTabs.selectedTab == sheet.tab
+    }
+
+    /// Whether one recipe page presents the sheet. Each tab keeps its own stack, so the same recipe can be open on two
+    /// tabs at once; only the page on the sheet's tab presents it. `tab` is nil for the wide layout's page, which is
+    /// the only one there.
+    public func presents(_ sheet: CookLogSheetPlace?, onPageFor recipeID: String, tab: CompactTab?) -> Bool {
+        guard let sheet, sheet.recipeID == recipeID, keeps(sheet) else {
+            return false
+        }
+        return tab == nil || tab == sheet.tab
+    }
+}
+
 // MARK: - Cook mode
 
 extension SpoonjoyShell {
