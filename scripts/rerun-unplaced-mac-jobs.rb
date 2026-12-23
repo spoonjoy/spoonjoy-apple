@@ -14,12 +14,12 @@
 # With --sweep (after every Native run, same workflow) it also catches a job GitHub neither places nor cancels: on
 # 2026-11-24 #460's Reins journeys sat queued with no runner for over an hour while other macos-26 jobs were placed,
 # and at the head of a lane it held other pull requests' checks. A pull request's Native run
-# whose hosted macOS job has been queued for a runner over STUCK_MINUTES, while fewer than HOSTED_MAC_CAP hosted macOS
-# jobs run, is cancelled and its failed jobs rerun. A job pending in its lane's concurrency group is waiting its turn,
-# not stuck, and is never touched. A Native run whose pull request is closed, or has a
-# newer commit, is cancelled: GitHub runs no pull_request workflow for a conflicted pull request, closing included, so
-# neither pr-closed.yml nor Native's own cancel-in-progress stops those (#497's run held lane c3 for over two hours on
-# 2026-12-15).
+# whose required macOS job has been queued for a runner over STUCK_MINUTES, while fewer than HOSTED_MAC_CAP hosted macOS
+# jobs run, is cancelled and its failed jobs rerun. The optional checks wait hours for their lanes, and GitHub counts
+# that wait in started_at, so they can't be told from stuck ones and are never restarted. A Native run whose pull request
+# is closed, or has a newer commit, is cancelled: GitHub runs no pull_request workflow for a conflicted pull request,
+# closing included, so neither pr-closed.yml nor Native's own cancel-in-progress stops those (#497's run held lane c3
+# for over two hours on 2026-12-15).
 require "json"
 require "open3"
 require "time"
@@ -27,7 +27,9 @@ require "time"
 module RerunUnplacedMacJobs
   UNPLACED = "was not acquired by Runner"
   LAST_ATTEMPT = 3
-  STUCK_MINUTES = 20
+  # Required jobs that went on to pass waited up to 60 minutes for a Mac from 2026-12-20 to 12-23.
+  STUCK_MINUTES = 60
+  REQUIRED_MAC_JOBS = ["Swift tests", "Reins journeys", "Native scenario verifier", "App bundle"].freeze
   # GitHub Free runs at most 5 macOS jobs at once across the org (xcode-27 included); at the cap, waiting is expected.
   HOSTED_MAC_CAP = 5
   HOSTED_MAC_LABEL = /\A(macos-|xcode-)/
@@ -38,11 +40,11 @@ module RerunUnplacedMacJobs
     Array(job["labels"]).any? { |label| label.match?(HOSTED_MAC_LABEL) }
   end
 
-  # Hosted macOS jobs waiting for a runner (not pending in a lane) for more than STUCK_MINUTES.
+  # Required hosted macOS jobs waiting for a runner for more than STUCK_MINUTES.
   def stuck_jobs(jobs, now: Time.now)
     jobs.select do |job|
       job["status"] == "queued" && job["runner_name"].to_s.empty? && hosted_mac?(job) &&
-        now - Time.parse(job["started_at"]) > STUCK_MINUTES * 60
+        REQUIRED_MAC_JOBS.include?(job["name"]) && now - Time.parse(job["started_at"]) > STUCK_MINUTES * 60
     end
   end
 
