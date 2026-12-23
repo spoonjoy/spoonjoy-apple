@@ -58,7 +58,7 @@ module ReleaseTrainBuilds
   end
 
   # Reads publish summary artifacts with the gh CLI (GH_TOKEN with actions: read). Artifacts are found by name, so
-  # any run within artifact retention (90 days) counts, release branch runs included.
+  # any run within artifact retention (90 days) counts.
   class GitHubArtifacts
     def initialize(repository)
       @repository = repository

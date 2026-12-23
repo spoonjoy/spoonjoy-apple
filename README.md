@@ -81,9 +81,9 @@ swift package resolve && swift build -c release --package-path .build/checkouts/
 
 ## Release
 
-Every green Native run on `main` publishes that exact commit to the internal TestFlight group. What to Test, and the App Store's What's New when a version is staged, are assembled from the changelog fragments in [`changes/`](changes/README.md). `docs/apple-distribution.md` describes the pipeline, the evidence it checks, and how to roll back with a manual dispatch.
+Every green Native run on `main` publishes that exact commit to the internal TestFlight group. Each build that is fit goes on to App Review and the App Store by itself, on iPhone and Mac. What to Test and the App Store's What's New are assembled from the changelog fragments in [`changes/`](changes/README.md). `docs/apple-distribution.md` describes the pipeline, the evidence it checks, and how to roll back with a manual dispatch.
 
-`main` is version 1.3.2. A fix for a version with App Review goes on that version's release branch, such as `release/1.3` (the open `app-review` issues show each platform's version under review; today there are none). Open the pull request against that branch, then dispatch TestFlight, "Stage App Store listing" or "Submit for App Review" with `release_branch` set to it; all three build or read from that branch ([Release branches](docs/apple-distribution.md#release-branches)).
+`main` is the only thing that ships. A fix for a version App Review rejected merges to `main` like any other change, with "Fixes #<the `app-review` issue>", and the first build that contains it is sent ([App Review](docs/apple-distribution.md#app-review)). apple-distribution-kit numbers each build's version; the project's number is raised only to name a bigger release.
 
 ## License
 

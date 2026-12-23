@@ -1,17 +1,16 @@
 # frozen_string_literal: true
 
-# Run: ruby scripts/test/release_branch_workflow_test.rb
+# Run: ruby scripts/test/release_workflow_test.rb
 #
-# main builds the next version; a version already in App Review gets its fixes from a release/<version> branch.
-# These tests hold the workflows that publish, stage and submit a release to the same release_branch contract.
+# main is the only thing that ships. These tests hold the workflows that publish a build and stage the listing to
+# that, and the project's files to one version number.
 require "json"
 require "minitest/autorun"
 require "yaml"
 
-class ReleaseBranchWorkflowTest < Minitest::Test
+class ReleaseWorkflowTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
   MAIN_VERSION = "1.3.2"
-  BRANCH_PATTERN = "^release/[0-9][0-9A-Za-z.-]*$"
 
   def workflow(name)
     YAML.safe_load(File.read(File.join(ROOT, ".github/workflows", name)), aliases: true)
@@ -26,14 +25,19 @@ class ReleaseBranchWorkflowTest < Minitest::Test
     File.read(File.join(ROOT, ".github/workflows", name))
   end
 
-  def test_mac_job_runs_for_release_branch
-    mac = workflow("testflight.yml").fetch("jobs").fetch("publish-mac-app-store")
-    refute_includes mac.fetch("if"), "release_branch"
-    refute_match(/iOS only/, dispatch_inputs("testflight.yml").fetch("release_branch").fetch("description"))
+  # A fix for a version with App Review merges to main, and the first build that contains it is sent
+  # (docs/apple-distribution.md#app-review). No workflow builds, publishes or stages from another branch.
+  def test_main_is_the_only_branch_that_ships
+    assert_equal ["main"], workflow("native.yml").fetch(true).fetch("push").fetch("branches")
+    %w[testflight.yml stage-app-store-listing.yml store-scenes.yml].each do |name|
+      refute_match(%r{release_branch|RELEASE_BRANCH|release/}, source(name), name)
+    end
+    refute File.exist?(File.join(ROOT, ".github/workflows/release-train-drift.yml")),
+           "iPhone and Mac are sent separately, so their versions and states differ all the time"
   end
 
-  # A release branch cut before the Mac App Store target (#154) has no Mac export options. Its dispatch publishes
-  # iOS and skips the Mac upload with a notice instead of failing the run (#255).
+  # A rollback to a main commit from before the Mac App Store target (#154) has no Mac export options. Its dispatch
+  # publishes iOS and skips the Mac upload with a notice instead of failing the run (#255).
   def test_mac_job_skips_a_source_without_a_mac_app_store_target
     steps = workflow("testflight.yml").fetch("jobs").fetch("publish-mac-app-store").fetch("steps")
     names = steps.map { |step| step["name"] }
@@ -61,18 +65,11 @@ class ReleaseBranchWorkflowTest < Minitest::Test
     refute_match(/steps\.candidate\.outputs\.superseded/, steps[(gate_index + 1)..].map { |step| step.fetch("if", "") }.join("\n"))
   end
 
-  def test_listing_workflows_accept_release_branch
-    assert_includes source("testflight.yml"), BRANCH_PATTERN
-    %w[stage-app-store-listing.yml].each do |name|
-      input = dispatch_inputs(name).fetch("release_branch")
-      assert_equal false, input.fetch("required"), name
-      text = source(name)
-      assert_includes text, BRANCH_PATTERN, "#{name} must validate release_branch like testflight.yml"
-      assert_match(/--branch "\$\{RELEASE_BRANCH:-main\}"/, text, "#{name} must gate the release branch head, or main")
-      assert_match(%r{ref: \$\{\{ steps\.green\.outputs\.sha \}\}}, text, "#{name} must check out the commit proven green")
-      assert_match(%r{--listing release-source/distribution/app-store/listing\.json}, text,
-                   "#{name} must read the release branch's listing")
-    end
+  def test_staging_reads_the_listing_from_the_commit_proven_green
+    text = source("stage-app-store-listing.yml")
+    assert_includes text, 'ruby scripts/require-green-commit.rb --repository "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"'
+    assert_match(%r{ref: \$\{\{ steps\.green\.outputs\.sha \}\}}, text, "it must check out the commit proven green")
+    assert_match(%r{--listing release-source/distribution/app-store/listing\.json}, text)
     assert_match(%r{checked_in=release-source/distribution/app-store/screenshots}, source("stage-app-store-listing.yml"))
     assert_includes source("stage-app-store-listing.yml"), 'node release-source/scripts/store-frames/render.mjs'
     assert_includes source("stage-app-store-listing.yml"), '--screenshots "${{ steps.frames.outputs.dir }}"'
