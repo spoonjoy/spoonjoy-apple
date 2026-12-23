@@ -5,9 +5,16 @@ name: Launch smoke
 # iPhones and iPads stop at 27.0), launches it three times signed out, and fails if it stops running or leaves a crash
 # report, or if its first sync fails instead of reaching the sign-in screen.
 on:
-  # Pull requests run this from Native, after every required check passes (see native.yml); main runs it from
-  # after-testflight.yml, once TestFlight has had the runners.
+  # Pull requests run this from Native, after every required check passes (see native.yml). TestFlight runs it for
+  # each commit of main it publishes, with `ref` naming that commit: a build goes on to the App Store only when the
+  # same commit passed here (testflight.yml, "Record the builds fit for the App Store").
   workflow_call:
+    inputs:
+      ref:
+        description: The commit to build and launch. Left out, the commit the calling run is on.
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
 
 permissions:
@@ -24,10 +31,11 @@ jobs:
     # The three families install the same Release app, so it is built once and shared.
     name: Launch smoke (build the Release app)
     runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml.
+    # Lane c: see the note at the top of native.yml. A TestFlight run's copy takes a group of its own, like main's
+    # other jobs: the build it judges is already on its way to people.
     concurrency:
       group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
+        ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.ref != '')
         && format('launch-smoke-build-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
         || 'spoonjoy-macos-lane-c3' }}
       queue: max
@@ -35,8 +43,11 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
+      # A named commit is never skipped: a skipped job passes, and a pass here sends the build to the App Store.
       - uses: ./.github/actions/skip-if-superseded
+        if: inputs.ref == ''
       - uses: ./.github/actions/select-xcode
         if: env.SPOONJOY_SUPERSEDED != 'true'
       - name: Build the Release app for the simulator
@@ -76,10 +87,11 @@ jobs:
     name: Launch smoke (${{ matrix.family }})
     needs: build
     runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml.
+    # Lane c: see the note at the top of native.yml. A TestFlight run's copy takes a group of its own, like main's
+    # other jobs: the build it judges is already on its way to people.
     concurrency:
       group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
+        ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.ref != '')
         && format('launch-smoke-launch-smoke-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
         || 'spoonjoy-macos-lane-c3' }}
       queue: max
@@ -91,8 +103,11 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
+      # A named commit is never skipped: a skipped job passes, and a pass here sends the build to the App Store.
       - uses: ./.github/actions/skip-if-superseded
+        if: inputs.ref == ''
       - uses: ./.github/actions/select-xcode
         if: env.SPOONJOY_SUPERSEDED != 'true'
       - name: Create a ${{ matrix.family }} on the newest iOS runtime
