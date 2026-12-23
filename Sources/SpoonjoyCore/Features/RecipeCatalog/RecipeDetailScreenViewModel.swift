@@ -173,6 +173,14 @@ public struct RecipeDetailSpoonSummary: Equatable, Sendable {
     public let rows: [RecipeDetailSpoonRow]
 }
 
+extension RecipeDetailSpoonSummary {
+    init(recipe: Recipe) {
+        rows = recipe.recentSpoons
+            .filter { $0.deletedAt == nil }
+            .map(RecipeDetailSpoonRow.init(spoon:))
+    }
+}
+
 public struct RecipeDetailSpoonRow: Identifiable, Equatable, Sendable {
     public let id: String
     public let spoon: RecipeDetailRecentSpoon
@@ -258,7 +266,7 @@ public struct RecipeDetailActions: Equatable, Sendable {
 }
 
 public struct RecipeDetailScreenViewModel: Equatable, Sendable {
-    public let recipe: Recipe
+    public internal(set) var recipe: Recipe
     public let id: String
     public let title: String
     public let description: String?
@@ -271,7 +279,7 @@ public struct RecipeDetailScreenViewModel: Equatable, Sendable {
     /// plain text.
     public let unlinkedSourceHost: String?
     public let stepSections: [RecipeDetailStepSection]
-    public let spoonSummary: RecipeDetailSpoonSummary
+    public internal(set) var spoonSummary: RecipeDetailSpoonSummary
     public let cookbookSave: RecipeDetailCookbookSaveState
     public let hasIngredientsInShoppingList: Bool
     public let actionContext: RecipeDetailContext
@@ -310,11 +318,7 @@ public struct RecipeDetailScreenViewModel: Equatable, Sendable {
         let host = recipe.attribution.sourceHost?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         unlinkedSourceHost = sourceLink == nil && !host.isEmpty ? host : nil
         stepSections = recipe.steps.map(RecipeDetailStepSection.init(step:))
-        spoonSummary = RecipeDetailSpoonSummary(
-            rows: recipe.recentSpoons
-                .filter { $0.deletedAt == nil }
-                .map(RecipeDetailSpoonRow.init(spoon:))
-        )
+        spoonSummary = RecipeDetailSpoonSummary(recipe: recipe)
         cookbookSave = RecipeDetailCookbookSaveState(
             availableCookbooks: context.availableCookbooks,
             savedCookbookIDs: context.savedInCookbookIDs

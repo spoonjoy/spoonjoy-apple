@@ -96,6 +96,53 @@ struct RecipeCatalogDetailTests {
         ))
     }
 
+    @Test("a saved copy of a recipe keeps the cooks the page loaded")
+    func savedCopyKeepsTheCooksThePageLoaded() throws {
+        let recipe = try Self.recipeDetail()
+        let loaded = recipe.recentSpoons
+        let synced = RecipeDetailScreenViewModel(recipe: recipe.replacingRecentSpoons([]))
+
+        #expect(synced.spoonSummary.rows.isEmpty)
+        #expect(synced.keepingCooks(loaded).spoonSummary.rows.map(\.id) == loaded.map(\.id))
+        #expect(synced.keepingCooks(loaded).recipe.recentSpoons == loaded)
+    }
+
+    @Test("a waiting change to a cook wins over the loaded one, and other recipes' cooks stay out")
+    func waitingChangeToACookWins() throws {
+        let recipe = try Self.recipeDetail()
+        let cook = try #require(recipe.recentSpoons.first)
+        let deleted = Self.cook(like: cook, recipeID: recipe.id, deletedAt: "2026-06-01T00:00:00.000Z")
+        let elsewhere = Self.cook(like: cook, id: "spoon_elsewhere", recipeID: "recipe_other")
+        let later = Self.cook(like: cook, id: "spoon_later", recipeID: recipe.id, cookedAt: "2099-01-01T00:00:00.000Z")
+
+        let kept = recipe.replacingRecentSpoons([deleted]).keepingCooks([cook, elsewhere, later])
+
+        #expect(kept.recentSpoons == [later, deleted])
+        #expect(RecipeDetailScreenViewModel(recipe: kept).spoonSummary.rows.map(\.id) == ["spoon_later"])
+    }
+
+    private static func cook(
+        like cook: RecipeDetailRecentSpoon,
+        id: String? = nil,
+        recipeID: String,
+        cookedAt: String? = nil,
+        deletedAt: String? = nil
+    ) -> RecipeDetailRecentSpoon {
+        RecipeDetailRecentSpoon(
+            id: id ?? cook.id,
+            chefID: cook.chefID,
+            recipeID: recipeID,
+            cookedAt: cookedAt ?? cook.cookedAt,
+            photoURL: cook.photoURL,
+            note: cook.note,
+            nextTime: cook.nextTime,
+            deletedAt: deletedAt,
+            createdAt: cook.createdAt,
+            updatedAt: cook.updatedAt,
+            chef: cook.chef
+        )
+    }
+
     @Test("detail screen view model exposes current web read parity without inventing comments")
     func detailScreenViewModelExposesCurrentWebReadParityWithoutInventingComments() throws {
         let recipe = try Self.recipeDetail()
