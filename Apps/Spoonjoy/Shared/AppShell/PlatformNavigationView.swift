@@ -3470,14 +3470,16 @@ struct CookSheetMorph: ViewModifier, Animatable {
             ZStack(alignment: .top) {
                 KitchenTableTheme.ink
                     .allowsHitTesting(false)
-                Label("Cook", systemImage: "play.fill")
-                    .font(.headline)
-                    .foregroundStyle(KitchenTableTheme.onInk)
-                    .frame(width: start.width, height: start.height)
-                    // Behind the open page nobody sees it, yet Ouro Feel still found it, under the clock.
-                    .opacity(p >= 0.999 ? 0 : 1)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                // Gone once the page is open: nobody sees it behind the page, but Ouro Feel found it there, under the clock.
+                if p < 0.999 {
+                    Label("Cook", systemImage: "play.fill")
+                        .font(.headline)
+                        .foregroundStyle(KitchenTableTheme.onInk)
+                        .frame(width: start.width, height: start.height)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.identity)
+                }
                 KitchenTableTheme.page
                     .opacity(sheet)
                     .opacity(paper)
