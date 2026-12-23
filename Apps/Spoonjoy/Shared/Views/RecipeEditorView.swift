@@ -4,8 +4,32 @@ import SpoonjoyCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The open editors' drafts, held by the shell above its choice of layout. Folding an iPhone Duo or resizing an iPad
+/// window swaps that layout and rebuilds the editor, which then starts again from what the cook had typed.
+/// It is a plain reference the shell never observes, so typing does not redraw the shell.
+@MainActor
+final class RecipeEditorVisitStore {
+    private var visits = RecipeEditorVisits()
+
+    func visit(_ identity: String) -> RecipeEditorVisits.Visit? {
+        visits[identity]
+    }
+
+    func record(_ visit: RecipeEditorVisits.Visit, for identity: String) {
+        visits.record(visit, for: identity)
+    }
+
+    /// Forgets every editor that was saved, cancelled or replaced.
+    func keep(only identities: Set<String>) {
+        visits.keep(only: identities)
+    }
+}
+
 struct RecipeEditorView: View {
     let viewModel: RecipeEditorViewModel
+    /// Where this visit's draft is kept while the shell rebuilds the editor, and the visit's name there.
+    let visits: RecipeEditorVisitStore?
+    let visitIdentity: String
     let mutationDidPlan: @MainActor @Sendable (RecipeEditorMutationPlan) async throws -> Void
     let mutationsDidQueue: @MainActor @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult
     let conflictDidDiscardLocalChange: @MainActor @Sendable (RecipeEditorConflict) async throws -> Void
@@ -34,6 +58,8 @@ struct RecipeEditorView: View {
 
     init(
         viewModel: RecipeEditorViewModel,
+        visits: RecipeEditorVisitStore? = nil,
+        visitIdentity: String = "",
         mutationDidPlan: @escaping @MainActor @Sendable (RecipeEditorMutationPlan) async throws -> Void,
         mutationsDidQueue: @escaping @MainActor @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult,
         conflictDidDiscardLocalChange: @escaping @MainActor @Sendable (RecipeEditorConflict) async throws -> Void,
@@ -50,8 +76,12 @@ struct RecipeEditorView: View {
         self.close = close
         self.shellOfflineIndicatorState = shellOfflineIndicatorState
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
-        _draft = State(initialValue: viewModel.draft)
-        _openedViewModel = State(initialValue: viewModel)
+        self.visits = visits
+        self.visitIdentity = visitIdentity
+        // A rebuilt editor picks up the visit it was showing; a new visit starts from the recipe.
+        let visit = visits?.visit(visitIdentity)
+        _draft = State(initialValue: visit?.draft ?? viewModel.draft)
+        _openedViewModel = State(initialValue: visit?.opened ?? viewModel)
     }
 
     var body: some View {
@@ -84,6 +114,9 @@ struct RecipeEditorView: View {
         .background(KitchenTableTheme.page.ignoresSafeArea())
         // The scrolled editor would show through the glass behind Cancel, the title and Save.
         .paperTopEdge()
+        .onChange(of: draft, initial: true) { _, draft in
+            visits?.record(RecipeEditorVisits.Visit(opened: openedViewModel, draft: draft), for: visitIdentity)
+        }
         .navigationTitle(draft.recipeID == nil ? "New Recipe" : "Edit Recipe")
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

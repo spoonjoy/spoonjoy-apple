@@ -110,7 +110,11 @@ struct RecipeDetailRouteView: View {
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
     let shellOfflineIndicatorDisplay: OfflineIndicatorDisplay?
     let cookLink: RecipePageCookLink?
+    /// Whether the Cooks sheet is up, held by the shell so the sheet outlasts a rebuilt page. Without it (a preview),
+    /// the page holds it.
+    let isCookLogSheetPresented: Binding<Bool>?
 
+    @State private var ownCookLogSheetPresented = false
     @State private var routeState: RecipeDetailRouteState
     @State private var errorMessage: String?
     @Environment(\.moderation) private var moderation
@@ -139,7 +143,8 @@ struct RecipeDetailRouteView: View {
         performShoppingAction: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {},
         shellOfflineIndicatorDisplay: OfflineIndicatorDisplay? = nil,
-        cookLink: RecipePageCookLink? = nil
+        cookLink: RecipePageCookLink? = nil,
+        isCookLogSheetPresented: Binding<Bool>? = nil
     ) {
         self.recipeID = recipeID
         self.repository = repository
@@ -161,6 +166,7 @@ struct RecipeDetailRouteView: View {
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
         self.shellOfflineIndicatorDisplay = shellOfflineIndicatorDisplay
         self.cookLink = cookLink
+        self.isCookLogSheetPresented = isCookLogSheetPresented
         _routeState = State(initialValue: initialViewModel.map(RecipeDetailRouteState.loaded) ?? .loading(snapshotTitle: loadingTitle))
     }
 
@@ -183,7 +189,8 @@ struct RecipeDetailRouteView: View {
                     performShoppingAction: performShoppingAction,
                     onDismissOfflineIndicator: onDismissOfflineIndicator,
                     shellOfflineIndicatorDisplay: shellOfflineIndicatorDisplay,
-                    cookLink: cookLink
+                    cookLink: cookLink,
+                    isCookLogSheetPresented: isCookLogSheetPresented ?? $ownCookLogSheetPresented
                 )
             case .loading(let snapshotTitle):
                 let loadingTitle = snapshotTitle
@@ -312,12 +319,13 @@ struct RecipeDetailView: View {
     /// The cook's progress this page reads and writes, shared with cook mode. Without it (a preview), the page keeps its
     /// checks for as long as it shows.
     var cookLink: RecipePageCookLink? = nil
+    /// Whether the Cooks sheet is up. The shell holds it, so the sheet outlasts a page rebuilt by a fold or a resize.
+    @Binding var isCookLogSheetPresented: Bool
 
     @State private var actionErrorMessage: String?
     @State private var actionStatusMessage: String?
     @State private var activeConfirmationDialog: RecipeActionConfirmationDialog?
     @State private var isCookbookSaveSheetPresented = false
-    @State private var isCookLogSheetPresented = false
     @State private var didPresentCookLogForScreenshot = false
     @State private var localSavedCookbookIDs: Set<String>?
     @State private var localHasIngredientsInShoppingList: Bool?
