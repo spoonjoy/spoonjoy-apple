@@ -12,14 +12,13 @@
 # scripts/test/rerun_unplaced_mac_jobs_test.rb)
 #
 # With --sweep (after every Native run, same workflow) it also catches a job GitHub neither places nor cancels: on
-# 2026-11-24 #460's Reins journeys sat queued with no runner for over an hour while other macos-26 jobs were placed,
-# and at the head of a lane it held other pull requests' checks. A pull request's Native run
-# whose required macOS job has been queued for a runner over STUCK_MINUTES, while fewer than HOSTED_MAC_CAP hosted macOS
-# jobs run, is cancelled and its failed jobs rerun. The optional checks wait hours for their lanes, and GitHub counts
-# that wait in started_at, so they can't be told from stuck ones and are never restarted. A Native run whose pull request
-# is closed, or has a newer commit, is cancelled: GitHub runs no pull_request workflow for a conflicted pull request,
-# closing included, so neither pr-closed.yml nor Native's own cancel-in-progress stops those (#497's run held lane c3
-# for over two hours on 2026-12-15).
+# 2026-11-24 #460's Reins journeys sat queued with no runner for over an hour while other macos-26 jobs were placed. A
+# pull request's Native run whose required macOS job has been queued for a runner over STUCK_MINUTES, while fewer than
+# HOSTED_MAC_CAP hosted macOS jobs run, is cancelled and its failed jobs rerun. The optional checks wait hours for
+# their lanes, and GitHub counts that wait in started_at, so they can't be told from stuck ones and are never
+# restarted: no merge waits on them. A Native run whose pull request is closed, or has a newer commit, is cancelled:
+# GitHub runs no pull_request workflow for a conflicted pull request, closing included, so neither pr-closed.yml nor
+# Native's own cancel-in-progress stops those (#497's run held lane c3 for over two hours on 2026-12-15).
 require "json"
 require "open3"
 require "time"
@@ -27,8 +26,8 @@ require "time"
 module RerunUnplacedMacJobs
   UNPLACED = "was not acquired by Runner"
   LAST_ATTEMPT = 3
-  # Required jobs that went on to pass waited up to 60 minutes for a Mac from 2026-12-20 to 12-23.
-  STUCK_MINUTES = 60
+  # Reins journeys waited 96 minutes for a Mac on 2026-12-22 and then passed (run 51002920856).
+  STUCK_MINUTES = 100
   REQUIRED_MAC_JOBS = ["Swift tests", "Reins journeys", "Native scenario verifier", "App bundle"].freeze
   # GitHub Free runs at most 5 macOS jobs at once across the org (xcode-27 included); at the cap, waiting is expected.
   HOSTED_MAC_CAP = 5
