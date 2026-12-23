@@ -8749,16 +8749,18 @@ private actor GatedLaunchSyncTransport: NativeSyncTransport {
 }
 
 extension NativeLiveStoreTests {
-    /// Waits on the clock, not a yield count, so a busy parallel run cannot look at the screen too early.
+    /// Gives up after 2,000 turns of the main actor, each at least 5 ms apart (10 seconds or more), not at a time on
+    /// the clock. The launch needs the main actor too, so when a starved runner holds it for minutes, this waits as well.
+    @MainActor
     private static func waitForGate(_ gate: LaunchNetworkGate) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !(await gate.isWaiting) {
-            guard ContinuousClock.now < deadline else {
-                Issue.record("The launch never reached the network call it was meant to wait on.")
-                throw CancellationError()
+        for _ in 0..<2_000 {
+            if await gate.isWaiting {
+                return
             }
             try await Task.sleep(for: .milliseconds(5))
         }
+        Issue.record("The launch never reached the network call it was meant to wait on.")
+        throw CancellationError()
     }
 
     @MainActor
@@ -8797,8 +8799,11 @@ extension NativeLiveStoreTests {
                 }
             )
             // If the action waited on the refresh it would never answer; this lets the test fail instead of hang.
-            let safety = Task {
-                try? await Task.sleep(for: .seconds(15))
+            // It counts main-actor turns for the same reason as `waitForGate`, and allows more of them.
+            let safety = Task { @MainActor in
+                for _ in 0..<3_000 {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
                 await gate.release()
             }
 
