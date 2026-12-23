@@ -20,8 +20,15 @@ enum DuoHinge {
     private static var sequence = 0
 
     /// Moves the hinge and waits until the simulator has settled in the new posture.
-    static func set(_ posture: Posture, file: StaticString = #filePath, line: UInt = #line) throws {
-        try send(posture.rawValue, file: file, line: line)
+    /// `sample` runs each time the wait checks for the driver's answer (about once a second), so a journey can watch
+    /// the screen while the hinge moves, not only once it has settled.
+    static func set(
+        _ posture: Posture,
+        sampling sample: (@MainActor @Sendable () -> Void)? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        try send(posture.rawValue, sampling: sample, file: file, line: line)
     }
 
     /// Turns the Duo a quarter turn clockwise, as Device Hub's Rotate Right does. The open Duo starts held sideways,
@@ -73,7 +80,12 @@ enum DuoHinge {
         try send("session", file: file, line: line)
     }
 
-    private static func send(_ request: String, file: StaticString, line: UInt) throws {
+    private static func send(
+        _ request: String,
+        sampling sample: (@MainActor @Sendable () -> Void)? = nil,
+        file: StaticString,
+        line: UInt
+    ) throws {
         let directory = try requestDirectory()
         sequence += 1
         let base = directory.appendingPathComponent(String(format: "%02d", sequence))
@@ -81,7 +93,11 @@ enum DuoHinge {
         try Data(request.utf8).write(to: base.appendingPathExtension("request"), options: .atomic)
         let path = done.path
         let answered = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: path) },
+            predicate: NSPredicate { _, _ in
+                // XCTWaiter evaluates the predicate on the main thread, where the journey waits.
+                MainActor.assumeIsolated { sample?() }
+                return FileManager.default.fileExists(atPath: path)
+            },
             object: nil
         )
         XCTAssertEqual(

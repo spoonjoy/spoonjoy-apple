@@ -524,6 +524,11 @@ final class JourneyApp {
         testCase.add(attachment)
     }
 
+    /// How many elements carry this identifier right now.
+    func count(_ id: String) -> Int {
+        query(id).count
+    }
+
     func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         waitFor(id, timeout: Self.launchTimeout, "\(id) did not appear. Screen: \(screen)", file: file, line: line)
         element(id).tap()

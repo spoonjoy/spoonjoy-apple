@@ -99,14 +99,26 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         journey.enterText(note, into: JourneyID.cookLogNote)
         try capture("fold-cooklog-1-closed")
 
-        // UI: opened, the sheet is still up with the note in it.
-        try DuoHinge.set(.open)
+        // UI: opened, the sheet is still up with the note in it, and it was never on screen twice on the way.
+        let opening = SheetWatch()
+        try DuoHinge.set(.open, sampling: { opening.record(journey.count(JourneyID.cookLogDone)) })
         try capture("fold-cooklog-2-opened")
+        attachText("fold-cooklog-2-sheets-while-opening", opening.summary)
+        XCTAssertLessThanOrEqual(
+            opening.most, 1,
+            "While the Duo opened, the Cooks sheet was on screen more than once. \(opening.summary)"
+        )
         assertCookLogSheetKept(journey, note: note, after: "opening the Duo")
 
         // UI: shut again, the same.
-        try DuoHinge.set(.closed)
+        let shutting = SheetWatch()
+        try DuoHinge.set(.closed, sampling: { shutting.record(journey.count(JourneyID.cookLogDone)) })
         try capture("fold-cooklog-3-closed-again")
+        attachText("fold-cooklog-3-sheets-while-shutting", shutting.summary)
+        XCTAssertLessThanOrEqual(
+            shutting.most, 1,
+            "While the Duo shut, the Cooks sheet was on screen more than once. \(shutting.summary)"
+        )
         assertCookLogSheetKept(journey, note: note, after: "shutting the Duo")
 
         // The half-written cook is there after a cold start too.
@@ -256,5 +268,31 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
     private func capture(_ name: String) throws {
         try DuoHinge.shot(name)
         try DuoHinge.attachShot(name, to: self)
+    }
+
+    private func attachText(_ name: String, _ text: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+/// How many Cooks sheets were on screen each time the journey looked while the hinge moved. A sheet shown twice for
+/// under a second between two looks is missed, so the summary says how many looks there were.
+@MainActor
+private final class SheetWatch {
+    private var counts: [Int] = []
+
+    func record(_ count: Int) {
+        counts.append(count)
+    }
+
+    var most: Int {
+        counts.max() ?? 0
+    }
+
+    var summary: String {
+        "Sheets seen in \(counts.count) looks: \(counts.map(String.init).joined(separator: " "))"
     }
 }
