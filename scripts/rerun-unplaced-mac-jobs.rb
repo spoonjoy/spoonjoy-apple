@@ -11,7 +11,7 @@
 # Run: ruby scripts/rerun-unplaced-mac-jobs.rb (in rerun-unplaced-mac-jobs.yml; tests in
 # scripts/test/rerun_unplaced_mac_jobs_test.rb)
 #
-# With --sweep (every 10 minutes, from the same workflow) it also catches a job GitHub neither places nor cancels: on
+# With --sweep (after every Native run, same workflow) it also catches a job GitHub neither places nor cancels: on
 # 2026-11-24 #460's Reins journeys sat queued with no runner for over an hour while other macos-26 jobs were placed,
 # and at the head of a lane it held other pull requests' checks. A pull request's Native run
 # whose hosted macOS job has been queued for a runner over STUCK_MINUTES, while fewer than HOSTED_MAC_CAP hosted macOS

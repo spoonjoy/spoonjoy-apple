@@ -6,8 +6,9 @@ name: Rerun unplaced macOS jobs
 # already out of the queue by then, so the Ouro Current app puts its pull request back in the queue instead.
 #
 # Sometimes GitHub neither places such a job nor cancels it (#460's Reins journeys, over an hour on 2026-11-24), and it
-# holds its lane's group meanwhile. Every 10 minutes the sweep restarts a pull request's Native run whose hosted macOS
-# job has waited over 20 minutes for a runner while fewer than 5 hosted macOS jobs run.
+# holds its lane's group meanwhile. Whenever a Native run finishes, the sweep restarts a pull request's Native run whose
+# hosted macOS job has waited over 20 minutes for a runner while fewer than 5 hosted macOS jobs run. The schedule is
+# only a fallback: GitHub starts it 1 to 6 times a day, not every 10 minutes (#562).
 # It also cancels a Native run whose pull request is closed or has a newer commit, which nothing else does for a
 # conflicted pull request.
 on:
@@ -53,7 +54,6 @@ jobs:
         run: ruby scripts/rerun-unplaced-mac-jobs.rb
 
   sweep:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:

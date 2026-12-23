@@ -6,7 +6,7 @@ name: Pull request closed
 # Native runs stop here instead of holding macOS runners that main's Native run (and then TestFlight) needs.
 # Only pull_request runs of the closed head are touched; main and release runs never are.
 # GitHub runs no pull_request workflow for a conflicted pull request, closing included, and its default policy blocks
-# pull_request_target on a public repository; the 10-minute sweep (rerun-unplaced-mac-jobs.rb) cancels those runs.
+# pull_request_target on a public repository; the sweep (rerun-unplaced-mac-jobs.rb) cancels those runs.
 on:
   pull_request:
     types: [closed]
