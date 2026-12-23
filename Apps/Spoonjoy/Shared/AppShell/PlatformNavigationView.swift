@@ -58,6 +58,11 @@ struct PlatformNavigationView: View {
     @State private var isRetryingCoverUpload = false
     /// Add a recipe replaces the old New Recipe form: every create entry, ⌘N and `/recipes/new` open this sheet.
     @State private var isAddRecipePresented = false
+    /// What someone has open that must outlast a change of layout. Folding an iPhone Duo or resizing an iPad window
+    /// swaps the shell below and rebuilds every page, so a page's own state starts again. These are held here, above
+    /// that choice: the open editors' drafts, and the recipe whose Cooks sheet is up.
+    @State private var editorVisits = RecipeEditorVisitStore()
+    @State private var cookLogSheetRecipeID: String?
     /// What happened after a recipe row's Add to list, shown briefly over the page.
     @State private var listAddNotice: RecipeListAddNotice?
 #if os(iOS)
@@ -225,6 +230,19 @@ struct PlatformNavigationView: View {
             if !isLaunch {
                 isAddRecipePresented = true
             }
+        }
+        .onChange(of: currentShell.openEditorIdentities) { _, open in
+            editorVisits.keep(only: open)
+        }
+        // The Cooks sheet belongs to the recipe page on screen, so leaving that page closes it.
+        .onChange(of: navigation.route) { _, route in
+            guard let recipeID = cookLogSheetRecipeID else {
+                return
+            }
+            if case .recipeDetail(let id, _) = route, id == recipeID {
+                return
+            }
+            cookLogSheetRecipeID = nil
         }
         .overlay(alignment: .bottom) {
             if let listAddNotice {
@@ -1442,6 +1460,16 @@ struct PlatformNavigationView: View {
             onDismissOfflineIndicator: dismissOfflineIndicator,
             shellOfflineIndicatorDisplay: offlineIndicatorState.display,
             cookLink: RecipePageCookLink(saved: savedCookProgress, record: recordCookProgress),
+            isCookLogSheetPresented: Binding(
+                get: { cookLogSheetRecipeID == id },
+                set: { isPresented in
+                    if isPresented {
+                        cookLogSheetRecipeID = id
+                    } else if cookLogSheetRecipeID == id {
+                        cookLogSheetRecipeID = nil
+                    }
+                }
+            )
         )
     }
 
@@ -1521,6 +1549,8 @@ struct PlatformNavigationView: View {
             if let editorViewModel = recipeEditorViewModel(id: id) {
                 RecipeEditorView(
                     viewModel: editorViewModel,
+                    visits: editorVisits,
+                    visitIdentity: navigation.editorIdentity(for: route),
                     mutationDidPlan: handleRecipeEditorPlan,
                     mutationsDidQueue: queueMutations,
                     conflictDidDiscardLocalChange: discardRecipeEditorLocalChange,
