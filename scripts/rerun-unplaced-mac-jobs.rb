@@ -134,16 +134,30 @@ module RerunUnplacedMacJobs
 
   def pause(seconds) = sleep(seconds)
 
-  # The run can finish before GitHub drops the entry that just failed. Wait for it to go, so it isn't read as
-  # "already back in the queue" (#520).
-  def without_failed_entry(repo, branch, failed_sha, pr, token)
-    8.times do
-      return pr unless pr["isInMergeQueue"] && pr.dig("mergeQueueEntry", "headCommit", "oid") == failed_sha
+  def failed_entry?(pr, failed_sha)
+    pr["isInMergeQueue"] && pr.dig("mergeQueueEntry", "headCommit", "oid") == failed_sha
+  end
 
-      pause(15)
+  # The run can finish before GitHub drops the entry that just failed. Wait for it to go, so it isn't read as
+  # "already back in the queue" (#520). GitHub keeps a failed entry for as long as one ahead of it is waiting, and
+  # builds later entries on top of it, so take it out when it stays (#581).
+  def without_failed_entry(repo, branch, failed_sha, pr, token)
+    2.times do |round|
+      8.times do
+        return pr unless failed_entry?(pr, failed_sha)
+
+        pause(15)
+        pr = queued_pull_request(repo, branch, token)
+      end
+      return pr unless failed_entry?(pr, failed_sha)
+      next if round == 1
+
+      puts "The queue still holds ##{pr['number']}'s failed entry after 2 minutes: taking it out"
+      gh("api", "graphql", "-f", "query=mutation($id:ID!){dequeuePullRequest(input:{id:$id}){mergeQueueEntry{id}}}",
+         "-f", "id=#{pr['id']}", token: token)
       pr = queued_pull_request(repo, branch, token)
     end
-    raise "The merge queue still holds ##{pr['number']}'s failed entry after 2 minutes: put it back by hand"
+    raise "The merge queue still holds ##{pr['number']}'s failed entry after taking it out: put it back by hand"
   end
 
   def requeue(repo, pr, reason, token)
