@@ -2887,7 +2887,7 @@
 			repositoryURL = "https://github.com/ourostack/ouro-ui-apple.git";
 			requirement = {
 				kind = revision;
-				revision = e8c18647c4bf972f1ee77898b8e7dee56fdc28da;
+				revision = 49534800759a3dc4d7d8366687e2e8590c91bbe6;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

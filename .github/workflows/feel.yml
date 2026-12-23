@@ -109,6 +109,13 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
+      - name: A recipe's ingredients keep one rhythm
+        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always() && steps.sim.outcome == 'success') }}
+        timeout-minutes: 15
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/rows
+        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testARecipesIngredientsKeepOneRhythm
       - name: The same on an iPhone SE
         if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always() && steps.sim.outcome == 'success') }}
         timeout-minutes: 45

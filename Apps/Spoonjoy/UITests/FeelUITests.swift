@@ -220,6 +220,25 @@ final class FeelUITests: XCTestCase {
         }
     }
 
+    /// A recipe's ingredients are the same distance apart all the way down: a name that wraps takes the room it needs
+    /// rather than eating the space around it. scripts/check-feel.sh gives the fixture recipe a step with one that wraps.
+    func testARecipesIngredientsKeepOneRhythm() {
+        openApp()
+        app.buttons["kitchen.recipe.open"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["recipeDetail.title"].waitForExistence(timeout: 30), "the recipe opened")
+        let rows = app.descendants(matching: .any).matching(identifier: "recipeDetail.ingredient")
+        let last = rows.matching(NSPredicate(format: "label BEGINSWITH 'olive oil'")).firstMatch
+        // A third of a screen at a time, so the list isn't flung past.
+        for _ in 0..<12 where !(last.exists && last.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+            Thread.sleep(forTimeInterval: 1)
+        }
+        Self.keepScreenshot(app, named: "Ingredients")
+        let feel = OuroFeel(app)
+        feel.expect(feel.rowsKeepRhythm(prefix: "recipeDetail.ingredient"))
+    }
+
     /// Fails the test on a failed result that `record` already wrote under its own name.
     static func judge(_ result: FeelResult, file: StaticString = #filePath, line: UInt = #line) {
         if !result.passed { XCTFail(result.text, file: file, line: line) }
