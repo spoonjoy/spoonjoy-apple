@@ -823,7 +823,7 @@ struct NativeAPIExpansionTests {
                 URLQueryItem(name: "limit", value: "20"),
                 URLQueryItem(name: "cursor", value: "spoon.cursor")
             ],
-            responseCachePolicy: .publicCache(maxAgeSeconds: 60, staleWhileRevalidateSeconds: 300)
+            responseCachePolicy: .privateNoStore
         )
         assertJSONRequest(spoonCreate, method: .post, path: "/api/v1/recipes/recipe%2Fone/spoons", expected: [
             "clientMutationId": "spoon-create-1",

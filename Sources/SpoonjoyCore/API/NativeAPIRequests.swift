@@ -1182,9 +1182,13 @@ public enum RecipeSpoonRequests {
             queryItems.append(URLQueryItem(name: "cursor", value: cursor.rawValue))
         }
 
-        return APIRequestSupport.publicRead(
+        // The cook list is read right after a cook is logged, edited or deleted, so a cached copy from before the
+        // change must not answer. The server lets the list be cached for 60 seconds.
+        return APIRequestBuilder(
+            method: .get,
             pathComponents: ["api", "v1", "recipes", recipeID, "spoons"],
-            queryItems: queryItems
+            queryItems: queryItems,
+            responseCachePolicy: APIRequestSupport.privateNoStore
         )
     }
 

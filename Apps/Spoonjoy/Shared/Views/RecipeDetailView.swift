@@ -118,6 +118,8 @@ struct RecipeDetailRouteView: View {
     @State private var routeState: RecipeDetailRouteState
     /// Every cook the server listed when this page last loaded. The app's saved copy of a recipe has none of them.
     @State private var loadedCooks: [RecipeDetailRecentSpoon] = []
+    /// Counts loads, so a slow one can't replace what a later one showed.
+    @State private var latestLoad = 0
     @State private var errorMessage: String?
     @Environment(\.moderation) private var moderation
 
@@ -187,8 +189,12 @@ struct RecipeDetailRouteView: View {
                     performRecipeAction: performRecipeAction,
                     performSpoonCookLogAction: { plan in
                         try await performSpoonCookLogAction(plan)
-                        // Account sync never brings cooks back, so the page asks for them again.
-                        Task { await loadRecipe() }
+                        // Account sync never brings cooks back, so the page asks for them again. Saving doesn't wait
+                        // for that: on a poor connection the form would stay open with a cook that is already saved.
+                        // A change saved for later has nothing to fetch yet; the page reloads once it's sent.
+                        if plan.queuedMutation == nil {
+                            Task { await loadRecipe() }
+                        }
                     },
                     recordSpoonCookLogDraft: recordSpoonCookLogDraft,
                     discardSpoonCookLogConflict: discardSpoonCookLogConflict,
@@ -223,6 +229,11 @@ struct RecipeDetailRouteView: View {
         .onChange(of: moderation.ledger.blockedChefs) {
             Task { await loadRecipe() }
         }
+        .onChange(of: waitingCookChanges) { before, after in
+            if !before.isSubset(of: after) {
+                Task { await loadRecipe() }
+            }
+        }
         .onChange(of: snapshotViewModel) { _, nextViewModel in
             guard let nextViewModel = nextViewModel?.keepingCooks(loadedCooks), nextViewModel != routeState.currentViewModel else {
                 return
@@ -231,7 +242,13 @@ struct RecipeDetailRouteView: View {
         }
     }
 
+    private var waitingCookChanges: Set<String> {
+        routeState.currentViewModel.map { spoonCookLogViewModel($0, $0.spoonSummary).waitingChangeIDs } ?? []
+    }
+
     @MainActor private func loadRecipe() async {
+        latestLoad += 1
+        let load = latestLoad
         errorMessage = nil
         let hasVisibleCurrentRecipe = routeState.currentViewModel?.id == recipeID
         if !hasVisibleCurrentRecipe {
@@ -239,29 +256,26 @@ struct RecipeDetailRouteView: View {
         }
         do {
             let result = try await repository.recipeDetail(id: recipeID)
-            let detailResult = await detailResultByLoadingFullSpoonList(result)
+            let cooks = try? await fullCookLog(recipeID: result.recipe.id).spoons
+            guard load == latestLoad else {
+                return
+            }
+            if let cooks {
+                loadedCooks = cooks
+            }
+            let detailResult = RecipeCatalogDetailResult(
+                recipe: cooks.map(result.recipe.replacingRecentSpoons) ?? result.recipe.keepingCooks(loadedCooks),
+                source: result.source
+            )
             routeState = .loaded(RecipeDetailScreenViewModel(result: detailResult, context: context(detailResult.recipe)))
             errorMessage = nil
         } catch {
             // `RecipePageFailure` (SpoonjoyCore) names the failure, as Ouro Reins' not-found page does.
-            if !hasVisibleCurrentRecipe {
+            if !hasVisibleCurrentRecipe, load == latestLoad {
                 let failure = RecipePageFailure.message(for: error)
                 errorMessage = failure.message
                 routeState = failure.isMissing ? .missing(message: failure.message) : .failed(message: failure.message)
             }
-        }
-    }
-
-    @MainActor private func detailResultByLoadingFullSpoonList(_ result: RecipeCatalogDetailResult) async -> RecipeCatalogDetailResult {
-        do {
-            let cookLog = try await fullCookLog(recipeID: result.recipe.id)
-            loadedCooks = cookLog.spoons
-            return RecipeCatalogDetailResult(
-                recipe: result.recipe.replacingRecentSpoons(cookLog.spoons),
-                source: result.source
-            )
-        } catch {
-            return RecipeCatalogDetailResult(recipe: result.recipe.keepingCooks(loadedCooks), source: result.source)
         }
     }
 

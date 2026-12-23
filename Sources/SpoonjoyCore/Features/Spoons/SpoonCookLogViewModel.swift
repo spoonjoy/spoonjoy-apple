@@ -319,8 +319,10 @@ public struct SpoonCookLogViewModel: Equatable, Sendable {
             lhs.draftMediaUsage == rhs.draftMediaUsage
     }
 
+    /// The cooks to list, with edits and deletions that are still waiting to be sent already made.
     public var rows: [SpoonCookLogRow] {
-        data.spoons
+        spoonQueuedMutations
+            .reduce(data.spoons) { cooks, change in change.applyingCookChange(to: cooks) }
             .filter { $0.deletedAt == nil }
             .map { SpoonCookLogRow(spoon: $0, currentChefID: currentChefID) }
     }
@@ -332,6 +334,11 @@ public struct SpoonCookLogViewModel: Equatable, Sendable {
             message: "When you make this recipe, note how it went and what to try next time.",
             systemImage: "fork.knife"
         )
+    }
+
+    /// The cook-log changes to this recipe that are still waiting to be sent.
+    public var waitingChangeIDs: Set<String> {
+        Set(spoonQueuedMutations.map(\.clientMutationID))
     }
 
     public var queuedWorkSummary: String? {
