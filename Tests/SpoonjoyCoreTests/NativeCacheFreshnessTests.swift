@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SpoonjoyCore
 
-@Suite("Native cache schema and freshness")
+@Suite("Native cache schema and freshness", .runsScripts)
 struct NativeCacheFreshnessTests {
     @Test("native cache environments normalize raw values and preview host factories")
     func nativeCacheEnvironmentsNormalizeRawValuesAndPreviewHostFactories() throws {

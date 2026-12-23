@@ -4,7 +4,7 @@ import Testing
 import Darwin
 #endif
 
-@Suite("TestFlight release containment contract")
+@Suite("TestFlight release containment contract", .runsScripts)
 struct TestFlightAutomationContractTests {
     private let currentSHA = String(repeating: "a", count: 40)
     private let rollbackSHA = String(repeating: "b", count: 40)

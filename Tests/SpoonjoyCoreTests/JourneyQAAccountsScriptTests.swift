@@ -3,7 +3,7 @@ import Testing
 
 /// Exercises scripts/journey-qa-accounts.sh against fake curl, openssl and xcrun binaries.
 /// Nothing here talks to a real server.
-@Suite("Journey QA accounts script")
+@Suite("Journey QA accounts script", .runsScripts)
 struct JourneyQAAccountsScriptTests {
     private static let baseURL = "https://spoonjoy-v2-qa.mendelow-studio.workers.dev"
 

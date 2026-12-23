@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@Suite("Native repository hygiene guard contract")
+@Suite("Native repository hygiene guard contract", .runsScripts)
 struct NativeRepositoryHygieneContractTests {
     @Test("worker task evidence is rejected except the validated canonical shopping matrix")
     func workerTaskEvidenceRequiresCanonicalSafeMatrix() throws {
