@@ -12,10 +12,6 @@ name: Store scenes
 on:
   workflow_dispatch:
     inputs:
-      ref:
-        description: Branch or commit to photograph (default main)
-        required: false
-        type: string
       force:
         description: Photograph again even if this scene key already has scenes
         required: false
@@ -42,18 +38,9 @@ jobs:
       have: ${{ steps.key.outputs.have }}
       sets: ${{ steps.key.outputs.sets }}
     steps:
-      # The scene test runs with the demo credentials, so it only ever runs code from main or a release branch.
-      - name: Check the ref
-        env:
-          REF: ${{ inputs.ref }}
-        run: |
-          if [[ -n "$REF" && "$REF" != main && ! "$REF" =~ ^release/[0-9][0-9A-Za-z.-]*$ ]]; then
-            echo "::error::ref must be main or release/<version>."
-            exit 1
-          fi
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Work out the scene key
         id: key

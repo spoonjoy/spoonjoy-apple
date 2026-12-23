@@ -23,10 +23,10 @@ class GreenCommitTest < Minitest::Test
 
   def test_the_latest_exact_push_run_wins
     runs = [run_for(id: 1, number: 1), run_for(id: 2, number: 2, attempt: 2), run_for(id: 3, number: 2, attempt: 1),
-            run_for(id: 4, event: "pull_request", number: 9), run_for(id: 5, branch: "release/1.1", number: 9),
+            run_for(id: 4, event: "pull_request", number: 9), run_for(id: 5, branch: "other", number: 9),
             run_for(id: 6, sha: "b" * 40, number: 9)]
-    assert_equal 2, GreenCommit.latest_run(runs, sha: SHA, branch: "main")["id"]
-    error = assert_raises(GreenCommit::NotGreen) { GreenCommit.latest_run(runs, sha: "c" * 40, branch: "main") }
+    assert_equal 2, GreenCommit.latest_run(runs, sha: SHA)["id"]
+    error = assert_raises(GreenCommit::NotGreen) { GreenCommit.latest_run(runs, sha: "c" * 40) }
     assert_match(/no Native push run on main/, error.message)
   end
 
@@ -51,21 +51,14 @@ class GreenCommitTest < Minitest::Test
     assert_match(/has 2 Swift tests jobs/, assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, doubled) }.message)
   end
 
-  def test_a_release_branch_cut_before_reins_journeys_may_lack_it_but_main_may_not
-    old = green_jobs(GreenCommit::REQUIRED_CHECKS - ["Reins journeys"])
-    assert GreenCommit.require_green!(run_for(branch: "release/1.0-resubmit"), old)
-    assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, old) }
-    failed = old + [{ "name" => "Reins journeys", "status" => "completed", "conclusion" => "failure" }]
-    assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for(branch: "release/1.0-resubmit"), failed) }
-  end
-
   # An explicit TestFlight rollback may select a main commit from before Reins journeys (#212).
   def test_an_explicit_rollback_may_lack_reins_journeys_but_never_fail_it
     old = green_jobs(GreenCommit::REQUIRED_CHECKS - ["Reins journeys"])
-    assert_equal GreenCommit::REQUIRED_CHECKS - ["Reins journeys"], GreenCommit.required_for("main", old, rollback: true)
-    assert_equal GreenCommit::REQUIRED_CHECKS, GreenCommit.required_for("main", old)
+    assert_equal GreenCommit::REQUIRED_CHECKS - ["Reins journeys"], GreenCommit.required_for(old, rollback: true)
+    assert_equal GreenCommit::REQUIRED_CHECKS, GreenCommit.required_for(old)
+    assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, old) }
     failed = old + [{ "name" => "Reins journeys", "status" => "completed", "conclusion" => "failure" }]
-    assert_includes GreenCommit.required_for("main", failed, rollback: true), "Reins journeys"
+    assert_includes GreenCommit.required_for(failed, rollback: true), "Reins journeys"
     verifier = File.read(File.join(ROOT, "scripts/verify-testflight-release-candidate.rb"))
     assert_match(/validate_required_jobs\(run\.fetch\("id"\), require_release_note: !explicit_rollback_notes, rollback: rollback\)/, verifier)
   end

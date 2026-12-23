@@ -12,8 +12,6 @@ on:
   push:
     branches:
       - main
-      # A release branch carries a fix for a version already in review; TestFlight publishes from its Native run.
-      - release/**
 
 concurrency:
   # A new push to a pull request cancels its superseded run, so stale runs stop holding the few xcode-27 runners.
@@ -104,7 +102,6 @@ jobs:
       - name: Check iOS and Mac are on one release train
         run: |
           ruby scripts/test/release_train_test.rb
-          ruby scripts/test/release_train_drift_test.rb
           ruby scripts/check-release-train.rb
       - name: Check App Store listing and review demo kitchen
         run: |
@@ -129,7 +126,7 @@ jobs:
           ruby scripts/test/live_journey_failure_test.rb
           ruby scripts/test/journey_time_allowance_test.rb
           ruby scripts/test/parity_sheet_test.rb
-          ruby scripts/test/release_branch_workflow_test.rb
+          ruby scripts/test/release_workflow_test.rb
           ruby scripts/test/optional_checks_wait_test.rb
           ruby scripts/test/draft_runs_lane_b_test.rb
           ruby scripts/test/no_design_hex_test.rb

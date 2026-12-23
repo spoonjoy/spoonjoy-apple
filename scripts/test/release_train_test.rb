@@ -2,7 +2,8 @@
 
 # Run: ruby scripts/test/release_train_test.rb
 #
-# iOS and Mac ship as one release train: one version, one What's New decision, one set of shared URLs.
+# iOS and Mac share one project version, one What's New decision and one set of shared URLs in the repository.
+# Each is sent to the App Store by itself, so their live versions and states are not compared.
 require "fileutils"
 require "json"
 require "minitest/autorun"
@@ -27,6 +28,11 @@ class ReleaseTrainTest < Minitest::Test
       "screenshots" => {},
       "mac" => { "platform" => "MAC_OS", "localizations" => { "en-US" => mac }, "screenshots" => {} }.merge(mac_section)
     }
+  end
+
+  def test_the_check_reads_only_the_repository
+    refute ReleaseTrain.respond_to?(:drift), "live versions differ all the time now that each platform is sent by itself"
+    refute_match(/app-store-connect|ASC_KEY/, File.read(File.join(ROOT, "scripts/check-release-train.rb")))
   end
 
   def test_the_repository_is_on_one_train
@@ -70,15 +76,6 @@ class ReleaseTrainTest < Minitest::Test
                                                         "marketingUrl" => "https://spoonjoy.app" }))
     assert_equal ["en-US supportUrl differs between iOS (https://spoonjoy.app/support) and macOS " \
                   "(https://spoonjoy.app/mac-support); both platforms share it"], errors
-  end
-
-  # Keywords and promotional text match unless the Mac section gives its own on purpose (Mac search terms, a Mac
-  # promo line). The drift job compares the live copy for every field the Mac section does not override.
-  def test_platform_copy_may_be_given_on_purpose
-    assert_equal [], ReleaseTrain.listing_errors(listing(mac: { "keywords" => "mac,words", "promotionalText" => "Mac" }))
-    assert_equal %w[privacyPolicyUrl supportUrl marketingUrl keywords promotionalText], ReleaseTrain.matching_fields(listing)
-    assert_equal %w[privacyPolicyUrl supportUrl marketingUrl],
-                 ReleaseTrain.matching_fields(listing(mac: { "keywords" => "mac", "promotionalText" => "Mac" }))
   end
 
   def test_versions_come_from_every_source

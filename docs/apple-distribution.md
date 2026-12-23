@@ -175,7 +175,7 @@ For an ordinary release, `source_sha` must equal the current `main` head. The
 verifier checks out that exact SHA and requires a successful `Native` push run
 whose head is that exact SHA. All protected jobs must be present and successful: `Swift
 tests`, `Native scenario verifier`, `App bundle`, `Contracts` and `Reins journeys`
-(`scripts/lib/green_commit.rb` holds the list; a release branch cut before `Reins
+(`scripts/lib/green_commit.rb` holds the list; an explicit rollback to a commit from before `Reins
 journeys` existed may lack that one job, but never skip or fail it). A fifth job,
 `TestFlight release note`, runs only after those checks and uploads
 `testflight-release-notes-<source_sha>`. The note JSON embeds its source SHA,
@@ -272,34 +272,23 @@ publish summary. It fails the job if any of these validations fail:
 - `/v1/betaGroups/$ASC_INTERNAL_GROUP_ID/betaTesters` reports zero testers;
 - `/v1/buildBetaDetails/$ASC_BUILD_BETA_DETAIL_ID` is not `IN_BETA_TESTING`.
 
-### Release branches
+### main is the only thing that ships
 
-`main` always builds the next version. A version already with App Review gets its fixes from a `release/<version>` branch (for example `release/1.1`), cut from the commit that version shipped from, so a rebuild never picks up unreleased work from `main`.
+There are no release branches. A fix for a version App Review rejected merges to `main` with "Fixes #<the `app-review` issue>", and the first build that contains it is sent ([App Review](#app-review)). `release/<version>` branches existed to rebuild a version in review without the unreleased work on `main`; now every green build of `main` is released, so `main` holds no unreleased work to keep out. Native runs on pushes to `main` only, and TestFlight, "Stage App Store listing" and Store scenes take no branch.
 
-1. Open the fix as a pull request against `release/<version>`. Native runs on the PR and again on the push to the branch.
-2. Publish it: dispatch TestFlight from `main` with `release_branch: release/<version>`, `source_sha` set to the branch head, and `rollback_notes` holding the TestFlight notes. Both the iPhone build and the Mac build publish from the branch head, after `scripts/verify-testflight-release-candidate.rb` finds a green Native push run for it.
-3. Stage it: dispatch "Stage App Store listing" with the same `release_branch`. It reads `distribution/app-store/listing.json` and the screenshots from the branch head instead of `main`. For new screenshots, run Store scenes with `ref` set to the branch first.
-4. If the fix still applies on `main`, port it there in its own pull request.
+Publish only from green: before "Stage App Store listing" sees an App Store Connect secret, `scripts/require-green-commit.rb` requires main's head to have a green Native push run with every required check passed, and the job then checks out exactly that commit. A red, unfinished or never-built commit stops the run, dry runs included: wait for Native to finish on that commit, then dispatch.
 
-The branch name must match `^release/[0-9][0-9A-Za-z.-]*$`; every workflow rejects anything else.
+### One project version, shared listing rules
 
-Publish only from green: before "Stage App Store listing" sees an App Store Connect secret, `scripts/require-green-commit.rb` requires the source commit (main's head, or the release branch head) to have a green Native push run with every required check passed, and the job then checks out exactly that commit. A red, unfinished or never-built commit stops the run, dry runs included: wait for Native to finish on that commit, then dispatch.
-
-### Release train
-
-iOS and Mac move as one release train. `scripts/check-release-train.rb` runs in Contracts on every pull request and fails when:
+`scripts/check-release-train.rb` runs in Contracts on every pull request and fails when:
 
 - `MARKETING_VERSION` in `Spoonjoy.xcodeproj/project.pbxproj` or `scripts/generate-xcode-project.rb`, `version.versionString` in `listing.json`, or a channel's `store.version` in `apple-distribution.json` differ, or `listing.json`'s `mac` section sets its own `version.versionString`;
 - a `whatsNew` is written in `listing.json` for one platform and left out for the other. Write it for both or for neither, or set `null` for a platform's first version;
 - the privacy, support or marketing URL differs between the platforms.
 
-Keywords and promotional text may differ only where the `mac` section gives its own on purpose (Mac search terms, a Mac promo line). Every copy field the `mac` section leaves alone must match on both platforms' live versions.
+That one number is only the floor each build's version is counted up from (`scripts/next-app-version.sh`). The iPhone and Mac builds are sent to App Review separately, so their live versions and states differ all the time. The daily "Release train drift" job compared them and kept an issue open while they differed; it is gone (2026-12-23), because that difference is now the normal state and the issue would never close.
 
-"Release train drift" (`.github/workflows/release-train-drift.yml`) runs daily and on dispatch. It runs `scripts/check-release-train.rb --app-store-connect`, which only reads App Store Connect, and compares each platform's newest App Store version: version string, state, and the support and marketing URLs plus every copy field the `mac` section leaves alone. On drift it opens one issue labelled `release-train`, comments when the differences change and closes it when the platforms are back in line. Drift is expected while one platform's version waits in review; the issue tracks it until both match.
-
-Stage and submit both platforms together with `platform: BOTH`. `scripts/release-train-builds.rb` finds the TestFlight run that uploaded both publish summaries for the source commit (`testflight-publish-summary.json` and `mac-app-store-publish-summary.json`), which TestFlight writes only once App Store Connect marks each build VALID. The run stops unless both builds come from the source commit.
-- **Stage** leaves `build_number` empty. It plans iOS and then the Mac with those builds, and with `dry_run: false` it writes only after both plans succeed.
-- **Submit** checks that each version has that commit's build attached, then submits iOS and then the Mac. Confirm reads `submit BOTH <version>`. If iOS went in and the Mac then failed, BOTH refuses on the next run because iOS is no longer submittable; finish with `platform: MAC_OS`.
+"Stage App Store listing" with `platform: BOTH` stages iOS and then the Mac. `scripts/release-train-builds.rb` finds the TestFlight run that uploaded both publish summaries for the source commit (`testflight-publish-summary.json` and `mac-app-store-publish-summary.json`), which TestFlight writes only once App Store Connect marks each build VALID. The run stops unless both builds come from the source commit. It leaves `build_number` empty, plans iOS and then the Mac with those builds, and with `dry_run: false` it writes only after both plans succeed.
 
 ### CI signing
 
