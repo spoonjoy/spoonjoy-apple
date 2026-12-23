@@ -116,6 +116,8 @@ struct RecipeDetailRouteView: View {
 
     @State private var ownCookLogSheetPresented = false
     @State private var routeState: RecipeDetailRouteState
+    /// Every cook the server listed when this page last loaded. The app's saved copy of a recipe has none of them.
+    @State private var loadedCooks: [RecipeDetailRecentSpoon] = []
     @State private var errorMessage: String?
     @Environment(\.moderation) private var moderation
 
@@ -183,7 +185,11 @@ struct RecipeDetailRouteView: View {
                     spoonCookLogDraft: spoonCookLogDraft,
                     openRoute: openRoute,
                     performRecipeAction: performRecipeAction,
-                    performSpoonCookLogAction: performSpoonCookLogAction,
+                    performSpoonCookLogAction: { plan in
+                        try await performSpoonCookLogAction(plan)
+                        // Account sync never brings cooks back, so the page asks for them again.
+                        Task { await loadRecipe() }
+                    },
                     recordSpoonCookLogDraft: recordSpoonCookLogDraft,
                     discardSpoonCookLogConflict: discardSpoonCookLogConflict,
                     performShoppingAction: performShoppingAction,
@@ -218,7 +224,7 @@ struct RecipeDetailRouteView: View {
             Task { await loadRecipe() }
         }
         .onChange(of: snapshotViewModel) { _, nextViewModel in
-            guard let nextViewModel, nextViewModel != routeState.currentViewModel else {
+            guard let nextViewModel = nextViewModel?.keepingCooks(loadedCooks), nextViewModel != routeState.currentViewModel else {
                 return
             }
             routeState = .loaded(nextViewModel)
@@ -246,15 +252,16 @@ struct RecipeDetailRouteView: View {
         }
     }
 
-    private func detailResultByLoadingFullSpoonList(_ result: RecipeCatalogDetailResult) async -> RecipeCatalogDetailResult {
+    @MainActor private func detailResultByLoadingFullSpoonList(_ result: RecipeCatalogDetailResult) async -> RecipeCatalogDetailResult {
         do {
             let cookLog = try await fullCookLog(recipeID: result.recipe.id)
+            loadedCooks = cookLog.spoons
             return RecipeCatalogDetailResult(
                 recipe: result.recipe.replacingRecentSpoons(cookLog.spoons),
                 source: result.source
             )
         } catch {
-            return result
+            return RecipeCatalogDetailResult(recipe: result.recipe.keepingCooks(loadedCooks), source: result.source)
         }
     }
 
@@ -1698,30 +1705,6 @@ struct RecipeDetailView: View {
         case .saveToCookbook, .removeFromCookbook:
             false
         }
-    }
-}
-
-private extension Recipe {
-    func replacingRecentSpoons(_ recentSpoons: [RecipeDetailRecentSpoon]) -> Recipe {
-        Recipe(
-            id: id,
-            title: title,
-            description: description,
-            servings: servings,
-            chef: chef,
-            coverImageURL: coverImageURL,
-            coverProvenanceLabel: coverProvenanceLabel,
-            coverSourceType: coverSourceType,
-            coverVariant: coverVariant,
-            href: href,
-            canonicalURL: canonicalURL,
-            attribution: attribution,
-            createdAt: createdAt,
-            updatedAt: updatedAt,
-            steps: steps,
-            cookbooks: cookbooks,
-            recentSpoons: recentSpoons
-        )
     }
 }
 
