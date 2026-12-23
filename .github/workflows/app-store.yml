@@ -3,7 +3,8 @@ name: App Store
 # Every build of main that TestFlight recorded as fit goes on to App Review by itself, on iPhone and Mac, and goes
 # live when Apple approves it. A version already with App Review keeps its place, and the newest build goes after it.
 # A rejection, or anything else Apple refuses, becomes an `app-review` issue here, for agents. Nobody sends a build by
-# hand. How the shared action works:
+# hand. Afterwards the What's New tales that are live are retired from changes/ by a pull request the workflow opens
+# itself. How the shared action works:
 # https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store
 # What Spoonjoy adds before it: docs/apple-distribution.md#every-green-build-reaches-the-app-store
 on:
@@ -32,6 +33,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: internal-testflight
+    outputs:
+      # The commit of each platform's live build; empty when nothing is live or it has no record.
+      ios_live_sha: ${{ steps.candidate.outputs.ios_live_sha }}
+      mac_live_sha: ${{ steps.candidate.outputs.mac_live_sha }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -55,11 +60,11 @@ jobs:
           set -euo pipefail
           ruby scripts/app-store-candidate.rb --platform IOS --output "$RUNNER_TEMP/app-store-ios.json" --github-output "$RUNNER_TEMP/ios.out"
           ruby scripts/app-store-candidate.rb --platform MAC_OS --output "$RUNNER_TEMP/app-store-mac.json" --github-output "$RUNNER_TEMP/mac.out"
-          sed 's/^send=/ios=/' "$RUNNER_TEMP/ios.out" >> "$GITHUB_OUTPUT"
-          sed 's/^send=/mac=/' "$RUNNER_TEMP/mac.out" >> "$GITHUB_OUTPUT"
+          sed 's/^/ios_/' "$RUNNER_TEMP/ios.out" >> "$GITHUB_OUTPUT"
+          sed 's/^/mac_/' "$RUNNER_TEMP/mac.out" >> "$GITHUB_OUTPUT"
       # iPhone and Mac count builds separately, so each platform is its own call with its own tags and its own notes.
       - name: iPhone and iPad
-        if: steps.candidate.outputs.ios == 'true'
+        if: steps.candidate.outputs.ios_send == 'true'
         uses: ourostack/apple-distribution-kit/app-store@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
         with:
           bundle-id: app.spoonjoy
@@ -71,7 +76,7 @@ jobs:
           key-base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
       - name: Mac
         # A stuck iPhone release must not hold the Mac's back.
-        if: (success() || failure()) && steps.candidate.outputs.mac == 'true'
+        if: (success() || failure()) && steps.candidate.outputs.mac_send == 'true'
         uses: ourostack/apple-distribution-kit/app-store@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
         with:
           bundle-id: app.spoonjoy
@@ -81,3 +86,81 @@ jobs:
           key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           key-base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+
+  # A tale leaves changes/ once every platform it is for has it live (changes/README.md). Nothing depends on this for
+  # What's New, which already tells only the tales since the live build; it keeps changes/ to what is still waiting.
+  # The pull request is opened as the Ouro Current app: one opened with the workflow's own token would start no checks.
+  retire:
+    name: Retire the tales that are live
+    needs: release
+    if: >-
+      always() && github.ref == 'refs/heads/main' && vars.OURO_CURRENT_CLIENT_ID != '' &&
+      (needs.release.outputs.ios_live_sha != '' || needs.release.outputs.mac_live_sha != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      BRANCH: changelog/retire-live-tales
+      TITLE: Retire the What's New tales that are live
+    steps:
+      # Contents and pull requests write on this repository only.
+      - name: Sign in as the Ouro Current app
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.OURO_CURRENT_CLIENT_ID }}
+          private-key: ${{ secrets.OURO_CURRENT_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+      - name: Take the live tales out of changes
+        env:
+          IOS_SHA: ${{ needs.release.outputs.ios_live_sha }}
+          MAC_SHA: ${{ needs.release.outputs.mac_live_sha }}
+        run: |
+          set -euo pipefail
+          live=()
+          if [[ -n "$IOS_SHA" ]]; then live+=(--ios "$IOS_SHA"); fi
+          if [[ -n "$MAC_SHA" ]]; then live+=(--mac "$MAC_SHA"); fi
+          ruby scripts/changelog.rb retire "${live[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          on_remote() { git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; }
+          if [[ -z "$(git status --porcelain -- changes)" ]]; then
+            # Nothing is left to retire, so a branch from an earlier run is merged or out of date. Deleting it closes
+            # a pull request that is still open.
+            if on_remote; then git push origin --delete "$BRANCH"; fi
+            exit 0
+          fi
+          git add -A changes
+          # The open pull request, and never one from a fork that uses the same branch name.
+          number="$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
+          retired="$(git diff --cached --name-only)"
+          # One that already takes out these same tales is not pushed again, so it keeps its place in the merge queue.
+          if [[ -n "$number" ]] && git fetch -q origin "$BRANCH" && [[ "$(git diff --name-only HEAD...FETCH_HEAD)" == "$retired" ]]; then
+            echo "Pull request #$number already takes out these tales." >> "$GITHUB_STEP_SUMMARY"
+          else
+            id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+            git config user.name "${APP_SLUG}[bot]"
+            git config user.email "$id+${APP_SLUG}[bot]@users.noreply.github.com"
+            git switch -q -C "$BRANCH"
+            git commit -q -m "$TITLE"
+            git push -q --force origin "$BRANCH"
+          fi
+          if [[ -z "$number" ]]; then
+            number="$(gh pr create --base main --head "$BRANCH" --title "$TITLE" --label no-user-facing-change \
+              --body "These tales are live on the App Store on every platform they are for, word for word, so they leave \`changes/\`. The App Store workflow opened this by itself (\`changes/README.md\`, \"At release\"). Nothing in the app changes." | grep -oE '[0-9]+$')"
+          fi
+          # Asked for on every run, so a pull request whose auto-merge was refused or dropped is picked up again.
+          gh pr merge "$number" --auto

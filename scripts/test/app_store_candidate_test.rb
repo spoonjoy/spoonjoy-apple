@@ -8,6 +8,7 @@ require "minitest/autorun"
 require "fileutils"
 require "json"
 require "open3"
+require "rbconfig"
 require "tmpdir"
 require_relative "../lib/app_store_candidate"
 
@@ -43,9 +44,11 @@ class AppStoreCandidateTest < Minitest::Test
     @live = commit("live", ios: 10, mac: 5)
     write("changes/first.md", tale("The first new tale.", order: 20))
     write("changes/mac-only.md", tale("A tale for the Mac.", order: 30, platforms: "[mac]"))
+    write("Sources/app.swift", "// middle\n")
     @middle = commit("middle", ios: 11)
     write("changes/shipped.md", tale("A tale that is already live, told better.", order: 10))
     write("changes/second.md", tale("The second new tale.", order: 5))
+    write("Sources/app.swift", "// newest\n")
     @newest = commit("newest", ios: 12, mac: 6)
     git("update-ref", "refs/remotes/origin/main", "HEAD")
   end
@@ -117,6 +120,67 @@ class AppStoreCandidateTest < Minitest::Test
     assert_nil result.build
     assert_nil result.whats_new
     assert_equal({ "version" => { "phasedRelease" => true } }, result.listing)
+  end
+
+  def test_a_build_that_differs_from_the_live_one_only_in_changes_is_not_sent
+    FileUtils.rm(File.join(@dir, "changes/first.md"))
+    write("changes/shipped.md", tale("Told better still.", order: 10))
+    commit("retire a tale", ios: 13)
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    result = plan("IOS", Store.new(live: "12"))
+    assert_nil result.build
+    refute_includes tags, "testflight/ios/13", "the action sends the newest tag, so this one must go"
+    assert_equal @newest, result.live_sha
+
+    write("Sources/fix.swift", "// a fix\n")
+    commit("a fix", ios: 14)
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert_equal "14", plan("IOS", Store.new(live: "12")).build
+  end
+
+  # Build 13 is the live app again: main took back what 11 and 12 changed, so neither may go out in its place.
+  def test_a_change_main_has_reverted_is_never_sent
+    FileUtils.rm(File.join(@dir, "Sources/app.swift"))
+    commit("revert", ios: 13)
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    assert_nil plan("IOS", Store.new(live: "10")).build
+    assert_equal ["testflight/ios/10"], tags.grep(/ios/)
+  end
+
+  # The real script, with only App Store Connect made up: the workflow reads these two lines.
+  def test_the_script_writes_what_the_workflow_reads
+    FileUtils.cp_r(File.expand_path("../../scripts", __dir__), @dir)
+    listing = JSON.parse(File.read(File.join(@dir, AppStoreCandidate::LISTING))).merge("bundleId" => "app.example")
+    File.write(File.join(@dir, AppStoreCandidate::LISTING), JSON.generate(listing))
+    fake = File.join(@dir, "fake_store.rb")
+    File.write(fake, <<~RUBY)
+      require "#{@dir}/scripts/lib/app_store_listing"
+      class AppStoreListing::Client
+        def initialize(**) = nil
+        def get(path, _query = {})
+          return { "data" => [{ "id" => "1" }] } if path == "/v1/apps"
+          return { "data" => [] } unless path.end_with?("/appStoreVersions")
+          { "data" => [{ "attributes" => { "versionString" => "1.0" } }],
+            "included" => [{ "type" => "builds", "attributes" => { "version" => "10" } }] }
+        end
+      end
+    RUBY
+    out = File.join(@dir, "out")
+    text, status = Open3.capture2e({ "ASC_KEY_ID" => "x", "ASC_ISSUER_ID" => "x", "ASC_KEY_BASE64" => "eA==", "GITHUB_STEP_SUMMARY" => nil },
+                                   RbConfig.ruby, "-r", fake, File.join(@dir, "scripts/app-store-candidate.rb"),
+                                   "--platform", "IOS", "--output", File.join(@dir, "listing.out"), "--github-output", out)
+    assert status.success?, text
+    assert_equal "send=true\nlive_sha=#{@live}\n", File.read(out)
+  end
+
+  # The workflow retires the tales that are live (changelog.rb retire), so the plan says which commit is live.
+  def test_the_plan_names_the_commit_of_the_live_build
+    assert_equal @live, plan("IOS", Store.new(live: "10")).live_sha
+    assert_equal @newest, plan("IOS", Store.new(live: "12")).live_sha, "also when there is nothing to send"
+    assert_nil plan("IOS", Store.new(live: "9")).live_sha, "a live build with no record has no known commit"
+    assert_nil plan("IOS", Store.new(live: nil)).live_sha
   end
 
   def test_when_every_new_build_crashed_none_is_sent

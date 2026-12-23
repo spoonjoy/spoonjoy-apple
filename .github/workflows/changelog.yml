@@ -3,7 +3,7 @@ name: Changelog
 # A pull request that changes the app adds a changelog fragment in changes/ (changes/README.md), or carries the
 # no-user-facing-change label. Labelling or unlabelling reruns only this small job, never Native.
 # In the merge queue the pull request has already passed this check, so the entry only revalidates the fragments
-# together with the entries ahead of it (the assembled What's New must still fit the App Store's limit).
+# together with the entries ahead of it (two entries can each add a prologue).
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -42,23 +42,17 @@ jobs:
           set -euo pipefail
           labels="$(gh api --paginate "$LABELS_PATH" --jq '.[].name' | paste -sd, -)"
           ruby scripts/changelog.rb check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$labels"
-      # A version change must archive every fragment main is holding, including ones that merged after the pull
-      # request branched, so the queue checks the version rule again against main as it really is.
-      - name: Check the version rule against main
-        if: github.event_name == 'merge_group'
-        env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: ruby scripts/changelog.rb check-pr --base "$BASE_SHA" --head HEAD --version-only
       - name: Validate the waiting fragments
         run: ruby scripts/changelog.rb validate
-      - name: Show What's New as the App Store will
+      # The App Store shows each build only the tales since the build that is live (docs/apple-distribution.md).
+      - name: Show every waiting tale as the App Store would tell it
         run: |
           {
-            echo "### What's New (iPhone and iPad)"
+            echo "### Waiting tales (iPhone and iPad)"
             echo '```text'
             ruby scripts/changelog.rb whats-new --platform IOS
             echo '```'
-            echo "### What's New (Mac)"
+            echo "### Waiting tales (Mac)"
             echo '```text'
             ruby scripts/changelog.rb whats-new --platform MAC_OS
             echo '```'

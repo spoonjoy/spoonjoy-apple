@@ -8,7 +8,8 @@
 #
 # Run it in a whole clone after `ruby scripts/testflight-builds.rb tags`. ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_BASE64
 # must be set. With --github-output it writes send=true when a build of this platform is tagged, so the workflow can
-# skip a platform that has none yet.
+# skip a platform that has none yet, and live_sha and live_version: the commit and version number of the build that
+# is live now (empty when unknown), which `changelog.rb retire` takes.
 
 require "base64"
 require "json"
@@ -28,10 +29,13 @@ class Store
                 raise(AppStoreCandidate::Error, "No app with bundle id #{@bundle_id} in App Store Connect")
   end
 
+  def live(platform)
+    (@live ||= {})[platform] ||= @client.get("/v1/apps/#{app_id}/appStoreVersions", "filter[platform]" => platform,
+                                             "filter[appStoreState]" => "READY_FOR_SALE", "include" => "build", "limit" => 1)
+  end
+
   def live_build(platform)
-    body = @client.get("/v1/apps/#{app_id}/appStoreVersions", "filter[platform]" => platform,
-                       "filter[appStoreState]" => "READY_FOR_SALE", "include" => "build", "limit" => 1)
-    Array(body["included"]).find { |item| item["type"] == "builds" }&.dig("attributes", "version")
+    Array(live(platform)["included"]).find { |item| item["type"] == "builds" }&.dig("attributes", "version")
   end
 
   def crash_reasons(platform, build)
@@ -56,7 +60,8 @@ root = File.expand_path("..", __dir__)
 client = AppStoreListing::Client.new(key_id: ENV.fetch("ASC_KEY_ID"), issuer_id: ENV.fetch("ASC_ISSUER_ID"),
                                      private_key_pem: Base64.strict_decode64(ENV.fetch("ASC_KEY_BASE64").strip))
 begin
-  plan = AppStoreCandidate.plan(platform: options[:platform], store: Store.new(client, JSON.parse(File.read(File.join(root, AppStoreCandidate::LISTING))).fetch("bundleId")), root: root)
+  store = Store.new(client, JSON.parse(File.read(File.join(root, AppStoreCandidate::LISTING))).fetch("bundleId"))
+  plan = AppStoreCandidate.plan(platform: options[:platform], store: store, root: root)
 rescue AppStoreCandidate::Error, AppStoreListing::Error => e
   abort "::error::#{options[:platform]}: #{e.message}"
 end
@@ -64,7 +69,7 @@ plan.warnings.each { |warning| puts "::warning::#{options[:platform]}: #{warning
 File.write(options[:output], "#{JSON.pretty_generate(plan.listing)}\n")
 short = Changelog::STORE_PLATFORMS.fetch(options[:platform])
 tagged = !AppStoreCandidate.run_git(root, "tag", "--merged", "origin/main", "--list", "testflight/#{short}/*").empty?
-File.write(options[:github_output], "send=#{tagged}\n", mode: "a") if options[:github_output]
+File.write(options[:github_output], "send=#{tagged}\nlive_sha=#{plan.live_sha}\n", mode: "a") if options[:github_output]
 summary = if plan.build
             "### #{options[:platform]}: build #{plan.build} is the newest fit for the App Store\n\nWhat's New, if it is not live already:\n\n#{plan.whats_new.gsub(/^/, '> ')}\n"
           else

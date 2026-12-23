@@ -376,8 +376,8 @@ class AppStoreListingTest < Minitest::Test
     refute_match(/reviewSubmission/, source)
   end
   def test_whats_new_comes_from_the_changelog_fragments_unless_listing_json_writes_it
-    # A whatsNew written in listing.json is the tale a version was submitted with (iOS 1.2); `changelog.rb archive`
-    # records and removes it when main moves on. Otherwise What's New comes from changes/.
+    # A whatsNew written in listing.json is the tale a version was submitted with (iOS 1.2), and it wins.
+    # Otherwise What's New comes from changes/.
     fragments = Changelog.load!(CHANGES_DIR)
     { listing => ["ios", raw_listing["localizations"]["en-US"]],
       mac_listing => ["mac", raw_listing["mac"]["localizations"]["en-US"]] }.each do |platform_listing, (platform, raw)|
