@@ -121,6 +121,7 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "local", pick(merge_queue: true, heartbeat: busy, active: 0), "the job ahead just finished"
     assert_equal "hosted", pick(merge_queue: true, heartbeat: busy, active: 2)
     assert_equal "hosted", pick(heartbeat: busy, active: 1)
+    assert_equal "hosted", pick(heartbeat: busy, active: 0)
     assert_equal "hosted", pick(active: 1)
   end
 
