@@ -147,6 +147,25 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal 2, calls.count { |call| call == [:pause] }
   end
 
+  # #574 on 2026-12-23: GitHub keeps a failed entry while one ahead of it still waits, and builds later ones on it (#581).
+  def test_takes_the_failed_entry_out_itself_when_the_queue_keeps_it_then_requeues
+    failing_entry = { "isInMergeQueue" => true, "mergeQueueEntry" => { "headCommit" => { "oid" => "failedsha" } } }
+    out, calls = run_main(jobs: [unplaced_job], pr: failing_entry, later: [failing_entry] * 8 + [{ "isInMergeQueue" => false }])
+    dequeue = calls.index { |call| call.join(" ").include?("dequeuePullRequest") }
+    enqueue = calls.index { |call| call.join(" ").include?("enqueuePullRequest") }
+    assert dequeue && enqueue && dequeue < enqueue, out
+    assert_includes calls[dequeue], "id=PR_511"
+    assert_equal({ token: "app" }, calls[dequeue].last)
+  end
+
+  def test_never_takes_out_an_entry_someone_put_back
+    failing_entry = { "isInMergeQueue" => true, "mergeQueueEntry" => { "headCommit" => { "oid" => "failedsha" } } }
+    fresh = { "isInMergeQueue" => true, "mergeQueueEntry" => nil }
+    _, calls = run_main(jobs: [unplaced_job], pr: failing_entry, later: [failing_entry] * 7 + [fresh])
+    refute(calls.any? { |call| call.join(" ").include?("dequeuePullRequest") })
+    refute enqueued?(calls)
+  end
+
   def test_gives_up_loudly_if_the_failed_entry_never_leaves
     failing_entry = { "isInMergeQueue" => true, "mergeQueueEntry" => { "headCommit" => { "oid" => "failedsha" } } }
     error = assert_raises(RuntimeError) { run_main(jobs: [unplaced_job], pr: failing_entry) }
