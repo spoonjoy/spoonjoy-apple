@@ -70,7 +70,7 @@ jobs:
         && format('feel-feel-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
         || 'spoonjoy-macos-lane-c3' }}
       queue: max
-    timeout-minutes: 145
+    timeout-minutes: 215
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -100,6 +100,28 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/landings
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenLandsStill
+      # On this phone and on the smallest one Spoonjoy runs on, in this job, so it takes no other Mac. All six current
+      # sizes run from ouro-ui-apple's feel-apps.yml.
+      - name: Every screen clears the clock and the tab bar, with its words whole
+        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always() && steps.sim.outcome == 'success') }}
+        timeout-minutes: 25
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear
+        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
+      - name: The same on an iPhone SE
+        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always() && steps.sim.outcome == 'success') }}
+        timeout-minutes: 45
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear-se
+        run: |
+          set -euo pipefail
+          xcrun simctl shutdown "$UDID" || true
+          .github/scripts/create-and-boot-simulator.sh "^iPhone SE" "feel-se" "$RUNNER_TEMP/se.udid"
+          scripts/check-feel.sh "$(cat "$RUNNER_TEMP/se.udid")" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
+          xcrun simctl shutdown "$(cat "$RUNNER_TEMP/se.udid")" || true
+          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID"
       # Reported, not yet gating: its first hosted run found misses that hold (#225, #226, #227, and the walk's own
       # misread of the keyboard's Emoji key, ourostack/ouro-ui-apple#60). Its report is in the log and the uploaded
       # artifact. Remove continue-on-error once those are fixed.

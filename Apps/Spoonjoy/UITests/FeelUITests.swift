@@ -174,16 +174,36 @@ final class FeelUITests: XCTestCase {
         }
     }
 
+    /// The control that opens a screen, scrolled into view: a small iPhone holds some of them below its first screenful.
+    private func wayIn(to screen: Landing) -> XCUIElement? {
+        guard let door = screen.door(app) else { return nil }
+        if door.waitForExistence(timeout: 15) { return door }
+        for _ in 0..<3 {
+            app.swipeUp()
+            if door.waitForExistence(timeout: 5) { return door }
+        }
+        return nil
+    }
+
     /// Every screen a cook lands on keeps its content clear of the clock, the dock and the floating buttons, and shows
     /// its words whole. feel-phones.yml runs it on every current iPhone.
     func testEveryScreenIsClearAndWhole() {
         let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
         for screen in landings {
             openApp()
-            let feel = OuroFeel(app)
             screen.parent(app)
             if screen.name != "Kitchen" {
-                guard let door = screen.door(app), door.waitForExistence(timeout: 30) else {
+                var found = wayIn(to: screen)
+                if found == nil {
+                    // Once, a simulator left every tab out of the accessibility tree until the next launch (iPhone Air,
+                    // ouro-ui-apple run 51297358325). Missing on a second launch too, it is the app's.
+                    print("::warning::\(screen.name): its way in was missing, so the app was opened again")
+                    app.terminate()
+                    openApp()
+                    screen.parent(app)
+                    found = wayIn(to: screen)
+                }
+                guard let door = found else {
                     XCTFail("\(screen.name): its way in was not on screen, so it was not checked")
                     continue
                 }
@@ -191,6 +211,7 @@ final class FeelUITests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 2.5)
             Self.keepScreenshot(app, named: screen.name)
+            let feel = OuroFeel(app)
             XCTContext.runActivity(named: screen.name) { _ in
                 feel.expect(feel.clearOfChrome())
                 feel.expect(feel.wordsAreWhole())

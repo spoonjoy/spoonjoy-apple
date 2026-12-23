@@ -2886,8 +2886,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/ourostack/ouro-ui-apple.git";
 			requirement = {
-				kind = exactVersion;
-				version = 1.14.0;
+				kind = revision;
+				revision = e8c18647c4bf972f1ee77898b8e7dee56fdc28da;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
