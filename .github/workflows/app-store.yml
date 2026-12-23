@@ -59,7 +59,7 @@ jobs:
       # iPhone and Mac count builds separately, so each platform is its own call with its own tags and its own notes.
       - name: iPhone and iPad
         if: steps.candidate.outputs.ios == 'true'
-        uses: ourostack/apple-distribution-kit/app-store@d81ac0b2b098957eb9897a06e694248382275f68
+        uses: ourostack/apple-distribution-kit/app-store@f04f7caa83f27dfd61ba5fe62ef1c4d57dce2508
         with:
           bundle-id: app.spoonjoy
           platforms: IOS
@@ -71,7 +71,7 @@ jobs:
       - name: Mac
         # A stuck iPhone release must not hold the Mac's back.
         if: (success() || failure()) && steps.candidate.outputs.mac == 'true'
-        uses: ourostack/apple-distribution-kit/app-store@d81ac0b2b098957eb9897a06e694248382275f68
+        uses: ourostack/apple-distribution-kit/app-store@f04f7caa83f27dfd61ba5fe62ef1c4d57dce2508
         with:
           bundle-id: app.spoonjoy
           platforms: MAC_OS

@@ -138,7 +138,9 @@ jobs:
           echo "dir=$out" >> "$GITHUB_OUTPUT"
       # Refuse before anything is written: no set may show the same picture twice, at any size.
       - name: Every screenshot set shows different pictures
-        run: node release-source/scripts/store-frames/distinct.mjs "${{ steps.frames.outputs.dir }}"
+        uses: ourostack/apple-distribution-kit/screenshots@f04f7caa83f27dfd61ba5fe62ef1c4d57dce2508
+        with:
+          root: ${{ steps.frames.outputs.dir }}
       - name: Stage
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
