@@ -123,7 +123,8 @@ end
 
 tally = ParitySheet.tally(pairs)
 puts "parity sheet: #{tally[:complete]} of #{pairs.size} pairs complete (web #{web.size}, native #{native.size} shots); " \
-     "#{tally[:platform]} platform-only, #{tally[:capture]} known capture gaps, #{tally[:missing]} missing with no reason"
+     "#{tally[:platform]} platform-only, #{tally[:product]} product gaps, #{tally[:capture]} known capture gaps, " \
+     "#{tally[:missing]} missing with no reason"
 pairs.reject(&:complete?).each do |pair|
   missing = [pair.web ? nil : "web", pair.native ? nil : "native"].compact.join(" and ")
   puts "  #{pair.key}: no #{missing} (#{ParitySheet.classify(pair)})"

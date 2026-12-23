@@ -33,12 +33,14 @@ module ParitySheet
   #   :platform  the screen has no counterpart on that side, for a reason of the platform itself (Apple's Reminders,
   #              app windows): the pair can never be complete, and that is right.
   #   :capture   the screen exists on that side but this capture doesn't shoot it yet: debt, which the sheet counts.
+  #   :product   that side lacks what the screen shows, a product gap its issue tracks: no capture can close it, so
+  #              the sheet counts it apart from capture debt.
   # A slot missing a side with no entry here is a regression, and so is an entry whose side now has its shot (the gap
   # closed: remove the entry so it stays closed). `strict_failures` reports both.
   GAPS = {
     ["web", "second-window"] => [:platform, "Web opens pages in browser tabs, not app windows"],
     ["web", "recipe-checked"] => [:capture, "Web's capture is read-only; its checked row is in cooking-now-postures' recipe shots"],
-    ["web", "cook-finish"] => [:capture, "Native frame for #276: where Mark step and Finish sit"],
+    ["web", "cook-finish"] => [:product, "Web cook mode has no Finish cooking yet (spoonjoy/spoonjoy-v2#1233)"],
     ["native", "second-window", "iphone"] => [:platform, "An iPhone shows one window"],
     ["native", "second-window", "ipad-landscape"] => [:capture, "Shot upright only"],
     ["native", "second-window", "duo-open"] => [:capture, "Duo windows are in DuoJourney (11-two-windows)"],
@@ -52,7 +54,7 @@ module ParitySheet
     "web" => { "iphone" => 2, "duo-open" => 2, "ipad" => 2, "ipad-landscape" => 2, "desktop" => 1 },
     "native" => { "iphone" => 3, "duo-open" => 3, "ipad" => 2, "ipad-landscape" => 2, "desktop" => 2 }
   }.freeze
-  TALLY_LABELS = { platform: "platform-only", capture: "known capture gaps", missing: "missing with no reason" }.freeze
+  TALLY_LABELS = { platform: "platform-only", product: "product gaps", capture: "known capture gaps", missing: "missing with no reason" }.freeze
   PANEL_SIZE = "900x1200"
   SHOT_HEIGHT = "x1200"
   WEB_SHOTS_ARTIFACT = "parity-shots"
@@ -182,22 +184,23 @@ module ParitySheet
     "#{side}: #{gap(side, screen, device)&.last || "not captured"}"
   end
 
-  # What a slot is: :complete with both shots; :platform when a side can never have one; :capture when a side's shot is
-  # known debt; :missing when a side has no shot and no known reason.
+  # What a slot is: :complete with both shots; :platform when a side can never have one; :product when a side lacks the
+  # screen until its issue ships; :capture when a side's shot is known debt; :missing when a side has no shot and no
+  # known reason.
   def classify(pair)
     return :complete if pair.complete?
 
     kinds = { "web" => pair.web, "native" => pair.native }.reject { |_, shot| shot }.keys.map do |side|
       gap(side, pair.screen, pair.device)&.first || :missing
     end
-    %i[missing capture platform].find { |kind| kinds.include?(kind) }
+    %i[missing product capture platform].find { |kind| kinds.include?(kind) }
   end
 
   # { kind => count } over every slot, in a fixed order.
   def tally(pairs)
     counts = Hash.new(0)
     pairs.each { |pair| counts[classify(pair)] += 1 }
-    %i[complete platform capture missing].map { |kind| [kind, counts[kind]] }.to_h
+    %i[complete platform product capture missing].map { |kind| [kind, counts[kind]] }.to_h
   end
 
   # [width, height] of a PNG in pixels, from its IHDR chunk.
