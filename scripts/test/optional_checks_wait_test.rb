@@ -103,13 +103,45 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_includes gate_script, '^TestFlight\\ ([0-9a-f]{40})$'
     assert_equal "TestFlight ${{ github.event.workflow_run.head_sha || inputs.source_sha || github.sha }}",
                  workflow("testflight.yml").fetch("run-name")
-    MAIN_OPTIONAL_WORKFLOWS.each do |name|
+    (MAIN_OPTIONAL_WORKFLOWS - ["launch-smoke.yml"]).each do |name|
       callers = jobs.select { |_, job| job["uses"] == "./.github/workflows/#{name}" }
       assert_equal 1, callers.size, "after-testflight.yml calls #{name} once"
       _, job = callers.first
       assert_equal "commit", job.fetch("needs")
       assert_equal "needs.commit.outputs.run == 'true'", job.fetch("if")
     end
+  end
+
+  # A build goes on to the App Store only when its own commit passed Launch smoke, so TestFlight runs it for the
+  # commit it publishes, beside the publish jobs. After TestFlight ran it hours later and only for main's head.
+  def test_testflight_runs_launch_smoke_for_the_commit_it_publishes
+    jobs = workflow("testflight.yml").fetch("jobs")
+    smoke = jobs.fetch("launch-smoke")
+    assert_equal "./.github/workflows/launch-smoke.yml", smoke.fetch("uses")
+    assert_equal "release-gate", smoke.fetch("needs")
+    assert_equal "${{ needs.release-gate.outputs.source_sha }}", smoke.fetch("with").fetch("ref")
+    refute(workflow("after-testflight.yml").fetch("jobs").any? { |_, job| job["uses"].to_s.end_with?("launch-smoke.yml") })
+
+    called = workflow("launch-smoke.yml")
+    assert_equal "string", triggers(called).fetch("workflow_call").fetch("inputs").fetch("ref").fetch("type")
+    called.fetch("jobs").each do |id, job|
+      steps = job.fetch("steps")
+      assert_equal "${{ inputs.ref }}", steps.first.fetch("with").fetch("ref"), "#{id} checks out the named commit"
+      # A skipped job passes, and a pass sends the build on.
+      assert_equal "inputs.ref == ''", steps.find { |step| step["uses"].to_s.end_with?("skip-if-superseded") }.fetch("if"), id
+      assert_includes job.fetch("concurrency").fetch("group"), "inputs.ref != ''", "#{id} stays out of lane c for TestFlight"
+    end
+  end
+
+  # The record is what the App Store workflow sends from, so it needs both platforms' numbers and Launch smoke's answer.
+  def test_testflight_records_a_build_only_with_its_launch_smoke_result
+    record = workflow("testflight.yml").fetch("jobs").fetch("record-builds")
+    assert_equal %w[launch-smoke publish-internal publish-mac-app-store release-gate], record.fetch("needs").sort
+    assert_equal({ "contents" => "read", "deployments" => "write" }, record.fetch("permissions"))
+    env = record.fetch("steps").last.fetch("env")
+    assert_equal "${{ needs.launch-smoke.result }}", env.fetch("LAUNCH_SMOKE")
+    assert_equal "${{ needs.publish-internal.outputs.build }}", env.fetch("IOS_BUILD")
+    assert_equal "${{ needs.publish-mac-app-store.outputs.build }}", env.fetch("MAC_BUILD")
   end
 
   def test_nothing_on_main_is_cancelled_by_an_optional_workflow

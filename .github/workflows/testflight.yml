@@ -120,6 +120,9 @@ jobs:
     environment: internal-testflight
     runs-on: xcode-27
     timeout-minutes: 120
+    outputs:
+      # The number of the build this job put on TestFlight; empty when it published nothing.
+      build: ${{ steps.summary.outputs.build }}
     steps:
       - name: Check out trusted release controls
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -342,11 +345,14 @@ jobs:
         run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing delete-keychain --keychain "$RUNNER_TEMP/adk-signing/spoonjoy-ci.keychain-db"
 
       - name: Summarize publish
+        id: summary
         if: always()
         run: |
           set -euo pipefail
           summary_path="release-source/artifacts/apple/ci-testflight/testflight-publish-summary.json"
           if [[ -f "$summary_path" ]]; then
+            # The publish script writes this file last, after TestFlight has the build.
+            echo "build=$(jq -er '.buildNumber | tostring | select(test("^[0-9]+$"))' "$summary_path")" >> "$GITHUB_OUTPUT"
             {
               echo "## TestFlight publish"
               echo
@@ -382,6 +388,9 @@ jobs:
     environment: internal-testflight
     runs-on: xcode-27
     timeout-minutes: 120
+    outputs:
+      # The number of the build this job put on TestFlight; empty when it published nothing.
+      build: ${{ steps.summary.outputs.build }}
     steps:
       - name: Check out trusted release controls
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -617,10 +626,14 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/adk-signing-mac/spoonjoy-mac-installer.keychain-db" || true
 
       - name: Summarize upload
+        id: summary
         if: always()
         run: |
+          set -euo pipefail
           summary_path="release-source/artifacts/apple/ci-mac-app-store/mac-app-store-publish-summary.json"
           if [[ -f "$summary_path" ]]; then
+            # The upload script writes this file last, after Apple has called the build valid.
+            echo "build=$(jq -er '.buildNumber | tostring | select(test("^[0-9]+$"))' "$summary_path")" >> "$GITHUB_OUTPUT"
             {
               echo "## Mac App Store upload"
               echo
@@ -636,3 +649,53 @@ jobs:
           path: release-source/artifacts/apple/ci-mac-app-store
           if-no-files-found: warn
           retention-days: 90
+
+  # The Release app, built from the commit being published and launched three times on each device family. It runs
+  # beside the publish jobs, so its answer is in by the time the build is on TestFlight. After TestFlight used to run
+  # it, hours later and only for main's head, so most builds never had one.
+  launch-smoke:
+    name: Launch smoke
+    needs: release-gate
+    if: needs.release-gate.outputs.publish == 'true'
+    uses: ./.github/workflows/launch-smoke.yml
+    with:
+      ref: ${{ needs.release-gate.outputs.source_sha }}
+
+  # A build is fit for the App Store when it is on TestFlight and, for the iPhone and iPad app, its commit passed
+  # Launch smoke. Each such build is written down as a deployment of its commit, which app-store.yml reads back as
+  # testflight/ios/<build> and testflight/mac/<build> tags. A tag pushed from here would be refused: GitHub lets
+  # GITHUB_TOKEN make no ref at a commit whose workflow files differ (scripts/lib/testflight_builds.rb).
+  record-builds:
+    name: Record the builds fit for the App Store
+    needs: [release-gate, publish-internal, publish-mac-app-store, launch-smoke]
+    if: always() && needs.release-gate.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - name: Check out trusted release controls
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Record each build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.release-gate.outputs.source_sha }}
+          IOS_BUILD: ${{ needs.publish-internal.outputs.build }}
+          MAC_BUILD: ${{ needs.publish-mac-app-store.outputs.build }}
+          LAUNCH_SMOKE: ${{ needs.launch-smoke.result }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$IOS_BUILD" && "$LAUNCH_SMOKE" == "success" ]]; then
+            ruby scripts/testflight-builds.rb record ios "$IOS_BUILD" "$SOURCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ -n "$IOS_BUILD" ]]; then
+            echo "::warning::iPhone and iPad build $IOS_BUILD is on TestFlight, but Launch smoke ended as \"$LAUNCH_SMOKE\" for $SOURCE_SHA, so it does not go on to the App Store."
+          fi
+          if [[ -n "$MAC_BUILD" ]]; then
+            ruby scripts/testflight-builds.rb record mac "$MAC_BUILD" "$SOURCE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

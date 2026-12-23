@@ -1,6 +1,6 @@
 name: After TestFlight
 
-# main's optional macOS checks (Journeys, Launch smoke, Feel, Beta SDK, the App Intents X-ray behaviour stage) run
+# main's optional macOS checks (Journeys, Feel, Beta SDK, the App Intents X-ray behaviour stage) run
 # here, once the TestFlight run for the same commit has finished, so they never take a macOS runner TestFlight's
 # publish jobs are waiting for. The chain is Native (push to main) -> TestFlight -> this. Every finished TestFlight
 # run triggers it, whether it published, skipped or failed, so a red Native on main still gets its optional checks.
@@ -81,12 +81,6 @@ jobs:
     needs: commit
     if: needs.commit.outputs.run == 'true'
     uses: ./.github/workflows/journeys.yml
-
-  launch-smoke:
-    name: Launch smoke
-    needs: commit
-    if: needs.commit.outputs.run == 'true'
-    uses: ./.github/workflows/launch-smoke.yml
 
   feel:
     name: Feel

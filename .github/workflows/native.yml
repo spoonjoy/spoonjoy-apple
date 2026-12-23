@@ -115,6 +115,7 @@ jobs:
           ruby scripts/test/testflight_crash_gate_test.rb
           ruby scripts/test/release_train_builds_test.rb
           ruby scripts/test/next_app_version_test.rb
+          ruby scripts/test/testflight_builds_test.rb
           ruby scripts/test/verify_testflight_release_candidate_test.rb
           ruby scripts/test/green_commit_test.rb
           ruby scripts/test/app_store_release_test.rb
