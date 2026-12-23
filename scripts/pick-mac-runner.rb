@@ -6,9 +6,9 @@
 # queue's App bundles sent to hosted runners were never placed, and a pull request's build here sent the next one back
 # to them.
 #
-# The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>",
-# written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted runners. The job
-# also counts this repository's unfinished jobs on the local label. Anything unexpected picks hosted.
+# The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
+# <5-minute load>", written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted
+# runners. The job also counts this repository's unfinished jobs on the local label. Anything unexpected picks hosted.
 #
 # Run: ruby scripts/pick-mac-runner.rb (in the workflow; tests in scripts/test/pick_mac_runner_test.rb)
 require "json"
@@ -20,8 +20,10 @@ module PickMacRunner
   # The heartbeat writes at least every 2 minutes; a sleeping or unplugged Mac stops writing.
   MAX_AGE_SECONDS = 300
   MAX_RUN_WAIT_SECONDS = 1800
-  # The heartbeat's own low-disk limit, which it doesn't report while the Mac is busy.
+  # The heartbeat's own limits for low-disk and loaded, which it doesn't report while the Mac is busy. An App bundle
+  # build alone stays within this load: the Mac read ready 34 seconds after #569's ended on 2026-12-23.
   MIN_FREE_GIB = 20
+  MAX_LOAD = 30
   ACTIVE_JOB_STATUSES = %w[queued in_progress waiting pending requested].freeze
 
   OWNER = "arimendelow"
@@ -51,7 +53,7 @@ module PickMacRunner
   def choose(trusted:, heartbeat:, now:, active_local_jobs:, run_started: nil, merge_queue: false)
     return ["hosted", "this run may not use the local Mac"] unless trusted
 
-    version, at, state, free = heartbeat.to_s.split
+    version, at, state, free, load = heartbeat.to_s.split
     return ["hosted", "no heartbeat from the local Mac"] unless version == "v1" && at.to_s.match?(/\A\d+\z/)
 
     read_at = run_started || now
@@ -61,8 +63,9 @@ module PickMacRunner
 
     age = read_at - at.to_i
     return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    usable = state == "ready" || (merge_queue && state == "busy" && free.to_i >= MIN_FREE_GIB)
-    return ["hosted", "the local Mac is #{state} (#{free} GiB free)"] unless usable
+    has_room = free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= MAX_LOAD
+    usable = state == "ready" || (merge_queue && state == "busy" && has_room)
+    return ["hosted", "the local Mac is #{state} (#{free} GiB free, load #{load || 'unknown'})"] unless usable
     return ["hosted", "the local Mac's state is unknown"] if active_local_jobs.nil?
     if active_local_jobs > (merge_queue ? 1 : 0)
       return ["hosted", "#{active_local_jobs} job(s) already waiting for or running on the local Mac"]
