@@ -174,6 +174,31 @@ final class FeelUITests: XCTestCase {
         }
     }
 
+    /// Every screen a cook lands on keeps its content clear of the clock, the dock and the floating buttons, and shows
+    /// its words whole. feel-phones.yml runs it on every current iPhone.
+    func testEveryScreenIsClearAndWhole() {
+        let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
+        for screen in landings {
+            openApp()
+            let feel = OuroFeel(app)
+            screen.parent(app)
+            if screen.name != "Kitchen" {
+                guard let door = screen.door(app), door.waitForExistence(timeout: 30) else {
+                    XCTFail("\(screen.name): its way in was not on screen, so it was not checked")
+                    continue
+                }
+                door.tap()
+            }
+            Thread.sleep(forTimeInterval: 2.5)
+            Self.keepScreenshot(app, named: screen.name)
+            XCTContext.runActivity(named: screen.name) { _ in
+                feel.expect(feel.clearOfChrome())
+                feel.expect(feel.wordsAreWhole())
+            }
+            app.terminate()
+        }
+    }
+
     /// Fails the test on a failed result that `record` already wrote under its own name.
     static func judge(_ result: FeelResult, file: StaticString = #filePath, line: UInt = #line) {
         if !result.passed { XCTFail(result.text, file: file, line: line) }
