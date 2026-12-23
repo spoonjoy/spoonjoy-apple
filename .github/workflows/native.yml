@@ -25,8 +25,8 @@ concurrency:
 # Where the macOS jobs run. GitHub often never places an arm64 job (macos-26, xcode-27) for this GitHub Free org, even
 # with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
-# (spoonjoy-local-mac) when the Mac runner job finds it idle, and on hosted xcode-27 otherwise. This repository is
-# public: the pick sends only the merge queue, main and release pushes and Ari's own pull requests to his Mac. What
+# (spoonjoy-local-mac) when the Mac runner job finds it idle (a merge-queue run also waits behind one job there), and on
+# hosted xcode-27 otherwise. This repository is public: the pick sends only the merge queue, main and release pushes and Ari's own pull requests to his Mac. What
 # keeps a fork that edits runs-on off it is the approval every outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
 # Required checks wait for nothing but a runner. Optional jobs (lane c, spoonjoy-macos-lane-c3) run one at a time, so
