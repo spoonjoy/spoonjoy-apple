@@ -1,0 +1,82 @@
+name: App Store
+
+# Every build of main that TestFlight recorded as fit goes on to App Review by itself, on iPhone and Mac, and goes
+# live when Apple approves it. A newer build replaces one still waiting. A rejection, or anything else Apple refuses,
+# becomes an `app-review` issue here, for agents. Nobody sends a build by hand. How the shared action works:
+# https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store
+# What Spoonjoy adds before it: docs/apple-distribution.md#every-green-build-reaches-the-app-store
+on:
+  workflow_run:
+    workflows: [TestFlight]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+  deployments: read
+
+concurrency:
+  group: spoonjoy-app-store
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Send the newest build to App Review
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: internal-testflight
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+      - name: Tag each recorded build in this clone
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby scripts/testflight-builds.rb tags
+      - name: Choose each platform's build and write its What's New
+        id: candidate
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          ruby scripts/app-store-candidate.rb --platform IOS --output "$RUNNER_TEMP/app-store-ios.json" --github-output "$RUNNER_TEMP/ios.out"
+          ruby scripts/app-store-candidate.rb --platform MAC_OS --output "$RUNNER_TEMP/app-store-mac.json" --github-output "$RUNNER_TEMP/mac.out"
+          sed 's/^send=/ios=/' "$RUNNER_TEMP/ios.out" >> "$GITHUB_OUTPUT"
+          sed 's/^send=/mac=/' "$RUNNER_TEMP/mac.out" >> "$GITHUB_OUTPUT"
+      # iPhone and Mac count builds separately, so each platform is its own call with its own tags and its own notes.
+      - name: iPhone and iPad
+        if: steps.candidate.outputs.ios == 'true'
+        uses: ourostack/apple-distribution-kit/app-store@d81ac0b2b098957eb9897a06e694248382275f68
+        with:
+          bundle-id: app.spoonjoy
+          platforms: IOS
+          listing: ${{ runner.temp }}/app-store-ios.json
+          build-tags: testflight/ios/
+          key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          key-base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+      - name: Mac
+        # A stuck iPhone release must not hold the Mac's back.
+        if: (success() || failure()) && steps.candidate.outputs.mac == 'true'
+        uses: ourostack/apple-distribution-kit/app-store@d81ac0b2b098957eb9897a06e694248382275f68
+        with:
+          bundle-id: app.spoonjoy
+          platforms: MAC_OS
+          listing: ${{ runner.temp }}/app-store-mac.json
+          build-tags: testflight/mac/
+          key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          key-base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}

@@ -1,0 +1,99 @@
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+require_relative "changelog"
+
+# What the App Store workflow works out before it hands a platform to apple-distribution-kit's app-store action,
+# which then sends the newest build tagged on main (testflight/ios/<build>, testflight/mac/<build>).
+#
+# 1. Which build. A build TestFlight counted a crash on, or that a tester sent a crash report for, loses its tag in
+#    this clone, so the action sends the one before it. This is what is left of the TestFlight crash gate: iOS 1.2
+#    crashed on launch in App Review and on real phones while every simulator check was green (#355), and TestFlight
+#    had counted those crashes. The gate's 12-hour wait is gone, because it held every fix back half a day to cover a
+#    crash that Launch smoke now catches before the build is recorded, and phased release with its automatic pause
+#    (phased_release_watch.rb) limits what gets past both. A build nobody has opened yet passes, as it did before.
+# 2. What's New for that build: the tales in changes/ that were added or changed between the commit of the build
+#    live now and the commit of the build being sent. Nothing has to be archived by hand for old tales to stop
+#    repeating. A whatsNew written in the listing since the live build wins, as it always has. A build with no tale
+#    (nothing in it that someone could notice) says so in one plain line.
+module AppStoreCandidate
+  PLAIN = "Small fixes and polish."
+  # How many of the newest builds are looked at. Each costs three App Store Connect reads.
+  CHECKED = 5
+  LISTING = "distribution/app-store/listing.json"
+
+  class Error < StandardError; end
+
+  Plan = Struct.new(:build, :whats_new, :listing, :warnings, keyword_init: true)
+
+  # Why a build must not go to the App Store, from TestflightCrashGate::Reader's facts; empty when nothing says so.
+  def self.crash_reasons(facts)
+    build = "build #{facts['buildNumber']}"
+    raise Error, "App Store Connect could not be read for #{build}: #{facts['readError']}" if facts["readError"]
+
+    reasons = []
+    crashes = facts.dig("usage", "crashCount").to_i
+    reasons << "TestFlight counted #{crashes} crash(es) on #{build}" if crashes.positive?
+    feedback = facts["crashFeedback"].to_i
+    reasons << "testers sent #{feedback} crash report(s) for #{build}" if feedback.positive?
+    reasons
+  end
+
+  # store answers live_build(platform) with the live build's number or nil, and crash_reasons(platform, build).
+  # root is a whole clone that holds the testflight/ tags.
+  def self.plan(platform:, store:, root:)
+    short = Changelog::STORE_PLATFORMS.fetch(platform)
+    git = ->(*args) { run_git(root, *args) }
+    warnings = []
+    live = store.live_build(platform)
+    builds = git.call("tag", "--merged", "origin/main", "--list", "testflight/#{short}/*").split("\n")
+                .map { |tag| tag.split("/").last }.grep(/\A[0-9]+\z/).sort_by(&:to_i).reverse
+    newer = builds.select { |build| live.nil? || build.to_i > live.to_i }
+    chosen = nil
+    newer.each_with_index do |build, index|
+      reasons = index < CHECKED ? store.crash_reasons(platform, build) : ["it is older than the #{CHECKED} newest builds, which all crashed"]
+      if reasons.empty?
+        chosen = build
+        break
+      end
+      warnings << "Build #{build} is not sent: #{reasons.join('; ')}"
+      git.call("tag", "--delete", "testflight/#{short}/#{build}")
+    end
+    phased = { "version" => { "phasedRelease" => JSON.parse(File.read(File.join(root, LISTING))).dig("version", "phasedRelease") == true } }
+    return Plan.new(build: nil, whats_new: nil, listing: phased, warnings: warnings) unless chosen
+
+    head = git.call("rev-parse", "testflight/#{short}/#{chosen}^{commit}")
+    base = live && builds.include?(live) ? git.call("rev-parse", "testflight/#{short}/#{live}^{commit}") : nil
+    warnings << "#{platform} build #{live}, which is live, has no record, so What's New tells every waiting tale." if live && base.nil?
+    text = whats_new(git, short, base, head)
+    Plan.new(build: chosen, whats_new: text, warnings: warnings,
+             listing: phased.merge("localizations" => { "en-US" => { "whatsNew" => text } }))
+  end
+
+  def self.whats_new(git, short, base, head)
+    written = ->(rev) { Changelog.written_whats_new(JSON.parse(git.call("show", "#{rev}:#{LISTING}")))[short] }
+    now = written.call(head)
+    return now if now.is_a?(String) && !now.strip.empty? && (base.nil? || written.call(base) != now)
+
+    paths = if base
+              git.call("diff", "--name-only", "--diff-filter=AMR", base, head, "--", "changes")
+            else
+              git.call("ls-tree", "--name-only", "#{head}:changes").split("\n").map { |name| "changes/#{name}" }.join("\n")
+            end
+    fragments = paths.split("\n").select { |path| path.match?(%r{\Achanges/[^/]+\.md\z}) && path != "changes/README.md" }
+                     .map { |path| Changelog.parse(path, git.call("show", "#{head}:#{path}")) }
+    text = Changelog.whats_new(fragments, short)
+    text = text[0, Changelog::WHATS_NEW_LIMIT - 1].sub(/\n\n[^\n]*\z/m, "") if text.length > Changelog::WHATS_NEW_LIMIT
+    text.empty? ? PLAIN : text
+  rescue Changelog::Error => e
+    raise Error, "A tale in changes/ at #{head[0, 7]} cannot be read: #{e.message}"
+  end
+
+  def self.run_git(root, *args)
+    out, err, status = Open3.capture3("git", "-C", root, *args)
+    raise Error, "git #{args.join(' ')} failed: #{err.strip}" unless status.success?
+
+    out.strip
+  end
+end
