@@ -3474,6 +3474,8 @@ struct CookSheetMorph: ViewModifier, Animatable {
                     .font(.headline)
                     .foregroundStyle(KitchenTableTheme.onInk)
                     .frame(width: start.width, height: start.height)
+                    // Behind the open page nobody sees it, yet Ouro Feel still found it, under the clock.
+                    .opacity(p >= 0.999 ? 0 : 1)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 KitchenTableTheme.page
