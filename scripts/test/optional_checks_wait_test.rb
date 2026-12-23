@@ -5,7 +5,10 @@
 # The account has only a few macOS runners. On a pull request, optional macOS work (Journeys, Launch smoke, Feel,
 # Beta SDK, the App Intents X-ray) starts only after every required check has passed, so a required job never queues
 # behind it. These tests hold the workflows to that shape.
+require "fileutils"
 require "minitest/autorun"
+require "open3"
+require "tmpdir"
 require "yaml"
 
 class OptionalChecksWaitTest < Minitest::Test
@@ -65,8 +68,6 @@ class OptionalChecksWaitTest < Minitest::Test
       callers = native_jobs.select { |_, job| job["uses"] == "./.github/workflows/#{name}" }
       assert_equal 1, callers.size, "Native calls #{name} once"
       id, job = callers.first
-      assert_equal "github.event_name == 'pull_request'", job.fetch("if"), "#{id} runs from Native on pull requests only"
-      assert_equal REQUIRED_JOBS.keys.sort, Array(job.fetch("needs")).sort, "#{id} waits for every required check"
       refute job.key?("secrets"), "#{id} needs no secrets; pull requests from forks must not get them"
     end
   end
@@ -151,20 +152,64 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
-  def test_app_intents_xray_waits_for_every_required_check
-    xray = native_jobs.fetch("app-intents-xray")
-    assert_equal REQUIRED_JOBS.keys.sort, Array(xray.fetch("needs")).sort
+  # Every optional macOS job on a pull request, by Native's job id.
+  def optional_jobs
+    native_jobs.select { |_, job| job["uses"] || Array(job["needs"]).include?("app-paths") }
   end
 
-  def test_feel_runs_on_pull_requests_only_when_its_paths_change
-    jobs = workflow("feel.yml").fetch("jobs")
-    feel = jobs.fetch("feel")
-    assert_equal "paths", feel.fetch("needs")
-    assert_equal "needs.paths.outputs.run == 'true'", feel.fetch("if")
-    script = jobs.fetch("paths").fetch("steps").map { |step| step["run"].to_s }.join("\n")
-    %w[Apps/* Packages/* Package.swift .github/workflows/feel.yml .github/workflows/native.yml].each do |pattern|
-      assert_includes script, pattern
+  def test_every_optional_job_waits_for_the_required_checks_and_a_change_to_the_app
+    assert_equal %w[app-intents-xray beta-sdk browser-sign-in-simulator feel journeys launch-smoke self-hosted-server], optional_jobs.keys.sort
+    optional_jobs.each do |id, job|
+      assert_equal "needs.app-paths.outputs.changed == 'true'", job.fetch("if"), id
+      assert_equal (REQUIRED_JOBS.keys + ["app-paths"]).sort, job.fetch("needs").sort, id
     end
+    # Skipped off pull requests, and a job that needs a skipped job is skipped too.
+    assert_equal "github.event_name == 'pull_request'", native_jobs.fetch("app-paths").fetch("if")
+  end
+
+  # Runs the job's own script on a merge commit whose pull request changed these files, after main moved on.
+  def app_changed?(*files)
+    job = native_jobs.fetch("app-paths")
+    step = job.fetch("steps").find { |candidate| candidate["id"] == "paths" }
+    assert_equal({ "changed" => "${{ steps.paths.outputs.changed }}" }, job.fetch("outputs"))
+    Dir.mktmpdir do |dir|
+      git = ->(*args) { assert system("git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", *args, out: File::NULL, err: File::NULL), args.join(" ") }
+      write = lambda do |*paths|
+        paths.each { |path| FileUtils.mkdir_p(File.dirname(File.join(dir, path))) && File.write(File.join(dir, path), "x") }
+        git.("add", "-A")
+        git.("commit", "-m", "change")
+      end
+      git.("init", "-b", "main")
+      write.("start")
+      git.("checkout", "-b", "change")
+      write.(*files)
+      git.("checkout", "main")
+      write.("Apps/already-on-main.swift")
+      git.("merge", "--no-ff", "--no-edit", "change")
+      output = File.join(dir, ".git/output")
+      out, status = Open3.capture2e({ "GITHUB_OUTPUT" => output, "GITHUB_STEP_SUMMARY" => File::NULL }, "bash", "-c", step.fetch("run"), chdir: dir)
+      assert status.success?, out
+      File.read(output)[/^changed=(true|false)$/, 1] == "true"
+    end
+  end
+
+  # #592: these filled lane c with 33 jobs on 2026-12-23, and GitHub failed the next pull request's.
+  def test_a_change_the_app_is_not_built_from_starts_no_optional_job
+    refute app_changed?(".github/workflows/rerun-unplaced-mac-jobs.yml", "scripts/rerun-unplaced-mac-jobs.rb", "scripts/test/rerun_unplaced_mac_jobs_test.rb")
+    refute app_changed?("docs/apple-distribution.md", "README.md", "Tests/SpoonjoyCoreTests/RecipeTests.swift", "changes/a-tale.md")
+  end
+
+  def test_a_change_to_the_app_or_to_an_optional_check_starts_them_all
+    ["Apps/Spoonjoy/Shared/App.swift", "Apps/Spoonjoy/Crème.swift", "Sources/SpoonjoyCore/Recipe.swift", "actions/generated/OuroActions.swift", "Package.swift", "scripts/capture-native-screenshots.sh",
+     "Spoonjoy.xcodeproj/project.pbxproj", "Tests/SpoonjoyBrowserSignInTests/SignInTests.swift"].each do |path|
+      assert app_changed?("docs/readme.md", path, "scripts/changelog.rb"), path
+    end
+    used = optional_jobs.flat_map do |_, job|
+      job["uses"] ? [job["uses"].delete_prefix("./"), File.read(File.join(ROOT, job["uses"]))] : [job.to_s]
+    end.join("\n").scan(%r{(?:\.github/(?:actions|scripts|workflows)|scripts|config)/[\w./-]*\w}).uniq
+    used += used.grep(/\.rb\z/).flat_map { |path| File.read(File.join(ROOT, path)).scan(/^require_relative "(.+)"/).map { |lib,| "scripts/#{lib}.rb" } }
+    assert_includes used, "scripts/lib/xray_expectations.rb"
+    used.select { |path| File.exist?(File.join(ROOT, path)) }.each { |path| assert app_changed?(File.directory?(File.join(ROOT, path)) ? "#{path}/action.yml" : path), "an optional check uses #{path}" }
   end
 
   # With auto-merge, the required checks passing is also the merge, and main's push runs the optional checks again.

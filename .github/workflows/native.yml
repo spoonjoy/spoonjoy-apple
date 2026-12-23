@@ -381,15 +381,54 @@ jobs:
           xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration Release -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_release_log"
           ruby scripts/fail-on-warning.rb --log "$macos_release_log"
 
+  app-paths:
+    # The optional macOS checks below say nothing about a pull request that changes neither the app nor the checks
+    # themselves, and a full lane c fails every new job: GitHub allows 100 waiting (#592). The merge commit's first
+    # parent is the base branch, so this diff is exactly the pull request's change.
+    name: App paths
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.paths.outputs.changed }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Does this change touch the app or its optional checks?
+        id: paths
+        run: |
+          set -euo pipefail
+          changed=false
+          files="$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)"
+          while IFS= read -r path; do
+            case "$path" in
+              Apps/*|Sources/*|actions/*|config/*|Package.swift|Package.resolved|Spoonjoy.xcodeproj/*|\
+              Tests/SpoonjoyBrowserSignInTests/*|.github/actions/*|.github/scripts/*|\
+              .github/workflows/native.yml|.github/workflows/journeys.yml|.github/workflows/launch-smoke.yml|\
+              .github/workflows/feel.yml|.github/workflows/beta-sdk.yml|.github/workflows/self-hosted-server.yml|\
+              scripts/live-journeys.rb|scripts/lib/live_journey_failure.rb|scripts/parity-sheet.rb|scripts/lib/parity*|\
+              scripts/check-feel.sh|scripts/capture-native-screenshots.sh|scripts/journey-qa-accounts.sh|\
+              scripts/self-hosted-journey-account.sh|scripts/duo/*|scripts/fail-on-warning.rb|\
+              scripts/check-xray.rb|scripts/lib/xray_expectations.rb)
+                echo "Optional checks run: $path changed"
+                changed=true
+                ;;
+            esac
+          done <<<"$files"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "The app or its optional checks changed: $changed" >> "$GITHUB_STEP_SUMMARY"
+
   app-intents-xray:
     # Ouro AX's X-ray (ourostack/ouro-ui-apple, the version Package.swift pins) checks the App Intents metadata the
     # App bundle job built, and holds it to config/xray-expected.json.
     # Pull requests only: with strict, up-to-date merges main matches the PR that was checked, and Native's result on
     # main (which TestFlight waits for) stays free of the network fetch this job makes.
     name: App Intents X-ray
-    if: github.event_name == 'pull_request'
+    if: needs.app-paths.outputs.changed == 'true'
     # Not required, so like the optional workflows below it waits for every required check before taking a runner.
-    needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
+    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     runs-on: macos-26-intel
     # Lane c: see the note at the top of native.yml.
     concurrency:
@@ -439,33 +478,33 @@ jobs:
   # never queue behind them. Release branches don't run them.
   journeys:
     name: Journeys
-    if: github.event_name == 'pull_request'
-    needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
+    if: needs.app-paths.outputs.changed == 'true'
+    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     uses: ./.github/workflows/journeys.yml
 
   launch-smoke:
     name: Launch smoke
-    if: github.event_name == 'pull_request'
-    needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
+    if: needs.app-paths.outputs.changed == 'true'
+    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     uses: ./.github/workflows/launch-smoke.yml
 
   feel:
     name: Feel
-    if: github.event_name == 'pull_request'
-    needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
+    if: needs.app-paths.outputs.changed == 'true'
+    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     uses: ./.github/workflows/feel.yml
 
   beta-sdk:
     name: Beta SDK
-    if: github.event_name == 'pull_request'
-    needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
+    if: needs.app-paths.outputs.changed == 'true'
+    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     uses: ./.github/workflows/beta-sdk.yml
 
   # The app on a Spoonjoy server someone runs themselves, built from spoonjoy-v2's self-host/ folder on the runner.
   self-hosted-server:
     name: Self-hosted server
-    if: github.event_name == 'pull_request'
-    needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
+    if: needs.app-paths.outputs.changed == 'true'
+    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     uses: ./.github/workflows/self-hosted-server.yml
 
   # Continue with Google or GitHub on an iOS simulator: SpoonjoyBrowserSignInTests (fresh state per tap, one sheet
@@ -475,8 +514,8 @@ jobs:
   # the same suite on macOS, without the live test.
   browser-sign-in-simulator:
     name: Browser sign-in on the iOS simulator
-    if: github.event_name == 'pull_request'
-    needs: [contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
+    if: needs.app-paths.outputs.changed == 'true'
+    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
