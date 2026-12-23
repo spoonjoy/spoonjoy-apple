@@ -8,7 +8,10 @@ require_relative "../lib/parity_sheet"
 class ParitySheetTest < Minitest::Test
   def test_canonical_keys_cover_every_screen_device_and_scheme
     keys = ParitySheet.canonical_keys
-    assert_equal 14 * 5 * 2 + 3 * 2, keys.size
+    assert_equal 16 * 5 * 2 + 3 * 2, keys.size
+    # Every tab's page is a screen: Recipes and Plan as well as Kitchen, Cookbooks and Shopping.
+    assert_includes keys, "recipes-iphone-light"
+    assert_includes keys, "plan-duo-open-dark"
     # The cook journey's screens are on the iPhone only.
     assert_includes keys, "cook-checked-iphone-dark"
     refute_includes keys, "cook-next-ipad-light"
@@ -143,6 +146,18 @@ class ParitySheetTest < Minitest::Test
     assert_includes ParitySheet.index_html(pairs, title: "t"), "product gaps: web: Web cook mode has no Finish cooking yet"
   end
 
+  def test_the_apps_missing_plan_tab_is_a_product_gap_and_its_unshot_recipes_tab_capture_debt
+    pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
+    assert_equal :product, ParitySheet.classify(pair.call("plan", "iphone", "/w.png", nil))
+    # The Mac app has no planner either, so the product gap outranks the Mac's capture debt.
+    assert_equal :product, ParitySheet.classify(pair.call("plan", "desktop", "/w.png", nil))
+    assert_equal "native: The app has no meal planner yet (spoonjoy/spoonjoy-apple#534)", ParitySheet.gap_label("native", "plan", "ipad")
+    assert_equal :capture, ParitySheet.classify(pair.call("recipes", "ipad", "/w.png", nil))
+    pairs = ParitySheet.pairs(web: { "plan-iphone-light" => "/w/p.png", "recipes-iphone-light" => "/w/r.png" }, native: {})
+    failures = ParitySheet.strict_failures(pairs)
+    refute(failures.any? { |failure| failure.start_with?("plan-iphone-light:", "recipes-iphone-light:") })
+  end
+
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
     pairs = ParitySheet.pairs(
       web: { "kitchen-iphone-light" => "/w/k.png", "cook-finish-ipad-light" => "/w/cf.png" },
@@ -192,7 +207,7 @@ class ParitySheetTest < Minitest::Test
     assert_includes html, "<title>Baseline</title>"
     assert_includes html, %(src="kitchen-iphone-light.jpg")
     assert_equal ParitySheet.canonical_keys.size, html.scan("<figure").size
-    assert_includes html, "1 of 146 pairs complete"
+    assert_includes html, "1 of 166 pairs complete"
     assert_includes html, "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"
     assert_includes html, "native: not captured"
     assert_includes html, "product gaps: web: Web cook mode has no Finish cooking yet (spoonjoy/spoonjoy-v2#1233)"
