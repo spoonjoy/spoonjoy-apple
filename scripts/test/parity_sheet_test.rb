@@ -119,14 +119,28 @@ class ParitySheetTest < Minitest::Test
     assert_equal :complete, ParitySheet.classify(pair.call("kitchen", "iphone", "/w.png", "/n.png"))
     # Apple's Reminders picker has no web counterpart, ever.
     assert_equal :platform, ParitySheet.classify(pair.call("sheet-add-to-list", "iphone", nil, "/n.png"))
-    # The web could shoot cook mode's last step; it doesn't yet.
-    assert_equal :capture, ParitySheet.classify(pair.call("cook-finish", "iphone", nil, "/n.png"))
+    # The web's cook mode has no Finish cooking to shoot yet: a product gap, which no capture closes.
+    assert_equal :product, ParitySheet.classify(pair.call("cook-finish", "iphone", nil, "/n.png"))
+    # The web's capture could check a recipe's rows; it doesn't yet.
+    assert_equal :capture, ParitySheet.classify(pair.call("recipe-checked", "iphone", nil, "/n.png"))
     # Nothing explains a missing native recipe on the iPhone.
     assert_equal :missing, ParitySheet.classify(pair.call("recipe", "iphone", "/w.png", nil))
     # Both sides missing: the worst reason wins.
     assert_equal :missing, ParitySheet.classify(pair.call("recipe", "iphone", nil, nil))
-    assert_equal :capture, ParitySheet.classify(pair.call("cook-finish", "desktop", nil, nil))
+    assert_equal :product, ParitySheet.classify(pair.call("cook-finish", "desktop", nil, nil))
+    assert_equal :capture, ParitySheet.classify(pair.call("recipe-checked", "desktop", nil, nil))
     assert_equal :platform, ParitySheet.classify(pair.call("second-window", "iphone", nil, nil))
+  end
+
+  def test_product_gaps_name_their_issue_and_count_apart_from_capture_debt
+    assert_equal "web: Web cook mode has no Finish cooking yet (spoonjoy/spoonjoy-v2#1233)", ParitySheet.gap_label("web", "cook-finish", "iphone")
+    pairs = ParitySheet.pairs(web: {}, native: { "cook-finish-iphone-light" => "/n/cf.png", "recipe-checked-iphone-light" => "/n/rc.png" })
+    tally = ParitySheet.tally(pairs)
+    assert_equal pairs.count { |pair| ParitySheet.classify(pair) == :product }, tally[:product]
+    assert_operator tally[:product], :>, 0
+    # The native shot is there and the web's gap is known, so the strict sheet doesn't fail the slot.
+    refute(ParitySheet.strict_failures(pairs).any? { |failure| failure.start_with?("cook-finish-iphone-light:") })
+    assert_includes ParitySheet.index_html(pairs, title: "t"), "product gaps: web: Web cook mode has no Finish cooking yet"
   end
 
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
@@ -136,7 +150,7 @@ class ParitySheetTest < Minitest::Test
     )
     failures = ParitySheet.strict_failures(pairs)
     assert_includes failures, "kitchen-iphone-light: no native shot, and no known reason (add the capture, or a GAPS entry)"
-    assert_includes failures, "cook-finish-ipad-light: has a web shot, but GAPS still lists it (Native frame for #276: where Mark step and Finish sit); remove the entry"
+    assert_includes failures, "cook-finish-ipad-light: has a web shot, but GAPS still lists it (Web cook mode has no Finish cooking yet (spoonjoy/spoonjoy-v2#1233)); remove the entry"
     # The web never has the Reminders picker, so its missing web shot is no failure.
     refute(failures.any? { |failure| failure.start_with?("sheet-add-to-list-") && failure.include?("no web shot") })
     assert_equal 0, ParitySheet.tally(pairs)[:platform] - pairs.count { |pair| ParitySheet.classify(pair) == :platform }
@@ -181,7 +195,7 @@ class ParitySheetTest < Minitest::Test
     assert_includes html, "1 of 146 pairs complete"
     assert_includes html, "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"
     assert_includes html, "native: not captured"
-    assert_includes html, "web: Native frame for #276: where Mark step and Finish sit"
+    assert_includes html, "product gaps: web: Web cook mode has no Finish cooking yet (spoonjoy/spoonjoy-v2#1233)"
   end
   
   def test_shot_file_name_round_trips_through_the_index
