@@ -480,7 +480,25 @@ Every caption must stay true of the build it ships with (Guideline 2.3). The fir
 - **The source commit** (iOS and BOTH, `scripts/require-launch-smoke.rb`): a dispatch of `launch-smoke.yml` on that commit where every device family's Launch smoke job passed (a pull request's run tests the merge, so it doesn't count). Launch smoke launches the Release app three times at the iPhone's 1 MB main-thread stack (#355). An iOS-only submission, like BOTH, must have the build TestFlight published from that commit attached, so the smoke checked is the build's own. Release branches don't run Launch smoke on push: dispatch `launch-smoke.yml` on the branch first. After TestFlight runs one main commit at a time and skips a commit main has moved past by the time it starts (a newer commit replaces a run still waiting), so many main commits get no Launch smoke there: push a branch at that commit and dispatch `launch-smoke.yml` on it. A Launch smoke refusal still shows the rest of the plan, then stops.
 - **Override:** `crash_gate_override` with a reason submits anyway. The run summary records what the gate found and the reason. Use it only when the refusal is understood, for example a P0 fix nobody can install before review; phased release and the auto-pause watcher still stand behind it.
 
-## Which builds are fit for the App Store
+## Every green build reaches the App Store
+
+Nobody sends a build to App Review. `.github/workflows/app-store.yml` runs after every TestFlight run and once an hour, and for iPhone and Mac in turn it sends the newest build that is fit for the App Store, with automatic release. A newer build replaces one still waiting for review. It uses apple-distribution-kit's `app-store` action; [its manual](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store) says what each App Review state leads to.
+
+- **Only a real rejection stops it.** The action opens an `app-review` issue with Apple's state and holds that platform's releases until the issue closes. Close it with the pull request that fixes it ("Fixes #n") and the first build containing the fix is sent; close it by hand after a listing fix or a reply to Apple and the newest build is sent. Anything else Apple refuses opens an "App Store release is stuck" issue that closes itself when the next run works. These issues are for agents. TestFlight carries on throughout.
+- **Which build** (`scripts/app-store-candidate.rb`): a build TestFlight counted a crash on, or that a tester sent a crash report for, is left out, and the one before it is sent. See the decisions below.
+- **What's New** (`scripts/lib/app_store_candidate.rb`): the tales in `changes/` that were added or changed between the commit of the build that is live and the commit of the build being sent, so each platform tells exactly what is new to the people who have it. Nothing is archived by hand for this. A `whatsNew` written in the listing since the live build wins over the tales. A build with no tale gets "Small fixes and polish."
+- **Version numbers** come from the kit (`scripts/next-app-version.sh`), so a number Apple has closed is never reused.
+- **Phased release** stays on (`version.phasedRelease` in the listing), and the phased release watch below still pauses a rollout that starts crashing.
+
+### What was decided, and why (2026-12-22)
+
+Ari asked that fixes reach the App Store without being sent ("keep the fixes flowing thru to app store"). Each older safeguard was checked for the job it does before it was kept or dropped.
+
+- **The 12-hour TestFlight soak is gone.** It existed because iOS 1.2 crashed on launch for App Review and on real phones while every simulator check was green (#355), and TestFlight had counted those crashes. It held every fix back half a day, and it passed a build nobody had installed, so on most builds it proved nothing. What caught that class of crash since is Launch smoke at the iPhone's stack size, which now runs for every published commit before its build is recorded.
+- **A crash TestFlight counted still keeps a build out.** That is the part of the gate that had evidence behind it, and it costs no waiting.
+- **Launch smoke is part of "green".** A build whose commit failed it is never recorded, so it is never sent.
+- **Phased release and its automatic pause stay.** They limit the harm of a crash that only real devices show.
+
 
 TestFlight writes down each build that may go on to the App Store, and nothing else is sent from.
 
