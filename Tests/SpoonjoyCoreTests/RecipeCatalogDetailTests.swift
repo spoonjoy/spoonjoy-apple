@@ -107,18 +107,19 @@ struct RecipeCatalogDetailTests {
         #expect(synced.keepingCooks(loaded).recipe.recentSpoons == loaded)
     }
 
-    @Test("a waiting change to a cook wins over the loaded one, and other recipes' cooks stay out")
-    func waitingChangeToACookWins() throws {
+    @Test("the loaded version of a cook wins, a cook only the saved copy has stays, and other recipes' cooks stay out")
+    func loadedVersionOfACookWins() throws {
         let recipe = try Self.recipeDetail()
         let cook = try #require(recipe.recentSpoons.first)
-        let deleted = Self.cook(like: cook, recipeID: recipe.id, deletedAt: "2026-06-01T00:00:00.000Z")
+        let older = Self.cook(like: cook, recipeID: recipe.id, note: "An older note.")
+        let local = Self.cook(like: cook, id: "spoon_local", recipeID: recipe.id, cookedAt: "2099-01-01T00:00:00.000Z")
         let elsewhere = Self.cook(like: cook, id: "spoon_elsewhere", recipeID: "recipe_other")
-        let later = Self.cook(like: cook, id: "spoon_later", recipeID: recipe.id, cookedAt: "2099-01-01T00:00:00.000Z")
 
-        let kept = recipe.replacingRecentSpoons([deleted]).keepingCooks([cook, elsewhere, later])
+        let kept = recipe.replacingRecentSpoons([older, local]).keepingCooks([cook, elsewhere])
 
-        #expect(kept.recentSpoons == [later, deleted])
-        #expect(RecipeDetailScreenViewModel(recipe: kept).spoonSummary.rows.map(\.id) == ["spoon_later"])
+        #expect(kept.recentSpoons == [local, cook])
+        #expect(recipe.keepingCooks([elsewhere]) == recipe)
+        #expect(recipe.keepingCooks([]) == recipe)
     }
 
     private static func cook(
@@ -126,7 +127,7 @@ struct RecipeCatalogDetailTests {
         id: String? = nil,
         recipeID: String,
         cookedAt: String? = nil,
-        deletedAt: String? = nil
+        note: String? = nil
     ) -> RecipeDetailRecentSpoon {
         RecipeDetailRecentSpoon(
             id: id ?? cook.id,
@@ -134,9 +135,9 @@ struct RecipeCatalogDetailTests {
             recipeID: recipeID,
             cookedAt: cookedAt ?? cook.cookedAt,
             photoURL: cook.photoURL,
-            note: cook.note,
+            note: note ?? cook.note,
             nextTime: cook.nextTime,
-            deletedAt: deletedAt,
+            deletedAt: cook.deletedAt,
             createdAt: cook.createdAt,
             updatedAt: cook.updatedAt,
             chef: cook.chef

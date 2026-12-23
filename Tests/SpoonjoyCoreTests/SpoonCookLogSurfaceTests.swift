@@ -45,7 +45,8 @@ struct SpoonCookLogSurfaceTests {
             URLQueryItem(name: "cursor", value: "spoon.before")
         ])
         #expect(request.headers["Authorization"] == nil)
-        #expect(request.responseCachePolicy == .publicCache(maxAgeSeconds: 60, staleWhileRevalidateSeconds: 300))
+        // A cached list from before a cook was logged must not answer the reload that follows it.
+        #expect(request.responseCachePolicy == .privateNoStore)
     }
 
     @Test("cook-log list data decodes defaults and summary-projected spoons")
@@ -299,6 +300,49 @@ struct SpoonCookLogSurfaceTests {
         )
         #expect(fileCapViewModel.stagedMediaUsage.fileCount == policy.maxUnsyncedUserSelectedFilesPerAccount)
         #expect(fileCapViewModel.evaluateNewPhoto(byteCount: 1) == .rejected(.accountFileCapReached(limitFiles: policy.maxUnsyncedUserSelectedFilesPerAccount, silentEvictionAllowed: false)))
+    }
+
+    @Test("cook-log rows already show an edit and a deletion that are waiting to be sent")
+    func cookLogRowsShowWaitingEditsAndDeletions() {
+        let edit = NativeQueuedMutation.spoonUpdate(
+            recipeID: "recipe/lemon",
+            spoonID: "spoon/edited",
+            clientMutationID: "cm_edit",
+            note: "Sharper.",
+            nextTime: nil,
+            cookedAt: "2026-06-27T15:00:00.000Z",
+            photoURL: nil,
+            createdAt: Self.createdAt
+        )
+        let deletion = NativeQueuedMutation.spoonDelete(
+            recipeID: "recipe/lemon",
+            spoonID: "spoon/deleted",
+            clientMutationID: "cm_delete",
+            createdAt: Self.createdAt
+        )
+        let elsewhere = NativeQueuedMutation.spoonDelete(
+            recipeID: "recipe/other",
+            spoonID: "spoon/untouched",
+            clientMutationID: "cm_elsewhere",
+            createdAt: Self.createdAt
+        )
+        let viewModel = SpoonCookLogViewModel(
+            recipeID: "recipe/lemon",
+            data: SpoonCookLogData(spoons: [
+                Self.spoon(id: "spoon/edited", note: "Loved it."),
+                Self.spoon(id: "spoon/deleted"),
+                Self.spoon(id: "spoon/untouched", note: "Silky.")
+            ]),
+            currentChefID: "chef_ari",
+            queuedMutations: [edit, deletion, elsewhere],
+            conflicts: [],
+            connectivity: .offline,
+            now: { Self.createdAt }
+        )
+
+        #expect(viewModel.rows.map(\.id) == ["spoon/edited", "spoon/untouched"])
+        #expect(viewModel.rows.map(\.note) == ["Sharper.", "Silky."])
+        #expect(viewModel.waitingChangeIDs == ["cm_edit", "cm_delete"])
     }
 
     @Test("cook-log view model covers equality queued online synced and skipped conflicts")

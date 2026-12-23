@@ -1451,6 +1451,18 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         }
     }
 
+    /// The cooks as they will read once this edit or deletion of one is sent. Other changes leave them alone.
+    func applyingCookChange(to cooks: [RecipeDetailRecentSpoon]) -> [RecipeDetailRecentSpoon] {
+        switch (queueableKind, stringValue("spoonId")) {
+        case (.spoonUpdate, let spoonID?):
+            return cooks.updatingRecentSpoon(id: spoonID) { updatedSpoon($0, updatedAt: createdAt) }
+        case (.spoonDelete, let spoonID?):
+            return cooks.markingRecentSpoonDeleted(id: spoonID, deletedAt: createdAt)
+        default:
+            return cooks
+        }
+    }
+
     public func applyingOptimisticRecipeMutation(
         to recipes: [Recipe],
         fallbackChef: ChefSummary,
