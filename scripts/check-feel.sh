@@ -43,13 +43,15 @@ write_app_state "$state/native-app-state.json" kitchen
 write_cache_state "$state/native-durable-cache.json" kitchen
 # The kitchen chef owns the fixture recipes here, so the Recipes tab has rows to open without the network.
 SPOONJOY_FIXTURE_CHEF_OWNS_RECIPES=1 write_sync_store "$state/native-sync-store.json" kitchen
-# One step with enough ingredients to have a rhythm, and a name long enough to wrap.
+# The recipe the Kitchen leads with gets enough ingredients to have a rhythm, and a name long enough to wrap.
 ruby -rjson -e '
   store = JSON.parse(File.read(ARGV[0]))
-  pasta = store["cachedRecords"].find { |record| record["resourceID"] == "recipe_lemon_pantry_pasta" }
-  pasta["payload"]["steps"][1]["ingredients"].insert(2,
+  toast = store["cachedRecords"].find { |record| record["resourceID"] == "recipe_tomato_toast" }
+  toast["payload"]["steps"][0]["ingredients"].push(
+    { "id" => "ingredient_garlic", "name" => "garlic", "quantity" => 1, "unit" => "clove" },
     { "id" => "ingredient_parsley", "name" => "flat-leaf parsley, leaves picked and roughly chopped", "quantity" => 1, "unit" => "bunch" },
-    { "id" => "ingredient_pepper", "name" => "black pepper", "quantity" => 1, "unit" => "tsp" })
+    { "id" => "ingredient_pepper", "name" => "black pepper", "quantity" => 1, "unit" => "tsp" },
+    { "id" => "ingredient_oil", "name" => "olive oil", "quantity" => 2, "unit" => "tbsp" })
   File.write(ARGV[0], JSON.pretty_generate(store))
 ' "$state/native-sync-store.json"
 
