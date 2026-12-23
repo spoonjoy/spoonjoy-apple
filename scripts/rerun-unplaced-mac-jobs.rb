@@ -16,7 +16,8 @@
 # pull request's Native run whose required macOS job has been queued for a runner over STUCK_MINUTES, while fewer than
 # HOSTED_MAC_CAP hosted macOS jobs run, is cancelled and its failed jobs rerun. The optional checks wait hours for
 # their lanes, and GitHub counts that wait in started_at, so they can't be told from stuck ones and are never
-# restarted: no merge waits on them. A Native run whose pull request is closed, or has a newer commit, is cancelled:
+# restarted: no merge waits on them. A stuck merge-queue run is left alone too, because cancelling it would drop its
+# pull request from the queue. A Native run whose pull request is closed, or has a newer commit, is cancelled:
 # GitHub runs no pull_request workflow for a conflicted pull request, closing included, so neither pr-closed.yml nor
 # Native's own cancel-in-progress stops those (#497's run held lane c3 for over two hours on 2026-12-15).
 require "json"
@@ -49,7 +50,7 @@ module RerunUnplacedMacJobs
 
   # Returns [:cancel, :restart or :none, reason].
   def decide_sweep(event:, attempt:, stuck:, busy_hosted_macs:, pull_request_open:)
-    return [:none, "#{event} runs are not restarted: only a pull request's run still has a check waiting on it"] unless event == "pull_request"
+    return [:none, "#{event} runs are left alone: the sweep restarts only pull request runs"] unless event == "pull_request"
     return [:cancel, "its pull request is closed or has a newer commit"] unless pull_request_open
     return [:none, "no job is stuck"] if stuck.empty?
     names = stuck.map { |job| job["name"] }.join(", ")
