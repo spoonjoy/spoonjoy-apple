@@ -111,7 +111,6 @@ jobs:
         run: |
           ruby scripts/test/app_store_listing_test.rb
           ruby scripts/test/review_demo_kitchen_test.rb
-          ruby scripts/test/app_store_review_submission_test.rb
           ruby scripts/test/testflight_crash_gate_test.rb
           ruby scripts/test/release_train_builds_test.rb
           ruby scripts/test/next_app_version_test.rb
@@ -123,7 +122,6 @@ jobs:
           ruby scripts/test/app_store_review_messages_test.rb
           ruby scripts/test/app_store_crash_diagnostics_test.rb
           ruby scripts/test/app_store_submission_diagnostics_test.rb
-          ruby scripts/test/app_review_watch_test.rb
           ruby scripts/test/phased_release_watch_test.rb
           ruby scripts/test/layout_audit_gate_test.rb
           ruby scripts/test/xray_expectations_test.rb

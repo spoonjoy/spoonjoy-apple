@@ -17,7 +17,7 @@
 require "base64"
 require "optparse"
 require_relative "lib/release_train"
-require_relative "lib/app_review_watch"
+require_relative "lib/github_issues"
 
 root = File.expand_path("..", __dir__)
 options = { asc: false, issue: true }
@@ -55,7 +55,7 @@ begin
   puts(differences.empty? ? "iOS and Mac are in line." : "iOS and Mac have drifted:")
   differences.each { |difference| puts "- #{difference}" }
   if options[:issue]
-    issues = AppReviewWatch::GitHubIssues.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GITHUB_TOKEN"),
+    issues = GitHubIssues.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GITHUB_TOKEN"),
                                               label: ReleaseTrain::LABEL,
                                               description: "iOS and Mac out of line in App Store Connect, kept by the drift job")
     ReleaseTrain::DriftIssue.new(issues).keep(differences, ios: ios, mac: mac)

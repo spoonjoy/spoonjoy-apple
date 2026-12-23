@@ -63,7 +63,7 @@ class ReleaseBranchWorkflowTest < Minitest::Test
 
   def test_listing_workflows_accept_release_branch
     assert_includes source("testflight.yml"), BRANCH_PATTERN
-    %w[stage-app-store-listing.yml submit-app-store-review.yml].each do |name|
+    %w[stage-app-store-listing.yml].each do |name|
       input = dispatch_inputs(name).fetch("release_branch")
       assert_equal false, input.fetch("required"), name
       text = source(name)
@@ -78,16 +78,15 @@ class ReleaseBranchWorkflowTest < Minitest::Test
     assert_includes source("stage-app-store-listing.yml"), '--screenshots "${{ steps.frames.outputs.dir }}"'
   end
 
-  # The release train: BOTH stages or submits iOS, then the Mac, with the builds TestFlight published from the one
+  # The release train: BOTH stages iOS, then the Mac, with the builds TestFlight published from the one
   # commit proven green, found before any App Store Connect secret is in the job.
   def test_listing_workflows_offer_both_platforms_from_one_commit
-    %w[stage-app-store-listing.yml submit-app-store-review.yml].each do |name|
+    %w[stage-app-store-listing.yml].each do |name|
       assert_includes dispatch_inputs(name).fetch("platform").fetch("options"), "BOTH", name
       steps = workflow(name).fetch("jobs").values.first.fetch("steps")
       train = steps.index { |step| step["id"] == "train" }
       refute_nil train, "#{name} must find both builds"
-      # Submitting iOS alone pins its build to the source commit too (the TestFlight crash gate's Launch smoke check).
-      assert_equal(name == "submit-app-store-review.yml" ? "inputs.platform != 'MAC_OS'" : "inputs.platform == 'BOTH'", steps[train]["if"])
+      assert_equal "inputs.platform == 'BOTH'", steps[train]["if"]
       assert_match(/scripts\/release-train-builds\.rb .*--sha "\$SOURCE_SHA"/, steps[train]["run"])
       assert_equal "${{ steps.green.outputs.sha }}", steps[train].dig("env", "SOURCE_SHA")
       first_secret = steps.index { |step| step.fetch("env", {}).values.any? { |value| value.to_s.include?("secrets.") } }
@@ -96,14 +95,6 @@ class ReleaseBranchWorkflowTest < Minitest::Test
     stage = source("stage-app-store-listing.yml")
     assert_match(/passes=\(--dry-run --apply\)/, stage, "BOTH must plan both platforms before it writes either")
     assert_match(/--build-id "\$BUILD_ID"/, stage)
-    submit = source("submit-app-store-review.yml")
-    assert_match(/"\$CONFIRM" = "submit \$PLATFORM \$VERSION"/, submit, "BOTH confirms with \"submit BOTH <version>\"")
-    assert_match(/--build-id "IOS=\$IOS_BUILD_ID" --build-id "MAC_OS=\$MAC_BUILD_ID"/, submit)
-  end
-
-  def test_submit_script_reads_a_given_listing
-    script = File.read(File.join(ROOT, "scripts/submit-app-store-review.rb"))
-    assert_match(/opts\.on\("--listing PATH"\)/, script)
   end
 
   def test_main_is_1_2

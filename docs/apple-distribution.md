@@ -278,12 +278,12 @@ publish summary. It fails the job if any of these validations fail:
 
 1. Open the fix as a pull request against `release/<version>`. Native runs on the PR and again on the push to the branch.
 2. Publish it: dispatch TestFlight from `main` with `release_branch: release/<version>`, `source_sha` set to the branch head, and `rollback_notes` holding the TestFlight notes. Both the iPhone build and the Mac build publish from the branch head, after `scripts/verify-testflight-release-candidate.rb` finds a green Native push run for it.
-3. Stage and submit it: dispatch "Stage App Store listing" and "Submit for App Review" with the same `release_branch`. They read `distribution/app-store/listing.json` and the screenshots from the branch head instead of `main`. For new screenshots, run Store scenes with `ref` set to the branch first.
+3. Stage it: dispatch "Stage App Store listing" with the same `release_branch`. It reads `distribution/app-store/listing.json` and the screenshots from the branch head instead of `main`. For new screenshots, run Store scenes with `ref` set to the branch first.
 4. If the fix still applies on `main`, port it there in its own pull request.
 
 The branch name must match `^release/[0-9][0-9A-Za-z.-]*$`; every workflow rejects anything else.
 
-Publish only from green: before "Stage App Store listing" or "Submit for App Review" sees an App Store Connect secret, `scripts/require-green-commit.rb` requires the source commit (main's head, or the release branch head) to have a green Native push run with every required check passed, and the job then checks out exactly that commit. A red, unfinished or never-built commit stops the run, dry runs included: wait for Native to finish on that commit, then dispatch.
+Publish only from green: before "Stage App Store listing" sees an App Store Connect secret, `scripts/require-green-commit.rb` requires the source commit (main's head, or the release branch head) to have a green Native push run with every required check passed, and the job then checks out exactly that commit. A red, unfinished or never-built commit stops the run, dry runs included: wait for Native to finish on that commit, then dispatch.
 
 ### Release train
 
@@ -472,14 +472,6 @@ No agent takes App Store screenshots; CI makes them from the commit being releas
 
 Every caption must stay true of the build it ships with (Guideline 2.3). The first three shots of a set are the ones search results show, so they lead with cook mode, a recipe and the kitchen. One shot is in Dark Mode.
 
-## TestFlight crash gate
-
-"Submit for App Review" refuses a version unless its build has proven itself in TestFlight, so a launch crash like iOS 1.2's never needs an expedited review (only the Account Holder can ask for one). The gate runs in the dry run too, so the plan shows it.
-
-- **The build** (`scripts/lib/testflight_crash_gate.rb`, read from App Store Connect): it was uploaded at least 12 hours ago, TestFlight counted no crash on it (`GET /v1/builds/{id}/metrics/betaBuildUsages`) and no tester sent crash feedback for it (`betaFeedbackCrashSubmissions`). A build nobody installed from TestFlight passes with its install count in the plan, because no Mac build had ever been installed and every Mac release was refused (#479). Xcode Organizer diagnostics are listed but never refuse.
-- **The source commit** (iOS and BOTH, `scripts/require-launch-smoke.rb`): a dispatch of `launch-smoke.yml` on that commit where every device family's Launch smoke job passed (a pull request's run tests the merge, so it doesn't count). Launch smoke launches the Release app three times at the iPhone's 1 MB main-thread stack (#355). An iOS-only submission, like BOTH, must have the build TestFlight published from that commit attached, so the smoke checked is the build's own. Release branches don't run Launch smoke on push: dispatch `launch-smoke.yml` on the branch first. After TestFlight runs one main commit at a time and skips a commit main has moved past by the time it starts (a newer commit replaces a run still waiting), so many main commits get no Launch smoke there: push a branch at that commit and dispatch `launch-smoke.yml` on it. A Launch smoke refusal still shows the rest of the plan, then stops.
-- **Override:** `crash_gate_override` with a reason submits anyway. The run summary records what the gate found and the reason. Use it only when the refusal is understood, for example a P0 fix nobody can install before review; phased release and the auto-pause watcher still stand behind it.
-
 ## Every green build reaches the App Store
 
 Nobody sends a build to App Review. `.github/workflows/app-store.yml` runs after every TestFlight run and once an hour, and for iPhone and Mac in turn it sends the newest build that is fit for the App Store, with automatic release. A newer build replaces one still waiting for review. It uses apple-distribution-kit's `app-store` action; [its manual](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store) says what each App Review state leads to.
@@ -498,6 +490,8 @@ Ari asked that fixes reach the App Store without being sent ("keep the fixes flo
 - **A crash TestFlight counted still keeps a build out.** That is the part of the gate that had evidence behind it, and it costs no waiting.
 - **Launch smoke is part of "green".** A build whose commit failed it is never recorded, so it is never sent.
 - **Phased release and its automatic pause stay.** They limit the harm of a crash that only real devices show.
+- **One report of a rejection.** The action's `app-review` issues replace the App Review watch, which reported the same states in a second place every half hour.
+- **Sending by hand is gone.** "Submit for App Review", its crash-gate override and its Launch smoke lookup are deleted, so there is one way to the App Store and it is main.
 
 
 TestFlight writes down each build that may go on to the App Store, and nothing else is sent from.
@@ -517,9 +511,9 @@ Every version releases in phases over 7 days (`"phasedRelease": true` in `distri
 
 ## App Review
 
-While any version is with App Review, check its state at the start of every session and after every long wait, not only CI. Apple announces a rejection only by email and in App Store Connect, so it can sit unseen for hours.
+A version is with App Review most of the time now, so check for open `app-review` issues at the start of every session and after every long wait, not only CI. Apple announces a rejection only by email and in App Store Connect; the issue is how it reaches agents.
 
-- **Watch:** `.github/workflows/app-review-watch.yml` runs every half hour. It keeps one issue per platform and version, titled `App Review: <platform> <version>` with the `app-review` label, and comments when the state changes. It closes the issue when the version is live. Look for open `app-review` issues before starting release work.
+- **Watch:** the App Store workflow runs every hour and after every TestFlight run. A rejection opens an issue titled `App Review rejected <platform> <version>` with the `app-review` label, and anything else Apple refuses opens "App Store release is stuck (<platform>)". Look for open `app-review` issues before starting release work.
 - **State:** run the App Store release workflow with action `status`. `REJECTED`, `METADATA_REJECTED` and `INVALID_BINARY` are rejections; the matching review submission reads `UNRESOLVED_ISSUES`. `PENDING_DEVELOPER_RELEASE` means approved and waiting for action `release`; with release type `AFTER_APPROVAL`, Apple releases it on its own.
 - **Reason:** action `review-messages` lists review submissions and tries every Resolution Center route. With only the API key, the public API answers 404 and the web API answers 401 ([run 40384846591](https://github.com/spoonjoy/spoonjoy-apple/actions/runs/40384846591)), so the reason text needs a signed-in Apple ID web session. Borrow the operator's signed-in browser through the Playwright Extension and, from a page on `appstoreconnect.apple.com`, fetch `/iris/v1/resolutionCenterThreads?filter[reviewSubmission]=<submission id>` and then `/iris/v1/resolutionCenterThreads/<thread id>/resolutionCenterMessages?include=fromActor,rejections` (unofficial endpoints, observed in [App-Store-Connect-CLI #775](https://github.com/rudrankriyam/App-Store-Connect-CLI/issues/775)). Signing in is the operator's step; never type a password, and never print or store session cookies or the extension token. `apple-distribution-kit` documents the same recipe.
-- **Resubmit:** fix, ship a new build through TestFlight, stage the listing, then run the submit workflow. The watch comments again when the version is waiting for review.
+- **Resubmit:** merge the fix to main with "Fixes #<the issue>" in the pull request, and the first build that contains it is sent. For a listing fix or a reply to Apple, close the issue by hand and the newest build is sent.

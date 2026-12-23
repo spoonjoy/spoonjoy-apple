@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "time"
-require_relative "app_review_watch"
+require_relative "app_store_listing"
 
 # Watches every App Store version that is rolling out in phases and pauses the rollout when crashes appear, so a bad
 # build reaches few people and waits for a fix without anyone asking Apple for an expedited review.

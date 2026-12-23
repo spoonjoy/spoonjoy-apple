@@ -167,7 +167,7 @@ module ReleaseTrain
   end
 
   # Keeps one GitHub issue labelled release-train: opened on drift, updated with a comment when the differences
-  # change, closed when the platforms are back in line. issues is AppReviewWatch::GitHubIssues with this label.
+  # change, closed when the platforms are back in line. issues is GitHubIssues with this label.
   class DriftIssue
     def initialize(issues, log: $stdout)
       @issues = issues

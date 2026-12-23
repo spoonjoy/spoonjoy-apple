@@ -56,7 +56,7 @@ The app must feel native and still unmistakably Spoonjoy.
 - Target iOS 27 and macOS 27 forward.
 - Use one SwiftUI project with shared domain/API/cache/App Intents code and separate iOS/macOS targets unless planning proves a split is necessary.
 - Use the reverse-DNS namespace for `spoonjoy.app`; use `app.spoonjoy` for both the iOS and macOS apps, so one App Store record sells them together (universal purchase).
-- Signing is live: TestFlight builds ship through `testflight.yml` (internal testing) and App Review submissions through `submit-app-store-review.yml`.
+- Signing is live: every green commit of `main` ships to TestFlight through `testflight.yml` and goes on to App Review and the App Store by itself through `app-store.yml`. Nobody sends a build; see `docs/apple-distribution.md#every-green-build-reaches-the-app-store`.
 
 ## Work Suite Autopilot
 
@@ -64,8 +64,8 @@ The app must feel native and still unmistakably Spoonjoy.
 - Plan before coding: with the work-suite skills, `$work-planner` writes the planning doc and turns it into a doing doc, and `$work-doer` carries the doing doc out unit by unit. Without them, write the plan in the task's doc first.
 - Do not self-approve. When approval is needed, use unbiased harsh sub-agent reviewers.
 - Ask the human only for true human-only blockers: credentials, billing/subscription changes, private account actions, unavailable hardware, secrets, destructive production operations with no safe staged path, or product decisions the user has not already delegated.
-- While a version is with App Review, check for open `app-review` issues and the release workflow's `status` at the start of every session; see `docs/apple-distribution.md#app-review`.
-- `main` builds the next version (1.3.2). A fix for a version already with App Review goes by pull request to that version's `release/<version>` branch (the open `app-review` issues show which versions are in review), never by holding `main` back; TestFlight, "Stage App Store listing" and "Submit for App Review" take `release_branch` set to that branch to build, stage and submit from it. Port the fix to `main` too when it still applies. See `docs/apple-distribution.md#release-branches`.
+- A version is with App Review most of the time. Check for open `app-review` issues at the start of every session: a rejection holds that platform's releases until its issue closes, and it is an agent's to fix, never Ari's; see `docs/apple-distribution.md#app-review`.
+- `main` is the only thing that ships. A fix for a rejection goes to `main` by pull request with "Fixes #<the app-review issue>", and the first build that contains it is sent. Each build takes its version number from apple-distribution-kit; raise the project's number only to name a bigger release.
 - Completion standard is full moon: defer nothing that is part of the accepted scope. Use multiple atomic PRs until the app is complete and validated.
 
 ## Git Workflow
