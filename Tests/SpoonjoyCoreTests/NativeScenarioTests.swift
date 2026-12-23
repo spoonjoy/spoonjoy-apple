@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SpoonjoyCore
 
-@Suite("Native scenario metadata")
+@Suite("Native scenario metadata", .runsScripts)
 struct NativeScenarioTests {
     private let expectedAppIntents = [
         "OpenRecipeIntent",

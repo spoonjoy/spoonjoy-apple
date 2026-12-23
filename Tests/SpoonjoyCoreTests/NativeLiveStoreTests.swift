@@ -6948,7 +6948,7 @@ struct NativeLiveStoreTests {
         )
     }
 
-    @Test("production fixture fallback is an explicit test and demo only policy")
+    @Test("production fixture fallback is an explicit test and demo only policy", .runsScripts)
     func productionFixtureFallbackIsAnExplicitTestAndDemoOnlyPolicy() throws {
         let relativePath = "Sources/SpoonjoyCore/AppState/NativeFixtureFallbackPolicy.swift"
         let content = try? readRepoFile(relativePath)

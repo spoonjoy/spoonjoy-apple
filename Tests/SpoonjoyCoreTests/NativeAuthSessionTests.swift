@@ -3,7 +3,7 @@ import Security
 import Testing
 @testable import SpoonjoyCore
 
-@Suite("Native auth session contract")
+@Suite("Native auth session contract", .runsScripts)
 struct NativeAuthSessionTests {
     /// App Review Guideline 4.8: an app that offers a third-party login (Google, GitHub) must offer Sign in with Apple
     /// as an equivalent option. Mac 1.0 build 2 was rejected with Sign in with Apple last on the screen, so it must come
