@@ -2,7 +2,9 @@
 
 # Picks where Native's App bundle job runs: Ari's Mac (the self-hosted runner labelled spoonjoy-local-mac) when it is up
 # and idle, otherwise a hosted xcode-27 runner. GitHub's runs-on can't say "whichever is free", so the "Mac runner" job
-# decides and App bundle reads its output.
+# decides and App bundle reads its output. A merge-queue run also waits behind one job there: on 2026-12-23 most of the
+# queue's App bundles sent to hosted runners were never placed, and a pull request's build here sent the next one back
+# to them.
 #
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>",
 # written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted runners. The job
@@ -18,6 +20,8 @@ module PickMacRunner
   # The heartbeat writes at least every 2 minutes; a sleeping or unplugged Mac stops writing.
   MAX_AGE_SECONDS = 300
   MAX_RUN_WAIT_SECONDS = 1800
+  # The heartbeat's own low-disk limit, which it doesn't report while the Mac is busy.
+  MIN_FREE_GIB = 20
   ACTIVE_JOB_STATUSES = %w[queued in_progress waiting pending requested].freeze
 
   OWNER = "arimendelow"
@@ -43,7 +47,8 @@ module PickMacRunner
   # Returns [runner, reason]; runner is "local" or "hosted".
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts (run_started), not when this job runs, so the heartbeat's
   # age is measured from then. A heartbeat read more than MAX_RUN_WAIT_SECONDS ago says too little about the Mac now.
-  def choose(trusted:, heartbeat:, now:, active_local_jobs:, run_started: nil)
+  # A merge-queue run may wait for one job ahead of it, so a busy Mac is fine for it too.
+  def choose(trusted:, heartbeat:, now:, active_local_jobs:, run_started: nil, merge_queue: false)
     return ["hosted", "this run may not use the local Mac"] unless trusted
 
     version, at, state, free = heartbeat.to_s.split
@@ -56,9 +61,13 @@ module PickMacRunner
 
     age = read_at - at.to_i
     return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    return ["hosted", "the local Mac is #{state} (#{free} GiB free)"] unless state == "ready"
+    usable = state == "ready" || (merge_queue && state == "busy" && free.to_i >= MIN_FREE_GIB)
+    return ["hosted", "the local Mac is #{state} (#{free} GiB free)"] unless usable
     return ["hosted", "the local Mac's state is unknown"] if active_local_jobs.nil?
-    return ["hosted", "#{active_local_jobs} job(s) already waiting for or running on the local Mac"] if active_local_jobs.positive?
+    if active_local_jobs > (merge_queue ? 1 : 0)
+      return ["hosted", "#{active_local_jobs} job(s) already waiting for or running on the local Mac"]
+    end
+    return ["local", "the merge queue waits for the one job ahead of it on the local Mac"] if active_local_jobs == 1
 
     ["local", "the local Mac is idle (#{free} GiB free)"]
   end
@@ -107,7 +116,7 @@ module PickMacRunner
       run_started = attempt_started(env, out)
     end
     runner, reason = choose(trusted: trusted, heartbeat: env["SPOONJOY_LOCAL_MAC"], now: Time.now.to_i,
-                            active_local_jobs: active, run_started: run_started)
+                            active_local_jobs: active, run_started: run_started, merge_queue: event == "merge_group")
     out.puts "App bundle runs on #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}: #{reason}."
     File.open(env["GITHUB_OUTPUT"], "a") { |file| file.puts "mac=#{runner}" } if env["GITHUB_OUTPUT"]
     if env["GITHUB_STEP_SUMMARY"]

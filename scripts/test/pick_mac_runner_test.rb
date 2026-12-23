@@ -19,9 +19,9 @@ class PickMacRunnerTest < Minitest::Test
     @native ||= YAML.safe_load(File.read(File.join(WORKFLOWS, "native.yml")))
   end
 
-  def pick(trusted: true, heartbeat: "v1 #{NOW - 30} ready 40", active: 0, run_started: nil)
+  def pick(trusted: true, heartbeat: "v1 #{NOW - 30} ready 40", active: 0, run_started: nil, merge_queue: false)
     PickMacRunner.choose(trusted: trusted, heartbeat: heartbeat, now: NOW, active_local_jobs: active,
-                         run_started: run_started).first
+                         run_started: run_started, merge_queue: merge_queue).first
   end
 
   def test_only_app_bundle_can_reach_the_local_mac
@@ -110,6 +110,35 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} offline 40")
     assert_equal "hosted", pick(heartbeat: nil)
     assert_equal "hosted", pick(heartbeat: "garbage")
+  end
+
+  # #578's merge-queue run on 2026-12-23 went back to the hosted runners that never place it, because #580's App bundle
+  # had started here 5 minutes before.
+  def test_the_merge_queue_waits_behind_one_job_on_the_local_mac_and_nothing_else_does
+    busy = "v1 #{NOW - 10} busy 40"
+    assert_equal "local", pick(merge_queue: true, heartbeat: busy, active: 1)
+    assert_equal "local", pick(merge_queue: true, active: 1), "the job ahead started after the heartbeat"
+    assert_equal "local", pick(merge_queue: true, heartbeat: busy, active: 0), "the job ahead just finished"
+    assert_equal "hosted", pick(merge_queue: true, heartbeat: busy, active: 2)
+    assert_equal "hosted", pick(heartbeat: busy, active: 1)
+    assert_equal "hosted", pick(active: 1)
+  end
+
+  def test_the_merge_queue_still_skips_a_mac_that_is_full_loaded_offline_or_silent
+    assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 19", active: 1)
+    %w[low-disk loaded offline].each { |state| assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} #{state} 40") }
+    assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 301} busy 40", active: 1)
+    assert_equal "hosted", pick(merge_queue: true, active: nil)
+  end
+
+  def test_main_lets_only_the_merge_queue_wait
+    { "merge_group" => "local", "push" => "hosted" }.each do |event, expected|
+      env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
+              "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} busy 40" }
+      PickMacRunner.stub(:active_local_jobs, 1) do
+        PickMacRunner.stub(:attempt_started, nil) { assert_equal expected, PickMacRunner.main(env, out: StringIO.new), event }
+      end
+    end
   end
 
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts, not when the Mac runner job runs. On 2026-11-24 merge-queue
