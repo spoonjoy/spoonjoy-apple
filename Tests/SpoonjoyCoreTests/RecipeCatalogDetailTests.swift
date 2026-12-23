@@ -122,6 +122,32 @@ struct RecipeCatalogDetailTests {
         #expect(recipe.keepingCooks([]) == recipe)
     }
 
+    @Test("cooks without a cooked date sort by when they were logged, and ties keep one order")
+    func keptCooksSortNewestFirst() throws {
+        let recipe = try Self.recipeDetail()
+        let cook = try #require(recipe.recentSpoons.first)
+        let undated = ["spoon_a", "spoon_c", "spoon_b"].map { id in
+            RecipeDetailRecentSpoon(
+                id: id,
+                chefID: cook.chefID,
+                recipeID: recipe.id,
+                cookedAt: nil,
+                photoURL: nil,
+                note: nil,
+                nextTime: nil,
+                deletedAt: nil,
+                createdAt: "2026-06-27T15:00:00.000Z",
+                updatedAt: "2026-06-27T15:00:00.000Z",
+                chef: cook.chef
+            )
+        }
+        let newer = Self.cook(like: cook, id: "spoon_newer", recipeID: recipe.id, cookedAt: "2099-01-01T00:00:00.000Z")
+
+        let kept = recipe.replacingRecentSpoons([undated[0], newer]).keepingCooks([undated[1], undated[2]])
+
+        #expect(kept.recentSpoons.map(\.id) == ["spoon_newer", "spoon_c", "spoon_b", "spoon_a"])
+    }
+
     private static func cook(
         like cook: RecipeDetailRecentSpoon,
         id: String? = nil,
