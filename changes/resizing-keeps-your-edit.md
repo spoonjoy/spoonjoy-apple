@@ -3,4 +3,4 @@ testflight: Narrow or widen the iPad window (or fold an iPhone Duo) while editin
 platforms: [ios]
 order: 25
 ---
-You were halfway through rewriting step three when you slid the iPad window narrower to peek at a message, and the editor quietly put the recipe back the way it was. The Cooks sheet did the same vanishing act. Both now hold on while the window changes shape: your unsaved edit is still in the editor, and the sheet is still up.
+Narrowing or widening the iPad window can make Spoonjoy rebuild the page you are on, and a rebuilt page forgets whatever it was holding. So the recipe editor no longer holds your unsaved edit itself, and the recipe page no longer holds its Cooks sheet: Spoonjoy now keeps both where a reshuffled window can't reach them.

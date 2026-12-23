@@ -94,6 +94,78 @@ struct SpoonjoyShellTests {
         #expect(shell.route == pasta)
     }
 
+    /// One recipe open on the Kitchen tab and on the Recipes tab, with the Recipes tab selected.
+    private func pastaOnTwoTabs() -> SpoonjoyShell {
+        var shell = SpoonjoyShell()
+        shell.openRecipe("pasta")
+        shell.select(.recipes)
+        shell.openRecipe("pasta")
+        return shell
+    }
+
+    @Test("the Cooks sheet shows on one page only when the same recipe is open on two tabs")
+    func cooksSheetOnOnePageOfTwo() {
+        let shell = pastaOnTwoTabs()
+        #expect(shell.compactTabs.path(for: .kitchen) == [pasta])
+        #expect(shell.compactTabs.path(for: .recipes) == [pasta])
+        let sheet = shell.cookLogSheetPlace(for: "pasta")
+        #expect(sheet == CookLogSheetPlace(recipeID: "pasta", tab: .recipes))
+        #expect(shell.presents(sheet, onPageFor: "pasta", tab: .recipes))
+        #expect(!shell.presents(sheet, onPageFor: "pasta", tab: .kitchen), "the Kitchen's copy of the page stays quiet")
+        #expect(!shell.presents(sheet, onPageFor: "bread", tab: .recipes))
+        #expect(!shell.presents(nil, onPageFor: "pasta", tab: .recipes), "no sheet is up until someone opens one")
+    }
+
+    @Test("switching tabs closes the Cooks sheet, even onto the same recipe")
+    func cooksSheetClosesOnTabSwitch() {
+        var shell = pastaOnTwoTabs()
+        let sheet = shell.cookLogSheetPlace(for: "pasta")
+        shell.select(.kitchen)
+        #expect(shell.route == pasta, "the Kitchen shows the same recipe")
+        #expect(!shell.keeps(sheet))
+        #expect(!shell.presents(sheet, onPageFor: "pasta", tab: .kitchen))
+        #expect(!shell.presents(sheet, onPageFor: "pasta", tab: .recipes))
+    }
+
+    @Test("going back, or opening cook mode, closes the Cooks sheet")
+    func cooksSheetClosesOnLeaving() {
+        var shell = SpoonjoyShell()
+        shell.openRecipe("pasta")
+        let sheet = shell.cookLogSheetPlace(for: "pasta")
+        #expect(shell.keeps(sheet))
+        var cooking = shell
+        cooking.startCooking("pasta")
+        #expect(!cooking.keeps(sheet))
+        shell.goBack()
+        #expect(!shell.keeps(sheet))
+        #expect(!shell.presents(sheet, onPageFor: "pasta", tab: .kitchen))
+    }
+
+    @Test("the Cooks sheet outlasts a swap between the phone layout and the wide one, in both directions")
+    func cooksSheetOutlastsALayoutSwap() {
+        var shell = SpoonjoyShell()
+        shell.select(.recipes)
+        shell.openRecipe("pasta")
+        // Opened on the phone layout's page, then shown by the wide layout's only page (no tab), and back.
+        let sheet = shell.cookLogSheetPlace(for: "pasta")
+        #expect(shell.presents(sheet, onPageFor: "pasta", tab: .recipes))
+        #expect(shell.presents(sheet, onPageFor: "pasta", tab: nil))
+        #expect(shell.presents(sheet, onPageFor: "pasta", tab: .recipes))
+        // Opened on the wide layout's page: the phone layout shows it on the selected tab's page alone.
+        let wide = shell.cookLogSheetPlace(for: "pasta")
+        #expect(wide == sheet)
+        #expect(!shell.presents(wide, onPageFor: "pasta", tab: .kitchen))
+    }
+
+    @Test("a Cooks sheet that was closed stays closed after a layout swap")
+    func closedCooksSheetStaysClosed() {
+        var shell = SpoonjoyShell()
+        shell.openRecipe("pasta")
+        let closed: CookLogSheetPlace? = nil
+        #expect(!shell.presents(closed, onPageFor: "pasta", tab: .kitchen))
+        #expect(!shell.presents(closed, onPageFor: "pasta", tab: nil))
+    }
+
     @Test("the search tab at its root asks the shell to run the search; deeper, it doesn't")
     func searchTabRunsTheSearch() {
         var shell = SpoonjoyShell()
