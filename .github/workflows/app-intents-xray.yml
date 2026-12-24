@@ -14,8 +14,6 @@ concurrency:
 
 permissions:
   contents: read
-  # Read: in After TestFlight, a lane c job checks whether a newer run is waiting (#413).
-  actions: read
 
 jobs:
   app-intents-xray-behaviour:
@@ -43,11 +41,8 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: ./.github/actions/skip-if-superseded
       - uses: ./.github/actions/select-xcode
-        if: env.SPOONJOY_SUPERSEDED != 'true'
       - name: Build the iOS app and ouro-ax-xray at the pinned version
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         run: |
           set -euo pipefail
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
@@ -58,13 +53,11 @@ jobs:
           git -C "$RUNNER_TEMP/xray-tooling" checkout -q FETCH_HEAD
           swift build -c release --package-path "$RUNNER_TEMP/xray-tooling" --product ouro-ax-xray
       - name: Create a disposable QA chef and its kitchen
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         run: |
           set -euo pipefail
           scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/xray-secrets/accounts.json"
           scripts/xray-qa-kitchen.sh --accounts "$RUNNER_TEMP/xray-secrets/accounts.json" --vault "$RUNNER_TEMP/xray-secrets/debug-auth-session.json"
       - name: X-ray behaviour stage (signed in to QA, disposable)
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/xray-tooling"
@@ -74,12 +67,12 @@ jobs:
             --disposable --app-env "SPOONJOY_API_BASE_URL=$SPOONJOY_QA_BASE_URL" \
             --prepare "sh '$GITHUB_WORKSPACE/scripts/xray-install-session.sh' '$RUNNER_TEMP/xray-secrets/debug-auth-session.json'"
       - name: Rotate the QA chef's password
-        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always()) }}
+        if: ${{ always() }}
         run: |
           [ -s "$RUNNER_TEMP/xray-secrets/accounts.json" ] || exit 0
           scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$RUNNER_TEMP/xray-secrets/accounts.json"
       - name: Scan the report for the chef's password and token
-        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always()) }}
+        if: ${{ always() }}
         run: |
           set -euo pipefail
           [ -s "$RUNNER_TEMP/xray-secrets/accounts.json" ] || exit 0
@@ -97,7 +90,7 @@ jobs:
         if: ${{ always() }}
         run: rm -rf "$RUNNER_TEMP/xray-secrets"
       - name: Upload the behaviour report
-        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always()) }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: app-intents-xray-behaviour-${{ github.sha }}

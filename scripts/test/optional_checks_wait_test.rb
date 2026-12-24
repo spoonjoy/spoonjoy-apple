@@ -6,6 +6,7 @@
 # Beta SDK, the App Intents X-ray) starts only after every required check has passed, so a required job never queues
 # behind it. These tests hold the workflows to that shape.
 require "fileutils"
+require "json"
 require "minitest/autorun"
 require "open3"
 require "tmpdir"
@@ -96,12 +97,6 @@ class OptionalChecksWaitTest < Minitest::Test
     gate = jobs.fetch("commit")
     assert_includes gate.fetch("if"), "github.event.workflow_run.event == 'workflow_run'"
     assert_includes gate.fetch("if"), "github.event.workflow_run.head_branch == 'main'"
-    # A TestFlight run's own head_sha is main's head when it was created, not the commit Native built.
-    gate_script = gate.fetch("steps").map { |step| step["run"].to_s }.join("\n")
-    gate_env = gate.fetch("steps").map { |step| step.fetch("env", {}) }.reduce({}, :merge)
-    assert_equal "${{ github.event.workflow_run.display_title }}", gate_env.fetch("RUN_TITLE")
-    refute_includes gate_env.values.join("\n"), "workflow_run.head_sha"
-    assert_includes gate_script, '^TestFlight\\ ([0-9a-f]{40})$'
     assert_equal "TestFlight ${{ github.event.workflow_run.head_sha || inputs.source_sha || github.sha }}",
                  workflow("testflight.yml").fetch("run-name")
     (MAIN_OPTIONAL_WORKFLOWS - ["launch-smoke.yml"]).each do |name|
@@ -109,8 +104,38 @@ class OptionalChecksWaitTest < Minitest::Test
       assert_equal 1, callers.size, "after-testflight.yml calls #{name} once"
       _, job = callers.first
       assert_equal "commit", job.fetch("needs")
-      assert_equal "needs.commit.outputs.run == 'true'", job.fetch("if")
+      refute job.key?("if"), "#{name} always runs: Feel tested nothing on main for three days while each run found a reason to skip it"
     end
+  end
+
+  # Runs the gate's script with a fake gh that answers with the given earlier runs of this commit, and returns
+  # whether the script let the checks go on, and whether it cancelled its own run.
+  def gate(earlier)
+    script = workflow("after-testflight.yml").dig("jobs", "commit", "steps", 0, "run")
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "runs.json"), JSON.generate("workflow_runs" => earlier))
+      File.write(File.join(dir, "gh"), <<~SH)
+        #!/bin/bash
+        if [[ "$1" == api ]]; then
+          [[ "$2" == *"head_sha=abc&"* ]] || exit 1
+          exec jq -r "$4" "#{dir}/runs.json"
+        fi
+        echo "$*" > "#{dir}/cancelled"
+      SH
+      File.write(File.join(dir, "sleep"), "#!/bin/bash\n")
+      %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "GH_REPO" => "o/r", "GITHUB_SHA" => "abc", "GITHUB_RUN_ID" => "9" }
+      _, status = Open3.capture2e(env, "bash", "-c", script)
+      cancelled = File.join(dir, "cancelled")
+      [status.success?, File.exist?(cancelled) ? File.read(cancelled).strip : nil]
+    end
+  end
+
+  def test_main_tests_a_commit_once_and_a_repeat_is_cancelled_not_passed
+    run = ->(id, conclusion) { { "id" => id, "conclusion" => conclusion, "html_url" => "https://example.com/#{id}" } }
+    assert_equal [true, nil], gate([])
+    assert_equal [true, nil], gate([run.(9, "success"), run.(8, "cancelled"), run.(7, "skipped")]), "none of these tested the commit"
+    %w[success failure].each { |conclusion| assert_equal [false, "run cancel 9"], gate([run.(8, conclusion)]), conclusion }
   end
 
   # A build goes on to the App Store only when its own commit passed Launch smoke, so TestFlight runs it for the
@@ -128,8 +153,6 @@ class OptionalChecksWaitTest < Minitest::Test
     called.fetch("jobs").each do |id, job|
       steps = job.fetch("steps")
       assert_equal "${{ inputs.ref }}", steps.first.fetch("with").fetch("ref"), "#{id} checks out the named commit"
-      # A skipped job passes, and a pass sends the build on.
-      assert_equal "inputs.ref == ''", steps.find { |step| step["uses"].to_s.end_with?("skip-if-superseded") }.fetch("if"), id
       assert_includes job.fetch("concurrency").fetch("group"), "inputs.ref != ''", "#{id} stays out of lane c for TestFlight"
     end
   end
