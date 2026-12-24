@@ -185,8 +185,8 @@ final class FeelUITests: XCTestCase {
         return nil
     }
 
-    /// Every screen a cook lands on keeps its content clear of the clock, the dock and the floating buttons, and shows
-    /// its words whole. feel-phones.yml runs it on every current iPhone.
+    /// Every screen a cook lands on keeps its content clear of the clock, the dock and the floating buttons, and its words
+    /// whole, off the sides and meant for people. feel-phones.yml runs it on every current iPhone.
     func testEveryScreenIsClearAndWhole() {
         let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
         for screen in landings {
@@ -217,8 +217,7 @@ final class FeelUITests: XCTestCase {
             Self.keepScreenshot(app, named: screen.name)
             let feel = OuroFeel(app)
             XCTContext.runActivity(named: screen.name) { _ in
-                feel.expect(feel.clearOfChrome())
-                feel.expect(feel.wordsAreWhole())
+                feel.expect(feel.look())
             }
             app.terminate()
         }
