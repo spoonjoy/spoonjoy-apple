@@ -9,12 +9,11 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
 
-concurrency:
-  group: changelog-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+# No concurrency group: opening a pull request with a label starts two runs, and GitHub goes by the newer one. When one
+# cancelled the other, the newer could be the cancelled one, and the pull request never joined the merge queue (#605).
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   fragment:
@@ -36,8 +35,13 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: ruby scripts/changelog.rb check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$LABELS"
+          GH_TOKEN: ${{ github.token }}
+          LABELS_PATH: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+        # The labels as they are now, not as the event had them, so that both runs of a new pull request agree.
+        run: |
+          set -euo pipefail
+          labels="$(gh api --paginate "$LABELS_PATH" --jq '.[].name' | paste -sd, -)"
+          ruby scripts/changelog.rb check-pr --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$labels"
       # A version change must archive every fragment main is holding, including ones that merged after the pull
       # request branched, so the queue checks the version rule again against main as it really is.
       - name: Check the version rule against main
