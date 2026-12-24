@@ -1,6 +1,6 @@
 ---
-testflight: Narrow or widen the iPad window (or fold an iPhone Duo). A recipe should stay where it was scrolled, and an edit should keep its text and cursor.
+testflight: Narrow or widen the iPad window (or fold an iPhone Duo) while editing a recipe or with the Cooks sheet open. The edit and the sheet should stay.
 platforms: [ios]
 order: 25
 ---
-Narrowing or widening the iPad window can make Spoonjoy rebuild the page you are on, and a rebuilt recipe used to forget the step you had scrolled to with your one clean finger. Now it finds that step again, and the edit or cook note you were halfway through keeps its words and its cursor, as if someone had left a wooden spoon between the pages.
+Narrowing or widening the iPad window can make Spoonjoy rebuild the page you are on, and a rebuilt page forgets whatever it was holding. So the recipe editor no longer holds your unsaved edit itself, and the recipe page no longer holds its Cooks sheet: Spoonjoy now keeps both where a reshuffled window can't reach them.

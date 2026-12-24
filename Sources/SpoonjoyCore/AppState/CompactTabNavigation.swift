@@ -156,12 +156,6 @@ public struct CompactTabNavigation: Equatable, Sendable {
         return route
     }
 
-    /// A cookbook chosen in the wide layout's sidebar: alone on the Cookbooks tab, once the tab bar is back.
-    public mutating func showSidebarCookbook(_ id: String) {
-        selectedTab = .cookbooks
-        paths[.cookbooks] = [.cookbookDetail(id: id)]
-    }
-
     /// Records a stack the user changed (back button, swipe back, re-tapping the tab) and returns the route
     /// the shell now shows.
     @discardableResult

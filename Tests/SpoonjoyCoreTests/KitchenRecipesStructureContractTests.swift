@@ -198,6 +198,7 @@ struct KitchenRecipesStructureContractTests {
             recipes,
             in: recipesPath,
             contains: [
+                "@State private var query",
                 "@State private var isLoading",
                 ".searchable(text: $query",
                 "loadingTitle: String = \"Loading recipes\"",

@@ -31,15 +31,10 @@ public struct SpoonjoyShell: Equatable {
         followRoute()
     }
 
-    /// The tabs follow the route. A blank editor route is the Add a recipe sheet, which no tab pushes. In the wide layout
-    /// a sidebar destination starts over, so once the tab bar is back, Back never leads to another one.
-    public mutating func followRoute(inSidebar: Bool = false) {
+    /// The tabs follow the route. A blank editor route is the Add a recipe sheet, which no tab pushes.
+    public mutating func followRoute() {
         guard navigation.route != .recipeEditor(id: nil) else {
             return
-        }
-        if inSidebar, navigation.route != compactTabs.route, SplitDetailNavigation.isRoot(navigation.route),
-           case .pushed(let tab) = CompactTabNavigation.placement(for: navigation.route) {
-            compactTabs.setPath([], for: tab)
         }
         compactTabs.apply(navigation.route)
     }

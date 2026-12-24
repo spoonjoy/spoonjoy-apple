@@ -14,11 +14,11 @@ struct CookbooksView: View {
     let performCookbookAction: (@MainActor @Sendable (CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation?)?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @OuroKeptState private var list: CookbookSurfaceListState
-    @OuroKeptState private var errorMessage: String? = nil
-    @OuroKeptState private var isPresentingCreate = false
-    @OuroKeptState private var newCookbookTitle = ""
-    @OuroKeptState private var createErrorMessage: String? = nil
+    @State private var list: CookbookSurfaceListState
+    @State private var errorMessage: String?
+    @State private var isPresentingCreate = false
+    @State private var newCookbookTitle = ""
+    @State private var createErrorMessage: String?
 
     init(
         viewModel: CookbookSurfaceViewModel,
@@ -30,7 +30,7 @@ struct CookbooksView: View {
         self.openRoute = openRoute
         self.performCookbookAction = performCookbookAction
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
-        _list = OuroKeptState(wrappedValue: viewModel.list)
+        _list = State(initialValue: viewModel.list)
     }
 
     var body: some View {
@@ -61,7 +61,7 @@ struct CookbooksView: View {
             // passes a new view model, and its rows replace the ones this view loaded earlier.
             list = viewModel.list
         }
-        .ouroFoldSheet(isPresented: $isPresentingCreate, closeLabel: nil) {
+        .sheet(isPresented: $isPresentingCreate) {
             CookbookCreateSheet(
                 title: $newCookbookTitle,
                 errorMessage: createErrorMessage,
@@ -266,7 +266,6 @@ private struct CookbookCreateSheet: View {
         NavigationStack {
             Form {
                 TextField("Title", text: $title)
-                    .ouroKeepsFocus()
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(KitchenTableTheme.tomato)
@@ -562,8 +561,8 @@ struct CookbookDetailRouteView: View {
     let performCookbookAction: @MainActor @Sendable (CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @OuroKeptState private var detail: CookbookDetailViewModel? = nil
-    @OuroKeptState private var errorMessage: String? = nil
+    @State private var detail: CookbookDetailViewModel?
+    @State private var errorMessage: String?
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     init(
@@ -582,7 +581,7 @@ struct CookbookDetailRouteView: View {
         if viewModel.detail?.id != cookbookID {
             viewModel.showCachedDetail(id: cookbookID)
         }
-        _detail = OuroKeptState(wrappedValue: viewModel.detail?.id == cookbookID ? viewModel.detail : nil)
+        _detail = State(initialValue: viewModel.detail?.id == cookbookID ? viewModel.detail : nil)
     }
 
     var body: some View {
@@ -642,13 +641,13 @@ private struct CookbookDetailView: View {
     let performCookbookAction: @MainActor @Sendable (CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @OuroKeptState private var actionStatusMessage: String? = nil
-    @OuroKeptState private var actionErrorMessage: String? = nil
-    @OuroKeptState private var renameTitle: String
-    @OuroKeptState private var selectedRecipeID: String? = nil
-    @OuroKeptState private var activeConfirmationDialog: CookbookConfirmationDialog? = nil
-    @OuroKeptState private var isOwnerToolsExpanded = false
-    @OuroKeptState private var recipeQuery = ""
+    @State private var actionStatusMessage: String?
+    @State private var actionErrorMessage: String?
+    @State private var renameTitle: String
+    @State private var selectedRecipeID: String?
+    @State private var activeConfirmationDialog: CookbookConfirmationDialog?
+    @State private var isOwnerToolsExpanded = false
+    @State private var recipeQuery = ""
     @FocusState private var isRecipeSearchFocused: Bool
     /// The tab stack's cover-zoom namespace, so a recipe's thumbnail grows into its page.
     @Environment(\.recipeZoomNamespace) private var tabRecipeTransition
@@ -664,8 +663,8 @@ private struct CookbookDetailView: View {
         self.openRoute = openRoute
         self.performCookbookAction = performCookbookAction
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
-        _renameTitle = OuroKeptState(wrappedValue: viewModel.title)
-        _selectedRecipeID = OuroKeptState(wrappedValue: viewModel.ownerTools.availableRecipes.first?.id)
+        _renameTitle = State(initialValue: viewModel.title)
+        _selectedRecipeID = State(initialValue: viewModel.ownerTools.availableRecipes.first?.id)
     }
 
     var body: some View {
@@ -926,7 +925,6 @@ private struct CookbookDetailView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($isRecipeSearchFocused)
-                .ouroKeepsFocus($isRecipeSearchFocused)
                 .onSubmit { isRecipeSearchFocused = false }
                 .accessibilityIdentifier("cookbook.search.field")
             if !recipeQuery.isEmpty {
@@ -954,7 +952,6 @@ private struct CookbookDetailView: View {
                             .font(KitchenTableTheme.sectionTitle)
                             .foregroundStyle(KitchenTableTheme.ink)
                         TextField("Title", text: $renameTitle)
-                            .ouroKeepsFocus()
                             .textFieldStyle(.plain)
                             .font(KitchenTableTheme.bodyNote)
                             .padding(.vertical, 10)

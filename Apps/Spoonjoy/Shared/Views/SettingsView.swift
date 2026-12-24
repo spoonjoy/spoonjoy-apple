@@ -38,32 +38,32 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-    @OuroKeptState private var selectedProfilePhotoItem: PhotosPickerItem? = nil
-    @OuroKeptState private var stagedProfilePhoto: NativeStagedMediaUpload? = nil
-    @OuroKeptState private var profileUsername = ""
-    @OuroKeptState private var profileDraftID: String? = nil
-    @OuroKeptState private var notifySpoonOnMyRecipe = false
-    @OuroKeptState private var notifyForkOfMyRecipe = false
-    @OuroKeptState private var notifyCookbookSaveOfMine = false
-    @OuroKeptState private var notifyFellowChefOriginCook = false
-    @OuroKeptState private var notificationDraftID: String? = nil
-    @OuroKeptState private var settingsActionMessage: String? = nil
-    @OuroKeptState private var settingsActionError: String? = nil
-    @OuroKeptState private var createdCredentialValue: String? = nil
-    @OuroKeptState private var createdCredentialPrefix: String? = nil
-    @OuroKeptState private var tokenName = "Spoonjoy Agent Access"
-    @OuroKeptState private var tokenCanReadRecipes = true
-    @OuroKeptState private var tokenCanWriteRecipes = false
-    @OuroKeptState private var tokenCanReadShoppingList = false
-    @OuroKeptState private var tokenCanWriteShoppingList = false
-    @OuroKeptState private var pendingDestructiveAction: PendingSettingsDestructiveAction? = nil
+    @State private var selectedProfilePhotoItem: PhotosPickerItem?
+    @State private var stagedProfilePhoto: NativeStagedMediaUpload?
+    @State private var profileUsername = ""
+    @State private var profileDraftID: String?
+    @State private var notifySpoonOnMyRecipe = false
+    @State private var notifyForkOfMyRecipe = false
+    @State private var notifyCookbookSaveOfMine = false
+    @State private var notifyFellowChefOriginCook = false
+    @State private var notificationDraftID: String?
+    @State private var settingsActionMessage: String?
+    @State private var settingsActionError: String?
+    @State private var createdCredentialValue: String?
+    @State private var createdCredentialPrefix: String?
+    @State private var tokenName = "Spoonjoy Agent Access"
+    @State private var tokenCanReadRecipes = true
+    @State private var tokenCanWriteRecipes = false
+    @State private var tokenCanReadShoppingList = false
+    @State private var tokenCanWriteShoppingList = false
+    @State private var pendingDestructiveAction: PendingSettingsDestructiveAction?
     @State private var screenshotSettingsFocus = SettingsView.screenshotSettingsFocus()
-    @OuroKeptState private var accountDeletionForm: AccountDeletionForm? = nil
-    @OuroKeptState private var isExportingAccountData = false
-    @OuroKeptState private var accountExportURL: URL? = nil
-    @OuroKeptState private var isBlockedChefsPresented = false
-    @OuroKeptState private var isFontLicencesPresented = false
-    @OuroKeptState private var isConnectionsExpanded = false
+    @State private var accountDeletionForm: AccountDeletionForm?
+    @State private var isExportingAccountData = false
+    @State private var accountExportURL: URL?
+    @State private var isBlockedChefsPresented = false
+    @State private var isFontLicencesPresented = false
+    @State private var isConnectionsExpanded = false
     @State private var allowsThirdPartyAI = ThirdPartyAIConsentStore().consent == .granted
 
     var body: some View {
@@ -165,7 +165,7 @@ struct SettingsView: View {
                 Text(message)
             }
         }
-        .ouroFoldSheet(item: $accountDeletionForm.identified, closeLabel: nil) { identified in
+        .sheet(item: $accountDeletionForm.identified) { identified in
             if let surface = settingsSurfaceViewModel {
                 AccountDeletionSheet(
                     form: identified.form,
@@ -648,7 +648,7 @@ struct SettingsView: View {
             }
             .settingsCardText()
         }
-        .ouroFoldSheet(isPresented: $isBlockedChefsPresented, closeLabel: nil) {
+        .sheet(isPresented: $isBlockedChefsPresented) {
             NavigationStack {
                 BlockedChefsView()
                     .toolbar {
@@ -681,7 +681,7 @@ struct SettingsView: View {
             }
             .settingsCardText()
         }
-        .ouroFoldSheet(isPresented: $isFontLicencesPresented, closeLabel: nil) {
+        .sheet(isPresented: $isFontLicencesPresented) {
             NavigationStack {
                 FontLicencesView()
                     .toolbar {
@@ -786,7 +786,6 @@ struct SettingsView: View {
 
     private func settingsTextField(_ placeholder: String, text: Binding<String>) -> some View {
         TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(KitchenTableTheme.ink2))
-            .ouroKeepsFocus(placeholder)
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.bodyNote)
             .foregroundStyle(KitchenTableTheme.ink)
@@ -1212,7 +1211,7 @@ extension View {
     }
 }
 
-/// Lets `.ouroFoldSheet(item:)` present the delete sheet from an optional form.
+/// Lets `.sheet(item:)` present the delete sheet from an optional form.
 private struct IdentifiedAccountDeletionForm: Identifiable {
     let id: String
     let form: AccountDeletionForm

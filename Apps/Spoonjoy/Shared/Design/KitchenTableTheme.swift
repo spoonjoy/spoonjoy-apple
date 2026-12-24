@@ -264,7 +264,6 @@ struct KitchenTablePage<Content: View>: View {
             .frame(maxWidth: maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .ouroKeepsScroll("page")
         .background(KitchenTableTheme.page.ignoresSafeArea())
         .paperTopEdge()
     }

@@ -7,16 +7,16 @@ struct ShoppingListView: View {
 #if os(iOS)
     @Environment(\.editMode) private var editMode: Binding<EditMode>?
 #endif
-    @OuroKeptState private var addItemForm = ShoppingAddItemFormState()
-    @OuroKeptState private var actionStatusMessage: String? = nil
-    @OuroKeptState private var actionErrorMessage: String? = nil
-    @OuroKeptState private var activeConfirmationDialog: ShoppingConfirmationDialog? = nil
+    @State private var addItemForm = ShoppingAddItemFormState()
+    @State private var actionStatusMessage: String?
+    @State private var actionErrorMessage: String?
+    @State private var activeConfirmationDialog: ShoppingConfirmationDialog?
     @State private var pendingItemIDs: Set<String> = []
-    @OuroKeptState private var lastFailedAction: ShoppingSurfaceAction? = nil
-    @OuroKeptState private var viewMode: ShoppingListViewMode = .all
-    @OuroKeptState private var activeCategory = "all"
+    @State private var lastFailedAction: ShoppingSurfaceAction?
+    @State private var viewMode: ShoppingListViewMode = .all
+    @State private var activeCategory = "all"
     @State private var checkHapticTick = 0
-    @OuroKeptState private var remindersSender = SpoonjoyRemindersSender()
+    @State private var remindersSender = SpoonjoyRemindersSender()
     /// The units the list's amounts are written in, picked in its menu as on web, kept on the device.
     @AppStorage(UnitSystem.storageKey) private var unitSystem: UnitSystem = .original
     /// The page container's width, measured before the page is capped, for setting the aisles in columns on an iPad.
@@ -63,8 +63,8 @@ struct ShoppingListView: View {
         let initialPendingItemIDs: Set<String> = screenshotEnvironment["SPOONJOY_SCREENSHOT_SHOPPING_VARIANT"] == "pending" ? ["item_lemons"] : []
         self.viewModel = viewModel
         (_viewMode, _activeCategory, _pendingItemIDs) = (
-            OuroKeptState(wrappedValue: initialMode),
-            OuroKeptState(wrappedValue: initialCategory),
+            State(initialValue: initialMode),
+            State(initialValue: initialCategory),
             State(initialValue: initialPendingItemIDs)
         )
         (self.actionDidPlan, self.shoppingMutationFeedback, self.retryShoppingMutationRecovery) = (
@@ -404,13 +404,11 @@ struct ShoppingListView: View {
             .frame(minHeight: 48)
             .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
             .focused($isItemFieldFocused)
-            .ouroKeepsFocus($isItemFieldFocused)
             .onSubmit(addItem)
     }
 
     private var quantityField: some View {
         TextField("Amount", text: $addItemForm.itemQuantity)
-            .ouroKeepsFocus()
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.bodyNote)
             .padding(.horizontal, 16)
@@ -424,7 +422,6 @@ struct ShoppingListView: View {
 
     private var unitField: some View {
         TextField("Measure", text: $addItemForm.itemUnit)
-            .ouroKeepsFocus()
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.bodyNote)
             .padding(.horizontal, 16)

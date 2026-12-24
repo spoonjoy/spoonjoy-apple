@@ -25,7 +25,7 @@ struct CookModeRouteView: View {
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     let close: () -> Void
 
-    @OuroKeptState private var recipe: Recipe?
+    @State private var recipe: Recipe?
     @State private var errorMessage: String?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -49,7 +49,7 @@ struct CookModeRouteView: View {
         self.shoppingViewModel = shoppingViewModel
         self.performShoppingAction = performShoppingAction
         self.close = close
-        _recipe = OuroKeptState(wrappedValue: initialRecipe)
+        _recipe = State(initialValue: initialRecipe)
     }
 
     var body: some View {

@@ -14,14 +14,14 @@ struct NotificationAPNsSettingsView: View {
     var openNotificationSettings: @MainActor @Sendable () -> Void
     var onDismissOfflineIndicator: @MainActor @Sendable () -> Void = {}
 
-    @OuroKeptState private var notifySpoonOnMyRecipe = false
-    @OuroKeptState private var notifyForkOfMyRecipe = false
-    @OuroKeptState private var notifyCookbookSaveOfMine = false
-    @OuroKeptState private var notifyFellowChefOriginCook = false
-    @OuroKeptState private var notificationDraftID: String? = nil
-    @OuroKeptState private var notificationActionMessage: String? = nil
-    @OuroKeptState private var notificationActionError: String? = nil
-    @OuroKeptState private var pendingNotificationConfirmation: PendingNotificationAPNsConfirmation? = nil
+    @State private var notifySpoonOnMyRecipe = false
+    @State private var notifyForkOfMyRecipe = false
+    @State private var notifyCookbookSaveOfMine = false
+    @State private var notifyFellowChefOriginCook = false
+    @State private var notificationDraftID: String?
+    @State private var notificationActionMessage: String?
+    @State private var notificationActionError: String?
+    @State private var pendingNotificationConfirmation: PendingNotificationAPNsConfirmation?
 
     var body: some View {
         notificationSections

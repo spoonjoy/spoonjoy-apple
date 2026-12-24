@@ -1,6 +1,5 @@
 import Foundation
 import SpoonjoyCore
-import OuroHX
 import SwiftUI
 
 /// Paste a block of ingredient text, review the parsed rows (quantity, unit, name), edit them, then add them to a step.
@@ -10,15 +9,14 @@ struct IngredientPasteSheet: View {
     let onAdd: ([RecipeEditorIngredientDraft]) -> Void
     let onCancel: () -> Void
 
-    @OuroKeptState private var text = ""
-    @OuroKeptState private var rows: [RecipeEditorIngredientDraft] = []
+    @State private var text = ""
+    @State private var rows: [RecipeEditorIngredientDraft] = []
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Step \(stepNumber) ingredient text") {
                     TextEditor(text: $text)
-                        .ouroKeepsFocus()
                         .frame(minHeight: 110)
                         .accessibilityIdentifier("editor.paste.text")
                         .onChange(of: text) { _, newValue in
@@ -38,15 +36,12 @@ struct IngredientPasteSheet: View {
                         let number = (rows.firstIndex { $0.id == row.id } ?? 0) + 1
                         HStack {
                             TextField("Quantity", value: $row.quantity, format: .number.precision(.fractionLength(0...3)))
-                                .ouroKeepsFocus("\(row.id).quantity")
                                 .frame(width: 56)
                                 .accessibilityIdentifier("editor.paste.row.\(number).quantity")
                             TextField("Unit", text: unitBinding($row.unit))
-                                .ouroKeepsFocus("\(row.id).unit")
                                 .frame(width: 64)
                                 .accessibilityIdentifier("editor.paste.row.\(number).unit")
                             TextField("Ingredient", text: $row.name)
-                                .ouroKeepsFocus("\(row.id).name")
                                 .accessibilityIdentifier("editor.paste.row.\(number).name")
                             Button(role: .destructive) {
                                 rows.removeAll { $0.id == row.id }
