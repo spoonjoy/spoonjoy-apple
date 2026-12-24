@@ -661,6 +661,32 @@ jobs:
     with:
       ref: ${{ needs.release-gate.outputs.source_sha }}
 
+  # Every screen of the commit being published, on every current iPhone (ouro-ui-apple's feel-phones.yml): content clear
+  # of the clock and the tab bar, and words whole, off the sides and meant for people. A red one is fixed on main; it
+  # doesn't hold the build back. After TestFlight's own Feel looks at main's head only, so most builds never had one.
+  feel:
+    name: Feel
+    needs: release-gate
+    if: needs.release-gate.outputs.publish == 'true'
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Spoonjoy
+      app-ref: ${{ needs.release-gate.outputs.source_sha }}
+      project: Spoonjoy.xcodeproj
+      scheme: Spoonjoy iOS
+      only-testing: SpoonjoyShoppingUITests/FeelUITests/testEveryScreenIsClearAndWhole
+      build-arguments: |
+        -configuration
+        BootstrapDebug
+      # It compiles only with Xcode 27.
+      runner: xcode-27
+      at-once: 2
+      # The fixture kitchen: a signed-in account with recipes and cookbooks, from the app's cache, with no network.
+      before-tests: |
+        mkdir -p "$RUNNER_TEMP/dd/Build" && ln -sfn "$PRODUCTS" "$RUNNER_TEMP/dd/Build/Products"
+        scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only
+        for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done
+
   # A build is fit for the App Store when it is on TestFlight and, for the iPhone and iPad app, its commit passed
   # Launch smoke. Each such build is written down as a deployment of its commit, which app-store.yml reads back as
   # testflight/ios/<build> and testflight/mac/<build> tags. A tag pushed from here would be refused: GitHub lets
