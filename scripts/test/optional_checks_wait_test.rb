@@ -95,8 +95,9 @@ class OptionalChecksWaitTest < Minitest::Test
                    "cancel-in-progress" => false }, doc.fetch("concurrency"))
     jobs = doc.fetch("jobs")
     gate = jobs.fetch("commit")
-    assert_includes gate.fetch("if"), "github.event.workflow_run.event == 'workflow_run'"
-    assert_includes gate.fetch("if"), "github.event.workflow_run.head_branch == 'main'"
+    # Exactly this: another condition here, such as "TestFlight's commit is main's head", skips whole runs.
+    assert_equal "github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && " \
+                 "github.event.workflow_run.head_repository.full_name == github.repository", gate.fetch("if").strip
     assert_equal "TestFlight ${{ github.event.workflow_run.head_sha || inputs.source_sha || github.sha }}",
                  workflow("testflight.yml").fetch("run-name")
     (MAIN_OPTIONAL_WORKFLOWS - ["launch-smoke.yml"]).each do |name|
@@ -117,7 +118,7 @@ class OptionalChecksWaitTest < Minitest::Test
       File.write(File.join(dir, "gh"), <<~SH)
         #!/bin/bash
         if [[ "$1" == api ]]; then
-          [[ "$2" == *"head_sha=abc&"* ]] || exit 1
+          [[ "$2" == *"head_sha=abc&status=success&"* ]] || exit 1
           exec jq -r "$4" "#{dir}/runs.json"
         fi
         echo "$*" > "#{dir}/cancelled"
@@ -131,11 +132,11 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
-  def test_main_tests_a_commit_once_and_a_repeat_is_cancelled_not_passed
-    run = ->(id, conclusion) { { "id" => id, "conclusion" => conclusion, "html_url" => "https://example.com/#{id}" } }
+  def test_main_cancels_a_run_for_a_commit_that_already_passed
+    run = ->(id) { { "id" => id, "html_url" => "https://example.com/#{id}" } }
     assert_equal [true, nil], gate([])
-    assert_equal [true, nil], gate([run.(9, "success"), run.(8, "cancelled"), run.(7, "skipped")]), "none of these tested the commit"
-    %w[success failure].each { |conclusion| assert_equal [false, "run cancel 9"], gate([run.(8, conclusion)]), conclusion }
+    assert_equal [true, nil], gate([run.(9)]), "its own earlier attempt"
+    assert_equal [false, "run cancel 9"], gate([run.(8)])
   end
 
   # A build goes on to the App Store only when its own commit passed Launch smoke, so TestFlight runs it for the

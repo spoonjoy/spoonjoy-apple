@@ -1,8 +1,8 @@
 name: After TestFlight
 
 # main's optional macOS checks (Journeys, Feel, Beta SDK, the App Intents X-ray behaviour stage) run
-# here, once the TestFlight run for the same commit has finished, so they never take a macOS runner TestFlight's
-# publish jobs are waiting for. The chain is Native (push to main) -> TestFlight -> this. Every finished TestFlight
+# here, on main's head, each time a TestFlight run finishes, so they don't start beside the publish jobs of the build
+# that run made. The chain is Native (push to main) -> TestFlight -> this. Every finished TestFlight
 # run triggers it, whether it published, skipped or failed, so a red Native on main still gets its optional checks.
 # Pull requests run the same workflows from Native instead (native.yml).
 on:
@@ -38,19 +38,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      # Write: cancels this run when its commit was already tested, so that it doesn't show as a pass.
+      # Write: cancels this run when its commit already passed, so that a run that tests nothing doesn't show as a pass.
       actions: write
     steps:
-      - name: Cancel this run if an earlier one already tested this commit
+      # Only a pass counts: a run whose jobs never got a Mac, or whose first job broke, ends as a failure.
+      - name: Cancel this run if this commit already passed
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tested="$(gh api "repos/$GH_REPO/actions/workflows/after-testflight.yml/runs?head_sha=$GITHUB_SHA&status=completed&per_page=100" \
-            --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and (.conclusion == \"success\" or .conclusion == \"failure\")) | .html_url][0] // empty")"
-          if [[ -n "$tested" ]]; then
-            echo "::notice::$GITHUB_SHA was already tested: $tested"
+          passed="$(gh api "repos/$GH_REPO/actions/workflows/after-testflight.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
+            --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .html_url][0] // empty")"
+          if [[ -n "$passed" ]]; then
+            echo "::notice::$GITHUB_SHA already passed: $passed"
             gh run cancel "$GITHUB_RUN_ID"
             sleep 240
             exit 1
