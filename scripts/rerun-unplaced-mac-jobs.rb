@@ -7,7 +7,8 @@
 # its pull request its place, so the pull request is put back in the queue instead, with a comment that counts toward
 # the same 3 attempts (#514). The Ouro Current app enqueues: an entry the workflow's own token enqueues starts no
 # merge_group run (ourostack/gatefold's requeue.yml), so it would stall.
-# A job whose machine died partway counts the same as one never placed (#558).
+# A job whose machine died partway counts the same as one never placed (#558). A TestFlight run is retried only for jobs
+# never placed (#594), because a publish job that died may have uploaded its build.
 #
 # Run: ruby scripts/rerun-unplaced-mac-jobs.rb (in rerun-unplaced-mac-jobs.yml; tests in
 # scripts/test/rerun_unplaced_mac_jobs_test.rb)
@@ -80,8 +81,9 @@ module RerunUnplacedMacJobs
   QUEUE_BRANCH = %r{\Agh-readonly-queue/[^/]+/pr-(\d+)-}
 
   # A check waits on a pull request's run and a merge-queue entry's, and TestFlight on a push to main or a release branch.
+  # Native starts main's TestFlight run, so that one's own event is workflow_run.
   def waited_on?(event, branch)
-    %w[pull_request merge_group].include?(event) || (event == "push" && (branch == "main" || branch.to_s.start_with?("release/")))
+    %w[pull_request merge_group].include?(event) || (event == "workflow_run" && branch == "main") || (event == "push" && (branch == "main" || branch.to_s.start_with?("release/")))
   end
 
   # Returns [:rerun, :requeue or :none, reason]. For a merge-queue run, attempt counts the times its pull request was
@@ -91,7 +93,7 @@ module RerunUnplacedMacJobs
 
     failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
     unplaced, rest = failed.partition { |job| unplaced?(job) }
-    died, other = rest.partition { |job| machine_died?(job) }
+    died, other = rest.partition { |job| event != "workflow_run" && machine_died?(job) }
     names = ->(list) { list.map { |job| job["name"] }.join(", ") }
     return [:none, "no job went unplaced or lost its machine"] if unplaced.empty? && died.empty?
     return [:none, "#{names[other]} failed for another reason"] unless other.empty?
@@ -202,6 +204,8 @@ module RerunUnplacedMacJobs
       # Rerunning an old commit's run would cancel the checks of a newer one.
       return puts("not rerun: its pull request closed or has a newer commit") if run["event"] == "pull_request" && !pull_request_open?(repo, run)
 
+      return puts("not rerun: main has a newer commit, or another TestFlight run is waiting") if run["event"] == "workflow_run" && !testflight_turn?(repo, run)
+
       rerun_elsewhere(repo, run_id, jobs)
     end
     return unless action == :requeue
@@ -226,6 +230,16 @@ module RerunUnplacedMacJobs
         .any? { |pr| pr.dig("head", "sha") == run["head_sha"] }
   rescue RuntimeError, JSON::ParserError
     true
+  end
+
+  # TestFlight runs one at a time and keeps one waiting, so a retry would replace a waiting rollback or hold up a newer
+  # commit. The run's name carries its commit (testflight.yml); main's automatic run for an older one publishes nothing.
+  def testflight_turn?(repo, run)
+    newest = "TestFlight #{JSON.parse(gh('api', "repos/#{repo}/commits/main"))['sha']}"
+    others = JSON.parse(gh("api", "repos/#{repo}/actions/workflows/testflight.yml/runs?per_page=30"))["workflow_runs"].reject do |other|
+      other["id"] == run["id"] || other["status"] == "completed" || (other["event"] == "workflow_run" && other["display_title"] != newest)
+    end
+    others.empty? && run["display_title"] == newest
   end
 
   # Cancels every pull request Native run with a stuck job, then waits for each to stop and reruns its failed jobs.

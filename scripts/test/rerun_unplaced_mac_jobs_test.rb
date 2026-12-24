@@ -112,7 +112,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # Runs main against a fake gh: the run's jobs failed as given, and #511 is in the given state with the given comments.
   # Later reads of the pull request return the states in `later`, one per read, then keep the last.
   def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" }, later: [], messages: {}, run: QUEUE_RUN, head: "failedsha",
-               dequeue_fails: false)
+               dequeue_fails: false, testflight_runs: [])
     calls = []
     pull = { "id" => "PR_511", "number" => 511, "state" => "OPEN", "isInMergeQueue" => false, "mergeQueueEntry" => nil,
              "comments" => { "nodes" => comments.map { |body| { "body" => body } } } }.merge(pr)
@@ -124,6 +124,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       when %r{runs/9\z} then JSON.generate(run)
       when %r{check-runs/(\d+)/} then JSON.generate([{ "message" => messages.fetch(Regexp.last_match(1).to_i, UNPLACED) }])
       when %r{repos/o/r/pulls } then JSON.generate([{ "head" => { "sha" => head } }])
+      when %r{repos/o/r/commits/main\z} then JSON.generate("sha" => head)
+      when %r{workflows/testflight.yml/runs} then JSON.generate("workflow_runs" => testflight_runs)
       when /dequeuePullRequest/ then dequeue_fails ? raise("gh api graphql -f failed") : ""
       when /pullRequest\(number/
         JSON.generate("data" => { "repository" => { "pullRequest" => reads.size > 1 ? reads.shift : reads.first } })
@@ -208,6 +210,30 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_includes calls.find { |call| call.first(2) == %w[pr comment] }.join(" "), "Reins journeys"
     out, calls = run_main(jobs: jobs, messages: { 1 => "The run was canceled by @arimendelow.", 2 => TIME_LIMIT })
     refute enqueued?(calls), out
+  end
+
+  TESTFLIGHT_RUN = { "id" => 9, "event" => "workflow_run", "run_attempt" => 1, "head_sha" => "whatever main was", "head_branch" => "main",
+                     "display_title" => "TestFlight #{'a' * 40}", "status" => "completed" }.freeze
+
+  # Run 51468789371 lost its publish job this way on 2026-12-24 (#594). Only failed jobs run again: a finished upload stays.
+  def test_retries_testflight_only_for_mains_newest_commit_with_no_other_run_waiting
+    publish = { "id" => 1, "name" => "Publish internal TestFlight", "conclusion" => "cancelled", "runner_name" => "" }
+    done = { "id" => 3, "name" => "Upload Mac App Store build", "conclusion" => "success", "runner_name" => "GitHub Actions 1" }
+    rerun = lambda do |job: publish, head: "a".*(40), messages: {}, others: []|
+      run = TESTFLIGHT_RUN
+      _, calls = run_main(jobs: [job, done], run: run, head: head, messages: messages, testflight_runs: [run, *others])
+      calls.select { |call| call.first(2) == %w[run rerun] }
+    end
+    assert_equal [%w[run rerun 9 --failed --repo o/r]], rerun.()
+    assert_empty rerun.(head: "b" * 40), "main moved on, and its own run publishes"
+    rollback = { "id" => 10, "event" => "workflow_dispatch", "display_title" => "TestFlight #{'c' * 40}" }
+    %w[pending in_progress].each { |status| assert_empty rerun.(others: [rollback.merge("status" => status)]), "it would replace or delay a rollback" }
+    refute_empty rerun.(others: [rollback.merge("status" => "completed")])
+    old = TESTFLIGHT_RUN.merge("id" => 8, "status" => "in_progress", "display_title" => "TestFlight #{'b' * 40}")
+    refute_empty rerun.(others: [old]), "a run for a commit main has passed publishes nothing"
+    refute RerunUnplacedMacJobs.waited_on?("workflow_dispatch", "main"), "a person's own TestFlight run"
+    refute RerunUnplacedMacJobs.waited_on?("workflow_run", "release/1.2")
+    assert_empty rerun.(job: dead("Publish internal TestFlight").merge("id" => 1), messages: { 1 => TIME_LIMIT }), "it may have uploaded"
   end
 
   def test_reruns_a_pull_requests_run_only_while_it_is_for_the_newest_commit
@@ -303,12 +329,13 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   def test_the_workflow_watches_native_and_may_only_rerun
     wf = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/rerun-unplaced-mac-jobs.yml")))
     on = wf["on"] || wf[true]
-    assert_equal ["Native"], on.dig("workflow_run", "workflows")
+    assert_equal %w[Native TestFlight], on.dig("workflow_run", "workflows")
     assert_equal ["completed"], on.dig("workflow_run", "types")
     assert_equal({ "actions" => "write", "checks" => "read" }, wf["permissions"])
     job = wf["jobs"].fetch("rerun")
     assert_match(/ubuntu/, job["runs-on"])
     assert_includes job["if"], %(["pull_request","merge_group"])
+    assert_includes job["if"], "github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.head_branch == 'main'"
     assert_includes job["if"], %(["failure","cancelled"]), "a run whose machine died ends as cancelled"
     assert_includes job["if"], "github.event.workflow_run.event == 'push'"
     app = job["steps"].find { |step| step["id"] == "app-token" }
