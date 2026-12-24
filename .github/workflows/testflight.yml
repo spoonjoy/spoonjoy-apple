@@ -669,9 +669,9 @@ jobs:
     needs: release-gate
     if: needs.release-gate.outputs.publish == 'true'
     # Package.swift's commit of the kit, for the workflow and the scripts it runs.
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@71ce5afd3779ca754953de288d2e06bc8943829b
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@954f490b64cab6b40cb11a4d76bd4ce3151dea95
     with:
-      tooling-ref: 71ce5afd3779ca754953de288d2e06bc8943829b
+      tooling-ref: 954f490b64cab6b40cb11a4d76bd4ce3151dea95
       name: Spoonjoy
       app-ref: ${{ needs.release-gate.outputs.source_sha }}
       project: Spoonjoy.xcodeproj
