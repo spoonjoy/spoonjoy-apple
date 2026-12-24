@@ -1,5 +1,5 @@
 name: Select the newest stable Xcode 26
-description: Selects the newest Xcode 26.x on a macos-26-intel runner for SwiftPM-only jobs and fails unless Swift is at least 6.2, the package's tools version.
+description: Selects the newest Xcode 26.x on a macos-26-intel runner for SwiftPM-only jobs and fails unless Swift is at least 6.2, the package's tools version. Then fetches the Swift packages.
 runs:
   using: composite
   steps:
@@ -18,3 +18,6 @@ runs:
         swift_number="$(sed -n 's/.*Swift version \([0-9]*\.[0-9]*\).*/\1/p' <<<"$swift_version" | head -1)"
         awk -v version="$swift_number" 'BEGIN { split(version, actual, "."); exit !((actual[1] + 0) > 6 || ((actual[1] + 0) == 6 && (actual[2] + 0) >= 2)) }' \
           || { echo "Swift $swift_number is older than the package's 6.2 tools version." >&2; exit 1; }
+    - name: Fetch the Swift packages, trying again if GitHub drops the clone
+      shell: bash
+      run: scripts/fetch-swift-packages.sh
