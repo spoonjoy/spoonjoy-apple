@@ -1067,7 +1067,7 @@ struct NativeMobileDesignContractTests {
                 "case loaded(RecipeDetailScreenViewModel)",
                 "case missing(message: String)",
                 "case failed(message: String)",
-                "@State private var routeState: RecipeDetailRouteState",
+                "@OuroKeptState private var routeState: RecipeDetailRouteState",
                 "let hasVisibleCurrentRecipe = routeState.currentViewModel?.id == recipeID",
                 "if !hasVisibleCurrentRecipe",
                 "private var recipeMasthead",
