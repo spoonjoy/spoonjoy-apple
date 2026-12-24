@@ -103,11 +103,16 @@ class MacosLanesTest < Minitest::Test
 
   # Each job used to skip its steps once main had moved on (#413), and a skipped job shows as passed: on main, Feel tested
   # nothing for three days. So no job in After TestFlight may leave its work undone because of which commit is newest.
+  # A step may ask only how earlier steps went, or what the caller asked for.
+  STEP_CONDITION = /(always|failure|cancelled)\(\)|steps\.[\w-]+\.outcome|steps\.attempt1\.outputs\.class|inputs\.ax5/
+
   def test_after_testflight_jobs_always_do_their_work
     called_workflows("after-testflight.yml").each do |name|
       macos_jobs(name).each do |id, job|
         job.fetch("steps").each do |step|
-          refute_match(/env\./, step["if"].to_s, "#{name} job #{id} step #{step['name'] || step['uses']}: a step's own guard must not skip the check")
+          rest = step["if"].to_s.gsub(STEP_CONDITION, "").gsub(/'[^']*'/, "")
+          refute_match(/\b(env|github|vars|needs|steps|inputs|hashFiles)\b/, rest,
+                       "#{name} job #{id} step #{step['name'] || step['uses']}: this could skip the check and still pass")
         end
       end
     end
