@@ -5,6 +5,7 @@ require "json"
 require "minitest/autorun"
 require "open3"
 require "tmpdir"
+require "yaml"
 require_relative "../lib/changelog"
 
 class ChangelogTest < Minitest::Test
@@ -278,6 +279,16 @@ class ChangelogTest < Minitest::Test
     assert_match(/still writes 1.2's What's New for ios/, errors.first)
     assert_empty Changelog.check_pull_request(**base, head_written: { "mac" => nil })
     assert_empty Changelog.check_pull_request(**base, base_version: "1.3", head_written: written), "no version change"
+  end
+
+  # #603 was opened with a label, so two runs started. One cancelled the other, GitHub counted the cancelled one, and the
+  # pull request couldn't join the merge queue (#605).
+  def test_a_new_pull_requests_two_runs_both_finish_and_agree
+    workflow = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/changelog.yml")))
+    job = workflow.fetch("jobs").fetch("fragment")
+    refute workflow.key?("concurrency") || job.key?("concurrency"), "one run could cancel the other"
+    check = job.fetch("steps").find { |step| step["run"].to_s.include?("--labels") }
+    assert_match(/labels="\$\(gh api .*--labels "\$labels"/m, check.to_h["run"], "the event's labels differ between the two runs")
   end
 
   def test_the_command_line_validates_and_prints
