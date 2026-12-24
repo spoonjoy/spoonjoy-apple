@@ -63,8 +63,8 @@ struct ShoppingListView: View {
         let initialPendingItemIDs: Set<String> = screenshotEnvironment["SPOONJOY_SCREENSHOT_SHOPPING_VARIANT"] == "pending" ? ["item_lemons"] : []
         self.viewModel = viewModel
         (_viewMode, _activeCategory, _pendingItemIDs) = (
-            State(initialValue: initialMode),
-            State(initialValue: initialCategory),
+            OuroKeptState(wrappedValue: initialMode),
+            OuroKeptState(wrappedValue: initialCategory),
             State(initialValue: initialPendingItemIDs)
         )
         (self.actionDidPlan, self.shoppingMutationFeedback, self.retryShoppingMutationRecovery) = (
