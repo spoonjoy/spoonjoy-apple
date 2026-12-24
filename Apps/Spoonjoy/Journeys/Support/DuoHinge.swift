@@ -17,7 +17,8 @@ enum DuoHinge {
     nonisolated static let screensVariable = "SPOONJOY_DUO_SCREENS_DIR"
     /// A press reopens Device Hub, finds the button and waits eight seconds for the simulator to settle.
     private static let requestTimeout: TimeInterval = 90
-    private static var sequence = 0
+    /// The last request's number. XCTest starts the runner again after a failed test, and the driver goes on counting.
+    private static var sequence: Int?
 
     /// Moves the hinge and waits until the simulator has settled in the new posture.
     /// `sample` runs each time the wait checks for the driver's answer (about once a second), so a journey can watch
@@ -87,8 +88,9 @@ enum DuoHinge {
         line: UInt
     ) throws {
         let directory = try requestDirectory()
-        sequence += 1
-        let base = directory.appendingPathComponent(String(format: "%02d", sequence))
+        let number = try (sequence ?? FileManager.default.contentsOfDirectory(atPath: directory.path).count { $0.hasSuffix(".request") }) + 1
+        sequence = number
+        let base = directory.appendingPathComponent(String(format: "%02d", number))
         let done = base.appendingPathExtension("done")
         try Data(request.utf8).write(to: base.appendingPathExtension("request"), options: .atomic)
         let path = done.path
