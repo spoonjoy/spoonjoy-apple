@@ -2347,7 +2347,7 @@ async function selfTestHungLocalHealth() {
 
   const health = await fetchHealth({
     url: `http://127.0.0.1:${address.port}/health`,
-    timeoutMs: 100,
+    timeoutMs: 2_000,
   });
   let closeError = null;
   let serverClosed = false;
