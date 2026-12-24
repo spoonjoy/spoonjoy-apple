@@ -74,7 +74,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
     func testFoldKeepsTheCookLogSheetJourney() async throws {
         let account = try JourneyAccounts.account(3)
         let token = try JourneyAccounts.runToken()
-        let note = "Fold note \(token): more lemon"
+        var note = "Fold note \(token): more lemon"
         let qa = try await JourneyQAClient.signIn(account)
         let recipeID = try await qa.createRecipe(
             title: "Journey \(token) Fold Cook Log",
@@ -97,6 +97,12 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         journey.tap(JourneyID.recipeDetailLogCook)
         journey.tap(JourneyID.cookLogStart)
         journey.enterText(note, into: JourneyID.cookLogNote)
+        // The caret goes in front of "lemon", and what is typed after each move has to land right there.
+        let field = journey.focusedField(JourneyID.cookLogNote)
+        field.typeKey(.leftArrow, modifierFlags: .option)
+        field.typeText("#")
+        note = note.replacingOccurrences(of: "lemon", with: "#lemon")
+        journey.assertFieldValue(JourneyID.cookLogNote, equals: note)
         try capture("fold-cooklog-1-closed")
 
         // UI: opened, the sheet is still up with the note in it, and once the Duo has settled it is on screen once, not twice.
@@ -111,6 +117,9 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             "After the Duo opened and settled, the Cooks sheet is on screen more than once. \(opening.summary)"
         )
         assertCookLogSheetKept(journey, note: note, after: "opening the Duo")
+        field.typeText("*")
+        note = note.replacingOccurrences(of: "#", with: "#*")
+        journey.assertFieldValue(JourneyID.cookLogNote, equals: note)
 
         // UI: shut again, the same.
         let shutting = SheetWatch()
@@ -124,6 +133,9 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             "After the Duo shut and settled, the Cooks sheet is on screen more than once. \(shutting.summary)"
         )
         assertCookLogSheetKept(journey, note: note, after: "shutting the Duo")
+        field.typeText("+")
+        note = note.replacingOccurrences(of: "#*", with: "#*+")
+        journey.assertFieldValue(JourneyID.cookLogNote, equals: note)
 
         // The half-written cook is there after a cold start too.
         verifyAfterRelaunch(journey) {
