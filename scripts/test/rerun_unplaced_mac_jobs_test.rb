@@ -236,6 +236,13 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_empty rerun.(job: dead("Publish internal TestFlight").merge("id" => 1), messages: { 1 => TIME_LIMIT }), "it may have uploaded"
   end
 
+  def test_retries_a_builds_feel_run_whatever_mains_newest_commit_is
+    phones = { "id" => 1, "name" => "Feel / Build Spoonjoy for the phones", "conclusion" => "cancelled", "runner_name" => "" }
+    run = TESTFLIGHT_RUN.merge("display_title" => "Feel of TestFlight #{'a' * 40}")
+    _, calls = run_main(jobs: [phones], run: run, head: "b" * 40, testflight_runs: [TESTFLIGHT_RUN.merge("id" => 8, "status" => "in_progress")])
+    assert_includes calls, %w[run rerun 9 --failed --repo o/r]
+  end
+
   def test_reruns_a_pull_requests_run_only_while_it_is_for_the_newest_commit
     run = { "event" => "pull_request", "run_attempt" => 1, "head_sha" => "abc", "head_branch" => "g",
             "head_repository" => { "owner" => { "login" => "o" } } }
@@ -329,7 +336,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   def test_the_workflow_watches_native_and_may_only_rerun
     wf = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/rerun-unplaced-mac-jobs.yml")))
     on = wf["on"] || wf[true]
-    assert_equal %w[Native TestFlight], on.dig("workflow_run", "workflows")
+    assert_equal ["Native", "TestFlight", "Feel of each build"], on.dig("workflow_run", "workflows")
     assert_equal ["completed"], on.dig("workflow_run", "types")
     assert_equal({ "actions" => "write", "checks" => "read" }, wf["permissions"])
     job = wf["jobs"].fetch("rerun")

@@ -1,0 +1,73 @@
+name: Feel of each build
+run-name: Feel of ${{ github.event.workflow_run.display_title }}
+
+# Every screen of each build on TestFlight, on every current iPhone (ouro-ui-apple's feel-phones.yml): content clear of
+# the clock and the tab bar, and words whole, off the sides and meant for people. A red one is fixed on main.
+# It starts after TestFlight, not inside it: TestFlight runs one at a time, so the phones would hold up the next build,
+# and a red phone would stop rerun-unplaced-mac-jobs.rb from retrying a publish job GitHub never gave a Mac.
+# After TestFlight's own Feel tests main's head, on two sizes; this tests the commit that was published.
+on:
+  workflow_run:
+    workflows: [TestFlight]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  build:
+    name: Find the published build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.published.outputs.sha }}
+    steps:
+      # A TestFlight run also finishes without publishing: main had moved on, or the publish failed.
+      - id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          # The run's name carries its commit (testflight.yml).
+          TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          set -euo pipefail
+          sha="${TITLE#TestFlight }"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "No commit in the TestFlight run's name: $TITLE" >&2; exit 1; }
+          published="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name == "Publish internal TestFlight") | .steps[]? | select(.name == "Publish exact candidate to Spoonjoy Internal" and .conclusion == "success")] | length')"
+          if [[ "$published" == 0 ]]; then
+            echo "::notice::That TestFlight run published no iPhone build."
+          else
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
+
+  feel:
+    name: Feel
+    needs: build
+    if: needs.build.outputs.sha != ''
+    # Lane c, one phone at a time, so it never takes more than one Mac: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-c3
+      queue: max
+    # Package.swift's commit of the kit, for the workflow and the scripts it runs.
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@954f490b64cab6b40cb11a4d76bd4ce3151dea95
+    with:
+      tooling-ref: 954f490b64cab6b40cb11a4d76bd4ce3151dea95
+      app-ref: ${{ needs.build.outputs.sha }}
+      name: Spoonjoy
+      project: Spoonjoy.xcodeproj
+      scheme: Spoonjoy iOS
+      only-testing: SpoonjoyShoppingUITests/FeelUITests/testEveryScreenIsClearAndWhole
+      build-arguments: |
+        -configuration
+        BootstrapDebug
+      # It compiles only with Xcode 27.
+      runner: xcode-27
+      at-once: 1
+      # The fixture kitchen: a signed-in account with recipes and cookbooks, from the app's cache, with no network.
+      before-tests: |
+        mkdir -p "$RUNNER_TEMP/dd/Build" && ln -sfn "$PRODUCTS" "$RUNNER_TEMP/dd/Build/Products"
+        scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only
+        for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done

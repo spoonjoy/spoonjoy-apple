@@ -81,7 +81,7 @@ module RerunUnplacedMacJobs
   QUEUE_BRANCH = %r{\Agh-readonly-queue/[^/]+/pr-(\d+)-}
 
   # A check waits on a pull request's run and a merge-queue entry's, and TestFlight on a push to main or a release branch.
-  # Native starts main's TestFlight run, so that one's own event is workflow_run.
+  # Native starts main's TestFlight run, and that one a build's Feel run, so their own event is workflow_run.
   def waited_on?(event, branch)
     %w[pull_request merge_group].include?(event) || (event == "workflow_run" && branch == "main") || (event == "push" && (branch == "main" || branch.to_s.start_with?("release/")))
   end
@@ -204,7 +204,7 @@ module RerunUnplacedMacJobs
       # Rerunning an old commit's run would cancel the checks of a newer one.
       return puts("not rerun: its pull request closed or has a newer commit") if run["event"] == "pull_request" && !pull_request_open?(repo, run)
 
-      return puts("not rerun: main has a newer commit, or another TestFlight run is waiting") if run["event"] == "workflow_run" && !testflight_turn?(repo, run)
+      return puts("not rerun: main has a newer commit, or another TestFlight run is waiting") if run["display_title"].to_s.start_with?("TestFlight ") && !testflight_turn?(repo, run)
 
       rerun_elsewhere(repo, run_id, jobs)
     end
