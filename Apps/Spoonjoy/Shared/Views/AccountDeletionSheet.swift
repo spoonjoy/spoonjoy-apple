@@ -13,10 +13,10 @@ struct AccountDeletionSheet: View {
     static let failureIdentifier = "settings.deleteAccount.failure"
     static let cancelButtonIdentifier = "settings.deleteAccount.cancel"
 
-    @State private var form: AccountDeletionForm
-    @State private var currentNonce: String?
+    @OuroKeptState private var form: AccountDeletionForm
+    @OuroKeptState private var currentNonce: String? = nil
     @State private var isDeleting = false
-    @State private var appleStatus: String?
+    @OuroKeptState private var appleStatus: String? = nil
 
     let isOffline: Bool
     let appleSignInAvailable: Bool
@@ -40,7 +40,7 @@ struct AccountDeletionSheet: View {
         onDeleted: @escaping @MainActor (AccountDeletionResult) -> Void,
         cancel: @escaping @MainActor () -> Void
     ) {
-        _form = State(initialValue: form)
+        _form = OuroKeptState(wrappedValue: form)
         self.isOffline = isOffline
         self.appleSignInAvailable = appleSignInAvailable
         self.webDeletionURL = webDeletionURL

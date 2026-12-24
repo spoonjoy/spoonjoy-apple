@@ -1,5 +1,6 @@
 import Foundation
 import SpoonjoyCore
+import OuroHX
 import SwiftUI
 
 /// Paste a block of ingredient text, review the parsed rows (quantity, unit, name), edit them, then add them to a step.
@@ -9,8 +10,8 @@ struct IngredientPasteSheet: View {
     let onAdd: ([RecipeEditorIngredientDraft]) -> Void
     let onCancel: () -> Void
 
-    @State private var text = ""
-    @State private var rows: [RecipeEditorIngredientDraft] = []
+    @OuroKeptState private var text = ""
+    @OuroKeptState private var rows: [RecipeEditorIngredientDraft] = []
 
     var body: some View {
         NavigationStack {

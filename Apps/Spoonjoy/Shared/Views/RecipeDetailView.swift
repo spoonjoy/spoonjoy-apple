@@ -343,21 +343,21 @@ struct RecipeDetailView: View {
     /// Whether the Cooks sheet is up. The shell holds it, so the sheet outlasts a page rebuilt by a fold or a resize.
     @Binding var isCookLogSheetPresented: Bool
 
-    @State private var actionErrorMessage: String?
-    @State private var actionStatusMessage: String?
-    @State private var activeConfirmationDialog: RecipeActionConfirmationDialog?
-    @State private var isCookbookSaveSheetPresented = false
+    @OuroKeptState private var actionErrorMessage: String? = nil
+    @OuroKeptState private var actionStatusMessage: String? = nil
+    @OuroKeptState private var activeConfirmationDialog: RecipeActionConfirmationDialog? = nil
+    @OuroKeptState private var isCookbookSaveSheetPresented = false
     @State private var didPresentCookLogForScreenshot = false
-    @State private var localSavedCookbookIDs: Set<String>?
-    @State private var localHasIngredientsInShoppingList: Bool?
-    @State private var checkedRecipeIngredientIDs: Set<String> = []
-    @State private var checkedRecipeStepDependencyIDs: Set<String> = []
-    @State private var shoppingScaleFactor: Double = 1
+    @OuroKeptState private var localSavedCookbookIDs: Set<String>? = nil
+    @OuroKeptState private var localHasIngredientsInShoppingList: Bool? = nil
+    @OuroKeptState private var checkedRecipeIngredientIDs: Set<String> = []
+    @OuroKeptState private var checkedRecipeStepDependencyIDs: Set<String> = []
+    @OuroKeptState private var shoppingScaleFactor: Double = 1
     /// The units the cook picked under Serves, kept on the device for every recipe, cook mode and the shopping list
     /// (web keeps the same choice in its `sj_units` cookie).
     @AppStorage(UnitSystem.storageKey) private var unitSystem: UnitSystem = .original
-    @State private var remindersSender = SpoonjoyRemindersSender()
-    @State private var spreadSelection = RecipeSpreadSelection()
+    @OuroKeptState private var remindersSender = SpoonjoyRemindersSender()
+    @OuroKeptState private var spreadSelection = RecipeSpreadSelection()
     /// The anchor each page of the spread is scrolled to. Setting one scrolls that page; the two pages scroll on
     /// their own otherwise.
     @State private var spreadIngredientScrollPosition = ScrollPosition(idType: String.self)
@@ -370,7 +370,7 @@ struct RecipeDetailView: View {
     @State private var heroScrollOffset: CGFloat = 0
     /// The hero page's height, which caps the photo on a short screen (`KitchenHeroStretch.heroHeight`).
     @State private var heroViewportHeight: CGFloat = 0
-    @State private var isServesPopoverPresented = false
+    @OuroKeptState private var isServesPopoverPresented = false
     /// The fold and hinge of a foldable, read from the system (iOS 27.1 SDK); empty everywhere else.
     @State private var foldReading = FoldReading()
 #if os(iOS)
@@ -382,7 +382,7 @@ struct RecipeDetailView: View {
     @ScaledMetric(relativeTo: .title3) private var scaledUtilityButtonSize = RecipeHeroMetrics.utilityButtonSize
     @ScaledMetric(relativeTo: .body) private var scaledBylineAvatarSize = RecipeHeroMetrics.bylineAvatarSize
     @Environment(\.dismiss) private var dismiss
-    @State private var moderationPrompt: ModerationPrompt?
+    @OuroKeptState private var moderationPrompt: ModerationPrompt? = nil
 
     var body: some View {
         Group {
@@ -407,7 +407,7 @@ struct RecipeDetailView: View {
                 actionErrorMessage = message
             }
         }
-        .sheet(isPresented: $isCookbookSaveSheetPresented) {
+        .ouroFoldSheet(isPresented: $isCookbookSaveSheetPresented, closeLabel: nil) {
             NavigationStack {
                 KitchenTablePage {
                     cookbookSave
@@ -422,7 +422,7 @@ struct RecipeDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $isCookLogSheetPresented) {
+        .ouroFoldSheet(isPresented: $isCookLogSheetPresented, closeLabel: nil) {
 #if os(iOS)
             cookLogSheet
 #else

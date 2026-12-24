@@ -22,7 +22,7 @@ struct RecipesView: View {
     /// Replaces the result count under the title when the list is not the whole set, like Everyone's most recent.
     private let subtitleOverride: String?
     @State private var state: RecipeCatalogState
-    @State private var query: String
+    @OuroKeptState private var query: String
     @State private var isLoading = false
     @State private var containerWidth: CGFloat = 0
     /// The tab stack's cover-zoom namespace, so a tapped cover grows into its recipe; its own outside a tab stack.
@@ -56,7 +56,7 @@ struct RecipesView: View {
         self.emptyAction = emptyAction
         self.subtitleOverride = subtitleOverride
         _state = State(initialValue: viewModel.state)
-        _query = State(initialValue: viewModel.state.query)
+        _query = OuroKeptState(wrappedValue: viewModel.state.query)
     }
 
     private var recipeTransition: Namespace.ID {

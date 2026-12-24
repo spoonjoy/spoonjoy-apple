@@ -1,5 +1,6 @@
 import SpoonjoyCore
 import Foundation
+import OuroHX
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -58,10 +59,7 @@ struct PlatformNavigationView: View {
     @State private var isRetryingCoverUpload = false
     /// Add a recipe replaces the old New Recipe form: every create entry, ⌘N and `/recipes/new` open this sheet.
     @State private var isAddRecipePresented = false
-    /// What someone has open that must outlast a change of layout. Folding an iPhone Duo or resizing an iPad window
-    /// swaps the shell below and rebuilds every page, so a page's own state starts again. These are held here, above
-    /// that choice: the open editors' drafts, and where the Cooks sheet is up.
-    @State private var editorVisits = RecipeEditorVisitStore()
+    /// Where the Cooks sheet is up. The shell holds it, so that going back or switching tabs closes it.
     @State private var cookLogSheet: CookLogSheetPlace?
     /// What happened after a recipe row's Add to list, shown briefly over the page.
     @State private var listAddNotice: RecipeListAddNotice?
@@ -215,6 +213,7 @@ struct PlatformNavigationView: View {
                 desktopClassShell(spotlightPayload: spotlightPayload)
             }
         }
+        .ouroKeepsState()
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
         }
@@ -231,9 +230,10 @@ struct PlatformNavigationView: View {
                 isAddRecipePresented = true
             }
         }
-        .onChange(of: currentShell.openEditorIdentities) { _, open in
-            editorVisits.keep(only: open)
-        }
+        // Every route change, from a tap, a deep link, Spotlight or an App Intent, moves the tabs. Changes the tabs made
+        // themselves come back here as the route they already show, which changes nothing. The wide layout moves them
+        // too, so its page is on the same tab when a fold or a narrower window brings the tab bar back.
+        .onChange(of: navigation.route, initial: true) { updateShell { $0.followRoute() } }
         // The Cooks sheet belongs to the recipe page on screen, so going back or switching tabs closes it.
         .onChange(of: cookLogSheet.map(currentShell.keeps) ?? true) { _, keeps in
             if !keeps {
@@ -318,14 +318,11 @@ struct PlatformNavigationView: View {
                 cookLaunchSources.progress = 0
             }
 #endif
-            // Every route change, from a tap, a deep link, Spotlight or an App Intent, moves the tabs. Changes the
-            // tabs made themselves come back here as the route they already show, which changes nothing.
             .onChange(of: navigation.route, initial: true) { _, route in
                 // The shell turns a blank editor route into the Add a recipe sheet, so no tab pushes a form.
                 guard route != .recipeEditor(id: nil) else {
                     return
                 }
-                updateShell { $0.followRoute() }
                 if liveSearchRequestMarker?.routeIdentifier != route.stateIdentifier {
                     liveSearchRequestMarker = nil
                 }
@@ -1480,6 +1477,14 @@ struct PlatformNavigationView: View {
             .environment(\.spoonjoyBackToRecipes) { openRoute(.recipes) }
             // A recipe row's long-press menu adds its ingredients to the shopping list.
             .environment(\.spoonjoyAddRecipeToList, addRecipeToList)
+            // Folding an iPhone Duo or resizing an iPad window swaps the shell and builds the page again: what the
+            // cook had open and typed on it is kept until they leave it. The same page on another tab is another page.
+            .ouroKeptPage("\((tab ?? currentShell.compactTabs.selectedTab).rawValue).\(pageIdentity(for: route))")
+    }
+
+    /// An editor's page is one visit to it; any other page is its route.
+    private func pageIdentity(for route: AppRoute) -> String {
+        if case .recipeEditor = route { navigation.editorIdentity(for: route) } else { route.stateIdentifier }
     }
 
     @ViewBuilder private func destinationRoute(for route: AppRoute, tab: CompactTab?) -> some View {
@@ -1547,8 +1552,6 @@ struct PlatformNavigationView: View {
             if let editorViewModel = recipeEditorViewModel(id: id) {
                 RecipeEditorView(
                     viewModel: editorViewModel,
-                    visits: editorVisits,
-                    visitIdentity: navigation.editorIdentity(for: route),
                     mutationDidPlan: handleRecipeEditorPlan,
                     mutationsDidQueue: queueMutations,
                     conflictDidDiscardLocalChange: discardRecipeEditorLocalChange,

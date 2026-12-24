@@ -7,16 +7,16 @@ struct ShoppingListView: View {
 #if os(iOS)
     @Environment(\.editMode) private var editMode: Binding<EditMode>?
 #endif
-    @State private var addItemForm = ShoppingAddItemFormState()
-    @State private var actionStatusMessage: String?
-    @State private var actionErrorMessage: String?
-    @State private var activeConfirmationDialog: ShoppingConfirmationDialog?
+    @OuroKeptState private var addItemForm = ShoppingAddItemFormState()
+    @OuroKeptState private var actionStatusMessage: String? = nil
+    @OuroKeptState private var actionErrorMessage: String? = nil
+    @OuroKeptState private var activeConfirmationDialog: ShoppingConfirmationDialog? = nil
     @State private var pendingItemIDs: Set<String> = []
-    @State private var lastFailedAction: ShoppingSurfaceAction?
-    @State private var viewMode: ShoppingListViewMode = .all
-    @State private var activeCategory = "all"
+    @OuroKeptState private var lastFailedAction: ShoppingSurfaceAction? = nil
+    @OuroKeptState private var viewMode: ShoppingListViewMode = .all
+    @OuroKeptState private var activeCategory = "all"
     @State private var checkHapticTick = 0
-    @State private var remindersSender = SpoonjoyRemindersSender()
+    @OuroKeptState private var remindersSender = SpoonjoyRemindersSender()
     /// The units the list's amounts are written in, picked in its menu as on web, kept on the device.
     @AppStorage(UnitSystem.storageKey) private var unitSystem: UnitSystem = .original
     /// The page container's width, measured before the page is capped, for setting the aisles in columns on an iPad.

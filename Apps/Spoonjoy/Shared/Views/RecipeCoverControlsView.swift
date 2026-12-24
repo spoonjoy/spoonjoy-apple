@@ -1,5 +1,6 @@
 import PhotosUI
 import SpoonjoyCore
+import OuroHX
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -144,15 +145,15 @@ struct RecipeCoverControlsView: View {
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
     @State private var selectedCoverPhotoItem: PhotosPickerItem?
-    @State private var stagedCoverPhoto: NativeStagedMediaUpload?
-    @State private var shouldActivateUploadedCover = true
-    @State private var shouldGenerateEditorialCover = true
-    @State private var shouldPostUploadedPhotoAsSpoon = true
-    @State private var spoonNote = ""
-    @State private var spoonNextTime = ""
-    @State private var spoonCookedAt = ""
-    @State private var placeholderPromptAddition = ""
-    @State private var regenerationPromptAdditions: [String: String] = [:]
+    @OuroKeptState private var stagedCoverPhoto: NativeStagedMediaUpload? = nil
+    @OuroKeptState private var shouldActivateUploadedCover = true
+    @OuroKeptState private var shouldGenerateEditorialCover = true
+    @OuroKeptState private var shouldPostUploadedPhotoAsSpoon = true
+    @OuroKeptState private var spoonNote = ""
+    @OuroKeptState private var spoonNextTime = ""
+    @OuroKeptState private var spoonCookedAt = ""
+    @OuroKeptState private var placeholderPromptAddition = ""
+    @OuroKeptState private var regenerationPromptAdditions: [String: String] = [:]
 
     var body: some View {
         ScrollView {

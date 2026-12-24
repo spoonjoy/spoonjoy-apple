@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SpoonjoyCore
+import OuroHX
 import SwiftUI
 
 #if canImport(EventKit)
@@ -16,13 +17,13 @@ extension SpoonjoyRemindersSender {
 /// Presents the list picker and the denied-access alert for a `SpoonjoyRemindersSender`.
 struct SpoonjoyRemindersSendModifier: ViewModifier {
     @Bindable var sender: SpoonjoyRemindersSender
-    @State private var newListName = ""
+    @OuroKeptState private var newListName = ""
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     func body(content: Content) -> some View {
         content
             .task { sender.refreshCurrentListTitle() }
-            .sheet(isPresented: $sender.isPickingList, onDismiss: { sender.cancelListChoice() }) {
+            .ouroFoldSheet(isPresented: $sender.isPickingList, closeLabel: nil, onDismiss: { sender.cancelListChoice() }) {
                 NavigationStack {
                     List {
                         // At the accessibility sizes the bar's large title read "Remind…", so the bar goes quiet and
