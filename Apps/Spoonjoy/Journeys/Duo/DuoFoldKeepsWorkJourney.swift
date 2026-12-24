@@ -244,6 +244,53 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         }
     }
 
+    /// Cook mode is on a step with thirty ingredients, scrolled past the first dozen.
+    func testFoldKeepsCookModesScrollPlaceJourney() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let qa = try await JourneyQAClient.signIn(account)
+        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Spice", steps: [RecipeStepDraft(
+            stepNum: 1,
+            stepTitle: "Toast the spices",
+            description: "Toast everything in a dry pan until it smells sweet, then grind it.",
+            duration: nil,
+            ingredients: (1...30).map { RecipeIngredientDraft(quantity: Double($0), unit: "tsp", name: "spice no. \($0) of the mix") },
+            outputStepNums: []
+        )])
+        let journey = try await signedInOnTheClosedDuo(account)
+        let spice = { (number: Int) in
+            journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: "spice no. \(number) of the mix")
+        }
+
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)")))
+        journey.tap(JourneyID.recipeDetailCook)
+        journey.tap(JourneyID.cookCoverGlanceShowStep)
+        XCTAssertTrue(spice(1).waitForExistence(timeout: JourneyApp.networkTimeout), "Cook mode did not open the step. Screen: \(journey.screen)")
+        journey.swipeUpUntilHittable(spice(20), swipesLeft: 8)
+        // The second row under the bar: the row at the very top can be cut off.
+        let kept = spice(try XCTUnwrap((1...30).first { spice($0).frame.minY > 140 }, "No ingredient is in view. Screen: \(journey.screen)"))
+        XCTAssertLessThan(spice(1).frame.maxY, 0, "The step did not scroll. Screen: \(journey.screen)")
+        try capture("fold-cookscroll-1-closed")
+
+        try DuoHinge.set(.open)
+        try capture("fold-cookscroll-2-opened")
+        XCTAssertTrue(journey.comesIntoView(kept), "After opening the Duo, \(kept.label) is not in view. Screen: \(journey.screen)")
+        XCTAssertLessThan(spice(1).frame.maxY, 0, "After opening the Duo, the ingredients are back at the first. Screen: \(journey.screen)")
+
+        // Shut mid-cook, the cover is the kitchen timer until Show step.
+        try DuoHinge.set(.closed)
+        journey.tap(JourneyID.cookCoverGlanceShowStep)
+        try capture("fold-cookscroll-3-closed-again")
+        XCTAssertTrue(journey.comesIntoView(kept), "After shutting the Duo, \(kept.label) is not in view. Screen: \(journey.screen)")
+        XCTAssertLessThan(spice(1).frame.maxY, 0, "After shutting the Duo, the ingredients are back at the first. Screen: \(journey.screen)")
+
+        // A cold start is a new visit: cook mode is back, at the step's top.
+        verifyAfterRelaunch(journey) {
+            journey.tap(JourneyID.cookCoverGlanceShowStep)
+            XCTAssertTrue(journey.comesIntoView(spice(1)), "After a relaunch, cook mode is not at the step's first ingredient. Screen: \(journey.screen)")
+        }
+    }
+
     /// Shuts the Duo and launches the app signed in. The Mac installs the session, as in DuoJourney: the sign-in
     /// form's paste fails on the Duo simulator.
     private func signedInOnTheClosedDuo(_ account: JourneyAccount) async throws -> JourneyApp {
