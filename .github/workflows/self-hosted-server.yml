@@ -15,8 +15,6 @@ on:
 
 permissions:
   contents: read
-  # Read: the superseded check lists runs.
-  actions: read
 
 concurrency:
   group: self-hosted-server-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
@@ -45,9 +43,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: ./.github/actions/skip-if-superseded
       - name: Check out the Spoonjoy server
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: spoonjoy/spoonjoy-v2
@@ -55,18 +51,14 @@ jobs:
           path: .ci/spoonjoy-v2
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         with:
           node-version: '22'
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         with:
           ruby-version: '3.3'
           bundler-cache: true
       - uses: ./.github/actions/select-xcode
-        if: env.SPOONJOY_SUPERSEDED != 'true'
       - name: Build the self-hosted server
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         timeout-minutes: 20
         working-directory: .ci/spoonjoy-v2
         env:
@@ -80,7 +72,6 @@ jobs:
           (cd self-host && npm ci --omit=dev --no-audit --no-fund)
           echo '{"type":"module"}' > build/server/package.json
       - name: Start the self-hosted server, and a web server that isn't Spoonjoy
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -97,10 +88,8 @@ jobs:
           curl -sf "$SERVER_URL/api/v1/health"; echo
           [ "$(curl -s -o /dev/null -w '%{http_code}' "$NOT_SPOONJOY_URL/api/v1/health")" = "404" ] || { echo "::error::The not-Spoonjoy server is not answering 404"; exit 1; }
       - name: Create the journey account on the self-hosted server
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         run: scripts/self-hosted-journey-account.sh --base-url "$SERVER_URL" --out "$RUNNER_TEMP/self-hosted-secrets/accounts.json"
       - name: Resolve iPhone simulator
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         id: sim
         run: |
           set -euo pipefail
@@ -109,7 +98,6 @@ jobs:
           echo "destination=$destination" >> "$GITHUB_OUTPUT"
           echo "udid=$(sed 's/.*,id=//' <<<"$destination")" >> "$GITHUB_OUTPUT"
       - name: Boot the simulator
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         id: boot
         # As in the Live journeys job: booted before the build, so its first-boot work runs while the app builds.
         timeout-minutes: 4
@@ -121,7 +109,6 @@ jobs:
           echo "booted-at=$booted_at" >> "$GITHUB_OUTPUT"
           xcrun simctl bootstatus "$udid" -b
       - name: Build the self-hosted journey for testing
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         timeout-minutes: 30
         run: |
           set -euo pipefail
@@ -132,11 +119,9 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/self-hosted/DerivedData" CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES 2>&1 | tee "$log"
           ruby scripts/fail-on-warning.rb --log "$log"
       - name: Wait for the simulator to settle
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         timeout-minutes: 8
         run: python3 .github/scripts/wait-for-simulator-settle.py "${{ steps.sim.outputs.udid }}" --booted-at "${{ steps.boot.outputs.booted-at }}"
       - name: Run the self-hosted journey
-        if: env.SPOONJOY_SUPERSEDED != 'true'
         timeout-minutes: 30
         run: |
           set -euo pipefail
@@ -154,7 +139,7 @@ jobs:
             -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/self-hosted/SpoonjoySelfHostedJourneys.xcresult" 2>&1 | tee "$RUNNER_TEMP/self-hosted/test.log"
       - name: Export the journey's screenshots
-        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (!cancelled()) }}
+        if: ${{ !cancelled() }}
         run: |
           bundle="$RUNNER_TEMP/self-hosted/SpoonjoySelfHostedJourneys.xcresult"
           out="$RUNNER_TEMP/self-hosted/screens"
@@ -162,14 +147,14 @@ jobs:
           [ -d "$bundle" ] && xcrun xcresulttool export attachments --path "$bundle" --output-path "$out" > /dev/null 2>&1 || true
           ls -la "$out" || true
       - name: Print the server's log
-        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always()) }}
+        if: ${{ always() }}
         run: tail -n 120 "$RUNNER_TEMP/self-hosted/server.log" || true
       - name: Print app crash reports
-        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (failure()) }}
+        if: ${{ failure() }}
         run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
       - name: Scan the self-hosted journey artifacts for the password
         id: scan
-        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (always()) }}
+        if: ${{ always() }}
         run: |
           scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/self-hosted-secrets/accounts.json" \
             "$RUNNER_TEMP/self-hosted/build.log" \
@@ -182,7 +167,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/self-hosted-secrets"
       - name: Upload the self-hosted journey result bundle
         # Only once no password was found in these files.
-        if: ${{ env.SPOONJOY_SUPERSEDED != 'true' && (!cancelled() && steps.scan.outcome == 'success') }}
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: self-hosted-journey-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
