@@ -54,7 +54,7 @@ struct ProfileView: View {
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
     @Environment(\.moderation) private var moderation
     @Environment(\.dismiss) private var dismiss
-    @State private var moderationPrompt: ModerationPrompt?
+    @OuroKeptState private var moderationPrompt: ModerationPrompt? = nil
 
     var body: some View {
         Group {

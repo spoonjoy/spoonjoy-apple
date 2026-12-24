@@ -16,9 +16,9 @@ struct CookbooksView: View {
 
     @State private var list: CookbookSurfaceListState
     @State private var errorMessage: String?
-    @State private var isPresentingCreate = false
-    @State private var newCookbookTitle = ""
-    @State private var createErrorMessage: String?
+    @OuroKeptState private var isPresentingCreate = false
+    @OuroKeptState private var newCookbookTitle = ""
+    @OuroKeptState private var createErrorMessage: String? = nil
 
     init(
         viewModel: CookbookSurfaceViewModel,
@@ -61,7 +61,7 @@ struct CookbooksView: View {
             // passes a new view model, and its rows replace the ones this view loaded earlier.
             list = viewModel.list
         }
-        .sheet(isPresented: $isPresentingCreate) {
+        .ouroFoldSheet(isPresented: $isPresentingCreate, closeLabel: nil) {
             CookbookCreateSheet(
                 title: $newCookbookTitle,
                 errorMessage: createErrorMessage,
@@ -643,11 +643,11 @@ private struct CookbookDetailView: View {
 
     @State private var actionStatusMessage: String?
     @State private var actionErrorMessage: String?
-    @State private var renameTitle: String
-    @State private var selectedRecipeID: String?
-    @State private var activeConfirmationDialog: CookbookConfirmationDialog?
-    @State private var isOwnerToolsExpanded = false
-    @State private var recipeQuery = ""
+    @OuroKeptState private var renameTitle: String
+    @OuroKeptState private var selectedRecipeID: String? = nil
+    @OuroKeptState private var activeConfirmationDialog: CookbookConfirmationDialog? = nil
+    @OuroKeptState private var isOwnerToolsExpanded = false
+    @OuroKeptState private var recipeQuery = ""
     @FocusState private var isRecipeSearchFocused: Bool
     /// The tab stack's cover-zoom namespace, so a recipe's thumbnail grows into its page.
     @Environment(\.recipeZoomNamespace) private var tabRecipeTransition
@@ -663,7 +663,7 @@ private struct CookbookDetailView: View {
         self.openRoute = openRoute
         self.performCookbookAction = performCookbookAction
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
-        _renameTitle = State(initialValue: viewModel.title)
+        _renameTitle = OuroKeptState(wrappedValue: viewModel.title)
         _selectedRecipeID = State(initialValue: viewModel.ownerTools.availableRecipes.first?.id)
     }
 

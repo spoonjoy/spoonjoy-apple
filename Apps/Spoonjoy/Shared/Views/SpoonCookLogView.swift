@@ -19,17 +19,17 @@ struct SpoonCookLogView: View {
     let conflictDidRequestReview: @MainActor (String) async throws -> Void
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @State private var note: String
-    @State private var nextTime: String
-    @State private var useAsRecipeCover: Bool
+    @OuroKeptState private var note: String
+    @OuroKeptState private var nextTime: String
+    @OuroKeptState private var useAsRecipeCover: Bool
     @State private var selectedPhoto: PhotosPickerItem?
-    @State private var stagedPhoto: SpoonCookLogPhotoAttachment?
-    @State private var editingRow: SpoonCookLogRow?
-    @State private var deletingRow: SpoonCookLogRow?
-    @State private var actionStatusMessage: String?
-    @State private var actionErrorMessage: String?
+    @OuroKeptState private var stagedPhoto: SpoonCookLogPhotoAttachment? = nil
+    @OuroKeptState private var editingRow: SpoonCookLogRow? = nil
+    @OuroKeptState private var deletingRow: SpoonCookLogRow? = nil
+    @OuroKeptState private var actionStatusMessage: String? = nil
+    @OuroKeptState private var actionErrorMessage: String? = nil
     @State private var actionInFlight = false
-    @State private var isLogging: Bool
+    @OuroKeptState private var isLogging: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -48,11 +48,11 @@ struct SpoonCookLogView: View {
         self.draftDidChange = draftDidChange
         self.conflictDidRequestReview = conflictDidRequestReview
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
-        _note = State(initialValue: draft?.note ?? "")
-        _nextTime = State(initialValue: draft?.nextTime ?? "")
-        _useAsRecipeCover = State(initialValue: draft?.useAsRecipeCover ?? false)
+        _note = OuroKeptState(wrappedValue: draft?.note ?? "")
+        _nextTime = OuroKeptState(wrappedValue: draft?.nextTime ?? "")
+        _useAsRecipeCover = OuroKeptState(wrappedValue: draft?.useAsRecipeCover ?? false)
         // A half-written cook stays open; otherwise logging starts from one button.
-        _isLogging = State(initialValue: draft != nil)
+        _isLogging = OuroKeptState(wrappedValue: draft != nil)
         _stagedPhoto = State(initialValue: draft?.stagedPhoto.map {
             SpoonCookLogPhotoAttachment(
                 localStageID: $0.localStageID,
@@ -74,7 +74,7 @@ struct SpoonCookLogView: View {
             rows
         }
         .animation(accessibilityReduceMotion ? nil : .snappy, value: isLogging)
-        .sheet(item: $editingRow) { editing in
+        .ouroFoldSheet(item: $editingRow, closeLabel: nil) { editing in
             SpoonCookLogEditSheet(
                 row: editing,
                 note: editing.note ?? "",
@@ -594,16 +594,16 @@ struct SpoonCookLogView: View {
 
 private struct SpoonCookLogEditSheet: View {
     let row: SpoonCookLogRow
-    @State private var note: String
-    @State private var nextTime: String
+    @OuroKeptState private var note: String
+    @OuroKeptState private var nextTime: String
     let isSaving: Bool
     let save: (String, String) -> Void
     let cancel: () -> Void
 
     init(row: SpoonCookLogRow, note: String, nextTime: String, isSaving: Bool, save: @escaping (String, String) -> Void, cancel: @escaping () -> Void) {
         self.row = row
-        _note = State(initialValue: note)
-        _nextTime = State(initialValue: nextTime)
+        _note = OuroKeptState(wrappedValue: note)
+        _nextTime = OuroKeptState(wrappedValue: nextTime)
         self.isSaving = isSaving
         self.save = save
         self.cancel = cancel
