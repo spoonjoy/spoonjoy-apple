@@ -87,7 +87,7 @@ jobs:
           xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
             -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys/DuoFoldKeepsWorkJourney \
             -derivedDataPath "$RUNNER_TEMP/duo/DerivedData" \
-            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES -test-iterations 3 -retry-tests-on-failure \
             -default-test-execution-time-allowance 480 -maximum-test-execution-time-allowance 540 \
             -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/duo/SpoonjoyDuoJourneys.xcresult" 2>&1 | tee "$RUNNER_TEMP/duo/test.log"
@@ -95,8 +95,14 @@ jobs:
         if: ${{ always() }}
         run: |
           { echo "### Spoonjoy's fold tests on an iPhone Duo, commit 74463914"; echo '```'
-            grep -E "Test Case .*(passed|failed)|error: -|Executed [0-9]+ test" "$RUNNER_TEMP/duo/test.log" | cut -c1-500 | sort -u || echo "No test gave an answer."
+            echo "Every attempt, in order. A failed test is repeated, up to 3 times."
+            grep -E "Test Case .*(passed|failed)|error: -|Executed [0-9]+ test" "$RUNNER_TEMP/duo/test.log" | cut -c1-500 || echo "No test gave an answer."
             echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          # Where iOS sent the keys after each fold (ouro-ui-apple#460): "app", or "SpringBoard" when it kept them.
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log show --last 40m --style compact --predicate 'process == "backboardd" AND ((eventMessage CONTAINS "chain did update" AND eventMessage CONTAINS "<keyboardFocus>;" AND eventMessage CONTAINS "selectionPath: primary") OR eventMessage CONTAINS "sequence starting with Unicode")' > "$RUNNER_TEMP/duo/keys.log" 2>/dev/null || true
+          { echo "### Where iOS sent the keys"; echo '```'
+            awk '/^2026/{t=$2; if(/chain did update/){k=t; w="SpringBoard"; on=1} else if(/Unicode/){print t, "typed, keys at", w} } on&&/sceneID%3Aapp.spoonjoy-/{w="app"} /^\]/{if(on){print k, "keys now at", w; on=0}}' "$RUNNER_TEMP/duo/keys.log" | uniq -f1 | tail -150
+            echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Print the posture driver log
         if: ${{ always() }}
         run: cat "$RUNNER_TEMP/duo/driver.log"
@@ -129,6 +135,7 @@ jobs:
             ${{ runner.temp }}/duo/SpoonjoyDuoJourneys.xcresult
             ${{ runner.temp }}/duo/screens
             ${{ runner.temp }}/duo/test.log
+            ${{ runner.temp }}/duo/keys.log
             ${{ runner.temp }}/duo/build.log
             ${{ runner.temp }}/duo/driver.log
           if-no-files-found: warn
