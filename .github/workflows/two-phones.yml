@@ -33,7 +33,7 @@ jobs:
     # Lane c: see the note at the top of native.yml.
     concurrency:
       group: probe-two-phones-quick
-    timeout-minutes: 75
+    timeout-minutes: 50
     # Scratch run: it ends green whatever the walk finds. Read the verdict artifact.
     continue-on-error: true
     steps:
@@ -58,12 +58,16 @@ jobs:
       - name: Walk it on both phones
         id: walk
         if: env.SPOONJOY_SUPERSEDED != 'true'
-        timeout-minutes: 45
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/verdict"
           { xcrun simctl list runtimes; sysctl hw.memsize hw.ncpu; } > "$RUNNER_TEMP/verdict/mac.txt" 2>&1
-          nohup scripts/probe-sampler.sh > "$RUNNER_TEMP/verdict/samples.txt" 2>&1 &
+          touch "$RUNNER_TEMP/verdict/samples.txt"
+          nohup scripts/probe-sampler.sh "$RUNNER_TEMP/verdict" > /dev/null 2>&1 &
+          # In the job log too, one sample a minute, should no upload survive.
+          (while sleep 60; do awk '/^===/{b=""} {b=b $0 "\n"} END{printf "%s", b}' "$RUNNER_TEMP/verdict/samples.txt"; done) &
+          printer=$!; trap 'kill "$printer" 2>/dev/null || true' EXIT
           # As in the Journeys job, the tests get only the path of the accounts file, never a credential.
           export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/two-phones-secrets/accounts.json"
           export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
@@ -74,17 +78,17 @@ jobs:
             --build-argument=-only-testing:SpoonjoyTwoPhonesJourneys \
             --build-argument=ARCHS=arm64 --build-argument=CODE_SIGNING_ALLOWED=NO \
             --out "$RUNNER_TEMP/two-phones" --derived-data "$RUNNER_TEMP/two-phones-build" 2>&1 | while IFS= read -r line; do printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$line" >> "$RUNNER_TEMP/verdict/walk.txt"; printf '%s\n' "$line"; done
+      - name: Upload the walk's lines and the samples
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: samples-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verdict
       - name: Write the verdict
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/verdict"
           echo "$(date -u +%H:%M:%SZ) Two-phone walk: ${{ steps.walk.outcome || 'not reached' }}" | tee "$RUNNER_TEMP/verdict/verdict.txt" >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload the verdict and the samples
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: verdict-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/verdict
       - name: Free the Mac
         if: always()
         timeout-minutes: 5
