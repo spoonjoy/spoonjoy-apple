@@ -358,12 +358,11 @@ struct RecipeDetailView: View {
     @AppStorage(UnitSystem.storageKey) private var unitSystem: UnitSystem = .original
     @OuroKeptState private var remindersSender = SpoonjoyRemindersSender()
     @OuroKeptState private var spreadSelection = RecipeSpreadSelection()
-    /// The anchor each page of the spread is scrolled to. Setting one scrolls that page; the two pages scroll on
-    /// their own otherwise.
-    @State private var spreadIngredientScrollPosition = ScrollPosition(idType: String.self)
-    /// Where each ingredient group starts on the left page, measured in the page's content coordinates.
-    @State private var spreadIngredientGroupOffsets: [String: CGFloat] = [:]
-    @State private var spreadMethodScrollAnchor: String?
+    /// Where each page of the spread is scrolled to. The two pages scroll on their own.
+    @State private var spreadIngredientScrollPosition = ScrollPosition()
+    @State private var spreadMethodScrollPosition = ScrollPosition()
+    /// Where each ingredient group and step starts on its page, measured in the page's content coordinates.
+    @State private var spreadOffsets: [String: CGFloat] = [:]
     /// How far the page is pulled down past its top; the photo stretches by this much.
     @State private var heroPull: CGFloat = 0
     /// How far the page has scrolled; paper covers the status bar once the photo has gone under it.
@@ -580,6 +579,7 @@ struct RecipeDetailView: View {
                     recipeMasthead
                     stepsSection
                     cookLogView(showsHeader: true)
+                        .ouroScrollMark(Self.cooksMark)
                 }
                 .padding(.horizontal, KitchenTableTheme.pagePadding)
                 .padding(.top, 26)
@@ -597,6 +597,7 @@ struct RecipeDetailView: View {
                 .padding(.top, -RecipeHeroMetrics.sheetOverlap)
             }
         }
+        .ouroKeepsScroll(Self.methodPlace)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top
         } action: { _, offset in
@@ -1211,6 +1212,7 @@ struct RecipeDetailView: View {
             } else {
                 ForEach(viewModel.stepSections) { section in
                     recipeStepSection(section, isLast: section.id == viewModel.stepSections.last?.id)
+                        .ouroScrollMark(section.id)
                 }
             }
         } accessory: {
@@ -1737,7 +1739,7 @@ extension RecipeDetailView {
                     .padding(.horizontal, KitchenTableTheme.pagePadding + 4)
                     .padding(.vertical, 16)
             }
-            .scrollPosition(id: $spreadMethodScrollAnchor, anchor: .top)
+            .ouroKeepsScroll(Self.methodPlace, position: $spreadMethodScrollPosition)
             .frame(height: CGFloat(layout.top?.height ?? 0))
             .accessibilityIdentifier("recipeTabletop.method")
 
@@ -1784,14 +1786,14 @@ extension RecipeDetailView {
                 spreadIngredientPage(index: index, pageWidth: CGFloat(layout.leadingPage?.width ?? 0))
                     .spreadPagePadding(.leading)
             }
-            .scrollPosition($spreadIngredientScrollPosition)
+            .ouroKeepsScroll("recipe.ingredients", position: $spreadIngredientScrollPosition)
             .accessibilityIdentifier("recipeSpread.ingredientsPage")
         } trailing: {
             ScrollView {
                 spreadMethodPage(index: index)
                     .spreadPagePadding(.trailing)
             }
-            .scrollPosition(id: $spreadMethodScrollAnchor, anchor: .top)
+            .ouroKeepsScroll(Self.methodPlace, position: $spreadMethodScrollPosition)
             .accessibilityIdentifier("recipeSpread.methodPage")
         }
 #if os(iOS)
@@ -1817,9 +1819,8 @@ extension RecipeDetailView {
             recipeMasthead
             spreadIngredientList(index: index)
         }
-        .scrollTargetLayout()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .coordinateSpace(name: Self.spreadIngredientContentSpace)
+        .coordinateSpace(name: Self.spreadContentSpace)
     }
 
     private var spreadIngredientHeading: some View {
@@ -1859,11 +1860,9 @@ extension RecipeDetailView {
         // The groups sit directly in the page's scroll target layout so the page can scroll to any of them.
         ForEach(index.groups) { group in
             spreadIngredientGroup(group, isHighlighted: spreadSelection.isHighlighted(groupID: group.id, in: index))
-                .id(Self.spreadIngredientAnchor(group.id))
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.frame(in: .named(Self.spreadIngredientContentSpace)).minY
-                } action: { minY in
-                    spreadIngredientGroupOffsets[Self.spreadIngredientAnchor(group.id)] = minY
+                .ouroScrollMark(group.id)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.spreadContentSpace)).minY } action: {
+                    spreadOffsets[Self.spreadIngredientAnchor(group.id)] = $0
                 }
         }
     }
@@ -1954,15 +1953,19 @@ extension RecipeDetailView {
             } else {
                 ForEach(viewModel.stepSections) { section in
                     spreadMethodStep(section, index: index)
-                        .id(Self.spreadMethodAnchor(section.id))
+                        .ouroScrollMark(section.id)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.spreadContentSpace)).minY } action: {
+                            spreadOffsets[Self.spreadMethodAnchor(section.id)] = $0
+                        }
                 }
             }
 
             cookLogView(showsHeader: true)
+                .ouroScrollMark(Self.cooksMark)
                 .padding(.top, 28)
         }
-        .scrollTargetLayout()
         .frame(maxWidth: .infinity, alignment: .leading)
+        .coordinateSpace(name: Self.spreadContentSpace)
     }
 
     private var spreadMethodSummary: String {
@@ -2050,26 +2053,25 @@ extension RecipeDetailView {
         Task { @MainActor in
             await Task.yield()
             withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                // By measured offset, so the target sits just under the top of the page: scrolling to an ID left the
+                // page where it was.
+                guard let minY = spreadOffsets[target] else { return }
+                let y = max(0, minY + Self.spreadPageTopPadding - 12)
                 if scrollIngredients {
-                    scrollIngredientPage(to: target)
+                    spreadIngredientScrollPosition.scrollTo(y: y)
                 } else {
-                    spreadMethodScrollAnchor = target
+                    spreadMethodScrollPosition.scrollTo(y: y)
                 }
             }
         }
     }
 
-    private nonisolated static let spreadIngredientContentSpace = "spread.ingredients.content"
+    private nonisolated static let spreadContentSpace = "spread.content"
 
-    /// Scrolls the ingredients page so a group sits just under the top of the page. The page scrolls by measured
-    /// offset: scrolling to the group's ID left the page where it was.
-    private func scrollIngredientPage(to anchor: String) {
-        guard let minY = spreadIngredientGroupOffsets[anchor] else {
-            spreadIngredientScrollPosition.scrollTo(id: anchor, anchor: .top)
-            return
-        }
-        spreadIngredientScrollPosition.scrollTo(y: max(0, minY + Self.spreadPageTopPadding - 12))
-    }
+    /// The steps are read on the phone's page, on the right of the spread and above a tabletop's fold: one place in the
+    /// recipe, whichever shows it.
+    private static let methodPlace = "recipe.method"
+    private static let cooksMark = "recipe.cooks"
 
     private static var spreadPageTopPadding: CGFloat { 24 }
 

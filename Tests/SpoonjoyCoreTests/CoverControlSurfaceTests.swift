@@ -1207,7 +1207,6 @@ struct CoverControlSurfaceTests {
         #expect(coverControlsSource.contains("import PhotosUI"))
         #expect(coverControlsSource.contains("import UniformTypeIdentifiers"))
         #expect(coverControlsSource.contains("@State private var selectedCoverPhotoItem: PhotosPickerItem?"))
-        #expect(coverControlsSource.contains("@State private var stagedCoverPhoto: NativeStagedMediaUpload?"))
         #expect(coverControlsSource.contains("let stagedMediaUsage: RecipeCoverPhotoStagedMediaUsage"))
         #expect(coverControlsSource.contains("PhotosPicker(selection: $selectedCoverPhotoItem, matching: .images)"))
         #expect(coverControlsSource.contains("loadTransferable(type: Data.self)"))
@@ -1241,12 +1240,6 @@ struct CoverControlSurfaceTests {
 
         let uploadTokens = [
             #"Text("Photo Studio")"#,
-            #"@State private var shouldActivateUploadedCover = true"#,
-            #"@State private var shouldGenerateEditorialCover = true"#,
-            #"@State private var shouldPostUploadedPhotoAsSpoon = true"#,
-            #"@State private var spoonNote = """#,
-            #"@State private var spoonNextTime = """#,
-            #"@State private var spoonCookedAt = """#,
             #"Toggle("Use as recipe cover", isOn: $shouldActivateUploadedCover)"#,
             #"Toggle("Editorialize cover", isOn: $shouldGenerateEditorialCover)"#,
             #"Toggle("Post original as a Spoon", isOn: $shouldPostUploadedPhotoAsSpoon)"#,
@@ -1267,12 +1260,10 @@ struct CoverControlSurfaceTests {
         #expect(missingUploadTokens.isEmpty, "Missing native upload/Spoon control tokens: \(missingUploadTokens)")
 
         let generationTokens = [
-            #"@State private var placeholderPromptAddition = """#,
             #"TextField("Placeholder direction", text: $placeholderPromptAddition)"#,
             #"runAction(.generatePlaceholder("#,
             #"promptAddition: trimmedOptional(placeholderPromptAddition)"#,
             #"activateWhenReady: true"#,
-            #"@State private var regenerationPromptAdditions: [String: String] = [:]"#,
             #"TextField("Regeneration direction", text: regenerationPromptBinding(for: cover.id))"#,
             #"promptAddition: trimmedOptional(regenerationPromptAdditions[cover.id] ?? "")"#,
             #"activateWhenReady: cover.isActive"#

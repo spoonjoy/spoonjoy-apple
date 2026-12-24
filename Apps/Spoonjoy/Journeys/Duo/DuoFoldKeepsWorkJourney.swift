@@ -4,10 +4,10 @@ import XCTest
 /// Opening or shutting the iPhone Duo keeps what the cook was doing: the recipe editor with its unsaved text, the
 /// Cooks sheet with a half-written note, and cook mode on its step. Each starts on the closed Duo, opens it and shuts
 /// it again, and checks after each move. The fold swaps the app between its phone layout and its wide layout, which is
-/// what an iPad window does when its width changes.
+/// what an iPad window does when its width changes. The recipe page keeps its scroll place the same way.
 ///
 /// XCTest runs the target's classes in name order, so this runs after the parity capture and before DuoJourney, which
-/// turns the Duo. All three tests share one account; each makes a recipe of its own.
+/// turns the Duo. All four tests share one account; each makes a recipe of its own.
 @MainActor
 final class DuoFoldKeepsWorkJourney: JourneyTestCase {
     override func setUpWithError() throws {
@@ -156,7 +156,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         journey.openLink(recipeLink)
         journey.tap(JourneyID.recipeDetailCook)
         journey.tap(JourneyID.cookCoverGlanceNext)
-        let cookOnStepTwo = cookOnStepTwo(journey, stepLabel: stepTwo)
+        let cookOnStepTwo = self.cookOnStepTwo(journey, stepLabel: stepTwo)
         XCTAssertTrue(
             cookOnStepTwo.waitForExistence(timeout: JourneyApp.interactionTimeout),
             "Next did not turn cook mode to \(stepTwo). Screen: \(journey.screen)"
@@ -185,6 +185,41 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
                 "Cook mode did not come back on \(stepTwo) after a relaunch. Screen: \(journey.screen)"
             )
         }
+    }
+
+    /// The recipe is scrolled to its fourth step of five.
+    func testFoldKeepsTheRecipesScrollPlaceJourney() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let qa = try await JourneyQAClient.signIn(account)
+        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Scroll", steps: JourneyRecipes.pastaSteps)
+        let journey = try await signedInOnTheClosedDuo(account)
+
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)")))
+        let phoneStep = journey.element(JourneyID.recipeDetailStep(4))
+        journey.swipeUpUntilHittable(phoneStep)
+        try capture("fold-scroll-1-closed")
+
+        // UI: opened, the spread's method page shows that step.
+        try DuoHinge.set(.open)
+        try capture("fold-scroll-2-opened")
+        let spreadStep = journey.element(JourneyID.recipeSpreadStep(4))
+        XCTAssertTrue(
+            spreadStep.waitForExistence(timeout: JourneyApp.interactionTimeout) && spreadStep.isHittable,
+            "After opening the Duo, step 4 is not in view. Screen: \(journey.screen)"
+        )
+
+        // UI: shut again, the phone's page is on that step, not back at the photo.
+        try DuoHinge.set(.closed)
+        try capture("fold-scroll-3-closed-again")
+        XCTAssertTrue(
+            phoneStep.waitForExistence(timeout: JourneyApp.interactionTimeout) && phoneStep.isHittable,
+            "After shutting the Duo, step 4 is not in view. Screen: \(journey.screen)"
+        )
+        XCTAssertFalse(
+            journey.element(JourneyID.recipeDetailCover).isHittable,
+            "After shutting the Duo, the recipe is back at its photo. Screen: \(journey.screen)"
+        )
     }
 
     /// Shuts the Duo and launches the app signed in. The Mac installs the session, as in DuoJourney: the sign-in

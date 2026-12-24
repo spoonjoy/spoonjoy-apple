@@ -227,6 +227,7 @@ struct SpoonCookLogView: View {
 
     private func cookLogField(_ prompt: String, text: Binding<String>, lines: ClosedRange<Int>) -> some View {
         TextField(prompt, text: text, prompt: Text(prompt).foregroundStyle(KitchenTableTheme.ink2), axis: .vertical)
+            .ouroKeepsFocus(prompt)
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.instructionBody)
             .foregroundStyle(KitchenTableTheme.ink)
@@ -613,8 +614,10 @@ private struct SpoonCookLogEditSheet: View {
         NavigationStack {
             Form {
                 TextField("What changed?", text: $note, axis: .vertical)
+                    .ouroKeepsFocus()
                     .lineLimit(2...4)
                 TextField("Next time", text: $nextTime, axis: .vertical)
+                    .ouroKeepsFocus()
                     .lineLimit(1...3)
             }
             .navigationTitle("Edit Cook Log")

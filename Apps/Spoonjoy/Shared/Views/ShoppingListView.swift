@@ -404,11 +404,13 @@ struct ShoppingListView: View {
             .frame(minHeight: 48)
             .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
             .focused($isItemFieldFocused)
+            .ouroKeepsFocus($isItemFieldFocused)
             .onSubmit(addItem)
     }
 
     private var quantityField: some View {
         TextField("Amount", text: $addItemForm.itemQuantity)
+            .ouroKeepsFocus()
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.bodyNote)
             .padding(.horizontal, 16)
@@ -422,6 +424,7 @@ struct ShoppingListView: View {
 
     private var unitField: some View {
         TextField("Measure", text: $addItemForm.itemUnit)
+            .ouroKeepsFocus()
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.bodyNote)
             .padding(.horizontal, 16)

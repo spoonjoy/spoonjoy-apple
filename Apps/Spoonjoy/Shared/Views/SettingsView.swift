@@ -786,6 +786,7 @@ struct SettingsView: View {
 
     private func settingsTextField(_ placeholder: String, text: Binding<String>) -> some View {
         TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(KitchenTableTheme.ink2))
+            .ouroKeepsFocus(placeholder)
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.bodyNote)
             .foregroundStyle(KitchenTableTheme.ink)

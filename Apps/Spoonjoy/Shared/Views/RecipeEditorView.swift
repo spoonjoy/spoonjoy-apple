@@ -81,6 +81,7 @@ struct RecipeEditorView: View {
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .ouroKeepsScroll()
         .scrollDismissesKeyboard(.interactively)
         .background(KitchenTableTheme.page.ignoresSafeArea())
         // The scrolled editor would show through the glass behind Cancel, the title and Save.
@@ -286,12 +287,12 @@ struct RecipeEditorView: View {
                 .accessibilityIdentifier("editor.step.\(number).delete")
             }
 
-            EditorField("Step title") {
+            EditorField("Step title", row: step.id) {
                 TextField("Optional, like Cook the rice", text: optionalText(stepBinding.title))
                     .accessibilityIdentifier("editor.step.\(number).title")
             }
 
-            EditorField("Instructions") {
+            EditorField("Instructions", row: step.id) {
                 TextField("Describe what to do in this step...", text: stepBinding.description, axis: .vertical)
                     .lineLimit(3...12)
                     .font(KitchenTableTheme.instructionBody)
@@ -395,7 +396,7 @@ struct RecipeEditorView: View {
 #if os(iOS)
                         .textInputAutocapitalization(.never)
 #endif
-                        .editorInputStyle()
+                        .editorInputStyle("\(rowID).unit")
                         .accessibilityLabel("Unit")
                         .accessibilityIdentifier("\(ingredientID).unit")
                 }
@@ -1013,12 +1014,15 @@ private struct RecipeEditorActionExecutionError: Error {
 /// A labelled field: the label sits above the input, as on the web editor, never as a placeholder alone.
 private struct EditorField<Content: View>: View {
     let label: String
+    let row: String
     let boxed: Bool
     let content: Content
 
-    /// `boxed: false` is for a control that draws its own surface, such as the cover photo.
-    init(_ label: String, boxed: Bool = true, @ViewBuilder content: () -> Content) {
+    /// `row` is the step a repeated field is in. `boxed: false` is for a control that draws its own surface, such as
+    /// the cover photo.
+    init(_ label: String, row: String = "", boxed: Bool = true, @ViewBuilder content: () -> Content) {
         self.label = label
+        self.row = row
         self.boxed = boxed
         self.content = content()
     }
@@ -1031,7 +1035,7 @@ private struct EditorField<Content: View>: View {
                 .accessibilityHidden(true)
             if boxed {
                 content
-                    .editorInputStyle()
+                    .editorInputStyle("\(row).\(label)")
                     .accessibilityLabel(label)
             } else {
                 content
@@ -1042,9 +1046,10 @@ private struct EditorField<Content: View>: View {
 
 private extension View {
     /// The web editor's input: paper fill, hairline border, small radius. Tapping anywhere in the box,
-    /// padding included, focuses the field. `focus` lets a field watch its own focus.
-    func editorInputStyle(focus: FocusState<Bool>.Binding? = nil) -> some View {
-        modifier(EditorInputStyle(external: focus))
+    /// padding included, focuses the field. A changed layout gives the focus and caret back to the field
+    /// of the same `name`. `focus` lets a field watch its own focus.
+    func editorInputStyle(_ name: String, focus: FocusState<Bool>.Binding? = nil) -> some View {
+        modifier(EditorInputStyle(name: name, external: focus))
     }
 }
 
@@ -1062,7 +1067,7 @@ private struct IngredientNameField: View {
             .lineLimit(1...4)
             .submitLabel(.done)
             .autocorrectionDisabled()
-            .editorInputStyle(focus: $isFocused)
+            .editorInputStyle("\(ingredient.id).name", focus: $isFocused)
             .accessibilityLabel("Ingredient name")
             .accessibilityIdentifier(identifier)
             .onChange(of: ingredient.name) { _, newValue in
@@ -1076,6 +1081,7 @@ private struct IngredientNameField: View {
 }
 
 private struct EditorInputStyle: ViewModifier {
+    let name: String
     let external: FocusState<Bool>.Binding?
     @FocusState private var ownFocus: Bool
 
@@ -1083,6 +1089,7 @@ private struct EditorInputStyle: ViewModifier {
         let focus = external ?? $ownFocus
         content
             .focused(focus)
+            .ouroKeepsFocus(focus, name)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(minHeight: KitchenTableTheme.minimumTouchTarget, alignment: .topLeading)
@@ -1117,7 +1124,7 @@ private struct QuantityField: View {
 
     var body: some View {
         TextField("1 ½", text: $text)
-            .editorInputStyle(focus: $isFocused)
+            .editorInputStyle("\(rowID).quantity", focus: $isFocused)
             .overlay(
                 RoundedRectangle(cornerRadius: KitchenTableTheme.Radius.cover, style: .continuous)
                     .strokeBorder(KitchenTableTheme.tomato, lineWidth: invalidRows.contains(rowID) ? 2 : 0)

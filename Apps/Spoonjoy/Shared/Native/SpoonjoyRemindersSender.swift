@@ -45,6 +45,7 @@ struct SpoonjoyRemindersSendModifier: ViewModifier {
                         }
                         Section("Or make a new list") {
                             TextField("List name", text: $newListName)
+                                .ouroKeepsFocus()
                                 .accessibilityIdentifier("reminders.newListName")
                             Button("Create and use") {
                                 sender.createList(named: newListName)
