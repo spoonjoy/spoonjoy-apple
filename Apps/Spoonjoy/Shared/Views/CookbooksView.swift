@@ -14,8 +14,8 @@ struct CookbooksView: View {
     let performCookbookAction: (@MainActor @Sendable (CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation?)?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @State private var list: CookbookSurfaceListState
-    @State private var errorMessage: String?
+    @OuroKeptState private var list: CookbookSurfaceListState
+    @OuroKeptState private var errorMessage: String? = nil
     @OuroKeptState private var isPresentingCreate = false
     @OuroKeptState private var newCookbookTitle = ""
     @OuroKeptState private var createErrorMessage: String? = nil
@@ -30,7 +30,7 @@ struct CookbooksView: View {
         self.openRoute = openRoute
         self.performCookbookAction = performCookbookAction
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
-        _list = State(initialValue: viewModel.list)
+        _list = OuroKeptState(wrappedValue: viewModel.list)
     }
 
     var body: some View {
@@ -562,8 +562,8 @@ struct CookbookDetailRouteView: View {
     let performCookbookAction: @MainActor @Sendable (CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @State private var detail: CookbookDetailViewModel?
-    @State private var errorMessage: String?
+    @OuroKeptState private var detail: CookbookDetailViewModel? = nil
+    @OuroKeptState private var errorMessage: String? = nil
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     init(
@@ -582,7 +582,7 @@ struct CookbookDetailRouteView: View {
         if viewModel.detail?.id != cookbookID {
             viewModel.showCachedDetail(id: cookbookID)
         }
-        _detail = State(initialValue: viewModel.detail?.id == cookbookID ? viewModel.detail : nil)
+        _detail = OuroKeptState(wrappedValue: viewModel.detail?.id == cookbookID ? viewModel.detail : nil)
     }
 
     var body: some View {
@@ -642,8 +642,8 @@ private struct CookbookDetailView: View {
     let performCookbookAction: @MainActor @Sendable (CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @State private var actionStatusMessage: String?
-    @State private var actionErrorMessage: String?
+    @OuroKeptState private var actionStatusMessage: String? = nil
+    @OuroKeptState private var actionErrorMessage: String? = nil
     @OuroKeptState private var renameTitle: String
     @OuroKeptState private var selectedRecipeID: String? = nil
     @OuroKeptState private var activeConfirmationDialog: CookbookConfirmationDialog? = nil
@@ -665,7 +665,7 @@ private struct CookbookDetailView: View {
         self.performCookbookAction = performCookbookAction
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
         _renameTitle = OuroKeptState(wrappedValue: viewModel.title)
-        _selectedRecipeID = State(initialValue: viewModel.ownerTools.availableRecipes.first?.id)
+        _selectedRecipeID = OuroKeptState(wrappedValue: viewModel.ownerTools.availableRecipes.first?.id)
     }
 
     var body: some View {

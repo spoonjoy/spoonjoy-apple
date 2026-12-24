@@ -15,7 +15,7 @@ struct AccountDeletionSheet: View {
 
     @OuroKeptState private var form: AccountDeletionForm
     @OuroKeptState private var currentNonce: String? = nil
-    @State private var isDeleting = false
+    @OuroKeptState private var isDeleting = false
     @OuroKeptState private var appleStatus: String? = nil
 
     let isOffline: Bool

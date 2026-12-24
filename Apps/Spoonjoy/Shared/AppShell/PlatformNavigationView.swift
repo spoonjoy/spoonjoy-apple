@@ -233,7 +233,7 @@ struct PlatformNavigationView: View {
         // Every route change, from a tap, a deep link, Spotlight or an App Intent, moves the tabs. Changes the tabs made
         // themselves come back here as the route they already show, which changes nothing. The wide layout moves them
         // too, so its page is on the same tab when a fold or a narrower window brings the tab bar back.
-        .onChange(of: navigation.route, initial: true) { updateShell { $0.followRoute() } }
+        .onChange(of: navigation.route, initial: true) { updateShell { $0.followRoute(inSidebar: !usesCompactMobileShell) } }
         // The Cooks sheet belongs to the recipe page on screen, so going back or switching tabs closes it.
         .onChange(of: cookLogSheet.map(currentShell.keeps) ?? true) { _, keeps in
             if !keeps {
@@ -1761,6 +1761,7 @@ struct PlatformNavigationView: View {
                     isSearchFieldFocused = false
                     // A book chosen in the sidebar is a sidebar destination like the sections, so it is the root.
                     splitDetail.showRoot(.cookbookDetail(id: id))
+                    compactTabs.showSidebarCookbook(id)
                     navigation.navigate(to: .cookbookDetail(id: id))
                 case nil:
                     break

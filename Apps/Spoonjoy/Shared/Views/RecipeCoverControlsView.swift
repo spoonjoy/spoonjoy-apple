@@ -23,13 +23,13 @@ struct RecipeCoverControlsRouteView: View {
     let close: () -> Void
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @State private var recipe: Recipe?
-    @State private var data: RecipeCoverControlsData?
-    @State private var loadMessage: String?
-    @State private var actionMessage: String?
-    @State private var actionError: String?
-    @State private var providerBlocker: RecipeCoverProviderBlockerDisplay?
-    @State private var aiConsentRequest: ThirdPartyAIConsentRequest?
+    @OuroKeptState private var recipe: Recipe? = nil
+    @OuroKeptState private var data: RecipeCoverControlsData? = nil
+    @OuroKeptState private var loadMessage: String? = nil
+    @OuroKeptState private var actionMessage: String? = nil
+    @OuroKeptState private var actionError: String? = nil
+    @OuroKeptState private var providerBlocker: RecipeCoverProviderBlockerDisplay? = nil
+    @OuroKeptState private var aiConsentRequest: ThirdPartyAIConsentRequest? = nil
 
     var body: some View {
         Group {

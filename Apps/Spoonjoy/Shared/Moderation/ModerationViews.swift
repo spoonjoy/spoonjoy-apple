@@ -113,7 +113,7 @@ struct ReportContentSheet: View {
     @Environment(\.dismiss) private var dismiss
     @OuroKeptState private var reason: ContentReportReason? = nil
     @OuroKeptState private var details = ""
-    @State private var isSending = false
+    @OuroKeptState private var isSending = false
     @OuroKeptState private var sent = false
     @OuroKeptState private var failure: String? = nil
 

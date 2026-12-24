@@ -187,39 +187,64 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         }
     }
 
-    /// The recipe is scrolled to its fourth step of five.
+    /// A long recipe is scrolled to its ninth step of twelve, which neither layout shows from its top.
     func testFoldKeepsTheRecipesScrollPlaceJourney() async throws {
         let account = try JourneyAccounts.account(3)
         let token = try JourneyAccounts.runToken()
         let qa = try await JourneyQAClient.signIn(account)
-        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Scroll", steps: JourneyRecipes.pastaSteps)
+        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Scroll", steps: (1...12).map { number in
+            RecipeStepDraft(
+                stepNum: number,
+                stepTitle: "Layer \(number)",
+                description: "Butter a sheet of filo, lay it in the tin, scatter over a handful of the walnuts and press it flat before you start on the next one.",
+                duration: nil,
+                ingredients: [RecipeIngredientDraft(quantity: Double(number), unit: "tbsp", name: "butter for layer \(number)")],
+                outputStepNums: []
+            )
+        })
         let journey = try await signedInOnTheClosedDuo(account)
 
-        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)")))
-        let phoneStep = journey.element(JourneyID.recipeDetailStep(4))
-        journey.swipeUpUntilHittable(phoneStep)
+        let recipeLink = try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)"))
+        journey.openLink(recipeLink)
+        let phoneStep = journey.element(JourneyID.recipeDetailStep(9))
+        XCTAssertTrue(comesIntoView(journey.element(JourneyID.recipeDetailCover)), "The recipe did not open at its photo. Screen: \(journey.screen)")
+        journey.swipeUpUntilHittable(phoneStep, swipesLeft: 14)
+        XCTAssertTrue(phoneStep.isHittable, "Step 9 did not scroll into view. Screen: \(journey.screen)")
         try capture("fold-scroll-1-closed")
 
         // UI: opened, the spread's method page shows that step.
         try DuoHinge.set(.open)
         try capture("fold-scroll-2-opened")
-        let spreadStep = journey.element(JourneyID.recipeSpreadStep(4))
         XCTAssertTrue(
-            spreadStep.waitForExistence(timeout: JourneyApp.interactionTimeout) && spreadStep.isHittable,
-            "After opening the Duo, step 4 is not in view. Screen: \(journey.screen)"
+            comesIntoView(journey.element(JourneyID.recipeSpreadStep(9))),
+            "After opening the Duo, step 9 is not in view. Screen: \(journey.screen)"
         )
 
         // UI: shut again, the phone's page is on that step, not back at the photo.
         try DuoHinge.set(.closed)
         try capture("fold-scroll-3-closed-again")
         XCTAssertTrue(
-            phoneStep.waitForExistence(timeout: JourneyApp.interactionTimeout) && phoneStep.isHittable,
-            "After shutting the Duo, step 4 is not in view. Screen: \(journey.screen)"
+            comesIntoView(phoneStep),
+            "After shutting the Duo, step 9 is not in view. Screen: \(journey.screen)"
         )
         XCTAssertFalse(
             journey.element(JourneyID.recipeDetailCover).isHittable,
             "After shutting the Duo, the recipe is back at its photo. Screen: \(journey.screen)"
         )
+
+        // A cold start is a new visit: the recipe opens at its photo.
+        verifyAfterRelaunch(journey) {
+            journey.openLink(recipeLink)
+            XCTAssertTrue(
+                comesIntoView(journey.element(JourneyID.recipeDetailCover)),
+                "After a relaunch, the recipe does not open at its photo. Screen: \(journey.screen)"
+            )
+        }
+    }
+
+    /// The new layout is drawn before it is scrolled back to its place.
+    private func comesIntoView(_ element: XCUIElement) -> Bool {
+        element.wait(for: \.isHittable, toEqual: true, timeout: JourneyApp.networkTimeout)
     }
 
     /// Shuts the Duo and launches the app signed in. The Mac installs the session, as in DuoJourney: the sign-in
