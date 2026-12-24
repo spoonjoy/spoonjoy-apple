@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-          ref: 744639142604d3d543adaa7071f22be1d2c4db19
+          ref: 005c565714a6d6f622f9d26ce5f0f2cab0282f0e
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
         with:
           ruby-version: '3.3'
@@ -94,7 +94,7 @@ jobs:
       - name: The verdict
         if: ${{ always() }}
         run: |
-          { echo "### Spoonjoy's fold tests on an iPhone Duo, commit 74463914"; echo '```'
+          { echo "### Spoonjoy's fold tests on an iPhone Duo, commit 005c5657"; echo '```'
             echo "Every attempt, in order. A failed test is repeated, up to 3 times."
             grep -E "Test Case .*(passed|failed)|error: -|Executed [0-9]+ test" "$RUNNER_TEMP/duo/test.log" | cut -c1-500 || echo "No test gave an answer."
             echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
