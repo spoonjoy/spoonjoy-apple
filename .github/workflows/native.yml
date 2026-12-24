@@ -472,7 +472,7 @@ jobs:
   # journeys, Native scenario verifier, App bundle) has passed, so they never hold a macOS runner that a required job
   # is waiting for; the account has only a few. They show on the pull request as "Journeys / Live journeys" and so on.
   # On main, after-testflight.yml runs the same workflows once TestFlight has finished, so TestFlight's publish jobs
-  # never queue behind them. Release branches don't run them.
+  # never queue behind them.
   journeys:
     name: Journeys
     if: needs.app-paths.outputs.changed == 'true'
