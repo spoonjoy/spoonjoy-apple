@@ -40,11 +40,11 @@ private struct ModerationPromptsModifier: ViewModifier {
     @Environment(\.moderation) private var moderation
     @Binding var prompt: ModerationPrompt?
     let onHidden: @MainActor () -> Void
-    @State private var failure: String?
+    @OuroKeptState private var failure: String? = nil
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: reportBinding) { prompt in
+            .ouroFoldSheet(item: reportBinding, closeLabel: nil) { prompt in
                 if let report = prompt.reportTarget {
                     ReportContentSheet(target: report.target, subject: report.subject) {
                         self.prompt = nil
@@ -111,11 +111,11 @@ struct ReportContentSheet: View {
 
     @Environment(\.moderation) private var moderation
     @Environment(\.dismiss) private var dismiss
-    @State private var reason: ContentReportReason?
-    @State private var details = ""
-    @State private var isSending = false
-    @State private var sent = false
-    @State private var failure: String?
+    @OuroKeptState private var reason: ContentReportReason? = nil
+    @OuroKeptState private var details = ""
+    @OuroKeptState private var isSending = false
+    @OuroKeptState private var sent = false
+    @OuroKeptState private var failure: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -154,6 +154,7 @@ struct ReportContentSheet: View {
                     }
                     Section("Anything else? (optional)") {
                         TextField("Details", text: $details, axis: .vertical)
+                            .ouroKeepsFocus()
                             .lineLimit(3...6)
                             .accessibilityIdentifier("moderation.reportDetails")
                     }
@@ -212,7 +213,7 @@ struct ReportContentSheet: View {
 struct BlockedChefsView: View {
     @Environment(\.moderation) private var moderation
     @State private var isLoading = true
-    @State private var failure: String?
+    @OuroKeptState private var failure: String? = nil
 
     var body: some View {
         List {
