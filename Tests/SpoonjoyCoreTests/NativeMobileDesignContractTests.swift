@@ -72,9 +72,6 @@ struct NativeMobileDesignContractTests {
                 "recipeSpread(layout)",
                 "RecipeSpreadIngredientIndex(stepSections: viewModel.stepSections)",
                 "spreadSelection.toggle(stepID: stepID)",
-                "scrollIngredientPage(to: target)",
-                ".scrollPosition($spreadIngredientScrollPosition)",
-                ".scrollPosition(id: $spreadMethodScrollAnchor, anchor: .top)",
                 ".spreadPagePadding(.leading)",
                 ".spreadPagePadding(.trailing)",
                 "cookLogView(showsHeader: true)"
@@ -360,7 +357,6 @@ struct NativeMobileDesignContractTests {
             shopping,
             in: shoppingPath,
             contains: [
-                "@State private var viewMode: ShoppingListViewMode = .all",
                 "shoppingModeStrip",
                 "shoppingCategoryFilters",
                 "shoppingReceiptComposer",

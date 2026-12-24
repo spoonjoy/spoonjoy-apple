@@ -266,6 +266,7 @@ private struct CookbookCreateSheet: View {
         NavigationStack {
             Form {
                 TextField("Title", text: $title)
+                    .ouroKeepsFocus()
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(KitchenTableTheme.tomato)
@@ -925,6 +926,7 @@ private struct CookbookDetailView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($isRecipeSearchFocused)
+                .ouroKeepsFocus($isRecipeSearchFocused)
                 .onSubmit { isRecipeSearchFocused = false }
                 .accessibilityIdentifier("cookbook.search.field")
             if !recipeQuery.isEmpty {
@@ -952,6 +954,7 @@ private struct CookbookDetailView: View {
                             .font(KitchenTableTheme.sectionTitle)
                             .foregroundStyle(KitchenTableTheme.ink)
                         TextField("Title", text: $renameTitle)
+                            .ouroKeepsFocus()
                             .textFieldStyle(.plain)
                             .font(KitchenTableTheme.bodyNote)
                             .padding(.vertical, 10)

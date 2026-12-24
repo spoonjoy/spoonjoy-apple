@@ -168,6 +168,7 @@ struct RecipeCoverControlsView: View {
             }
             .padding()
         }
+        .ouroKeepsScroll()
         .background(KitchenTableTheme.page)
     }
 
@@ -278,8 +279,11 @@ struct RecipeCoverControlsView: View {
             DisclosureGroup("Spoon details") {
                 VStack(alignment: .leading, spacing: 10) {
                     TextField("Note", text: $spoonNote)
+                        .ouroKeepsFocus()
                     TextField("Next time", text: $spoonNextTime)
+                        .ouroKeepsFocus()
                     TextField("Cooked at", text: $spoonCookedAt)
+                        .ouroKeepsFocus()
                 }
                 .textFieldStyle(.roundedBorder)
                 .padding(.top, 8)
@@ -308,6 +312,7 @@ struct RecipeCoverControlsView: View {
                     .foregroundStyle(KitchenTableTheme.ink2)
             }
             TextField("Placeholder direction", text: $placeholderPromptAddition)
+                .ouroKeepsFocus()
                 .textFieldStyle(.roundedBorder)
             Button { generatePlaceholderCover() } label: {
                 Label("Generate Placeholder", systemImage: "sparkles")
@@ -446,6 +451,7 @@ struct RecipeCoverControlsView: View {
             if cover.canMutate {
                 VStack(alignment: .leading, spacing: 10) {
                     TextField("Regeneration direction", text: regenerationPromptBinding(for: cover.id))
+                        .ouroKeepsFocus("regenerate.\(cover.id)")
                         .textFieldStyle(.roundedBorder)
 
                     HStack {

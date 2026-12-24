@@ -154,6 +154,7 @@ struct ReportContentSheet: View {
                     }
                     Section("Anything else? (optional)") {
                         TextField("Details", text: $details, axis: .vertical)
+                            .ouroKeepsFocus()
                             .lineLimit(3...6)
                             .accessibilityIdentifier("moderation.reportDetails")
                     }

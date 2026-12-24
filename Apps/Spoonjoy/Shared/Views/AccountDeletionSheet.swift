@@ -112,6 +112,7 @@ struct AccountDeletionSheet: View {
                     .foregroundStyle(KitchenTableTheme.brass)
                 sheetField {
                     TextField("Username", text: $form.typedUsername, prompt: Self.placeholder("Username"))
+                        .ouroKeepsFocus()
                         .accountDeletionPlainEntry()
                         .accessibilityIdentifier(Self.usernameFieldIdentifier)
                 }
@@ -125,6 +126,7 @@ struct AccountDeletionSheet: View {
                         .foregroundStyle(KitchenTableTheme.brass)
                     sheetField {
                         SecureField("Password", text: $form.password, prompt: Self.placeholder("Password"))
+                            .ouroKeepsFocus()
                             .textContentType(.password)
                             .accessibilityIdentifier(Self.passwordFieldIdentifier)
                     }
