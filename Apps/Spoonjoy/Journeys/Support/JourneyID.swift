@@ -89,6 +89,7 @@ enum JourneyID {
 
     static let recipeDetailTitle = "recipeDetail.title"
     static func recipeDetailStep(_ step: Int) -> String { "recipeDetail.step.\(step)" }
+    static func recipeSpreadStep(_ step: Int) -> String { "recipeSpread.step.\(step)" }
     /// Every ingredient checkbox in a recipe page step (the label is the ingredient), and the Clear progress
     /// button, which on a phone sits in the Steps heading and only exists for VoiceOver once there is progress.
     static let recipeDetailIngredient = "recipeDetail.ingredient"

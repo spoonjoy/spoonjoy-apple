@@ -13,7 +13,7 @@ extension View {
     /// Runs `proceed` straight away when the person already allowed AI features; otherwise asks first and runs it
     /// only if they allow. Declining is remembered and can be changed in Settings.
     func thirdPartyAIConsent(_ request: Binding<ThirdPartyAIConsentRequest?>) -> some View {
-        sheet(item: request) { request in
+        ouroFoldSheet(item: request, closeLabel: nil) { request in
             ThirdPartyAIConsentSheet(use: request.use) { allowed in
                 ThirdPartyAIConsentStore().record(allowed ? .granted : .declined)
                 if allowed {

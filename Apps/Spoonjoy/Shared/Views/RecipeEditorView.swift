@@ -1,35 +1,12 @@
 import Foundation
 import PhotosUI
 import SpoonjoyCore
+import OuroHX
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The open editors' drafts, held by the shell above its choice of layout. Folding an iPhone Duo or resizing an iPad
-/// window swaps that layout and rebuilds the editor, which then starts again from what the cook had typed.
-/// It is a plain reference the shell never observes, so typing does not redraw the shell.
-@MainActor
-final class RecipeEditorVisitStore {
-    private var visits = RecipeEditorVisits()
-
-    func visit(_ identity: String) -> RecipeEditorVisits.Visit? {
-        visits[identity]
-    }
-
-    func record(_ visit: RecipeEditorVisits.Visit, for identity: String) {
-        visits.record(visit, for: identity)
-    }
-
-    /// Forgets every editor that was saved, cancelled or replaced.
-    func keep(only identities: Set<String>) {
-        visits.keep(only: identities)
-    }
-}
-
 struct RecipeEditorView: View {
     let viewModel: RecipeEditorViewModel
-    /// Where this visit's draft is kept while the shell rebuilds the editor, and the visit's name there.
-    let visits: RecipeEditorVisitStore?
-    let visitIdentity: String
     let mutationDidPlan: @MainActor @Sendable (RecipeEditorMutationPlan) async throws -> Void
     let mutationsDidQueue: @MainActor @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult
     let conflictDidDiscardLocalChange: @MainActor @Sendable (RecipeEditorConflict) async throws -> Void
@@ -39,27 +16,25 @@ struct RecipeEditorView: View {
     let shellOfflineIndicatorState: OfflineIndicatorState?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @State private var draft: RecipeEditorDraft
-    @State private var blockedMessage: String?
-    @State private var showDeleteConfirmation = false
-    @State private var isSubmitting = false
-    @State private var conflictOverride = false
-    @State private var runtimeConflict: RecipeEditorConflict?
-    @State private var offlineDisplayOverride: OfflineIndicatorDisplay?
-    @State private var pasteStepID: String?
+    @OuroKeptState private var draft: RecipeEditorDraft
+    @OuroKeptState private var blockedMessage: String? = nil
+    @OuroKeptState private var showDeleteConfirmation = false
+    @OuroKeptState private var isSubmitting = false
+    @OuroKeptState private var conflictOverride = false
+    @OuroKeptState private var runtimeConflict: RecipeEditorConflict? = nil
+    @OuroKeptState private var offlineDisplayOverride: OfflineIndicatorDisplay? = nil
+    @OuroKeptState private var pasteStepID: String? = nil
     @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var stagedPhoto: NativeStagedMediaUpload?
-    @State private var photoMessage: String?
-    @State private var isShowingCamera = false
-    @State private var pendingExit: AppRoute?
-    @State private var invalidQuantityRows: Set<String> = []
+    @OuroKeptState private var stagedPhoto: NativeStagedMediaUpload? = nil
+    @OuroKeptState private var photoMessage: String? = nil
+    @OuroKeptState private var isShowingCamera = false
+    @OuroKeptState private var pendingExit: AppRoute? = nil
+    @OuroKeptState private var invalidQuantityRows: Set<String> = []
     /// The view model as the editor opened, which holds the recipe version the cook's edit starts from.
-    @State private var openedViewModel: RecipeEditorViewModel
+    @OuroKeptState private var openedViewModel: RecipeEditorViewModel
 
     init(
         viewModel: RecipeEditorViewModel,
-        visits: RecipeEditorVisitStore? = nil,
-        visitIdentity: String = "",
         mutationDidPlan: @escaping @MainActor @Sendable (RecipeEditorMutationPlan) async throws -> Void,
         mutationsDidQueue: @escaping @MainActor @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult,
         conflictDidDiscardLocalChange: @escaping @MainActor @Sendable (RecipeEditorConflict) async throws -> Void,
@@ -76,12 +51,8 @@ struct RecipeEditorView: View {
         self.close = close
         self.shellOfflineIndicatorState = shellOfflineIndicatorState
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
-        self.visits = visits
-        self.visitIdentity = visitIdentity
-        // A rebuilt editor picks up the visit it was showing; a new visit starts from the recipe.
-        let visit = visits?.visit(visitIdentity)
-        _draft = State(initialValue: visit?.draft ?? viewModel.draft)
-        _openedViewModel = State(initialValue: visit?.opened ?? viewModel)
+        _draft = OuroKeptState(wrappedValue: viewModel.draft)
+        _openedViewModel = OuroKeptState(wrappedValue: viewModel)
     }
 
     var body: some View {
@@ -110,13 +81,11 @@ struct RecipeEditorView: View {
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .ouroKeepsScroll()
         .scrollDismissesKeyboard(.interactively)
         .background(KitchenTableTheme.page.ignoresSafeArea())
         // The scrolled editor would show through the glass behind Cancel, the title and Save.
         .paperTopEdge()
-        .onChange(of: draft, initial: true) { _, draft in
-            visits?.record(RecipeEditorVisits.Visit(opened: openedViewModel, draft: draft), for: visitIdentity)
-        }
         .navigationTitle(draft.recipeID == nil ? "New Recipe" : "Edit Recipe")
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -161,7 +130,7 @@ struct RecipeEditorView: View {
             .ignoresSafeArea()
         }
 #endif
-        .sheet(isPresented: Binding(get: { pasteStepID != nil }, set: { if !$0 { pasteStepID = nil } })) {
+        .ouroFoldSheet(isPresented: Binding(get: { pasteStepID != nil }, set: { if !$0 { pasteStepID = nil } }), closeLabel: nil) {
             if let stepID = pasteStepID, let step = draft.steps.first(where: { $0.id == stepID }) {
                 IngredientPasteSheet(
                     stepNumber: step.stepNum,
@@ -318,12 +287,12 @@ struct RecipeEditorView: View {
                 .accessibilityIdentifier("editor.step.\(number).delete")
             }
 
-            EditorField("Step title") {
+            EditorField("Step title", row: step.id) {
                 TextField("Optional, like Cook the rice", text: optionalText(stepBinding.title))
                     .accessibilityIdentifier("editor.step.\(number).title")
             }
 
-            EditorField("Instructions") {
+            EditorField("Instructions", row: step.id) {
                 TextField("Describe what to do in this step...", text: stepBinding.description, axis: .vertical)
                     .lineLimit(3...12)
                     .font(KitchenTableTheme.instructionBody)
@@ -427,7 +396,7 @@ struct RecipeEditorView: View {
 #if os(iOS)
                         .textInputAutocapitalization(.never)
 #endif
-                        .editorInputStyle()
+                        .editorInputStyle("\(rowID).unit")
                         .accessibilityLabel("Unit")
                         .accessibilityIdentifier("\(ingredientID).unit")
                 }
@@ -477,14 +446,19 @@ struct RecipeEditorView: View {
 
     /// The first thing keeping Save off, so a dimmed Save always has a reason on screen.
     private var saveHint: String? {
-        if !invalidQuantityRows.isEmpty {
+        if hasInvalidQuantity {
             return "Fix the highlighted quantity to save."
         }
         return RecipeEditorValidator.validate(draft).first?.message
     }
 
     private var canSave: Bool {
-        activeViewModel.updatingDraft(draft).canSubmit && invalidQuantityRows.isEmpty
+        activeViewModel.updatingDraft(draft).canSubmit && !hasInvalidQuantity
+    }
+
+    /// A row that was deleted no longer counts.
+    private var hasInvalidQuantity: Bool {
+        draft.steps.contains { $0.ingredients.contains { invalidQuantityRows.contains($0.id) } }
     }
 
     private var hasUnsavedChanges: Bool {
@@ -1045,12 +1019,15 @@ private struct RecipeEditorActionExecutionError: Error {
 /// A labelled field: the label sits above the input, as on the web editor, never as a placeholder alone.
 private struct EditorField<Content: View>: View {
     let label: String
+    let row: String
     let boxed: Bool
     let content: Content
 
-    /// `boxed: false` is for a control that draws its own surface, such as the cover photo.
-    init(_ label: String, boxed: Bool = true, @ViewBuilder content: () -> Content) {
+    /// `row` is the step a repeated field is in. `boxed: false` is for a control that draws its own surface, such as
+    /// the cover photo.
+    init(_ label: String, row: String = "", boxed: Bool = true, @ViewBuilder content: () -> Content) {
         self.label = label
+        self.row = row
         self.boxed = boxed
         self.content = content()
     }
@@ -1063,7 +1040,7 @@ private struct EditorField<Content: View>: View {
                 .accessibilityHidden(true)
             if boxed {
                 content
-                    .editorInputStyle()
+                    .editorInputStyle("\(row).\(label)")
                     .accessibilityLabel(label)
             } else {
                 content
@@ -1074,9 +1051,10 @@ private struct EditorField<Content: View>: View {
 
 private extension View {
     /// The web editor's input: paper fill, hairline border, small radius. Tapping anywhere in the box,
-    /// padding included, focuses the field. `focus` lets a field watch its own focus.
-    func editorInputStyle(focus: FocusState<Bool>.Binding? = nil) -> some View {
-        modifier(EditorInputStyle(external: focus))
+    /// padding included, focuses the field. A changed layout gives the focus and caret back to the field
+    /// of the same `name`. `focus` lets a field watch its own focus.
+    func editorInputStyle(_ name: String, focus: FocusState<Bool>.Binding? = nil) -> some View {
+        modifier(EditorInputStyle(name: name, external: focus))
     }
 }
 
@@ -1094,7 +1072,7 @@ private struct IngredientNameField: View {
             .lineLimit(1...4)
             .submitLabel(.done)
             .autocorrectionDisabled()
-            .editorInputStyle(focus: $isFocused)
+            .editorInputStyle("\(ingredient.id).name", focus: $isFocused)
             .accessibilityLabel("Ingredient name")
             .accessibilityIdentifier(identifier)
             .onChange(of: ingredient.name) { _, newValue in
@@ -1108,6 +1086,7 @@ private struct IngredientNameField: View {
 }
 
 private struct EditorInputStyle: ViewModifier {
+    let name: String
     let external: FocusState<Bool>.Binding?
     @FocusState private var ownFocus: Bool
 
@@ -1115,6 +1094,7 @@ private struct EditorInputStyle: ViewModifier {
         let focus = external ?? $ownFocus
         content
             .focused(focus)
+            .ouroKeepsFocus(focus, name)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(minHeight: KitchenTableTheme.minimumTouchTarget, alignment: .topLeading)
@@ -1137,19 +1117,19 @@ private struct QuantityField: View {
     @Binding var quantity: Double
     let rowID: String
     @Binding var invalidRows: Set<String>
-    @State private var text: String
+    @OuroKeptState private var text: String
     @FocusState private var isFocused: Bool
 
     init(quantity: Binding<Double>, rowID: String, invalidRows: Binding<Set<String>>) {
         _quantity = quantity
         self.rowID = rowID
         _invalidRows = invalidRows
-        _text = State(initialValue: RecipeQuantity.format(quantity.wrappedValue))
+        _text = OuroKeptState(wrappedValue: RecipeQuantity.format(quantity.wrappedValue), "quantity.\(rowID)")
     }
 
     var body: some View {
         TextField("1 ½", text: $text)
-            .editorInputStyle(focus: $isFocused)
+            .editorInputStyle("\(rowID).quantity", focus: $isFocused)
             .overlay(
                 RoundedRectangle(cornerRadius: KitchenTableTheme.Radius.cover, style: .continuous)
                     .strokeBorder(KitchenTableTheme.tomato, lineWidth: invalidRows.contains(rowID) ? 2 : 0)
@@ -1180,9 +1160,6 @@ private struct QuantityField: View {
                 if !focused, !invalidRows.contains(rowID) {
                     text = RecipeQuantity.format(quantity)
                 }
-            }
-            .onDisappear {
-                invalidRows.remove(rowID)
             }
     }
 }
