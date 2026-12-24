@@ -5,6 +5,7 @@ name: Rerun unplaced macOS jobs
 # way, this reruns its failed jobs, up to attempt 3 (scripts/rerun-unplaced-mac-jobs.rb). A merge-queue entry
 # that fails that way can't merge, so the Ouro Current app puts its pull request back in the queue instead.
 # A job whose Mac died partway is treated the same (#558); a run that has one usually ends as cancelled, not failure.
+# main's TestFlight run is retried too, for jobs never placed, while its commit is still main's newest (#594).
 #
 # Sometimes GitHub neither places such a job nor cancels it (#460's Reins journeys, over an hour on 2026-11-24).
 # Whenever a Native run finishes, the sweep restarts a pull request's Native run whose required macOS job has waited
@@ -13,7 +14,7 @@ name: Rerun unplaced macOS jobs
 # or has a newer commit, which nothing else does for a conflicted pull request.
 on:
   workflow_run:
-    workflows: [Native]
+    workflows: [Native, TestFlight]
     types: [completed]
   schedule:
     - cron: '*/10 * * * *'
@@ -28,6 +29,7 @@ jobs:
     if: >-
       contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion) &&
       (contains(fromJSON('["pull_request","merge_group"]'), github.event.workflow_run.event) ||
+      github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.head_branch == 'main' ||
       github.event.workflow_run.event == 'push' && (github.event.workflow_run.head_branch == 'main' ||
       startsWith(github.event.workflow_run.head_branch, 'release/')))
     runs-on: ubuntu-24.04
