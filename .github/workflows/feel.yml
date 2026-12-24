@@ -34,6 +34,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/select-xcode
+      # Before the phone starts: a new phone keeps the Mac busy for minutes after it boots, and four builds beside one hit
+      # the 35-minute limit (#596). For arm64 only: a generic destination otherwise builds x86_64 too (#513).
+      - name: Build for testing
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/feel-dd" \
+            ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tail -20
       - name: Create an iPhone on the newest iOS runtime
         id: sim
         timeout-minutes: 26
@@ -41,12 +50,11 @@ jobs:
           set -euo pipefail
           .github/scripts/create-and-boot-simulator.sh "iPhone" "feel" "$RUNNER_TEMP/sim.udid"
           echo "udid=$(cat "$RUNNER_TEMP/sim.udid")" >> "$GITHUB_OUTPUT"
-      - name: Build for testing
-        timeout-minutes: 35
-        run: |
-          set -euo pipefail
-          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/feel-dd" 2>&1 | tail -20
+          echo "booted-at=$(cat "$RUNNER_TEMP/sim.udid.booted-at")" >> "$GITHUB_OUTPUT"
+      - name: Wait for the simulator to settle
+        # A terminate during the poster burst fails with "Failed to terminate app.spoonjoy"; see the script.
+        timeout-minutes: 8
+        run: python3 .github/scripts/wait-for-simulator-settle.py "${{ steps.sim.outputs.udid }}" --booted-at "${{ steps.sim.outputs.booted-at }}"
       - name: Every screen lands still
         timeout-minutes: 25
         env:
@@ -79,6 +87,7 @@ jobs:
           set -euo pipefail
           xcrun simctl shutdown "$UDID" || true
           .github/scripts/create-and-boot-simulator.sh "^iPhone SE" "feel-se" "$RUNNER_TEMP/se.udid"
+          python3 .github/scripts/wait-for-simulator-settle.py "$(cat "$RUNNER_TEMP/se.udid")" --booted-at "$(cat "$RUNNER_TEMP/se.udid.booted-at")"
           scripts/check-feel.sh "$(cat "$RUNNER_TEMP/se.udid")" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
           xcrun simctl shutdown "$(cat "$RUNNER_TEMP/se.udid")" || true
           xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID"
