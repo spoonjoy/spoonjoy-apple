@@ -1015,6 +1015,7 @@ struct CookModeView: View {
                             .padding(.vertical, 4)
                     }
                     .toggleStyle(.cookIngredient)
+                    .ouroScrollMark(row.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
@@ -1031,6 +1032,7 @@ struct CookModeView: View {
                     }
                     .toggleStyle(.cookIngredient)
                     .accessibilityIdentifier(isCurrent ? "cookMode.ingredient" : "")
+                    .ouroScrollMark(row.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
@@ -1470,7 +1472,7 @@ extension CookModeView {
                     .padding(.top, 8)
                     .padding(.bottom, 16)
                 }
-                .ouroKeepsScroll("cook.checks.\(currentStep?.id ?? "")")
+                .ouroKeepsScroll("cook.step.\(currentStep?.id ?? "")")
                 // The dock: the half on the counter wants the few large controls the dock carries. At accessibility
                 // sizes its three buttons would cut their labels short, so the controls stack above the checklist.
                 if !dynamicTypeSize.isAccessibilitySize {
@@ -1536,7 +1538,7 @@ extension CookModeView {
                     cookSpreadGatherPage(canvas)
                         .spreadPagePadding(.leading, bottom: 24)
                 }
-                .ouroKeepsScroll("cook.checks.\(currentStep?.id ?? "")")
+                .ouroKeepsScroll("cook.step.\(currentStep?.id ?? "")")
                 cookSpreadLeadingControls
                     .spreadPagePadding(.leading, top: 12, bottom: 16)
             }
@@ -1550,7 +1552,7 @@ extension CookModeView {
                         .spreadPagePadding(.trailing, bottom: 24)
                         .coordinateSpace(.named(Self.spreadStepSpace))
                 }
-                .ouroKeepsScroll("cook.step.\(currentStep?.id ?? "")")
+                .ouroKeepsScroll("cook.text.\(currentStep?.id ?? "")")
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { spreadStepRoom = $0 }
                 .background(KitchenTableTheme.page)
                 .modifier(PageCurlSweep(
