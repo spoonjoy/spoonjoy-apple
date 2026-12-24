@@ -20,14 +20,14 @@ permissions:
 # default, one waiting, is the point). Its jobs wait one at a time in macOS lane c (native.yml), so a run takes hours,
 # longer than main goes between merges. A run that has started tests its commit to the end, even once main has moved on:
 # skipping then (#413) left Feel testing nothing on main from 2026-12-21 to 12-24 while its jobs showed as passed. A run
-# after a dispatched TestFlight (a rollback, a release branch) skips itself, so it takes a group of its own.
+# after a dispatched TestFlight (a rollback) skips itself, so it takes a group of its own.
 concurrency:
   group: after-testflight-${{ github.event.workflow_run.event == 'workflow_run' && 'main' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   commit:
-    # Only TestFlight's automatic runs from main's Native count; a manual dispatch (a rollback, a release branch) does
+    # Only TestFlight's automatic runs from main's Native count; a manual dispatch (a rollback) does
     # not. The called workflows check out github.sha, main's head when TestFlight finished. That can be newer than the
     # commit TestFlight built, and is tested all the same: waiting for the two to match skipped whole runs.
     name: Pick the main commit

@@ -420,7 +420,7 @@ class AppStoreListingTest < Minitest::Test
     Dir.mktmpdir do |empty|
       kept = AppStoreListing.with_whats_new(raw_listing, empty)["localizations"]["en-US"]
       assert_equal raw_listing["localizations"]["en-US"].key?("whatsNew"), kept.key?("whatsNew"),
-                   "a release branch without changes/ keeps whatever its listing.json says"
+                   "a commit without changes/ keeps whatever its listing.json says"
       assert_equal raw_listing["localizations"]["en-US"]["whatsNew"], kept["whatsNew"]
     end
   end

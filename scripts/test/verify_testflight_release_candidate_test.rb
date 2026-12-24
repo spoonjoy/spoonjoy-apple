@@ -3,7 +3,10 @@
 # Run: ruby scripts/test/verify_testflight_release_candidate_test.rb
 require "minitest/autorun"
 require "json"
+require "open3"
+require "rbconfig"
 require "tmpdir"
+require "yaml"
 require_relative "../verify-testflight-release-candidate"
 
 class VerifyTestFlightReleaseCandidateTest < Minitest::Test
@@ -58,6 +61,67 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   def test_only_main_commits_are_candidates
     refute_includes TestFlightReleaseCandidateVerifier.instance_method(:initialize).parameters.map(&:last), :release_branch
     refute_match(/release.branch/i, File.read(File.expand_path("../verify-testflight-release-candidate.rb", __dir__)))
+  end
+
+  # Runs each verify step of testflight.yml, word for word, against recorded evidence: the options it passes must be the
+  # ones the script takes, or every automatic publish fails.
+  def verify_steps
+    workflow = YAML.safe_load(File.read(File.expand_path("../../.github/workflows/testflight.yml", __dir__)), aliases: true)
+    steps = workflow.fetch("jobs").values.flat_map { |job| job["steps"] || [] }
+    steps.select { |step| step["run"].to_s.include?("verify-testflight-release-candidate.rb") }
+  end
+
+  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {})
+    time = "2026-12-24T00:00:00Z"
+    { "checked-out-sha.txt" => SOURCE, "is-main-ancestor.txt" => "true",
+      "main-ref.json" => { "object" => { "sha" => main } },
+      "runs.json" => { "workflow_runs" => [{ "id" => 7, "run_number" => 3, "run_attempt" => 1, "head_sha" => SOURCE,
+                                              "head_branch" => "main", "event" => "push",
+                                              "path" => ".github/workflows/native.yml", "status" => "completed",
+                                              "conclusion" => conclusion, "created_at" => time, "updated_at" => time }] },
+      "jobs.json" => { "jobs" => (GreenCommit::REQUIRED_CHECKS + ["TestFlight release note"]).map do |name|
+        { "name" => name, "status" => "completed", "conclusion" => "success" }
+      end },
+      "artifacts.json" => { "artifacts" => [{ "id" => 9, "name" => "testflight-release-notes-#{SOURCE}", "expired" => false }] },
+      "testflight-release-notes.json" => { "schemaVersion" => 1, "sourceSha" => SOURCE, "nativeRunId" => 7,
+                                             "nativeRunAttempt" => 1, "generatedAt" => time, "notes" => "A tale." } }
+      .each { |name, content| File.write(File.join(dir, name), content.is_a?(String) ? content : JSON.generate(content)) }
+    script = File.expand_path("../verify-testflight-release-candidate.rb", __dir__)
+    command = run.sub("../scripts/verify-testflight-release-candidate.rb", '"$RUBY" "$SCRIPT" --fixture-dir "$FIXTURES"')
+    Open3.capture2e({ "RUBY" => RbConfig.ruby, "SCRIPT" => script, "FIXTURES" => dir, "SOURCE_SHA" => SOURCE,
+                      "GITHUB_REPOSITORY" => "spoonjoy/spoonjoy-apple", "GITHUB_OUTPUT" => File.join(dir, "out"),
+                      "ALLOW_ROLLBACK" => "false", "SUPERSEDED_OK" => "true", "ROLLBACK_REASON" => "",
+                      "ROLLBACK_NOTES" => "" }.merge(env), "bash", "-c", command, chdir: dir)
+  end
+
+  def test_the_workflows_own_command_accepts_green_and_refuses_red
+    assert_equal 2, verify_steps.length, "one for the iPhone build, one for the Mac build"
+    verify_steps.each do |step|
+      run = step["run"]
+      used = run.scan(/\$\{?([A-Z_]+)/).flatten.uniq.grep_v(/\AGITHUB_/)
+      assert_empty used - step["env"].keys, "the step must set every variable its command reads"
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, run)
+        assert status.success?, out
+        assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")))
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, run, conclusion: "failure")
+        refute status.success?, out
+        assert_match(/was not successful/, out)
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, run, main: MAIN)
+        assert status.success?, out
+        assert_match(/^superseded=true$/, File.read(File.join(dir, "out")))
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, run, main: MAIN, env: { "ALLOW_ROLLBACK" => "true", "SUPERSEDED_OK" => "false",
+                                                             "ROLLBACK_REASON" => "a bad build" })
+        assert status.success?, out
+        assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")))
+      end
+    end
   end
 
   class FakeRunner

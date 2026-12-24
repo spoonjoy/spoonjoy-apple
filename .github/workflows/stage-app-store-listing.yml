@@ -75,8 +75,8 @@ jobs:
           fi
           ruby scripts/release-train-builds.rb --repository "$GITHUB_REPOSITORY" --sha "$SOURCE_SHA" --github-output "$GITHUB_OUTPUT"
       # Screenshots come from this commit's Store scenes, framed here twice and compared byte for byte. Without
-      # scenes for its scene key, the checked-in ones are staged
-      # with a warning: a red Store scenes run never holds a release back (1.3 waited 9 days on one).
+      # scenes for its scene key, the checked-in ones are staged with a warning: a red Store scenes run never holds a
+      # release back (1.3 waited 9 days on one).
       - name: Frame the screenshots from Store scenes
         id: frames
         env:
