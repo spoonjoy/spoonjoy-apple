@@ -105,6 +105,7 @@ struct TestFlightAutomationContractTests {
             ".github/workflows/native.yml",
             ".github/workflows/testflight.yml",
             ".github/workflows/testflight-signing-dry-run.yml",
+            ".github/workflows/feel-each-build.yml",
             ".github/workflows/journeys.yml"
         ]
         let actionPattern = /uses:\s+[^\s@]+@([^\s#]+)/

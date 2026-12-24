@@ -139,6 +139,24 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal [false, "run cancel 9"], gate([run.(8)])
   end
 
+  # The phones take hours and TestFlight runs one at a time, so inside it they held up the next build, and a red phone
+  # would stop a publish job that never got a Mac from being retried.
+  def test_each_builds_phone_checks_run_after_testflight_on_one_mac
+    phones = ->(name) { workflow(name).fetch("jobs").values.select { |job| job["uses"].to_s.include?("/feel-phones.yml@") } }
+    assert_empty phones.("testflight.yml")
+    job = phones.("feel-each-build.yml").fetch(0)
+    assert_equal({ "group" => "spoonjoy-macos-lane-c3", "queue" => "max" }, job.fetch("concurrency"))
+    assert_equal 1, job.fetch("with").fetch("at-once")
+    kit = File.read(File.expand_path("../../Package.swift", __dir__))[/ouro-ui-apple\.git", revision: "(\h{40})"/, 1]
+    assert_equal [kit, kit], [job.fetch("uses").split("@").last, job.fetch("with").fetch("tooling-ref")], "the kit commit Package.swift pins"
+
+    # The names its first job looks for in the TestFlight run.
+    publish = workflow("testflight.yml").fetch("jobs").fetch("publish-internal")
+    script = workflow("feel-each-build.yml").dig("jobs", "build", "steps", 0, "run")
+    step = publish.fetch("steps").find { |s| s["run"].to_s.include?("ci-publish-testflight.sh") }
+    [publish.fetch("name"), step.fetch("name")].each { |name| assert_includes script, %(.name == "#{name}") }
+  end
+
   # A build goes on to the App Store only when its own commit passed Launch smoke, so TestFlight runs it for the
   # commit it publishes, beside the publish jobs. After TestFlight ran it hours later and only for main's head.
   def test_testflight_runs_launch_smoke_for_the_commit_it_publishes

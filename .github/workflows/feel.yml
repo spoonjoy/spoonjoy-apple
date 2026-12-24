@@ -62,7 +62,7 @@ jobs:
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/landings
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenLandsStill
       # On this phone and on the smallest one Spoonjoy runs on, in this job, so it takes no other Mac. All six current
-      # sizes run from ouro-ui-apple's feel-apps.yml.
+      # sizes run on each TestFlight build (feel-each-build.yml).
       - name: Every screen clears the clock and the tab bar, with its words whole
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 25
