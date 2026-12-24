@@ -45,8 +45,8 @@ CI also takes the version number from the kit. Apple closes a number once it
 approves it, and then refuses every build that carries it (error 90186, "The
 train version '1.3.1' is closed for new build submissions"), so
 `scripts/next-app-version.sh` asks `store next-version` before each archive: it
-answers the project's own `MARKETING_VERSION` while Apple still takes it, and
-the next one up after that (1.3.1, then 1.3.2). The iPhone and Mac builds of a
+answers the project's own `MARKETING_VERSION` until a version with that number
+goes to App Review, and the next one up after that (1.3.1, then 1.3.2). The iPhone and Mac builds of a
 commit ask separately and get the same number. Raise `MARKETING_VERSION` by hand
 only to name a bigger release, such as 1.4.
 
@@ -190,7 +190,7 @@ The workflow pins every external action to a full commit SHA. Its checkout of
 then built with pinned Node `22.17.1` from its lockfile under
 `.ci/apple-distribution-kit`. The complete generated `dist/` tree must match the
 audited aggregate SHA-256
-`4b665855a7e50c142280ccb5423fce0debd5ab6213fb6e9a156593c6e2869517`.
+`9e96f3b55e07ddea8214dc91a317810f5e5f323ad7bc59f86b3a5d39490f298c`.
 Only after the
 candidate verifier succeeds does the job prepare App Store Connect credentials,
 compute the next dynamic build number, archive the exact source, upload the IPA,
@@ -474,7 +474,7 @@ Every caption must stay true of the build it ships with (Guideline 2.3). The fir
 
 ## Every green build reaches the App Store
 
-Nobody sends a build to App Review. `.github/workflows/app-store.yml` runs after every TestFlight run and once an hour, and for iPhone and Mac in turn it sends the newest build that is fit for the App Store, with automatic release. A newer build replaces one still waiting for review. It uses apple-distribution-kit's `app-store` action; [its manual](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store) says what each App Review state leads to.
+Nobody sends a build to App Review. `.github/workflows/app-store.yml` runs after every TestFlight run and once an hour, and for iPhone and Mac in turn it sends the newest build that is fit for the App Store, with automatic release. A version already with App Review keeps its place, and the newest build goes after it is live. It uses apple-distribution-kit's `app-store` action; [its manual](https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store) says what each App Review state leads to.
 
 - **Only a real rejection stops it.** The action opens an `app-review` issue with Apple's state and holds that platform's releases until the issue closes. Close it with the pull request that fixes it ("Fixes #n") and the first build containing the fix is sent; close it by hand after a listing fix or a reply to Apple and the newest build is sent. Anything else Apple refuses opens an "App Store release is stuck" issue that closes itself when the next run works. These issues are for agents. TestFlight carries on throughout.
 - **Which build** (`scripts/app-store-candidate.rb`): a build TestFlight counted a crash on, or that a tester sent a crash report for, is left out, and the one before it is sent. See the decisions below.

@@ -40,6 +40,6 @@ jobs:
         run: node scripts/store-frames/render.mjs --validate-only
       # No set may show the same picture twice, at any size (the iPhone Duo listing once did).
       - name: Every checked-in screenshot set shows different pictures
-        uses: ourostack/apple-distribution-kit/screenshots@f04f7caa83f27dfd61ba5fe62ef1c4d57dce2508
+        uses: ourostack/apple-distribution-kit/screenshots@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
         with:
           root: distribution/app-store/screenshots

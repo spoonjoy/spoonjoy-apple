@@ -261,7 +261,7 @@ jobs:
       - name: Frame the scenes twice and compare
         run: node scripts/store-frames/render.mjs --scenes "$RUNNER_TEMP/scenes" --out "$RUNNER_TEMP/frames" --check | tee "$RUNNER_TEMP/frames.txt"
       - name: Every framed set shows different pictures
-        uses: ourostack/apple-distribution-kit/screenshots@f04f7caa83f27dfd61ba5fe62ef1c4d57dce2508
+        uses: ourostack/apple-distribution-kit/screenshots@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
         with:
           root: ${{ runner.temp }}/frames
       - name: Keep the scenes under their key

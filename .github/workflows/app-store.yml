@@ -1,8 +1,9 @@
 name: App Store
 
 # Every build of main that TestFlight recorded as fit goes on to App Review by itself, on iPhone and Mac, and goes
-# live when Apple approves it. A newer build replaces one still waiting. A rejection, or anything else Apple refuses,
-# becomes an `app-review` issue here, for agents. Nobody sends a build by hand. How the shared action works:
+# live when Apple approves it. A version already with App Review keeps its place, and the newest build goes after it.
+# A rejection, or anything else Apple refuses, becomes an `app-review` issue here, for agents. Nobody sends a build by
+# hand. How the shared action works:
 # https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store
 # What Spoonjoy adds before it: docs/apple-distribution.md#every-green-build-reaches-the-app-store
 on:
@@ -59,7 +60,7 @@ jobs:
       # iPhone and Mac count builds separately, so each platform is its own call with its own tags and its own notes.
       - name: iPhone and iPad
         if: steps.candidate.outputs.ios == 'true'
-        uses: ourostack/apple-distribution-kit/app-store@f04f7caa83f27dfd61ba5fe62ef1c4d57dce2508
+        uses: ourostack/apple-distribution-kit/app-store@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
         with:
           bundle-id: app.spoonjoy
           platforms: IOS
@@ -71,7 +72,7 @@ jobs:
       - name: Mac
         # A stuck iPhone release must not hold the Mac's back.
         if: (success() || failure()) && steps.candidate.outputs.mac == 'true'
-        uses: ourostack/apple-distribution-kit/app-store@f04f7caa83f27dfd61ba5fe62ef1c4d57dce2508
+        uses: ourostack/apple-distribution-kit/app-store@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
         with:
           bundle-id: app.spoonjoy
           platforms: MAC_OS
