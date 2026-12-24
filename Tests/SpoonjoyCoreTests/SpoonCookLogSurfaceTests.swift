@@ -772,7 +772,7 @@ struct SpoonCookLogSurfaceTests {
         #expect(!rejectionSource.contains("persistDraft()"))
         #expect(clearSource.contains("stagedPhoto = nil"))
         #expect(clearSource.contains("persistDraft()"))
-        let sheetRange = try #require(spoonSource.range(of: ".ouroFoldSheet(item: $editingRow"))
+        let sheetRange = try #require(spoonSource.range(of: ".sheet(item: $editingRow)"))
         let rowRange = try #require(spoonSource.range(of: "private func spoonRow"))
         #expect(sheetRange.lowerBound < rowRange.lowerBound)
         #expect(detailSource.contains("spoonCookLogDraft"))

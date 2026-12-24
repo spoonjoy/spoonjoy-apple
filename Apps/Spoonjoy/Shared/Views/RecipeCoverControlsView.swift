@@ -1,6 +1,5 @@
 import PhotosUI
 import SpoonjoyCore
-import OuroHX
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -23,13 +22,13 @@ struct RecipeCoverControlsRouteView: View {
     let close: () -> Void
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @OuroKeptState private var recipe: Recipe? = nil
-    @OuroKeptState private var data: RecipeCoverControlsData? = nil
-    @OuroKeptState private var loadMessage: String? = nil
-    @OuroKeptState private var actionMessage: String? = nil
-    @OuroKeptState private var actionError: String? = nil
-    @OuroKeptState private var providerBlocker: RecipeCoverProviderBlockerDisplay? = nil
-    @OuroKeptState private var aiConsentRequest: ThirdPartyAIConsentRequest? = nil
+    @State private var recipe: Recipe?
+    @State private var data: RecipeCoverControlsData?
+    @State private var loadMessage: String?
+    @State private var actionMessage: String?
+    @State private var actionError: String?
+    @State private var providerBlocker: RecipeCoverProviderBlockerDisplay?
+    @State private var aiConsentRequest: ThirdPartyAIConsentRequest?
 
     var body: some View {
         Group {
@@ -145,15 +144,15 @@ struct RecipeCoverControlsView: View {
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
     @State private var selectedCoverPhotoItem: PhotosPickerItem?
-    @OuroKeptState private var stagedCoverPhoto: NativeStagedMediaUpload? = nil
-    @OuroKeptState private var shouldActivateUploadedCover = true
-    @OuroKeptState private var shouldGenerateEditorialCover = true
-    @OuroKeptState private var shouldPostUploadedPhotoAsSpoon = true
-    @OuroKeptState private var spoonNote = ""
-    @OuroKeptState private var spoonNextTime = ""
-    @OuroKeptState private var spoonCookedAt = ""
-    @OuroKeptState private var placeholderPromptAddition = ""
-    @OuroKeptState private var regenerationPromptAdditions: [String: String] = [:]
+    @State private var stagedCoverPhoto: NativeStagedMediaUpload?
+    @State private var shouldActivateUploadedCover = true
+    @State private var shouldGenerateEditorialCover = true
+    @State private var shouldPostUploadedPhotoAsSpoon = true
+    @State private var spoonNote = ""
+    @State private var spoonNextTime = ""
+    @State private var spoonCookedAt = ""
+    @State private var placeholderPromptAddition = ""
+    @State private var regenerationPromptAdditions: [String: String] = [:]
 
     var body: some View {
         ScrollView {
@@ -168,7 +167,6 @@ struct RecipeCoverControlsView: View {
             }
             .padding()
         }
-        .ouroKeepsScroll()
         .background(KitchenTableTheme.page)
     }
 
@@ -279,11 +277,8 @@ struct RecipeCoverControlsView: View {
             DisclosureGroup("Spoon details") {
                 VStack(alignment: .leading, spacing: 10) {
                     TextField("Note", text: $spoonNote)
-                        .ouroKeepsFocus()
                     TextField("Next time", text: $spoonNextTime)
-                        .ouroKeepsFocus()
                     TextField("Cooked at", text: $spoonCookedAt)
-                        .ouroKeepsFocus()
                 }
                 .textFieldStyle(.roundedBorder)
                 .padding(.top, 8)
@@ -312,7 +307,6 @@ struct RecipeCoverControlsView: View {
                     .foregroundStyle(KitchenTableTheme.ink2)
             }
             TextField("Placeholder direction", text: $placeholderPromptAddition)
-                .ouroKeepsFocus()
                 .textFieldStyle(.roundedBorder)
             Button { generatePlaceholderCover() } label: {
                 Label("Generate Placeholder", systemImage: "sparkles")
@@ -451,7 +445,6 @@ struct RecipeCoverControlsView: View {
             if cover.canMutate {
                 VStack(alignment: .leading, spacing: 10) {
                     TextField("Regeneration direction", text: regenerationPromptBinding(for: cover.id))
-                        .ouroKeepsFocus("regenerate.\(cover.id)")
                         .textFieldStyle(.roundedBorder)
 
                     HStack {

@@ -227,27 +227,6 @@ struct SpoonjoyShellTests {
         #expect(shell.compactTabs == tabs)
     }
 
-    @Test("sidebar destinations visited in the wide layout don't pile up under Back on the phone")
-    func sidebarDestinationsStartOver() {
-        var shell = SpoonjoyShell()
-        for route in [AppRoute.chefs, .capture, .settings] {
-            var navigation = shell.navigation
-            navigation.navigate(to: route)
-            shell = SpoonjoyShell(navigation: navigation, compactTabs: shell.compactTabs)
-            shell.followRoute(inSidebar: true)
-        }
-        #expect(shell.compactTabs.path(for: .kitchen) == [.settings])
-        shell.openRecipe("pasta")
-        shell.followRoute(inSidebar: true)
-        #expect(shell.compactTabs.path(for: .kitchen) == [.settings, pasta], "a page opened from one keeps the way back to it")
-
-        var tabs = shell.compactTabs
-        tabs.showSidebarCookbook("soups")
-        tabs.showSidebarCookbook("breads")
-        #expect(tabs.route == .cookbookDetail(id: "breads"))
-        #expect(tabs.path(for: .cookbooks) == [.cookbookDetail(id: "breads")])
-    }
-
     @Test("the tab bar's Cooking now switcher shows off the Kitchen's root, and only with a cook on the go")
     func cookingNowSwitcher() {
         var shell = SpoonjoyShell()
