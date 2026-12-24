@@ -256,7 +256,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             outputStepNums: []
         )])
         let journey = try await signedInOnTheClosedDuo(account)
-        func spice(_ number: Int) -> XCUIElement {
+        let spice = { (number: Int) in
             journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: "spice no. \(number) of the mix")
         }
 
@@ -281,6 +281,12 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         try capture("fold-cookscroll-3-closed-again")
         XCTAssertTrue(comesIntoView(kept), "After shutting the Duo, \(kept.label) is not in view. Screen: \(journey.screen)")
         XCTAssertLessThan(spice(1).frame.maxY, 0, "After shutting the Duo, the ingredients are back at the first. Screen: \(journey.screen)")
+
+        // A cold start is a new visit: cook mode is back, at the step's top.
+        verifyAfterRelaunch(journey) {
+            journey.tap(JourneyID.cookCoverGlanceShowStep)
+            XCTAssertTrue(comesIntoView(spice(1)), "After a relaunch, cook mode is not at the step's first ingredient. Screen: \(journey.screen)")
+        }
     }
 
     /// The new layout is drawn before it is scrolled back to its place.
