@@ -118,6 +118,18 @@ class MacosLanesTest < Minitest::Test
     end
   end
 
+  # Beside a newly booted phone, four of Feel's builds hit their 35-minute limit (#596). With the build no longer giving
+  # the phone time to settle, the first test must wait for it.
+  def test_feel_builds_before_its_phone_starts_and_waits_for_it_to_settle
+    steps = workflow("feel.yml").fetch("jobs").fetch("feel").fetch("steps")
+    build = steps.index { |step| step["run"].to_s.include?("xcodebuild build-for-testing") }
+    phone = steps.index { |step| step["run"].to_s.include?("create-and-boot-simulator.sh") }
+    settle = steps.index { |step| step["run"].to_s.start_with?("python3 .github/scripts/wait-for-simulator-settle.py") }
+    test = steps.index { |step| step["run"].to_s.include?("scripts/check-feel.sh") }
+    assert_equal [build, phone, settle, test].sort, [build, phone, settle, test], "feel.yml: build, start the phone, let it settle, test"
+    assert_includes steps[build]["run"], "ARCHS=arm64", "feel.yml: a generic destination also builds x86_64 without it"
+  end
+
   # A run that wrote secrets must never leave them on the runner. Cleanup only deletes files under $RUNNER_TEMP.
   CREDENTIAL_CLEANUP = "Remove credentials"
 
