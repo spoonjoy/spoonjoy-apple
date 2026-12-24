@@ -28,7 +28,7 @@ struct SpoonCookLogView: View {
     @OuroKeptState private var deletingRow: SpoonCookLogRow? = nil
     @OuroKeptState private var actionStatusMessage: String? = nil
     @OuroKeptState private var actionErrorMessage: String? = nil
-    @State private var actionInFlight = false
+    @OuroKeptState private var actionInFlight = false
     @OuroKeptState private var isLogging: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -53,7 +53,7 @@ struct SpoonCookLogView: View {
         _useAsRecipeCover = OuroKeptState(wrappedValue: draft?.useAsRecipeCover ?? false)
         // A half-written cook stays open; otherwise logging starts from one button.
         _isLogging = OuroKeptState(wrappedValue: draft != nil)
-        _stagedPhoto = State(initialValue: draft?.stagedPhoto.map {
+        _stagedPhoto = OuroKeptState(wrappedValue: draft?.stagedPhoto.map {
             SpoonCookLogPhotoAttachment(
                 localStageID: $0.localStageID,
                 fileName: $0.fileName,

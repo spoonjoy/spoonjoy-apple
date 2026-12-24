@@ -8,10 +8,10 @@ struct CaptureDraftView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     @State private var currentDraft: CaptureDraft?
-    @State private var statusMessage: String?
-    @State private var actionErrorMessage: String?
-    @State private var actionInFlight = false
-    @State private var aiConsentRequest: ThirdPartyAIConsentRequest?
+    @OuroKeptState private var statusMessage: String? = nil
+    @OuroKeptState private var actionErrorMessage: String? = nil
+    @OuroKeptState private var actionInFlight = false
+    @OuroKeptState private var aiConsentRequest: ThirdPartyAIConsentRequest? = nil
 
     private let inputDraft: CaptureDraft?
     private let importViewModel: CaptureImportViewModel?

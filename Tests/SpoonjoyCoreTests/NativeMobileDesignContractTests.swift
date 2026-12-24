@@ -1609,7 +1609,7 @@ struct NativeMobileDesignContractTests {
             in: navigationPath,
             contains: [
                 "@State private var compactTabs: CompactTabNavigation",
-                "updateShell { $0.followRoute() }",
+                "updateShell { $0.followRoute(inSidebar: !usesCompactMobileShell) }",
                 "CookSheetLayer(",
                 "compactFullScreenContent(for: cookSheet.route)",
                 "compactImmersiveRouteContent(for: route)",

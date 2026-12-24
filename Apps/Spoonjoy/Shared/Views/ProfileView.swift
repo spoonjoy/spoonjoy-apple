@@ -8,8 +8,8 @@ struct ProfileRouteView: View {
     let openRoute: (AppRoute) -> Void
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @State private var profile: ProfileViewModel?
-    @State private var errorMessage: String?
+    @OuroKeptState private var profile: ProfileViewModel? = nil
+    @OuroKeptState private var errorMessage: String? = nil
     @Environment(\.moderation) private var moderation
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -443,8 +443,8 @@ struct ProfileGraphRouteView: View {
     let openRoute: (AppRoute) -> Void
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
-    @State private var graph: ProfileGraphViewModel?
-    @State private var errorMessage: String?
+    @OuroKeptState private var graph: ProfileGraphViewModel? = nil
+    @OuroKeptState private var errorMessage: String? = nil
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     var body: some View {

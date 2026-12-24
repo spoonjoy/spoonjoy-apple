@@ -59,7 +59,7 @@ struct SettingsView: View {
     @OuroKeptState private var pendingDestructiveAction: PendingSettingsDestructiveAction? = nil
     @State private var screenshotSettingsFocus = SettingsView.screenshotSettingsFocus()
     @OuroKeptState private var accountDeletionForm: AccountDeletionForm? = nil
-    @State private var isExportingAccountData = false
+    @OuroKeptState private var isExportingAccountData = false
     @OuroKeptState private var accountExportURL: URL? = nil
     @OuroKeptState private var isBlockedChefsPresented = false
     @OuroKeptState private var isFontLicencesPresented = false

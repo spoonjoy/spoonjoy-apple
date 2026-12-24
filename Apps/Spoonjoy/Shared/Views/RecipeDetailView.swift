@@ -115,11 +115,11 @@ struct RecipeDetailRouteView: View {
     let isCookLogSheetPresented: Binding<Bool>?
 
     @State private var ownCookLogSheetPresented = false
-    @State private var routeState: RecipeDetailRouteState
+    @OuroKeptState private var routeState: RecipeDetailRouteState
     /// Every cook the server listed when this page last loaded. The app's saved copy of a recipe has none of them.
-    @State private var loadedCooks: [RecipeDetailRecentSpoon] = []
+    @OuroKeptState private var loadedCooks: [RecipeDetailRecentSpoon] = []
     /// Counts loads, so a slow one can't replace what a later one showed.
-    @State private var latestLoad = 0
+    @OuroKeptState private var latestLoad = 0
     @State private var errorMessage: String?
     @Environment(\.moderation) private var moderation
 
@@ -171,7 +171,7 @@ struct RecipeDetailRouteView: View {
         self.shellOfflineIndicatorDisplay = shellOfflineIndicatorDisplay
         self.cookLink = cookLink
         self.isCookLogSheetPresented = isCookLogSheetPresented
-        _routeState = State(initialValue: initialViewModel.map(RecipeDetailRouteState.loaded) ?? .loading(snapshotTitle: loadingTitle))
+        _routeState = OuroKeptState(wrappedValue: initialViewModel.map(RecipeDetailRouteState.loaded) ?? .loading(snapshotTitle: loadingTitle))
     }
 
     var body: some View {
@@ -1860,7 +1860,6 @@ extension RecipeDetailView {
         }
         .padding(.top, 6)
 
-        // The groups sit directly in the page's scroll target layout so the page can scroll to any of them.
         ForEach(index.groups) { group in
             spreadIngredientGroup(group, isHighlighted: spreadSelection.isHighlighted(groupID: group.id, in: index))
                 .ouroScrollMark(group.id)

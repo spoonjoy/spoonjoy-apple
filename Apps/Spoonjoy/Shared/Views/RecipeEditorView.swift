@@ -19,7 +19,7 @@ struct RecipeEditorView: View {
     @OuroKeptState private var draft: RecipeEditorDraft
     @OuroKeptState private var blockedMessage: String? = nil
     @OuroKeptState private var showDeleteConfirmation = false
-    @State private var isSubmitting = false
+    @OuroKeptState private var isSubmitting = false
     @OuroKeptState private var conflictOverride = false
     @OuroKeptState private var runtimeConflict: RecipeEditorConflict? = nil
     @OuroKeptState private var offlineDisplayOverride: OfflineIndicatorDisplay? = nil
@@ -446,14 +446,19 @@ struct RecipeEditorView: View {
 
     /// The first thing keeping Save off, so a dimmed Save always has a reason on screen.
     private var saveHint: String? {
-        if !invalidQuantityRows.isEmpty {
+        if hasInvalidQuantity {
             return "Fix the highlighted quantity to save."
         }
         return RecipeEditorValidator.validate(draft).first?.message
     }
 
     private var canSave: Bool {
-        activeViewModel.updatingDraft(draft).canSubmit && invalidQuantityRows.isEmpty
+        activeViewModel.updatingDraft(draft).canSubmit && !hasInvalidQuantity
+    }
+
+    /// A row that was deleted no longer counts.
+    private var hasInvalidQuantity: Bool {
+        draft.steps.contains { $0.ingredients.contains { invalidQuantityRows.contains($0.id) } }
     }
 
     private var hasUnsavedChanges: Bool {
@@ -1155,9 +1160,6 @@ private struct QuantityField: View {
                 if !focused, !invalidRows.contains(rowID) {
                     text = RecipeQuantity.format(quantity)
                 }
-            }
-            .onDisappear {
-                invalidRows.remove(rowID)
             }
     }
 }
