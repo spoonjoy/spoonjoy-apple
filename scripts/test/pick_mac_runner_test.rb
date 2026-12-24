@@ -129,9 +129,36 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 19 5", active: 1)
     assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40 61", active: 1), "a build here would crawl"
     assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40", active: 1), "the load is unknown"
-    %w[low-disk loaded offline].each { |state| assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} #{state} 40") }
+    %w[low-disk offline unknown].each { |state| assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} #{state} 40 5"), state }
     assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 301} busy 40 5", active: 1)
     assert_equal "hosted", pick(merge_queue: true, active: nil)
+  end
+
+  # On 2026-12-24 a load of 31 sent #599's merge-queue App bundle to a hosted runner that GitHub never gave it.
+  def test_only_the_merge_queue_uses_an_idle_mac_that_is_a_little_loaded
+    loaded = ->(load, free: 40) { "v1 #{NOW - 10} loaded #{free} #{load}" }
+    assert_equal "local", pick(merge_queue: true, heartbeat: loaded.(40))
+    assert_equal "hosted", pick(merge_queue: true, heartbeat: loaded.(41))
+    assert_equal "hosted", pick(merge_queue: true, heartbeat: loaded.(31, free: 19))
+    assert_equal "hosted", pick(heartbeat: loaded.(31)), "a pull request or a push"
+  end
+
+  def test_main_lets_only_the_merge_queue_use_a_little_loaded_mac
+    { "merge_group" => "local", "push" => "hosted", "pull_request" => "hosted" }.each do |event, expected|
+      Dir.mktmpdir do |dir|
+        payload = File.join(dir, "event.json")
+        File.write(payload, JSON.generate("action" => "synchronize", "sender" => { "login" => "arimendelow" },
+                                          "pull_request" => { "head" => { "repo" => { "full_name" => "o/r" } },
+                                                              "user" => { "login" => "arimendelow" } }))
+        env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
+                "GITHUB_EVENT_PATH" => payload, "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} loaded 40 31" }
+        out = StringIO.new
+        PickMacRunner.stub(:active_local_jobs, 0) do
+          PickMacRunner.stub(:attempt_started, nil) { assert_equal expected, PickMacRunner.main(env, out: out), event }
+        end
+        assert_includes out.string, "the local Mac is loaded (40 GiB free, load 31)", event if expected == "hosted"
+      end
+    end
   end
 
   def test_main_lets_only_the_merge_queue_wait

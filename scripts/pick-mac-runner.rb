@@ -22,8 +22,13 @@ module PickMacRunner
   MAX_RUN_WAIT_SECONDS = 1800
   # The heartbeat's own limit for low-disk, which it doesn't report while the Mac is busy.
   MIN_FREE_GIB = 20
-  # For a busy Mac only; the heartbeat calls an idle one loaded above 30. The build it is running raises the load: on
-  # 2026-12-23 two reached 38 and 56 and still took about 7 minutes. Above about 85 one took 32, past the job's timeout.
+  # The 5-minute loads a merge-queue run accepts. Everything else needs "ready", which the heartbeat stops saying above
+  # 30. A high load is a risk, not a certain timeout: at 85 to 190 the four builds once took 32 minutes, past the job's
+  # timeout, but two App bundles finished in about 7 while the load reached 89 and 125.
+  # Idle: on 2026-12-24 a load of 31 sent #599 to a hosted runner that never came. After readings of 31 to 40 the next 15
+  # minutes averaged above 60 in 11 of 66 cases; after 41 to 60, in 28 of 65.
+  MAX_IDLE_LOAD = 40
+  # Busy: the build it is running raises the load. On 2026-12-23 two reached 38 and 56 and still took about 7 minutes.
   MAX_BUSY_LOAD = 60
   ACTIVE_JOB_STATUSES = %w[queued in_progress waiting pending requested].freeze
 
@@ -50,7 +55,8 @@ module PickMacRunner
   # Returns [runner, reason]; runner is "local" or "hosted".
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts (run_started), not when this job runs, so the heartbeat's
   # age is measured from then. A heartbeat read more than MAX_RUN_WAIT_SECONDS ago says too little about the Mac now.
-  # A merge-queue run may wait for one job ahead of it, so a busy Mac with disk and load to spare is fine for it too.
+  # A merge-queue run may wait for one job ahead of it, so a busy Mac with disk and load to spare is fine for it too, and
+  # so is an idle one the heartbeat calls loaded, up to MAX_IDLE_LOAD.
   def choose(trusted:, heartbeat:, now:, active_local_jobs:, run_started: nil, merge_queue: false)
     return ["hosted", "this run may not use the local Mac"] unless trusted
 
@@ -64,8 +70,9 @@ module PickMacRunner
 
     age = read_at - at.to_i
     return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    has_room = free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= MAX_BUSY_LOAD
-    usable = state == "ready" || (merge_queue && state == "busy" && has_room)
+    max_load = { "loaded" => MAX_IDLE_LOAD, "busy" => MAX_BUSY_LOAD }[state]
+    has_room = max_load && free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= max_load
+    usable = state == "ready" || (merge_queue && has_room)
     return ["hosted", "the local Mac is #{state} (#{free} GiB free, load #{load || 'unknown'})"] unless usable
     return ["hosted", "the local Mac's state is unknown"] if active_local_jobs.nil?
     if active_local_jobs > (merge_queue ? 1 : 0)
