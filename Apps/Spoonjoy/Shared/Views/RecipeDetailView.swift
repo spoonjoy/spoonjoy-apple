@@ -516,11 +516,14 @@ struct RecipeDetailView: View {
                 hinge: reading.posture == .tabletop ? .partiallyOpen : .unknown,
                 band: reading.band
             )
-            if tabletop.isSplit {
-                recipeTabletop(tabletop)
-            } else {
-                widthLayout
+            Group {
+                if tabletop.isSplit {
+                    recipeTabletop(tabletop)
+                } else {
+                    widthLayout
+                }
             }
+            .ouroKeepsState(layout: tabletop.isSplit)
         }
         .readingFold($foldReading)
 #else
