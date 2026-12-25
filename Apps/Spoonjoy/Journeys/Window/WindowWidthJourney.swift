@@ -22,10 +22,10 @@ final class WindowWidthJourney: JourneyTestCase {
         )
         journey.openLink(recipeLink)
         XCTAssertTrue(journey.comesIntoView(journey.element(JourneyID.recipeDetailCover)), "The link did not open the recipe. Screen: \(journey.screen)")
-        // Shorter first, so the corner stays clear of the keyboard.
         let wide = journey.app.frame.width
         XCTAssertGreaterThan(wide, 600, "The window is narrow already: the iPad keeps a window's size from run to run.")
-        dragCorner(journey, by: CGVector(dx: 0, dy: -480))
+        // Short enough that the corner stays clear of the keyboard.
+        dragCorner(journey, by: CGVector(dx: 0, dy: 730 - journey.app.frame.height))
 
         let step = journey.element(JourneyID.recipeDetailStep(9))
         journey.scrollRecipe(to: step)
