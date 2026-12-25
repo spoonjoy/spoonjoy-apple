@@ -90,6 +90,7 @@ class DailyWalksTest < Minitest::Test
     assert cancelled
     assert_equal [[:create, TWO_PHONES.title]], log.map { |entry| entry.first(2) }
     assert_equal [[], true], walk(:report, [80, nil, "cancelled"], never, issue_open: true), "it is already said"
+    assert_equal [[], true], walk(:report, [1, nil, "failure"]), "a full lane refused it, so it tested nothing (#592)"
   end
 
   def test_a_broken_check_before_the_walk_opens_the_issue_once

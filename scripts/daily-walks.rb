@@ -11,7 +11,8 @@
 #           one for SILENT_DAYS, or when `due` itself broke, that opens the issue too.
 #
 # A walk really ran when its job had a runner and has ended. Only success is a pass: a job stopped at its time limit ends
-# as cancelled (run 51650481692), as does one that never got a Mac, which has no runner. The issue is how anyone hears of it: the
+# as cancelled (run 51650481692), as does one that never got a Mac, which has no runner. One refused by a full
+# lane ends as failed, with no runner either (#592). The issue is how anyone hears of it: the
 # org's red-main reporter (ourostack/.github tools/red-main) reads only runs of pushes.
 require "json"
 require "open3"
@@ -28,7 +29,7 @@ class DailyWalks
     "self-hosted" => Walk.new(workflow: "self-hosted-daily.yml", job: "Self-hosted server / Self-hosted server journey",
                               title: "The self-hosted server walk needs a look", label: "self-hosted-server",
                               about: "The self-hosted server walk on main",
-                              results: "The app's screens and the server's log are in the run's `self-hosted-journey-xcresult-*` artifact.")
+                              results: "If the app got as far as opening, its screens and the server's log are in the run's `self-hosted-journey-xcresult-*` artifact. Otherwise the job's log says where it stopped.")
   }.freeze
   # A day's three tries start about 3 hours apart, so a walk stops the later ones. Longer would also stop the next day's
   # when a walk waited until the afternoon for its Mac.
@@ -84,9 +85,9 @@ class DailyWalks
     # The oldest run shows that the schedule has been going long enough to judge.
     going = runs.any? { |run| Time.parse(run["created_at"]) < @now - (SILENT_DAYS * 86_400) }
     if going && walks.none? { |job| Time.parse(job["started_at"]) > @now - (SILENT_DAYS * 86_400) } && !@issues.open_issue(@walk.title)
-      tell(nil, "No walk has run on `main` for #{SILENT_DAYS} days: GitHub never gave one a Mac. The latest try is https://github.com/#{@repo}/actions/runs/#{@run_id}.")
+      tell(nil, "No walk has run on `main` for #{SILENT_DAYS} days: GitHub never gave one a Mac, or the lane it waits in was full. The latest try is https://github.com/#{@repo}/actions/runs/#{@run_id}.")
     end
-    stop("GitHub never gave this walk a Mac: it neither passed nor failed")
+    stop("This walk never got a Mac, or the lane it waits in was full (#592): it neither passed nor failed")
   end
 
   def tell(issue, text)

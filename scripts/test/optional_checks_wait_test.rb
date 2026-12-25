@@ -11,6 +11,7 @@ require "minitest/autorun"
 require "open3"
 require "tmpdir"
 require "yaml"
+require_relative "../daily-walks"
 
 class OptionalChecksWaitTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
@@ -109,37 +110,43 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
+  # What every daily walk needs so that one that failed, or never ran, is noticed. Returns the job that walks.
+  def assert_daily_walk(name, walk_id, key)
+    doc = workflow(name)
+    assert_equal %w[schedule workflow_dispatch], triggers(doc).keys.sort, name
+    assert_equal({ "group" => "#{File.basename(name, '.yml')}-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}",
+                   "cancel-in-progress" => false }, doc.fetch("concurrency"), "#{name}: a later try never stops a walk")
+    jobs = doc.fetch("jobs")
+    due, walk, report = jobs.values_at("due", walk_id, "report")
+    step = ->(job, command) { job.fetch("steps").find { |each| each["run"] == "ruby scripts/daily-walks.rb #{key} #{command}" } }
+    assert_equal "${{ github.event_name == 'schedule' }}", step.(due, "due")&.fetch("if"), "#{name}: due asks about its own walk"
+    assert_equal "write", due.dig("permissions", "actions"), "#{name}: due cancels its run"
+    assert_equal "due", walk.fetch("needs"), name
+    refute walk.key?("if"), "#{name}: a skipped walk shows as a pass"
+    # Any condition on the jobs before it would leave a walk that failed or got no Mac, or a broken `due`, unreported.
+    assert_equal "${{ !cancelled() && github.ref == 'refs/heads/main' }}", report.fetch("if"), name
+    assert_equal ["due", walk_id], report.fetch("needs"), "#{name}: the report waits for the walk to end"
+    assert_equal "${{ needs.due.result }}", step.(report, "report")&.dig("env", "DUE"), "#{name}: the report is about its own walk"
+    assert_equal({ "contents" => "read", "actions" => "write", "issues" => "write" }, report.fetch("permissions"), name)
+    walk
+  end
+
   # A pull request's optional checks stop when it merges, so a walk of about 30 minutes would almost never finish there,
   # and After TestFlight gave main one turn in 13 hours. So it has a schedule, and nothing calls it.
   def test_two_phones_runs_on_its_own_daily_schedule
     callers = Dir[File.join(WORKFLOWS, "*.yml")].select { |path| File.read(path).include?("uses: ./.github/workflows/two-phones.yml") }
     assert_empty callers
-    doc = workflow("two-phones.yml")
-    assert_equal %w[schedule workflow_dispatch], triggers(doc).keys.sort
-    assert_equal false, doc.fetch("concurrency").fetch("cancel-in-progress"), "a later try never stops a walk"
-    jobs = doc.fetch("jobs")
-    walk = jobs.fetch("two-phones")
-    assert_equal "due", walk.fetch("needs")
-    refute walk.key?("if"), "a skipped walk shows as a pass"
+    walk = assert_daily_walk("two-phones.yml", "two-phones", "two-phones")
     assert_equal({ "group" => "spoonjoy-macos-lane-c3", "queue" => "max" }, walk.fetch("concurrency"))
-    assert_includes File.read(File.join(ROOT, "scripts/daily-walks.rb")), %(job: "#{walk.fetch('name')}")
-    # Any condition on the jobs before it would leave a walk that failed or got no Mac, or a broken `due`, unreported.
-    assert_equal "${{ !cancelled() && github.ref == 'refs/heads/main' }}", jobs.fetch("report").fetch("if")
+    assert_equal walk.fetch("name"), DailyWalks::WALKS.fetch("two-phones").job
   end
 
   # Merging stops a pull request's run of this too: it finished 4 times in about 100 (#536).
   def test_the_self_hosted_server_walk_runs_on_its_own_daily_schedule
-    doc = workflow("self-hosted-daily.yml")
-    assert_equal %w[schedule workflow_dispatch], triggers(doc).keys.sort
-    assert_equal false, doc.fetch("concurrency").fetch("cancel-in-progress"), "a later try never stops a walk"
-    jobs = doc.fetch("jobs")
-    walk = jobs.fetch("self-hosted-server")
+    walk = assert_daily_walk("self-hosted-daily.yml", "self-hosted-server", "self-hosted")
     assert_equal "./.github/workflows/self-hosted-server.yml", walk.fetch("uses")
-    assert_equal "due", walk.fetch("needs")
-    refute walk.key?("if"), "a skipped walk shows as a pass"
     journey = workflow("self-hosted-server.yml").fetch("jobs").fetch("self-hosted-journey").fetch("name")
-    assert_includes File.read(File.join(ROOT, "scripts/daily-walks.rb")), %(job: "#{walk.fetch('name')} / #{journey}")
-    assert_equal "${{ !cancelled() && github.ref == 'refs/heads/main' }}", jobs.fetch("report").fetch("if")
+    assert_equal "#{walk.fetch('name')} / #{journey}", DailyWalks::WALKS.fetch("self-hosted").job
     times = %w[two-phones.yml self-hosted-daily.yml].flat_map { |name| triggers(workflow(name)).fetch("schedule").map { |try| try.fetch("cron") } }
     assert_equal times.uniq, times, "the two walks share one lane, so they don't start together"
   end
