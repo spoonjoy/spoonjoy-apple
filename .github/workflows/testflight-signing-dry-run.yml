@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
+          ref: 8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -50,7 +50,7 @@ jobs:
       - name: Build pinned apple-distribution-kit
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 9e96f3b55e07ddea8214dc91a317810f5e5f323ad7bc59f86b3a5d39490f298c
+          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2
         run: |
           set -euo pipefail
           npm ci --loglevel=error

@@ -36,6 +36,7 @@ on:
 
 permissions:
   actions: read
+  checks: read
   contents: read
 
 concurrency:
@@ -104,9 +105,35 @@ jobs:
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
+  # On the very commit that goes out, on a Duo folded shut. The kit sends no iPhone build without it.
+  # Like the publish jobs, it waits in no lane: lane c's optional runs take hours.
+  feel:
+    name: Ouro Feel
+    needs: release-gate
+    if: needs.release-gate.outputs.publish == 'true'
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@2c0d0155c4dbff10a7fbf59dc465105b2b629aa1
+    with:
+      tooling-ref: 2c0d0155c4dbff10a7fbf59dc465105b2b629aa1
+      app-ref: ${{ needs.release-gate.outputs.source_sha }}
+      name: Spoonjoy
+      project: Spoonjoy.xcodeproj
+      scheme: Spoonjoy iOS
+      only-testing: SpoonjoyShoppingUITests/FeelUITests/testEveryScreenIsClearAndWhole
+      build-arguments: |
+        -configuration
+        BootstrapDebug
+      # It compiles only with Xcode 27.
+      runner: xcode-27
+      phones: '["iPhone Duo"]'
+      # The fixture kitchen: a signed-in account with recipes and cookbooks, from the app's cache, with no network.
+      before-tests: |
+        mkdir -p "$RUNNER_TEMP/dd/Build" && ln -sfn "$PRODUCTS" "$RUNNER_TEMP/dd/Build/Products"
+        scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only
+        for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done
+
   publish-internal:
     name: Publish internal TestFlight
-    needs: release-gate
+    needs: [release-gate, feel]
     if: needs.release-gate.outputs.publish == 'true'
     environment: internal-testflight
     runs-on: xcode-27
@@ -173,7 +200,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
+          ref: 8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -189,7 +216,7 @@ jobs:
         if: steps.candidate.outputs.superseded != 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 9e96f3b55e07ddea8214dc91a317810f5e5f323ad7bc59f86b3a5d39490f298c
+          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2
         run: |
           set -euo pipefail
           npm ci --loglevel=error
@@ -316,6 +343,7 @@ jobs:
         id: publish
         working-directory: release-source
         env:
+          GH_TOKEN: ${{ github.token }}
           SPOONJOY_TESTFLIGHT_SOURCE_ROOT: ${{ github.workspace }}/release-source
           SPOONJOY_TESTFLIGHT_BUILD_NUMBER: ${{ inputs.build_number }}
           SPOONJOY_TESTFLIGHT_SOURCE_SHA: ${{ steps.candidate.outputs.source_sha }}
@@ -444,7 +472,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
+          ref: 8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
@@ -460,7 +488,7 @@ jobs:
         if: steps.mac_target.outputs.build == 'true'
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 9e96f3b55e07ddea8214dc91a317810f5e5f323ad7bc59f86b3a5d39490f298c
+          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2
         run: |
           set -euo pipefail
           npm ci --loglevel=error

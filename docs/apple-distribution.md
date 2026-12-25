@@ -190,7 +190,10 @@ The workflow pins every external action to a full commit SHA. Its checkout of
 then built with pinned Node `22.17.1` from its lockfile under
 `.ci/apple-distribution-kit`. The complete generated `dist/` tree must match the
 audited aggregate SHA-256
-`9e96f3b55e07ddea8214dc91a317810f5e5f323ad7bc59f86b3a5d39490f298c`.
+`6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2`.
+Before the iPhone build is archived, the `Ouro Feel` job opens every screen of that
+exact commit on an iPhone Duo folded shut; if it fails, no iPhone build goes out, and
+the toolkit refuses the upload too.
 Only after the
 candidate verifier succeeds does the job prepare App Store Connect credentials,
 compute the next dynamic build number, archive the exact source, upload the IPA,
