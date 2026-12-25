@@ -167,18 +167,24 @@ jobs:
             -destination "$destination" -only-testing:SpoonjoyJourneys -derivedDataPath "$D/DerivedData" CODE_SIGNING_ALLOWED=NO > "$D/build-search.log" 2>&1 \
             || { grep -E "error:" "$D/build-search.log" | head -20 | tee -a "$D/search.log"; exit 1; }
           python3 .github/scripts/wait-for-simulator-settle.py "$udid" --booted-at "$booted_at" || true
-          for v in main no-focus no-scroll neither not-lazy main; do
-            a="$RUNNER_TEMP/search-secrets/$v-$RANDOM/accounts.json"
-            echo "== $v" | tee -a "$D/search.log"
-            scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 4 --out "$a" || continue
-            TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$a" TEST_RUNNER_SPOONJOY_PROBE_642="$v" \
+          { echo "### Searching inside a cookbook (#642)"; sed 's/^/- /' "$D/search.log"; } >> "$GITHUB_STEP_SUMMARY"
+          try() { # <variant>: succeeds when the journey passed; the result is in the summary at once
+            local a="$RUNNER_TEMP/search-secrets/$1-$RANDOM/accounts.json" out
+            scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 4 --out "$a" || { echo "- $1: no QA account" >> "$GITHUB_STEP_SUMMARY"; return 1; }
+            TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$a" TEST_RUNNER_SPOONJOY_PROBE_642="$1" \
               xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
               -destination "$destination" -only-testing:SpoonjoyJourneys/CookbooksJourney -derivedDataPath "$D/DerivedData" \
               -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-              -maximum-test-execution-time-allowance 360 -collect-test-diagnostics never 2>&1 | tee "$D/search-one.log" | grep -E "Test Case .*(passed|failed)|error: -" | cut -c1-260 | tee -a "$D/search.log"
-            scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$a"
-          done
-          { echo "### Searching inside a cookbook (#642)"; echo '```'; cat "$D/search.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              -maximum-test-execution-time-allowance 360 -collect-test-diagnostics never > "$D/search-one.log" 2>&1
+            out="$(grep -E "Test Case .*(passed|failed)|error: -" "$D/search-one.log" | cut -c1-260)"
+            echo "== $1: ${out:-no answer}"; echo "- $1: ${out:-no answer}" >> "$GITHUB_STEP_SUMMARY"
+            scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$a" || true
+            [[ "$out" == *" passed ("* ]]
+          }
+          if try main && try main; then echo "- It doesn't happen here: stopped." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if try neither; then try no-focus || true; try no-scroll || true; fi
+          try not-lazy || true
+          try main || true
       - name: The verdict
         if: ${{ always() }}
         run: |
