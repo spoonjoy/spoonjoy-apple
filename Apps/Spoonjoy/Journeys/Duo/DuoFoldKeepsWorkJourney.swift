@@ -97,11 +97,12 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         journey.tap(JourneyID.recipeDetailLogCook)
         journey.tap(JourneyID.cookLogStart)
         journey.enterText(note, into: JourneyID.cookLogNote)
-        // The caret goes in front of "lemon", and what is typed after each move has to land right there.
+        // The caret goes to the note's start by a tap (a closed Duo ignores XCUITest's arrow keys), then behind the "#",
+        // and what is typed after each move has to land right there.
         let field = journey.focusedField(JourneyID.cookLogNote)
-        field.typeKey(.leftArrow, modifierFlags: .option)
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.25)).tap()
         field.typeText("#")
-        note = note.replacingOccurrences(of: "lemon", with: "#lemon")
+        note = "#" + note
         journey.assertFieldValue(JourneyID.cookLogNote, equals: note)
         try capture("fold-cooklog-1-closed")
 
