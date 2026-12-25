@@ -283,7 +283,7 @@ module RerunUnplacedMacJobs
     end
   end
 
-  # Cancels every Native run with a stuck job, then waits for each to stop and reruns its failed jobs, or puts its pull
+  # Cancels each Native run with a stuck job that can still be rerun or put back, then waits for each to stop and reruns its failed jobs, or puts its pull
   # request back in the queue.
   def sweep(env = ENV)
     repo = env.fetch("GITHUB_REPOSITORY")
