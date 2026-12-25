@@ -10,8 +10,8 @@ name: Rerun unplaced macOS jobs
 #
 # Sometimes GitHub neither places such a job nor cancels it (#460's Reins journeys, over an hour on 2026-11-24).
 # Whenever a Native run finishes, the sweep restarts a pull request's Native run whose required macOS job has waited
-# over 100 minutes for a runner while fewer than 5 hosted macOS jobs run, and any Native run whose App bundle has waited
-# over 30 minutes for Ari's Mac, which may be offline. The schedule is only a fallback: GitHub
+# over 100 minutes for a runner while fewer than 5 hosted macOS jobs run, and the run of a pull request, main's newest
+# commit or a live queue entry whose App bundle has waited over 30 minutes for Ari's Mac, which may be offline. The schedule is only a fallback: GitHub
 # starts it 1 to 6 times a day, not every 10 minutes (#562). It also cancels a Native run whose pull request is closed
 # or has a newer commit, which nothing else does for a conflicted pull request.
 on:
