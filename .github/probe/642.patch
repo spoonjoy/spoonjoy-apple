@@ -1,0 +1,92 @@
+diff --git a/Apps/Spoonjoy/Journeys/Support/JourneyApp.swift b/Apps/Spoonjoy/Journeys/Support/JourneyApp.swift
+index c7d37eb2..9fb354c9 100644
+--- a/Apps/Spoonjoy/Journeys/Support/JourneyApp.swift
++++ b/Apps/Spoonjoy/Journeys/Support/JourneyApp.swift
+@@ -37,6 +37,7 @@ final class JourneyApp {
+         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+         // Animations and spinners never go idle for XCUITest, which then waits 60 seconds per action.
+         app.launchArguments.append(NativeJourneyAnimations.launchArgument)
++        app.launchEnvironment["SPOONJOY_PROBE_642"] = ProcessInfo.processInfo.environment["SPOONJOY_PROBE_642"]
+         app.launchEnvironment.merge(environment) { _, added in added }
+         app.launch()
+ 
+diff --git a/Apps/Spoonjoy/Shared/Design/KitchenTableTheme.swift b/Apps/Spoonjoy/Shared/Design/KitchenTableTheme.swift
+index 70721c0d..cae2e081 100644
+--- a/Apps/Spoonjoy/Shared/Design/KitchenTableTheme.swift
++++ b/Apps/Spoonjoy/Shared/Design/KitchenTableTheme.swift
+@@ -235,6 +235,20 @@ enum KitchenTableTheme {
+     }
+ }
+ 
++/// Probe for #642: which part of the cookbook page loses its match from the accessibility tree.
++enum Probe642 {
++    static let variant = ProcessInfo.processInfo.environment["SPOONJOY_PROBE_642"] ?? "main"
++    static let keepsFocus = !["no-focus", "neither"].contains(variant)
++    static let keepsScroll = !["no-scroll", "neither"].contains(variant)
++    static let isLazy = variant != "not-lazy"
++}
++
++private struct ProbeKeepsScroll: ViewModifier {
++    func body(content: Content) -> some View {
++        if Probe642.keepsScroll { content.ouroKeepsScroll("page") } else { content }
++    }
++}
++
+ struct KitchenTablePage<Content: View>: View {
+     let maxContentWidth: CGFloat
+     let bottomReserve: CGFloat
+@@ -264,7 +278,7 @@ struct KitchenTablePage<Content: View>: View {
+             .frame(maxWidth: maxContentWidth, alignment: .leading)
+             .frame(maxWidth: .infinity, alignment: .center)
+         }
+-        .ouroKeepsScroll("page")
++        .modifier(ProbeKeepsScroll())
+         .background(KitchenTableTheme.page.ignoresSafeArea())
+         .paperTopEdge()
+     }
+diff --git a/Apps/Spoonjoy/Shared/Views/CookbooksView.swift b/Apps/Spoonjoy/Shared/Views/CookbooksView.swift
+index 24017da6..420f9f02 100644
+--- a/Apps/Spoonjoy/Shared/Views/CookbooksView.swift
++++ b/Apps/Spoonjoy/Shared/Views/CookbooksView.swift
+@@ -629,6 +629,23 @@ struct CookbookDetailRouteView: View {
+     }
+ }
+ 
++private struct ProbeKeepsFocus: ViewModifier {
++    let focus: FocusState<Bool>.Binding
++    func body(content: Content) -> some View {
++        if Probe642.keepsFocus { content.ouroKeepsFocus(focus) } else { content }
++    }
++}
++
++private enum AnyLayoutOrLazy {
++    case lazy, plain
++    @ViewBuilder func stack(@ViewBuilder _ rows: () -> some View) -> some View {
++        switch self {
++        case .lazy: LazyVStack(alignment: .leading, spacing: 0, content: rows)
++        case .plain: VStack(alignment: .leading, spacing: 0, content: rows)
++        }
++    }
++}
++
+ private struct CookbookDetailView: View {
+     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+@@ -881,7 +898,7 @@ private struct CookbookDetailView: View {
+                     .accessibilityElement(children: .combine)
+                     .accessibilityIdentifier("cookbook.search.empty")
+                 }
+-                LazyVStack(alignment: .leading, spacing: 0) {
++                (Probe642.isLazy ? AnyLayoutOrLazy.lazy : .plain).stack {
+                     ForEach(Array(viewModel.recipes.enumerated()), id: \.element.id) { index, recipe in
+                         if visibleRecipeIDs.contains(recipe.id) {
+                             if recipe.id != firstVisibleID {
+@@ -925,7 +942,7 @@ private struct CookbookDetailView: View {
+                 .autocorrectionDisabled()
+                 .submitLabel(.search)
+                 .focused($isRecipeSearchFocused)
+-                .ouroKeepsFocus($isRecipeSearchFocused)
++                .modifier(ProbeKeepsFocus(focus: $isRecipeSearchFocused))
+                 .onSubmit { isRecipeSearchFocused = false }
+                 .accessibilityIdentifier("cookbook.search.field")
+             if !recipeQuery.isEmpty {

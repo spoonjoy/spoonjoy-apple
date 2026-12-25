@@ -24,7 +24,7 @@ jobs:
     # the posture driver beside it. Its screenshots of both Duo displays are the visual proof for the Duo.
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
-    timeout-minutes: 130
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -151,6 +151,34 @@ jobs:
           pass keyboard-hidden true $T/testFoldKeepsTheRecipeEditorJourney
           pass keyboard-shown false $T
           exit $failed
+      - name: Search a cookbook with each part taken out, for issue 642
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          D="$RUNNER_TEMP/duo"; xcrun simctl shutdown "${{ steps.sim.outputs.udid }}" || true
+          git apply .github/probe/642.patch || exit 1
+          destination="$(SPOONJOY_IOS_SIMULATOR_FAMILY=iphone python3 .github/scripts/resolve-ios-simulator-destination.py)" || exit 1
+          udid="${destination##*,id=}"; booted_at="$(date +%s)"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl list devices | grep -B40 "$udid" | grep -E "^-- iOS|$udid" | tail -2 | tee "$D/search.log"
+          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination "$destination" -only-testing:SpoonjoyJourneys -derivedDataPath "$D/DerivedData" CODE_SIGNING_ALLOWED=NO > "$D/build-search.log" 2>&1 \
+            || { grep -E "error:" "$D/build-search.log" | head -20 | tee -a "$D/search.log"; exit 1; }
+          python3 .github/scripts/wait-for-simulator-settle.py "$udid" --booted-at "$booted_at" || true
+          for v in main no-focus no-scroll neither not-lazy main; do
+            a="$RUNNER_TEMP/search-secrets/$v-$RANDOM/accounts.json"
+            echo "== $v" | tee -a "$D/search.log"
+            scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 4 --out "$a" || continue
+            TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$a" TEST_RUNNER_SPOONJOY_PROBE_642="$v" \
+              xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+              -destination "$destination" -only-testing:SpoonjoyJourneys/CookbooksJourney -derivedDataPath "$D/DerivedData" \
+              -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+              -maximum-test-execution-time-allowance 360 -collect-test-diagnostics never 2>&1 | tee "$D/search-one.log" | grep -E "Test Case .*(passed|failed)|error: -" | cut -c1-260 | tee -a "$D/search.log"
+            scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$a"
+          done
+          { echo "### Searching inside a cookbook (#642)"; echo '```'; cat "$D/search.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: The verdict
         if: ${{ always() }}
         run: |
@@ -191,7 +219,7 @@ jobs:
           done
       - name: Remove credentials
         if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/duo-secrets" "$RUNNER_TEMP/ipad-secrets"
+        run: rm -rf "$RUNNER_TEMP/duo-secrets" "$RUNNER_TEMP/ipad-secrets" "$RUNNER_TEMP/search-secrets"
       - name: Upload the Duo journey result bundle
         # Only after the old password is proven dead and no password was found in these files.
         if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
