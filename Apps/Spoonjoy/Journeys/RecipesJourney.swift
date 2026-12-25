@@ -52,7 +52,9 @@ final class RecipesJourney: JourneyTestCase {
         // UI: the lead's two actions keep their labels on one line, as on the web: "Start cooking" broke over two
         // lines on an iPhone, given half the row beside Recipe (parity-shots-iphone, run 51599533966).
         JourneyTruncation.assertOnOneLine(
-            journey, [JourneyID.kitchenRecipeCook, JourneyID.kitchenRecipeOpen], on: "The Kitchen's lead at the default text size"
+            journey,
+            [(JourneyID.kitchenRecipeCook, "Start cooking"), (JourneyID.kitchenRecipeOpen, "Recipe")],
+            on: "The Kitchen's lead at the default text size"
         )
 
         journey.useLargestAccessibilityTextOnNextLaunch()
