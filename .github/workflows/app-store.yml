@@ -63,9 +63,10 @@ jobs:
           sed 's/^/ios_/' "$RUNNER_TEMP/ios.out" >> "$GITHUB_OUTPUT"
           sed 's/^/mac_/' "$RUNNER_TEMP/mac.out" >> "$GITHUB_OUTPUT"
       # iPhone and Mac count builds separately, so each platform is its own call with its own tags and its own notes.
+      # @main, not a pinned commit, so a fix to the shared step reaches the next run.
       - name: iPhone and iPad
         if: steps.candidate.outputs.ios_send == 'true'
-        uses: ourostack/apple-distribution-kit/app-store@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
+        uses: ourostack/apple-distribution-kit/app-store@main
         with:
           bundle-id: app.spoonjoy
           platforms: IOS
@@ -77,7 +78,7 @@ jobs:
       - name: Mac
         # A stuck iPhone release must not hold the Mac's back.
         if: (success() || failure()) && steps.candidate.outputs.mac_send == 'true'
-        uses: ourostack/apple-distribution-kit/app-store@ee1f90babecb5aadbea4abe97c0fa30ddeb6d9f2
+        uses: ourostack/apple-distribution-kit/app-store@main
         with:
           bundle-id: app.spoonjoy
           platforms: MAC_OS
