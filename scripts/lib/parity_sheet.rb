@@ -40,7 +40,6 @@ module ParitySheet
   # closed: remove the entry so it stays closed). `strict_failures` reports both.
   GAPS = {
     ["web", "second-window"] => [:platform, "Web opens pages in browser tabs, not app windows"],
-    ["web", "recipe-checked"] => [:capture, "Web's capture is read-only; its checked row is in cooking-now-postures' recipe shots"],
     ["web", "cook-finish"] => [:product, "Web cook mode has no Finish cooking yet (spoonjoy/spoonjoy-v2#1233)"],
     ["native", "second-window", "iphone"] => [:platform, "An iPhone shows one window"],
     ["native", "second-window", "ipad-landscape"] => [:capture, "Shot upright only"],
