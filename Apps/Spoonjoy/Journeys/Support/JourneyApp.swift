@@ -725,9 +725,11 @@ final class JourneyApp {
         )
     }
 
-    /// A system edit-menu item (system copy, so it is matched by label).
+    /// A system edit-menu item (system copy, so it is matched by label). The iPad keyboard's shortcut bar has a Paste of
+    /// its own, there before the menu opens, which doesn't paste into the password field.
     private func editMenuItem(_ title: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'assistant'", title)).firstMatch
     }
 
     private func pastePassword(_ password: String, file: StaticString, line: UInt) {
@@ -742,6 +744,8 @@ final class JourneyApp {
         // it starts below the first screen, so it is scrolled into view before the tap too.
         scrollIntoView(field, dragsLeft: Self.scrollDrags)
         field.tap()
+        // A press while the focus is still moving here from the username opens no menu.
+        assertKeyboardFocus(in: query(JourneyID.signInPassword), named: "The password field", file: file, line: line)
         scrollIntoView(field, dragsLeft: Self.scrollDrags)
         field.press(forDuration: 1.2)
         let paste = editMenuItem(Self.pasteMenuTitle)
