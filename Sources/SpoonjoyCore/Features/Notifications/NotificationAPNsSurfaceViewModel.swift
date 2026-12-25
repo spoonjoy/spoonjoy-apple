@@ -116,7 +116,7 @@ public struct NotificationAPNsActionPlanner: Sendable {
 
     public init(
         connectivity: NotificationAPNsSurfaceConnectivity,
-        deliveryCapability: APNsDeliveryCapability = .developmentOnly(blocker: .localValidation),
+        deliveryCapability: APNsDeliveryCapability = .available,
         offlinePolicyDecision: @escaping NotificationAPNsOfflinePolicyDecision = NativeOfflineMutationPolicy.decision(for:),
         now: @escaping @Sendable () -> String = { ISO8601DateFormatter().string(from: Date()) }
     ) {
@@ -345,7 +345,7 @@ public struct NotificationAPNsSurfaceViewModel: Sendable {
         }
 
         switch deliveryBlockerState {
-        case .developmentOnly:
+        case .available, .developmentOnly:
             break
         case .blocked(let blocker):
             _ = blocker.ownerAction

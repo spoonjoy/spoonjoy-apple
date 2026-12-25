@@ -1879,6 +1879,7 @@ public enum ScenarioVerifier {
                 lastValidatedAt: Date(timeIntervalSince1970: 1_782_899_000)
             ),
             permissionState: .denied(lastCheckedAt: Date(timeIntervalSince1970: 1_782_899_000)),
+            deliveryCapability: .developmentOnly(blocker: .localValidation),
             source: .cache(serverRevision: .etag("scenario-apns"), lastValidatedAt: Date(timeIntervalSince1970: 1_782_899_000))
         )
         let viewModel = NotificationAPNsSurfaceViewModel(
@@ -1908,6 +1909,15 @@ public enum ScenarioVerifier {
             appVersion: "1.0.0",
             clientMutationID: "cm_scenario_apns_production"
         ))
+        let releaseRegister = try? NotificationAPNsActionPlanner(connectivity: .online).plan(.registerDevice(
+            deviceID: "scenario-device",
+            platform: .ios,
+            environment: .production,
+            token: "scenario-token",
+            deviceName: "Scenario iPhone",
+            appVersion: "1.0.0",
+            clientMutationID: "cm_scenario_apns_release"
+        ))
         let tokenAcquisition = try? offlinePlanner.planDeviceTokenAcquisition()
         let status = scenarioStatus(viewModel.notificationDraft == preferences &&
             viewModel.apnsRegistration?.registrationState == .registered &&
@@ -1915,12 +1925,13 @@ public enum ScenarioVerifier {
             viewModel.productionBlocker?.capability == AppleDeveloperProgramBlocker.capabilityName &&
             developmentRegister?.offlineFallbackMutation?.queueableKind == .apnsDeviceRegister &&
             productionRegister?.deliveryBlocker == localValidationBlocker &&
+            releaseRegister?.offlineFallbackMutation?.queueableKind == .apnsDeviceRegister &&
             tokenAcquisition?.onlineOnlyReason == .deviceTokenAcquisition)
 
         return ScenarioCheck(
             name: "notification APNs surface",
             status: status,
-            detail: "Notification APNs behavior restores cached preferences/status, blocks production APNs without AppleDeveloperProgram, and keeps permission/token acquisition online-only."
+            detail: "Notification APNs behavior restores cached preferences/status, registers a release build's device for production APNs, blocks it only without AppleDeveloperProgram, and keeps permission/token acquisition online-only."
         )
     }
 

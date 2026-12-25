@@ -5948,8 +5948,8 @@ struct NativeLiveStoreTests {
             registrationState: .registered,
             lastValidatedAt: validatedAt
         ))
-        #expect(viewModel.deliveryBlockerState == .developmentOnly(.localValidation))
-        #expect(viewModel.productionBlocker == .localValidation)
+        #expect(viewModel.deliveryBlockerState == .available)
+        #expect(viewModel.productionBlocker == nil)
         let onlineContent = content.copy(
             offlineIndicatorState: OfflineIndicatorState(display: .synced, dismissal: nil)
         )

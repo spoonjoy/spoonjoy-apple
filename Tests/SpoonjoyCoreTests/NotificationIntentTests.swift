@@ -501,6 +501,17 @@ struct NotificationIntentTests {
         let statusAction = resolver.openNotificationAPNsStatus(data: liveData)
         #expect(statusAction.deliveryBlocker == .localValidation)
         #expect(statusAction.onlineOnlyReason == nil)
+
+        // With nothing in the way, Siri just opens the screen: it has no note for the developer to read out.
+        let shippedStatus = resolver.openNotificationAPNsStatus(data: NotificationAPNsSurfaceData(
+            preferences: .disabled,
+            apnsRegistration: nil,
+            permissionState: .notDetermined,
+            source: .live(requestID: "req_notifications", validatedAt: Date(timeIntervalSince1970: 1_782_899_000))
+        ))
+        #expect(shippedStatus.deliveryBlocker == nil)
+        #expect(shippedStatus.blockerState == .available)
+        #expect(shippedStatus.route == .settings)
     }
 
     @Test("notification resolver merges partial Siri updates with current preferences")
