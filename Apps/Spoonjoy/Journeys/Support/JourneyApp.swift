@@ -684,9 +684,10 @@ final class JourneyApp {
         let margin: CGFloat = 24
         let top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
         var bottom = app.frame.maxY
-        if app.tabBars.firstMatch.exists {
-            bottom = min(bottom, app.tabBars.firstMatch.frame.minY)
-        }
+        // On a closed iPhone Duo the tab bar stands at the side, and leaves the bottom free.
+        let bars = [app.tabBars.firstMatch, element(JourneyID.cookingNowAccessoryBar)].filter(\.exists).map(\.frame.minY)
+        let middle = app.frame.midY
+        bottom = bars.filter { $0 > middle }.reduce(bottom, min)
         if app.keyboards.firstMatch.exists {
             // The keyboard's glass top edge sits about 70 pt above its reported frame.
             bottom = min(bottom, app.keyboards.firstMatch.frame.minY - 70)
