@@ -207,11 +207,15 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
 
   # Answers each capture with the next of `answers`: a message to refuse with, or the text GitHub sends.
   class AnsweringRunner
+    attr_reader :commands
+
     def initialize(*answers)
       @answers = answers
+      @commands = []
     end
 
-    def capture(*_arguments, **)
+    def capture(*arguments, **)
+      @commands << arguments.first(3).join(" ")
       answer = @answers.shift
       raise CandidateVerificationError, answer if answer.start_with?("command failed")
 
@@ -242,6 +246,36 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   def test_any_other_refusal_is_final
     refused = "command failed (gh api): gh: Not Found (HTTP 404)"
     assert_equal [refused, []], read_main(refused)
+  end
+
+  def test_the_fetch_of_main_and_the_note_download_wait_out_an_outage_too
+    git_down = "command failed (git fetch): fatal: unable to access 'https://github.com/o/r/': The requested URL returned error: 502"
+    Dir.mktmpdir do |dir|
+      waits = 0
+      evidence = lambda do |runner|
+        LiveCandidateEvidence.new(repository: "o/r", output_dir: dir, runner: runner, sleeper: ->(_) { waits += 1 })
+      end
+      runner = Class.new(AnsweringRunner) do
+        def capture(*arguments, **options)
+          # The checkout doesn't have main's commit yet.
+          return CommandRunner::Result.new(stdout: "", stderr: "", status: 128) if arguments[1] == "cat-file"
+
+          super
+        end
+      end.new(git_down, "", "")
+      capture_io { assert evidence.call(runner).main_ancestor?(SOURCE, MAIN) }
+      assert_equal ["git fetch --no-tags", "git fetch --no-tags", "git merge-base --is-ancestor"], runner.commands
+      assert_equal 1, waits
+
+      runner = AnsweringRunner.new(OUTAGE, OUTAGE, "")
+      # Nothing is downloaded here, so the missing note is what stops it once the download works.
+      capture_io do
+        evidence.call(runner).release_notes_path(7, "notes")
+      rescue CandidateVerificationError => error
+        refute_equal OUTAGE, error.message
+      end
+      assert_equal ["gh run download"] * 3, runner.commands
+    end
   end
 
   # Runs testflight.yml's own step against a gh that fails `failures` times first.
