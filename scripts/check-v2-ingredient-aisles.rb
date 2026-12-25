@@ -12,9 +12,9 @@
 #
 # --ref picks another v2 branch, tag or commit. --source reads a local file instead of GitHub.
 
-require "net/http"
 require "optparse"
-require "uri"
+
+require_relative "lib/v2_file"
 
 ROOT = File.expand_path("..", __dir__)
 LOCAL = File.join(ROOT, "docs/source/spoonjoy-v2-ingredient-aisles.json")
@@ -27,20 +27,7 @@ OptionParser.new do |parser|
   parser.on("--source FILE", "Read the contract from a local file instead of GitHub") { |file| options[:source] = File.expand_path(file) }
 end.parse!
 
-def fetch(url, attempts: 3)
-  uri = URI(url)
-  attempts.times do |attempt|
-    response = Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 15, read_timeout: 30) do |http|
-      http.get(uri.request_uri, "User-Agent" => "spoonjoy-apple-aisle-check")
-    end
-    return response.body.force_encoding(Encoding::UTF_8) if response.is_a?(Net::HTTPSuccess)
-    raise "#{url} answered #{response.code}" if response.is_a?(Net::HTTPNotFound) || attempt == attempts - 1
-  rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNRESET, SocketError
-    raise if attempt == attempts - 1
-  end
-end
-
-remote = options[:source] ? File.read(options[:source], encoding: "UTF-8") : fetch(format(REMOTE, ref: options[:ref]))
+remote = options[:source] ? File.read(options[:source], encoding: "UTF-8") : V2File.fetch(format(REMOTE, ref: options[:ref]))
 source_label = options[:source] || "spoonjoy-v2 #{options[:ref]}"
 
 if options[:update]

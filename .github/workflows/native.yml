@@ -124,6 +124,7 @@ jobs:
           ruby scripts/test/xray_expectations_test.rb
           ruby scripts/test/ouro_ui_pin_test.rb
           ruby scripts/test/live_journey_failure_test.rb
+          ruby scripts/test/v2_file_test.rb
           ruby scripts/test/journey_time_allowance_test.rb
           ruby scripts/test/parity_sheet_test.rb
           ruby scripts/test/release_workflow_test.rb
