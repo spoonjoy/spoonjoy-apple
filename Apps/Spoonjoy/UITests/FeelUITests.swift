@@ -178,6 +178,15 @@ final class FeelUITests: XCTestCase {
 
     /// Every screen a cook lands on keeps its content clear of the clock, the dock and the floating buttons, and its words
     /// whole, off the sides and meant for people. feel-phones.yml runs it on every current iPhone.
+    func testTrees() {
+        openApp()
+        let shopping = ShellNavigationDriver(app: app).tab("Shopping")
+        XCTAssertTrue(shopping.waitForExistence(timeout: 30))
+        shopping.tap()
+        Thread.sleep(forTimeInterval: 4)
+        saveTrees("shopping", app, in: self)
+    }
+
     func testEveryScreenIsClearAndWhole() {
         let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
         for screen in landings {
@@ -379,5 +388,23 @@ final class FeelUITests: XCTestCase {
             if toggle.waitForExistence(timeout: 30) { toggle.tap() }
         }
         feel.expect(feel.overlays([open]))
+    }
+}
+
+/// Throwaway: what accessibility reads on one calm screen, for counting how much it asks of somebody.
+@MainActor private func saveTrees(_ name: String, _ app: XCUIApplication, in test: XCTestCase) {
+    print("[ouro-feel] probe only: saving trees")
+    var last = ""
+    for look in 0...8 {
+        let now = app.debugDescription
+        if now == last { return }
+        last = now
+        print("<<<TREE \(name)-\(look)\n\(now)\nTREE>>>")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "tree-\(name)-\(look)"
+        shot.lifetime = .keepAlways
+        test.add(shot)
+        app.swipeUp(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1)
     }
 }
