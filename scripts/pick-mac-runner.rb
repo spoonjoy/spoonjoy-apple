@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 # Picks where Native's App bundle job runs: Ari's Mac (the self-hosted runner labelled spoonjoy-local-mac) when it is up
-# and idle, otherwise a hosted xcode-27 runner. GitHub's runs-on can't say "whichever is free", so the "Mac runner" job
-# decides and App bundle reads its output. A merge-queue run also waits behind one job there: on 2026-12-23 most of the
-# queue's App bundles sent to hosted runners were never placed, and a pull request's build here sent the next one back
-# to them.
+# and not too busy, otherwise a hosted xcode-27 runner. GitHub's runs-on can't say "whichever is free", so the "Mac
+# runner" job decides and App bundle reads its output. A run waits behind one job there, and a merge-queue run behind
+# two, so that a pull request's waiting build can't send the queue's to the hosted runners. None of 62 builds there took
+# over 9 minutes in the day to 2026-12-25 15:50Z, while 8 sent to hosted runners because this Mac was busy were never placed.
 #
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
 # <5-minute load>", written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted
@@ -22,14 +22,17 @@ module PickMacRunner
   MAX_RUN_WAIT_SECONDS = 1800
   # The heartbeat's own limit for low-disk, which it doesn't report while the Mac is busy.
   MIN_FREE_GIB = 20
-  # The 5-minute loads a merge-queue run accepts. Everything else needs "ready", which the heartbeat stops saying above
-  # 30. A high load is a risk, not a certain timeout: at 85 to 190 the four builds once took 32 minutes, past the job's
-  # timeout, but two App bundles finished in about 7 while the load reached 89 and 125.
+  # The 5-minute loads a run accepts. On an idle Mac only a merge-queue run goes above 30, where the heartbeat stops
+  # saying "ready". A high load is a risk, not a certain timeout: at 85 to 190 the four builds once took 32 minutes, past
+  # the job's timeout, but two App bundles finished in about 7 while the load reached 89 and 125.
   # Idle: on 2026-12-24 a load of 31 sent #599 to a hosted runner that never came. After readings of 31 to 40 the next 15
   # minutes averaged above 60 in 11 of 66 cases; after 41 to 60, in 28 of 65.
   MAX_IDLE_LOAD = 40
   # Busy: the build it is running raises the load. On 2026-12-23 two reached 38 and 56 and still took about 7 minutes.
   MAX_BUSY_LOAD = 60
+  # Unfinished jobs a run may wait behind there.
+  MAX_AHEAD = 1
+  MAX_AHEAD_OF_MERGE_QUEUE = 2
   ACTIVE_JOB_STATUSES = %w[queued in_progress waiting pending requested].freeze
 
   OWNER = "arimendelow"
@@ -55,8 +58,8 @@ module PickMacRunner
   # Returns [runner, reason]; runner is "local" or "hosted".
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts (run_started), not when this job runs, so the heartbeat's
   # age is measured from then. A heartbeat read more than MAX_RUN_WAIT_SECONDS ago says too little about the Mac now.
-  # A merge-queue run may wait for one job ahead of it, so a busy Mac with disk and load to spare is fine for it too, and
-  # so is an idle one the heartbeat calls loaded, up to MAX_IDLE_LOAD.
+  # A run may wait for a job ahead of it, so a busy Mac with disk and load to spare is fine. A merge-queue run may also
+  # use an idle one the heartbeat calls loaded, up to MAX_IDLE_LOAD.
   def choose(trusted:, heartbeat:, now:, active_local_jobs:, run_started: nil, merge_queue: false)
     return ["hosted", "this run may not use the local Mac"] unless trusted
 
@@ -70,17 +73,16 @@ module PickMacRunner
 
     age = read_at - at.to_i
     return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    max_load = { "loaded" => MAX_IDLE_LOAD, "busy" => MAX_BUSY_LOAD }[state]
+    max_load = { "loaded" => (MAX_IDLE_LOAD if merge_queue), "busy" => MAX_BUSY_LOAD }[state]
     has_room = max_load && free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= max_load
-    usable = state == "ready" || (merge_queue && has_room)
+    usable = state == "ready" || has_room
     return ["hosted", "the local Mac is #{state} (#{free} GiB free, load #{load || 'unknown'})"] unless usable
     return ["hosted", "the local Mac's state is unknown"] if active_local_jobs.nil?
-    if active_local_jobs > (merge_queue ? 1 : 0)
+    if active_local_jobs > (merge_queue ? MAX_AHEAD_OF_MERGE_QUEUE : MAX_AHEAD)
       return ["hosted", "#{active_local_jobs} job(s) already waiting for or running on the local Mac"]
     end
-    return ["local", "the merge queue waits for the one job ahead of it on the local Mac"] if active_local_jobs == 1
 
-    ["local", "the local Mac is idle (#{free} GiB free)"]
+    ["local", "#{active_local_jobs} job(s) ahead of it there (#{free} GiB free, load #{load || 'unknown'})"]
   end
 
   def gh_json(path)
