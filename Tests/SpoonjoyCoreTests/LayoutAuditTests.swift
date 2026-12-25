@@ -488,25 +488,31 @@ struct LayoutAuditTests {
         #expect(try JSONDecoder().decode(LayoutAuditElement.self, from: JSONEncoder().encode(measured)) == measured)
     }
 
-    private func button(_ identifier: String, _ label: String, _ frame: LayoutAuditRect) -> LayoutAuditElement {
-        LayoutAuditElement(index: 0, ancestors: [], role: .interactive, type: "button", identifier: identifier, label: label, frame: frame, viewport: nil, container: nil)
+    private func button(_ identifier: String, _ label: String, _ frame: LayoutAuditRect, viewport: LayoutAuditRect? = nil) -> LayoutAuditElement {
+        LayoutAuditElement(index: 0, ancestors: [], role: .interactive, type: "button", identifier: identifier, label: label, frame: frame, viewport: viewport, container: nil)
     }
 
-    @Test("a control whose whole label is drawn on two lines, one under the other, is wrapped")
+    @Test("a control whose whole label is drawn on two lines, one under the other, is wrapped, its icon read as a letter or not")
     func labelBrokenOverLinesIsWrapped() {
         let cook = button("kitchen.recipe.cook", "Start cooking", .init(x: 20, y: 600, width: 160, height: 64))
         let wrapped = LayoutAudit.wrappedLabels([cook], drawnText: [
             drawn("▶ Start", .init(x: 60, y: 608, width: 70, height: 22)),
             drawn("cooking", .init(x: 60, y: 634, width: 80, height: 22))
         ], screen: screen)
+        let iconAsLetter = LayoutAudit.wrappedLabels([cook], drawnText: [
+            drawn("D Start", .init(x: 40, y: 608, width: 90, height: 22)),
+            drawn("cooking", .init(x: 60, y: 634, width: 80, height: 22))
+        ], screen: screen)
 
         #expect(wrapped.map(\.identifier) == ["kitchen.recipe.cook"])
         #expect(wrapped.map(\.label) == ["Start cooking"])
+        #expect(iconAsLetter.map(\.identifier) == ["kitchen.recipe.cook"])
     }
 
-    @Test("a label on one line, words side by side, a row's parts or another control's words are not wrapped")
+    @Test("a label on one line, words side by side, a row's parts, another control's words or a control a scroll view cuts are not wrapped")
     func labelOnOneLineIsNotWrapped() {
         let cook = button("cook", "Start cooking", .init(x: 20, y: 600, width: 200, height: 52))
+        let cut = button("cut", "Start cooking", .init(x: 20, y: 600, width: 160, height: 64), viewport: .init(x: 0, y: 0, width: 400, height: 620))
         let row = button("row", "Lemon Herb Rice, Serves 4", .init(x: 0, y: 100, width: 400, height: 72))
         let save = button("save", "Save recipe", .init(x: 240, y: 600, width: 140, height: 64))
 
@@ -522,6 +528,10 @@ struct LayoutAuditTests {
         #expect(LayoutAudit.wrappedLabels([save], drawnText: [
             drawn("Start", .init(x: 260, y: 608, width: 60, height: 22)),
             drawn("cooking", .init(x: 260, y: 634, width: 80, height: 22))
+        ], screen: screen).isEmpty)
+        #expect(LayoutAudit.wrappedLabels([cut], drawnText: [
+            drawn("Start", .init(x: 60, y: 602, width: 60, height: 16)),
+            drawn("cooking", .init(x: 60, y: 634, width: 80, height: 22))
         ], screen: screen).isEmpty)
     }
 }
