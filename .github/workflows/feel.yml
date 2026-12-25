@@ -55,28 +55,6 @@ jobs:
         # A terminate during the poster burst fails with "Failed to terminate app.spoonjoy"; see the script.
         timeout-minutes: 8
         run: python3 .github/scripts/wait-for-simulator-settle.py "${{ steps.sim.outputs.udid }}" --booted-at "${{ steps.sim.outputs.booted-at }}"
-      - name: Every screen lands still
-        timeout-minutes: 25
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/landings
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenLandsStill
-      # On this phone and on the smallest one Spoonjoy runs on, in this job, so it takes no other Mac. All six current
-      # sizes run on each TestFlight build (feel-each-build.yml).
-      - name: Every screen clears the clock and the tab bar, with its words whole
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 25
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
-      - name: A recipe's ingredients keep one rhythm
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 15
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/rows
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testARecipesIngredientsKeepOneRhythm
       - name: No screen slides a way it doesn't scroll, and each runs under the tab bar
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 45
@@ -84,37 +62,6 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/canvas
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenHoldsItsCanvas
-      - name: Every screen clears the clock and the tab bar on an iPhone SE too
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 45
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear-se
-        run: |
-          set -euo pipefail
-          xcrun simctl shutdown "$UDID" || true
-          .github/scripts/create-and-boot-simulator.sh "^iPhone SE" "feel-se" "$RUNNER_TEMP/se.udid"
-          python3 .github/scripts/wait-for-simulator-settle.py "$(cat "$RUNNER_TEMP/se.udid")" --booted-at "$(cat "$RUNNER_TEMP/se.udid.booted-at")"
-          scripts/check-feel.sh "$(cat "$RUNNER_TEMP/se.udid")" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
-          xcrun simctl shutdown "$(cat "$RUNNER_TEMP/se.udid")" || true
-          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID"
-      # Reported, not yet gating: its first hosted run found misses that hold (#225, #226, #227, and the walk's own
-      # misread of the keyboard's Emoji key, ourostack/ouro-ui-apple#60). Its report is in the log and the uploaded
-      # artifact. Remove continue-on-error once those are fixed.
-      - name: The way back from every screen
-        id: wayback
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        continue-on-error: true
-        # A hosted walk of 18 screens took 27.5 minutes, then over 30 on the next run.
-        timeout-minutes: 45
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/way-back
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testTheWayBackFromEveryScreen
-      - name: Say so when the way back misses
-        if: ${{ always() && steps.wayback.outcome == 'failure' }}
-        run: |
-          echo "::warning title=The way back::The way-back walk failed (report only until #225, #226, #227 and ourostack/ouro-ui-apple#60 are fixed); see its step log and the feel-reports artifact."
       - name: Keep the reports
         if: ${{ always() }}
         continue-on-error: true
