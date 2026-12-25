@@ -71,16 +71,21 @@ public struct AppleDeveloperProgramBlocker: Codable, Equatable, Sendable {
 }
 
 public enum APNsDeliveryBlockerState: Equatable, Sendable {
+    /// Apple delivers to this app: the Spoonjoy team, its push entitlement and its signing all exist.
+    case available
     case developmentOnly(AppleDeveloperProgramBlocker)
     case blocked(AppleDeveloperProgramBlocker)
 }
 
 public enum APNsDeliveryCapability: Equatable, Sendable {
+    case available
     case developmentOnly(blocker: AppleDeveloperProgramBlocker)
     case blocked(AppleDeveloperProgramBlocker)
 
     public var blockerState: APNsDeliveryBlockerState {
         switch self {
+        case .available:
+            return .available
         case .developmentOnly(let blocker):
             return .developmentOnly(blocker)
         case .blocked(let blocker):
@@ -90,6 +95,8 @@ public enum APNsDeliveryCapability: Equatable, Sendable {
 
     public var productionBlocker: AppleDeveloperProgramBlocker? {
         switch self {
+        case .available:
+            return nil
         case .developmentOnly(let blocker), .blocked(let blocker):
             return blocker
         }
@@ -99,7 +106,7 @@ public enum APNsDeliveryCapability: Equatable, Sendable {
         switch (self, environment) {
         case (.developmentOnly(let blocker), .production):
             return blocker
-        case (.developmentOnly, .development):
+        case (.available, _), (.developmentOnly, .development):
             return nil
         case (.blocked(let blocker), _):
             return blocker
@@ -116,8 +123,15 @@ public enum NativeAPNSRuntimeDefaults {
 #endif
     }
 
+    /// Which of Apple's push services this build's device tokens belong to. It has to match SPOONJOY_APS_ENVIRONMENT in
+    /// the Xcode project, because each service refuses the other's tokens: Debug builds are signed for development, and
+    /// Release builds, which TestFlight and the App Store get, for production.
     public static var currentEnvironment: APNSEnvironment {
+#if DEBUG
         .development
+#else
+        .production
+#endif
     }
 }
 
@@ -132,7 +146,7 @@ public struct NotificationAPNsSurfaceData: Equatable, Sendable {
         preferences: SettingsNotificationPreferences,
         apnsRegistration: APNsRegistrationSummary?,
         permissionState: APNsPermissionState,
-        deliveryCapability: APNsDeliveryCapability = .developmentOnly(blocker: .localValidation),
+        deliveryCapability: APNsDeliveryCapability = .available,
         source: NotificationAPNsSurfaceDataSource
     ) {
         self.preferences = preferences
@@ -157,7 +171,7 @@ public struct LiveNotificationAPNsSurfaceRepository: NotificationAPNsSurfaceRepo
         transport: any SettingsSurfaceTransport = URLSessionSettingsSurfaceTransport(),
         configuration: APIClientConfiguration,
         permissionState: APNsPermissionState = .notDetermined,
-        deliveryCapability: APNsDeliveryCapability = .developmentOnly(blocker: .localValidation)
+        deliveryCapability: APNsDeliveryCapability = .available
     ) {
         self.transport = transport
         self.configuration = configuration
@@ -199,7 +213,7 @@ public struct SnapshotNotificationAPNsSurfaceRepository: NotificationAPNsSurface
         platform: NativeAPNSPlatform = NativeAPNSRuntimeDefaults.currentPlatform,
         apnsEnvironment: APNSEnvironment = NativeAPNSRuntimeDefaults.currentEnvironment,
         permissionState: APNsPermissionState = .notDetermined,
-        deliveryCapability: APNsDeliveryCapability = .developmentOnly(blocker: .localValidation),
+        deliveryCapability: APNsDeliveryCapability = .available,
         fallbackValidatedAt: Date
     ) {
         self.cache = cache
@@ -324,7 +338,7 @@ public extension NotificationAPNsSurfaceData {
         platform: NativeAPNSPlatform = NativeAPNSRuntimeDefaults.currentPlatform,
         apnsEnvironment: APNSEnvironment = NativeAPNSRuntimeDefaults.currentEnvironment,
         permissionState: APNsPermissionState = .notDetermined,
-        deliveryCapability: APNsDeliveryCapability = .developmentOnly(blocker: .localValidation),
+        deliveryCapability: APNsDeliveryCapability = .available,
         fallbackValidatedAt: Date
     ) -> NotificationAPNsSurfaceData? {
         let relevantRecords = snapshot.records.filter { record in

@@ -597,7 +597,7 @@ public struct NativeIntentActionResolver {
     public func updateNotificationPreferences(
         preferences: SettingsNotificationPreferences,
         connectivity: NotificationAPNsSurfaceConnectivity,
-        deliveryCapability: APNsDeliveryCapability = .developmentOnly(blocker: .localValidation),
+        deliveryCapability: APNsDeliveryCapability = .available,
         createdAt: String
     ) throws -> NativeIntentNotificationAction {
         let notificationPreferences: SettingsNotificationPreferences = preferences
@@ -620,7 +620,7 @@ public struct NativeIntentActionResolver {
         cookbookSaves: Bool?,
         fellowChefCooks: Bool?,
         connectivity: NotificationAPNsSurfaceConnectivity,
-        deliveryCapability: APNsDeliveryCapability = .developmentOnly(blocker: .localValidation),
+        deliveryCapability: APNsDeliveryCapability = .available,
         createdAt: String
     ) throws -> NativeIntentNotificationAction {
         let preferences = SettingsNotificationPreferences(
