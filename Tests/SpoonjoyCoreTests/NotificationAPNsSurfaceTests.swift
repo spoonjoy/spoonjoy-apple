@@ -546,9 +546,9 @@ struct NotificationAPNsSurfaceTests {
         #expect(developmentPlan.offlineFallbackMutation?.queueableKind == .apnsDeviceRegister)
     }
 
-    @Test("a TestFlight or App Store build registers its device for production notifications")
-    func releaseBuildRegistersItsDeviceForProduction() throws {
-        // `swift test` builds for Debug, so this names the environment a Release build uses.
+    @Test("nothing refuses to register a device for production notifications")
+    func productionRegistrationIsSent() throws {
+        // scripts/test/push_environment_test.rb checks which service each build names: this is always a Debug build.
         let plan = try NotificationAPNsActionPlanner(connectivity: .online).plan(.registerDevice(
             deviceID: "device_ios_1",
             platform: .ios,
