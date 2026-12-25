@@ -516,6 +516,26 @@ struct LayoutAuditTests {
         ], screen: screen) == .wrapped)
     }
 
+    @Test("an icon read as a letter between two words neither joins their rows nor counts as a row of its own")
+    func iconReadAsLetterIsLeftOutOfTheRows() {
+        let cook = button("Start cooking", .init(x: 20, y: 590, width: 200, height: 70))
+        // "Start" and "cooking" are 16 pt apart, more than half their 20 pt height, so they are two rows, though the "D"
+        // between them is within half a height of each.
+        let staggered = [
+            drawn("Start", .init(x: 40, y: 600, width: 50, height: 20)),
+            drawn("D", .init(x: 100, y: 608, width: 12, height: 20)),
+            drawn("cooking", .init(x: 120, y: 616, width: 70, height: 20))
+        ]
+        // An icon read on its own line above the label, which is whole on one line.
+        let iconAbove = [
+            drawn("D", .init(x: 100, y: 596, width: 12, height: 16)),
+            drawn("Start cooking", .init(x: 40, y: 620, width: 150, height: 20))
+        ]
+
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: staggered, screen: screen) == .wrapped)
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: iconAbove, screen: screen) == .oneLine)
+    }
+
     @Test("no text, part of the label, other words or a word split in two is unread, never one line")
     func labelNotReadWholeIsUnread() {
         let cook = button("Start cooking", .init(x: 20, y: 600, width: 160, height: 64))

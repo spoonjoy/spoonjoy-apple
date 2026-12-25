@@ -142,11 +142,13 @@ public enum LayoutAudit {
         case notFullyOnScreen
     }
 
-    /// Reads how `control`'s label is drawn. The lines recognized inside its frame, in reading order, must give exactly
-    /// its label's words (ignoring case, punctuation and a short mark such as an icon read as text) before the reading
-    /// counts as one line or wrapped; anything less is `unread`, so missing text never passes as one line. Large text
-    /// sizes wrap labels by design, so this is not part of `audit`: a journey asks for it at the default size, control
-    /// by control.
+    /// Reads how `control`'s label is drawn. Only the boxes of text recognized inside its frame that hold a word of the
+    /// label count: a box holding nothing but a short mark, such as an icon read as "D", is dropped from the words and
+    /// from the geometry alike. Those boxes fall into rows, top to bottom, each box joining a row only when it shares a
+    /// line with every box already in it. Read row by row, left to right, they must give exactly the label's words
+    /// (ignoring case and punctuation) before the reading counts: one row is one line, more is wrapped, and anything
+    /// else is `unread`, so missing text never passes as one line. Large text sizes wrap labels by design, so this is
+    /// not part of `audit`: a journey asks for it at the default size, control by control.
     public static func labelLines(
         of control: LayoutAuditElement,
         drawnText: [LayoutAuditDrawnText],
@@ -156,15 +158,23 @@ public enum LayoutAudit {
             return .notFullyOnScreen
         }
         let label = labelWords(control.label)
-        let lines = drawnText
-            .filter { control.frame.contains(point: $0.frame.center) }
-            .sorted { sameRow($0, $1) ? $0.frame.x < $1.frame.x : $0.frame.y < $1.frame.y }
-        let drawn = lines.flatMap { labelWords($0.text) }.filter { $0.count > 2 || label.contains($0) }
+        let words = { (box: LayoutAuditDrawnText) in Self.labelWords(box.text).filter { $0.count > 2 || label.contains($0) } }
+        let boxes = drawnText
+            .filter { control.frame.contains(point: $0.frame.center) && !words($0).isEmpty }
+            .sorted { ($0.frame.center.y, $0.frame.x) < ($1.frame.center.y, $1.frame.x) }
+        var rows: [[LayoutAuditDrawnText]] = []
+        for box in boxes {
+            if let row = rows.last, row.allSatisfy({ sameRow($0, box) }) {
+                rows[rows.count - 1].append(box)
+            } else {
+                rows.append([box])
+            }
+        }
+        let drawn = rows.flatMap { row in row.sorted { $0.frame.x < $1.frame.x }.flatMap(words) }
         guard !label.isEmpty, drawn == label else {
             return .unread
         }
-        let rowBreaks = zip(lines, lines.dropFirst()).filter { !sameRow($0, $1) }.count
-        return rowBreaks == 0 ? .oneLine : .wrapped
+        return rows.count == 1 ? .oneLine : .wrapped
     }
 
     private static func sameRow(_ first: LayoutAuditDrawnText, _ second: LayoutAuditDrawnText) -> Bool {
