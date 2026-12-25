@@ -376,7 +376,6 @@ private struct CookbookShelfBook: View {
                     .font(KitchenTableTheme.indexTitle)
                     .foregroundStyle(KitchenTableTheme.ink)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(row.recipeCountLabel)
                     .font(KitchenTableTheme.meta)
