@@ -51,10 +51,10 @@ jobs:
         if: ${{ github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ruby scripts/two-phone-walks.rb due
+        run: ruby scripts/daily-walks.rb two-phones due
 
   two-phones:
-    # scripts/two-phone-walks.rb finds the walk by this name.
+    # scripts/daily-walks.rb finds the walk by this name.
     name: Chef and cook on two phones
     needs: due
     runs-on: xcode-27
@@ -151,4 +151,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DUE: ${{ needs.due.result }}
-        run: ruby scripts/two-phone-walks.rb report
+        run: ruby scripts/daily-walks.rb two-phones report

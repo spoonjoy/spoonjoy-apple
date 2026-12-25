@@ -4,7 +4,8 @@ name: After TestFlight
 # here, on main's head, each time a TestFlight run finishes, so they don't start beside the publish jobs of the build
 # that run made. The chain is Native (push to main) -> TestFlight -> this. Every finished TestFlight
 # run triggers it, whether it published, skipped or failed, so a red Native on main still gets its optional checks.
-# Pull requests run the same workflows from Native instead (native.yml). The two-phone walk has its own schedule (two-phones.yml).
+# Pull requests run the same workflows from Native instead (native.yml). The two-phone walk and the self-hosted server
+# walk each have a schedule of their own (two-phones.yml, self-hosted-daily.yml).
 on:
   workflow_run:
     workflows: [TestFlight]

@@ -1,0 +1,68 @@
+name: Self-hosted server, daily
+
+# The app on a Spoonjoy server someone runs themselves (self-hosted-server.yml), on main once a day. Pull requests run it
+# too, but it is an optional check, and merging stops it: it finished 4 times in about 100 pull request runs, and nobody
+# saw that all 4 failed (#536). Here a failure opens an issue.
+on:
+  # The first try that gets a Mac is the day's walk, and a later try stops itself. Each is an hour after one of the
+  # two-phone walk's, which shares the lane; two-phones.yml says why these times.
+  schedule:
+    - cron: '17 18 * * *'
+    - cron: '17 21 * * *'
+    - cron: '17 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A scheduled try never stops one that is running. It waits for it, then sees whether a walk ran. A walk started by hand
+# always runs, so it has a group of its own.
+concurrency:
+  group: self-hosted-daily-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  due:
+    name: See whether a walk ran today
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Write: cancels this run when a walk already ran, so that a run that tests nothing doesn't show as a pass.
+      actions: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Cancel this run if a walk already ran today
+        if: ${{ github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby scripts/daily-walks.rb self-hosted due
+
+  self-hosted-server:
+    # scripts/daily-walks.rb finds the walk by this name and the called job's.
+    name: Self-hosted server
+    needs: due
+    uses: ./.github/workflows/self-hosted-server.yml
+
+  report:
+    name: Say how the walk went
+    needs: [due, self-hosted-server]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Write: cancels this run when the walk never got a Mac, so that it shows as not run.
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Open, update or close the walk's issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUE: ${{ needs.due.result }}
+        run: ruby scripts/daily-walks.rb self-hosted report
