@@ -11,31 +11,26 @@ struct ShoppingWithRecipeSources<ListContent: View>: View {
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
-
-    /// The narrowest container that shows the recipes pane beside the list.
-    private static var minimumTwoPaneWidth: CGFloat { 740 }
+    @State private var division: SpreadDivision?
 
     var body: some View {
         if isCompact {
             list()
         } else {
             GeometryReader { proxy in
-                if proxy.size.width >= Self.minimumTwoPaneWidth {
-                    HStack(spacing: 0) {
-                        list()
-                            .frame(maxWidth: .infinity)
-                        Rectangle()
-                            .fill(KitchenTableTheme.spreadGutterRule)
-                            .frame(width: 1)
-                            .ignoresSafeArea(edges: .bottom)
-                            .accessibilityHidden(true)
+                let layout = ShoppingRecipeSources.layout(width: Double(proxy.size.width), height: Double(proxy.size.height), division: division)
+                if layout.isSpread {
+                    KitchenTableSpread(layout: layout) {
+                        // The list has its own page margins; this widens the gutter side past the fold's shade.
+                        list().padding(.trailing, CGFloat(BookSpreadLayout.innerMargin - BookSpreadLayout.outerMargin))
+                    } trailing: {
                         ShoppingRecipeSourcesPane(sources: sources, openRecipe: openRecipe)
-                            .frame(width: min(360, proxy.size.width * 0.4))
                     }
                 } else {
                     list()
                 }
             }
+            .readingHingeDivision($division)
         }
     }
 
@@ -105,7 +100,6 @@ struct ShoppingRecipeSourcesPane: View {
                         .font(KitchenTableTheme.instructionBody.weight(.semibold))
                         .foregroundStyle(KitchenTableTheme.ink)
                         .multilineTextAlignment(.leading)
-                        .lineLimit(2)
                     Text(source.summary)
                         .font(KitchenTableTheme.uiLabel)
                         .foregroundStyle(source.remainingItemIDs.isEmpty ? KitchenTableTheme.herb : KitchenTableTheme.ink2)
@@ -128,5 +122,72 @@ struct ShoppingRecipeSourcesPane: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(source.title), \(source.summary)")
         .accessibilityHint("Opens the recipe.")
+    }
+}
+
+/// Shopping's Add from recipe: the cook's recipes, over the list. Picking one puts its ingredients on the list.
+struct ShoppingRecipePicker: View {
+    let recipes: [Recipe]
+    let addRecipe: (Recipe) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(ShoppingRecipeSources.matching(query, in: recipes), id: \.id) { recipe in
+                        row(recipe)
+                    }
+                }
+                .padding(.horizontal, KitchenTableTheme.pagePadding)
+                .padding(.bottom, KitchenTableTheme.pagePadding)
+            }
+            .overlay {
+                if ShoppingRecipeSources.matching(query, in: recipes).isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+            .background(KitchenTableTheme.page.ignoresSafeArea())
+            .tint(KitchenTableTheme.action)
+            .searchable(text: $query, prompt: "Search recipes")
+            .navigationTitle("Add from recipe")
+#if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+#endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
+        }
+#if os(macOS)
+        .frame(minWidth: 460, minHeight: 520)
+#endif
+    }
+
+    private func row(_ recipe: Recipe) -> some View {
+        let count = recipe.steps.flatMap(\.ingredients).count
+        return Button {
+            addRecipe(recipe)
+            dismiss()
+        } label: {
+            KitchenTableObjectRow(
+                title: recipe.title,
+                subtitle: count == 0 ? "No ingredients to add" : "\(count) ingredient\(count == 1 ? "" : "s")",
+                titleFont: KitchenTableTheme.indexTitle
+            ) {
+                if let url = recipe.displayCoverImageURL {
+                    RecipeCoverImage(url: url, title: recipe.title, showsFallbackLabel: false)
+                } else {
+                    RecipeInitialTile(title: recipe.title)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(count == 0)
+        .accessibilityHint("Adds its ingredients to the shopping list.")
+        .accessibilityIdentifier("shopping.pickRecipe")
     }
 }

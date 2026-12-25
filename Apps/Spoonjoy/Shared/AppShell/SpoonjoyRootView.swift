@@ -105,7 +105,8 @@ struct SpoonjoyRootView: View {
                         shoppingMutationFeedback: nil,
                         retryShoppingMutationRecovery: { .synced },
                         hasRecipes: !Self.truthy("SPOONJOY_SHOPPING_UI_TEST_NO_RECIPES", in: ProcessInfo.processInfo.environment),
-                        openSearch: Self.shoppingUITestNavigationNoOp,
+                        pickRecipe: Self.shoppingUITestNavigationNoOp,
+                        pickedRecipe: .constant(nil),
                         createRecipe: Self.shoppingUITestNavigationNoOp,
                         onDismissOfflineIndicator: Self.shoppingUITestNavigationNoOp
                     )

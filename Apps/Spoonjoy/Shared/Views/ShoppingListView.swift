@@ -32,7 +32,8 @@ struct ShoppingListView: View {
     private let shoppingMutationFeedback: ShoppingMutationFeedback?
     private let retryShoppingMutationRecovery: @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome
     private let hasRecipes: Bool
-    private let openSearch: () -> Void
+    private let pickRecipe: () -> Void
+    @Binding private var pickedRecipe: Recipe?
     private let createRecipe: () -> Void
     private let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
@@ -42,7 +43,8 @@ struct ShoppingListView: View {
         shoppingMutationFeedback: ShoppingMutationFeedback?,
         retryShoppingMutationRecovery: @escaping @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome,
         hasRecipes: Bool,
-        openSearch: @escaping () -> Void,
+        pickRecipe: @escaping () -> Void,
+        pickedRecipe: Binding<Recipe?>,
         createRecipe: @escaping () -> Void,
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void
     ) {
@@ -70,7 +72,8 @@ struct ShoppingListView: View {
         (self.actionDidPlan, self.shoppingMutationFeedback, self.retryShoppingMutationRecovery) = (
             actionDidPlan, shoppingMutationFeedback, retryShoppingMutationRecovery
         )
-        (self.hasRecipes, self.openSearch, self.createRecipe) = (hasRecipes, openSearch, createRecipe)
+        _pickedRecipe = pickedRecipe
+        (self.hasRecipes, self.pickRecipe, self.createRecipe) = (hasRecipes, pickRecipe, createRecipe)
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
     }
 
@@ -88,6 +91,7 @@ struct ShoppingListView: View {
             shoppingReceiptState
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+        .onChange(of: pickedRecipe?.id, initial: true) { addPickedRecipe() }
         .spoonjoyRemindersSend(remindersSender)
         .onChange(of: remindersSender.statusMessage) { _, message in
             if let message {
@@ -484,8 +488,27 @@ struct ShoppingListView: View {
         .accessibilityLabel(Self.addItemLabel)
     }
 
+    private func openRecipePicker() {
+        isItemFieldFocused = false
+        pickRecipe()
+    }
+
+    /// Adds the picked recipe the way the list makes its other changes, so a failed add can be retried here.
+    private func addPickedRecipe() {
+        guard let recipe = pickedRecipe else {
+            return
+        }
+        pickedRecipe = nil
+        runAction(.addRecipeIngredients(
+            recipeID: recipe.id,
+            scaleFactor: 1,
+            recipeIngredients: recipe.steps.flatMap(\.ingredients),
+            clientMutationID: clientMutationID(prefix: "shopping-recipe")
+        ))
+    }
+
     private var addFromRecipeButton: some View {
-        Button(action: openSearch) {
+        Button(action: openRecipePicker) {
             Label("Add from recipe", systemImage: "book")
         }
         .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
@@ -502,7 +525,7 @@ struct ShoppingListView: View {
     /// The phone composer keeps the recipe action beside the add button as an icon, so it costs no row.
     @ViewBuilder private var compactRecipeActionButton: some View {
         if hasRecipes {
-            Button(action: openSearch) {
+            Button(action: openRecipePicker) {
                 Label("Add from recipe", systemImage: "book")
                     .labelStyle(.iconOnly)
                     .font(.headline)
@@ -527,7 +550,7 @@ struct ShoppingListView: View {
 
     @ViewBuilder private var recipeActionButton: some View {
         if isAccessibilityLayout && hasRecipes {
-            Button(action: openSearch) {
+            Button(action: openRecipePicker) {
                 Label("Recipes", systemImage: "book")
             }
             .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
