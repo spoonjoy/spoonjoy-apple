@@ -131,7 +131,8 @@ struct RecipeCatalogDetailTests {
             recipeID: recipe.id, clientMutationID: "cm_waiting", note: "Later.", nextTime: nil,
             cookedAt: nil, photoURL: nil, useAsRecipeCover: false, createdAt: "2026-06-27T15:00:00.000Z"
         )
-        let unsent = Self.cook(like: kept, id: try #require(waiting.optimisticSpoonID), recipeID: recipe.id)
+        let waitingID = try #require(waiting.optimisticSpoonID)
+        let unsent = Self.cook(like: kept, id: waitingID, recipeID: recipe.id)
 
         let missed = recipe.replacingRecentSpoons([kept, gone, unsent])
             .missedCookDeletions(serverCooks: [kept], queuedMutations: [waiting], at: "2026-06-28T15:00:00.000Z")
