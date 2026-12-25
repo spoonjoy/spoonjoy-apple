@@ -1573,6 +1573,16 @@ struct APITransportTests {
         }
     }
 
+    @Test("a refused field is named in the server's own words, not as invalid fields")
+    func refusedFieldsSayWhatIsWrong() throws {
+        let refused = Data(#"{"ok":false,"requestId":"req_title","error":{"code":"validation_error","message":"Invalid recipe fields","status":400,"details":{"fieldErrors":{"title":"You already have an active recipe with this title"}}}}"#.utf8)
+        guard case .failure(let error) = try APIEnvelope<JSONValue>.decodeResult(refused) else {
+            Issue.record("Expected a refusal.")
+            return
+        }
+        #expect(error.message == "You already have an active recipe with this title")
+    }
+
     @Test("HTTP failure status wins over successful JSON envelopes")
     func httpFailureStatusWinsOverSuccessfulJSONEnvelopes() async throws {
         let session = RecordingURLSession(
