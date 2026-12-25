@@ -109,19 +109,22 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
-  # A pull request's optional checks stop when it merges, so a walk of about 30 minutes would almost never finish there.
-  # On main it queues for a Mac only after Feel, and runs whatever Feel found.
-  def test_two_phones_runs_only_on_main_and_after_feel
-    callers = Dir[File.join(WORKFLOWS, "*.yml")].select do |path|
-      YAML.safe_load(File.read(path)).fetch("jobs").values.any? { |job| job["uses"] == "./.github/workflows/two-phones.yml" }
-    end
-    assert_equal ["after-testflight.yml"], callers.map { |path| File.basename(path) }
-    job = workflow("after-testflight.yml").fetch("jobs").fetch("two-phones")
-    assert_equal %w[commit feel], job.fetch("needs")
-    assert_equal "${{ !cancelled() && needs.commit.result == 'success' }}", job.fetch("if")
+  # A pull request's optional checks stop when it merges, so a walk of about 30 minutes would almost never finish there,
+  # and After TestFlight gave main one turn in 13 hours. So it has a schedule, and nothing calls it.
+  def test_two_phones_runs_on_its_own_daily_schedule
+    callers = Dir[File.join(WORKFLOWS, "*.yml")].select { |path| File.read(path).include?("uses: ./.github/workflows/two-phones.yml") }
+    assert_empty callers
     doc = workflow("two-phones.yml")
-    assert_equal %w[workflow_call workflow_dispatch], triggers(doc).keys.sort
-    assert_includes doc.fetch("jobs").fetch("two-phones").fetch("concurrency").fetch("group"), "spoonjoy-macos-lane-c3"
+    assert_equal %w[schedule workflow_dispatch], triggers(doc).keys.sort
+    assert_equal false, doc.fetch("concurrency").fetch("cancel-in-progress"), "a later try never stops a walk"
+    jobs = doc.fetch("jobs")
+    walk = jobs.fetch("two-phones")
+    assert_equal "due", walk.fetch("needs")
+    refute walk.key?("if"), "a skipped walk shows as a pass"
+    assert_equal({ "group" => "spoonjoy-macos-lane-c3", "queue" => "max" }, walk.fetch("concurrency"))
+    assert_includes File.read(File.join(ROOT, "scripts/two-phone-walks.rb")), %(JOB = "#{walk.fetch('name')}")
+    # Any condition on the jobs before it would leave a walk that failed or got no Mac, or a broken `due`, unreported.
+    assert_equal "${{ !cancelled() && github.ref == 'refs/heads/main' }}", jobs.fetch("report").fetch("if")
   end
 
   # Runs the gate's script with a fake gh that answers with the given earlier runs of this commit, and returns
