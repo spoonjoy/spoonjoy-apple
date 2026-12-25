@@ -158,15 +158,19 @@ class OptionalChecksWaitTest < Minitest::Test
   end
 
   # Its first two runs found no published build, skipped the phones and showed as a pass (51689211561, 51694093915).
-  def test_a_builds_phone_checks_cancel_themselves_when_no_build_was_published
+  # A retried TestFlight run finishes again, so a build that a run already has is not tested twice.
+  def test_a_builds_phone_checks_cancel_themselves_when_there_is_no_new_build
     script = workflow("feel-each-build.yml").dig("jobs", "build", "steps", 0, "run")
     refute workflow("feel-each-build.yml").dig("jobs", "feel").key?("if"), "a skipped Feel job shows as a pass"
-    find = lambda do |conclusion|
+    find = lambda do |conclusion, others = []|
       steps = [{ "name" => "Publish exact candidate to Spoonjoy Internal", "conclusion" => conclusion }]
       Dir.mktmpdir do |dir|
         File.write(File.join(dir, "jobs.json"), JSON.generate("jobs" => [{ "name" => "Publish internal TestFlight", "steps" => steps }]))
+        runs = [{ "id" => 9, "conclusion" => nil }, *others].map { |run| { "display_title" => "Feel of TestFlight #{'a' * 40}", "html_url" => "u" }.merge(run) }
+        File.write(File.join(dir, "runs.json"), JSON.generate("workflow_runs" => runs))
         File.write(File.join(dir, "gh"), <<~SH)
           #!/bin/bash
+          [[ "$1" == api && "$2" == */feel-each-build.yml/runs* ]] && exec jq -r "$4" "#{dir}/runs.json"
           [[ "$1" == api ]] && exec jq -r "$4" "#{dir}/jobs.json"
           echo "$*" > "#{dir}/cancelled"
         SH
@@ -180,7 +184,11 @@ class OptionalChecksWaitTest < Minitest::Test
       end
     end
     assert_equal [true, nil, "sha=#{'a' * 40}"], find.("success")
-    assert_equal [false, "run cancel 9 --repo o/r", nil], find.("skipped")
+    untested = [false, "run cancel 9 --repo o/r", nil]
+    assert_equal untested, find.("skipped")
+    [nil, "success", "failure"].each { |earlier| assert_equal untested, find.("success", [{ "id" => 7, "conclusion" => earlier }]) }
+    assert find.("success", [{ "id" => 7, "conclusion" => "cancelled" }]).first, "that run tested nothing"
+    assert find.("success", [{ "id" => 7, "display_title" => "Feel of TestFlight #{'b' * 40}", "conclusion" => "success" }]).first, "another build"
   end
 
   # A build goes on to the App Store only when its own commit passed Launch smoke, so TestFlight runs it for the
