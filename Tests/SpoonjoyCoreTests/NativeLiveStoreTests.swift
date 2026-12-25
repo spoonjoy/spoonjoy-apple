@@ -1911,6 +1911,89 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("a cook deleted online leaves the saved copy too, so it is gone from every screen")
+    func cookDeletedOnlineLeavesTheSavedCopy() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = InMemoryTokenVault()
+            try await vault.saveClientID("client_live")
+            try await vault.saveSession(try AuthSession(
+                clientID: "client_live",
+                accessToken: "sj_access_expired",
+                refreshToken: "sj_refresh_original",
+                tokenType: "Bearer",
+                expiresAt: Self.now.addingTimeInterval(-60),
+                scope: NativeAuthSession.defaultScope,
+                accountID: "chef_ari"
+            ))
+            let cook = RecipeDetailRecentSpoon(
+                id: "spoon_logged_offline",
+                chefID: "chef_ari",
+                recipeID: "recipe_cooked",
+                cookedAt: Self.isoString(Self.now),
+                photoURL: nil,
+                note: "Too salty.",
+                nextTime: nil,
+                deletedAt: nil,
+                createdAt: Self.isoString(Self.now),
+                updatedAt: Self.isoString(Self.now),
+                chef: ChefSummary(id: "chef_ari", username: "ari")
+            )
+            let recipe = Self.sampleRecipe(id: "recipe_cooked", title: "Cooked Pasta", recentSpoons: [cook])
+            let syncStore = InMemoryNativeSyncStore(
+                accountID: "chef_ari",
+                environment: .production,
+                checkpoint: nil,
+                queue: NativeMutationQueue(),
+                cachedRecords: [
+                    NativeSyncCachedRecord(kind: .recipe, resourceID: recipe.id, payload: try Self.jsonValue(recipe), serverRevision: .updatedAt(recipe.updatedAt))
+                ]
+            )
+            // Deleting a cook doesn't change its recipe, so the sync that follows says nothing about either.
+            let syncData = try Self.sampleSyncData(
+                recipe: Self.sampleRecipe(id: "recipe_other", title: "Other Pasta"),
+                shoppingItem: nil,
+                accountID: "chef_ari"
+            )
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData)),
+                recipeEditorAPITransport: { refresher in
+                    RefreshingRecipeEditorAPITransport(
+                        refresher: refresher,
+                        expectedMethod: .delete,
+                        expectedPathComponents: ["api", "v1", "recipes", recipe.id, "spoons", cook.id]
+                    )
+                }
+            )
+            await liveStore.bootstrap()
+            #expect(liveStore.bootstrapState.contentState.profileRecentSpoons(chefID: "chef_ari").map(\.id) == [cook.id])
+
+            let plan = try SpoonCookLogViewModel(
+                recipeID: recipe.id,
+                data: SpoonCookLogData(spoons: [cook], nextCursor: nil, hasMore: false),
+                currentChefID: "chef_ari",
+                queuedMutations: [],
+                conflicts: [],
+                connectivity: .online,
+                now: { Self.isoString(Self.now) }
+            ).plan(.delete(spoonID: cook.id, clientMutationID: "cm_delete_cook"))
+            try await liveStore.executeRecipeEditorRequest(
+                try #require(plan.remoteRequestBuilder),
+                making: plan.offlineFallbackMutation
+            )
+
+            let saved = try #require(liveStore.bootstrapState.contentState.recipe(id: recipe.id))
+            #expect(RecipeDetailScreenViewModel(recipe: saved).spoonSummary.rows.isEmpty)
+            // The page may still hold the cook it loaded before the deletion.
+            #expect(RecipeDetailScreenViewModel(recipe: saved).keepingCooks([cook]).spoonSummary.rows.isEmpty)
+            #expect(liveStore.bootstrapState.contentState.profileRecentSpoons(chefID: "chef_ari").isEmpty)
+            #expect((try await syncStore.loadQueue()).mutations.isEmpty)
+        }
+    }
+
+    @MainActor
     @Test("live store create request returns the new recipe id and refreshes content")
     func liveStoreCreateRequestReturnsNewRecipeID() async throws {
         try await withTemporaryLiveStoreDirectory { directory in

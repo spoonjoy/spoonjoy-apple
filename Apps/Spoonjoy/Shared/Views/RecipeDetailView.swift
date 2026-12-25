@@ -104,6 +104,8 @@ struct RecipeDetailRouteView: View {
     let openRoute: (AppRoute) -> Void
     let performRecipeAction: @MainActor @Sendable (RecipeActionPlan) async throws -> Void
     let performSpoonCookLogAction: @MainActor @Sendable (SpoonCookLogMutationPlan) async throws -> Void
+    /// Told every cook the server has for this recipe, so the saved copy can drop one deleted elsewhere.
+    let serverCooksDidLoad: @MainActor ([RecipeDetailRecentSpoon]) async -> Void
     let recordSpoonCookLogDraft: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void
     let discardSpoonCookLogConflict: @MainActor @Sendable (String) async throws -> Void
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
@@ -142,6 +144,7 @@ struct RecipeDetailRouteView: View {
         openRoute: @escaping (AppRoute) -> Void,
         performRecipeAction: @escaping @MainActor @Sendable (RecipeActionPlan) async throws -> Void,
         performSpoonCookLogAction: @escaping @MainActor @Sendable (SpoonCookLogMutationPlan) async throws -> Void,
+        serverCooksDidLoad: @escaping @MainActor ([RecipeDetailRecentSpoon]) async -> Void,
         recordSpoonCookLogDraft: @escaping @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void,
         discardSpoonCookLogConflict: @escaping @MainActor @Sendable (String) async throws -> Void,
         performShoppingAction: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
@@ -164,6 +167,7 @@ struct RecipeDetailRouteView: View {
         self.openRoute = openRoute
         self.performRecipeAction = performRecipeAction
         self.performSpoonCookLogAction = performSpoonCookLogAction
+        self.serverCooksDidLoad = serverCooksDidLoad
         self.recordSpoonCookLogDraft = recordSpoonCookLogDraft
         self.discardSpoonCookLogConflict = discardSpoonCookLogConflict
         self.performShoppingAction = performShoppingAction
@@ -269,6 +273,9 @@ struct RecipeDetailRouteView: View {
             )
             routeState = .loaded(RecipeDetailScreenViewModel(result: detailResult, context: context(detailResult.recipe)))
             errorMessage = nil
+            if let cooks {
+                await serverCooksDidLoad(cooks)
+            }
         } catch {
             // `RecipePageFailure` (SpoonjoyCore) names the failure, as Ouro Reins' not-found page does.
             if !hasVisibleCurrentRecipe, load == latestLoad {

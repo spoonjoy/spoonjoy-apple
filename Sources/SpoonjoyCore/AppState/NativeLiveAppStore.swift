@@ -2595,7 +2595,8 @@ public final class NativeLiveAppStore: ObservableObject {
         await bootstrap()
     }
 
-    public func executeRecipeEditorRequest(_ request: APIRequestBuilder) async throws {
+    /// Sends a change made online. `change` is the same change as the queue would hold it.
+    public func executeRecipeEditorRequest(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
         let session = try await dependencies.authSessionRepository.validSession()
         configuration = APIClientConfiguration(
             baseURL: dependencies.configuration.baseURL,
@@ -2611,7 +2612,33 @@ public final class NativeLiveAppStore: ObservableObject {
             configuration: configuration,
             decode: JSONValue.self
         )
+        // The change is made, so a failed cache write must not report it as failed.
+        try? await recordSentCookChanges(change.map { [$0] } ?? [])
         await bootstrap()
+    }
+
+    /// Makes edits and deletions of cooks the server already has in the saved recipes too. Account sync never brings a
+    /// changed cook, so without this a deleted one comes back from the saved copy. A new cook is left out: only the
+    /// server knows its ID.
+    public func recordSentCookChanges(_ changes: [NativeQueuedMutation]) async throws {
+        let changes = changes.filter { [.spoonUpdate, .spoonDelete].contains($0.queueableKind) }
+        guard !changes.isEmpty else {
+            return
+        }
+        let scope = currentQueueScope()
+        try await dependencies.syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
+            let cachePatch = try NativeSyncEngine.drainedCachePatch(drainedMutations: changes, snapshot: snapshot, accountID: scope.accountID)
+            return NativeQueueUpdate(
+                queue: snapshot.queue,
+                upsertingCachedRecords: cachePatch.upserting,
+                deletingCachedRecordKeys: cachePatch.deletingCacheKeys
+            )
+        }
+        let fallbackChef = optimisticRecipeChef
+        let recipes = changes.reduce(currentContentState.recipes) { recipes, change in
+            change.applyingOptimisticRecipeMutation(to: recipes, fallbackChef: fallbackChef, now: change.createdAt)
+        }
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(recipes: recipes)))
     }
 
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can

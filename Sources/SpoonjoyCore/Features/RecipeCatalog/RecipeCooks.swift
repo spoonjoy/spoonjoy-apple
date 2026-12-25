@@ -25,9 +25,11 @@ public extension Recipe {
 
     /// This recipe with the cooks a page already loaded for it. The server's account sync sends recipes without their
     /// cooks, so a saved copy would otherwise empty the list. The loaded version of a cook wins, since a saved copy can
-    /// hold an older one. Changes still waiting to be sent are made by `SpoonCookLogViewModel.rows`.
+    /// hold an older one, unless the saved copy says it was deleted since. Changes still waiting to be sent are made by
+    /// `SpoonCookLogViewModel.rows`.
     func keepingCooks(_ loaded: [RecipeDetailRecentSpoon]) -> Recipe {
-        let ours = loaded.filter { $0.recipeID == id }
+        let deleted = Set(recentSpoons.filter { $0.deletedAt != nil }.map(\.id))
+        let ours = loaded.filter { $0.recipeID == id && !deleted.contains($0.id) }
         guard !ours.isEmpty else {
             return self
         }
@@ -37,6 +39,19 @@ public extension Recipe {
             let rhs = $1.cookedAt ?? $1.createdAt
             return lhs == rhs ? $0.id > $1.id : lhs > rhs
         })
+    }
+
+    /// The deletions this saved copy missed: its cooks that the server's full list no longer has, such as one deleted
+    /// on the web. A cook still waiting to be sent isn't on the server yet, so it isn't one of them.
+    func missedCookDeletions(
+        serverCooks: [RecipeDetailRecentSpoon],
+        queuedMutations: [NativeQueuedMutation],
+        at deletedAt: String
+    ) -> [NativeQueuedMutation] {
+        let known = Set(serverCooks.map(\.id) + queuedMutations.compactMap(\.optimisticSpoonID))
+        return recentSpoons.filter { $0.deletedAt == nil && !known.contains($0.id) }.map {
+            .spoonDelete(recipeID: id, spoonID: $0.id, clientMutationID: "missed-\($0.id)", createdAt: deletedAt)
+        }
     }
 }
 
