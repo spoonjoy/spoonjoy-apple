@@ -222,6 +222,13 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         XCTAssertTrue(comesIntoView(journey.element(JourneyID.recipeDetailCover)), "The recipe did not open at its photo. Screen: \(journey.screen)")
         journey.swipeUpUntilHittable(phoneStep, swipesLeft: 14)
         XCTAssertTrue(phoneStep.isHittable, "Step 9 did not scroll into view. Screen: \(journey.screen)")
+        // What is kept is the top of the screen, so the step goes there: lower down, a shorter screen leaves it out.
+        phoneStep.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1,
+            thenDragTo: journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.5
+        )
         try capture("fold-scroll-1-closed")
 
         // UI: opened, the spread's method page shows that step.
