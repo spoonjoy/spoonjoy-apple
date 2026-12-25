@@ -6,6 +6,7 @@ jobs:
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
       phones: '["iPhone 17"]'
+      runner: xcode-27
       name: Spoonjoy
       project: Spoonjoy.xcodeproj
       scheme: Spoonjoy iOS
