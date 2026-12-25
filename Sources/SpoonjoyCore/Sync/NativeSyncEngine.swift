@@ -14,6 +14,15 @@ public struct NativeSyncData: Decodable, Equatable, Sendable {
     public let entries: [NativeSyncEntry]
     public let nextCursor: PaginationCursor?
     public let hasMore: Bool
+    /// What the server called itself, when the app filed the page under the server's address instead (`scoped(to:)`).
+    var serverEnvironment: NativeCacheEnvironment?
+
+    private enum CodingKeys: String, CodingKey {
+        case freshness
+        case entries
+        case nextCursor
+        case hasMore
+    }
 }
 
 public struct NativeSyncFreshness: Decodable, Equatable, Sendable {
@@ -53,7 +62,8 @@ extension NativeSyncData {
             ),
             entries: entries,
             nextCursor: nextCursor,
-            hasMore: hasMore
+            hasMore: hasMore,
+            serverEnvironment: freshness.environment
         )
     }
 }
@@ -515,6 +525,12 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
             queue = NativeMutationQueueParking.merged([queue, unbound])
             parkedQueues = NativeMutationQueueParking.replacingUnboundQueue(environment: environment, with: NativeMutationQueue(), in: parkedQueues)
         }
+        // Builds before #536 filed this account's Siri and Shortcuts edits under the server's own word for itself.
+        if let serverEnvironment = syncData.serverEnvironment {
+            let misfiled = NativeMutationQueueParking.taking(accountID: accountID, environment: serverEnvironment, from: parkedQueues)
+            queue = NativeMutationQueueParking.merged([misfiled.queue, queue])
+            parkedQueues = misfiled.parked
+        }
 
         var upserted: [String] = []
         var removed: [String] = []
@@ -765,6 +781,12 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         if !unbound.mutations.isEmpty {
             queue = try resolved(NativeMutationQueueParking.merged([queue, unbound]))
             parkedQueues = NativeMutationQueueParking.replacingUnboundQueue(environment: environment, with: NativeMutationQueue(), in: parkedQueues)
+        }
+        // Builds before #536 filed this account's Siri and Shortcuts edits under the server's own word for itself.
+        if let serverEnvironment = syncData.serverEnvironment {
+            let misfiled = NativeMutationQueueParking.taking(accountID: accountID, environment: serverEnvironment, from: parkedQueues)
+            queue = try resolved(NativeMutationQueueParking.merged([misfiled.queue, queue]))
+            parkedQueues = misfiled.parked
         }
 
         var upserted: [String] = []

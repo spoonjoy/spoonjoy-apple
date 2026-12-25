@@ -78,6 +78,16 @@ enum NativeMutationQueueParking {
         return replacing(accountID: nil, environment: environment, with: queue, in: others)
     }
 
+    /// Takes the edits parked for exactly this account and environment out of `parked`.
+    static func taking(
+        accountID: String?,
+        environment: NativeCacheEnvironment?,
+        from parked: [NativeParkedMutationQueue]
+    ) -> (queue: NativeMutationQueue, parked: [NativeParkedMutationQueue]) {
+        let taken = parked.filter { $0.accountID == accountID && $0.environment == environment }
+        return (merged(taken.map(\.queue)), parked.filter { !($0.accountID == accountID && $0.environment == environment) })
+    }
+
     /// A queue saved into a scope the store just entered: the edits brought back for that scope, then the saved queue.
     /// An edit in both keeps the saved copy.
     static func saving(_ queue: NativeMutationQueue, after restored: NativeMutationQueue) -> NativeMutationQueue {
