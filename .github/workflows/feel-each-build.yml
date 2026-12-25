@@ -49,22 +49,15 @@ jobs:
             sleep 240
             exit 1
           fi
-          # Only the newest build waits for lane c: one run takes hours. An older run that has had a Mac keeps going.
-          for older in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/feel-each-build.yml/runs?per_page=100" \
-            --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and .status != \"completed\") | .id"); do
-            started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$older/jobs?per_page=100" \
-              --jq '[.jobs[] | select((.name | startswith("Feel")) and (.runner_name // "") != "")] | length')"
-            [[ "$started" != 0 ]] || gh run cancel "$older" --repo "$GITHUB_REPOSITORY" || echo "::warning::Run $older was not cancelled."
-          done
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   feel:
     name: Feel
     needs: build
-    # Lane c, one phone at a time, so it never takes more than one Mac: see the note at the top of native.yml.
+    # A lane of its own, one phone at a time, so it takes one Mac at most. Only the newest build waits: GitHub drops an
+    # older one that is waiting, and leaves one that has started. In lane c it would join behind every optional job.
     concurrency:
-      group: spoonjoy-macos-lane-c3
-      queue: max
+      group: spoonjoy-phones-each-build
     # Package.swift's commit of the kit, for the workflow and the scripts it runs.
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@e352be71f068c1ef2aec7d075433d2a7364e462a
     with:
