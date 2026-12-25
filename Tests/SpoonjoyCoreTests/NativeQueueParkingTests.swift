@@ -104,19 +104,26 @@ struct NativeQueueParkingTests {
         }
     }
 
-    @Test("an edit an older build filed under a self-hosted server's own name is sent, after a sync files the kitchen under its address", arguments: [NativeCacheEnvironment.local, .production])
-    func editFiledUnderTheServersOwnNameIsSent(serverEnvironment: NativeCacheEnvironment) async throws {
+    @Test("edits an older build filed under a self-hosted server's own name are sent in the order they were made, once a sync files the kitchen under its address", arguments: [NativeCacheEnvironment.local, .production])
+    func editsFiledUnderTheServersOwnNameAreSent(serverEnvironment: NativeCacheEnvironment) async throws {
         try await Self.withDirectory { directory in
             let address = NativeCacheEnvironment.preview(host: "kitchen.example")
-            let siri = Self.edit("cm_siri_milk")
-            let inApp = Self.edit("cm_app_eggs")
+            // Siri's times carry fractions of a second and the app's don't. The list is cleared between Siri's two edits.
+            let siri = [
+                Self.edit("cm_siri_milk", createdAt: "2026-10-09T08:00:00.500Z"),
+                Self.edit("cm_siri_bread", createdAt: "2026-10-09T08:00:03.250Z")
+            ]
+            let inApp = [
+                Self.edit("cm_app_eggs", createdAt: "2026-10-09T08:00:01Z"),
+                NativeQueuedMutation.shoppingClearAll(clientMutationID: "cm_app_clear", createdAt: "2026-10-09T08:00:02Z")
+            ]
             let someoneElses = NativeParkedMutationQueue(accountID: "chef_second", environment: serverEnvironment, queue: try NativeMutationQueue(mutations: [Self.edit("cm_second")]))
             let old = NativeSyncSnapshot(
                 accountID: "chef_ari",
                 environment: serverEnvironment,
                 checkpoint: nil,
-                queue: try NativeMutationQueue(mutations: [siri]),
-                parkedQueues: [someoneElses, NativeParkedMutationQueue(accountID: "chef_ari", environment: address, queue: try NativeMutationQueue(mutations: [inApp]))]
+                queue: try NativeMutationQueue(mutations: siri),
+                parkedQueues: [someoneElses, NativeParkedMutationQueue(accountID: "chef_ari", environment: address, queue: try NativeMutationQueue(mutations: inApp))]
             )
             let file = try FileBackedNativeSyncStore(fileURL: directory.appendingPathComponent("sync.json"), fallback: old)
             let memory = InMemoryNativeSyncStore(accountID: old.accountID, environment: old.environment, checkpoint: nil, queue: old.queue)
@@ -125,7 +132,7 @@ struct NativeQueueParkingTests {
             let fileTransport = AccountSyncTransport(accountID: "chef_ari", environment: serverEnvironment)
             _ = try await NativeSyncEngine(store: file, transport: fileTransport, clock: { Self.now })
                 .bootstrapAndDrain(configuration: Self.configuration, trigger: .launch, scope: scope)
-            #expect(await fileTransport.sentClientMutationIDs() == ["cm_siri_milk", "cm_app_eggs"])
+            #expect(await fileTransport.sentClientMutationIDs() == ["cm_siri_milk", "cm_app_eggs", "cm_app_clear", "cm_siri_bread"])
             let synced = try await file.loadSnapshot()
             #expect(synced.environment == address)
             #expect(synced.queue.mutations.isEmpty)
@@ -134,7 +141,7 @@ struct NativeQueueParkingTests {
             let memoryTransport = AccountSyncTransport(accountID: "chef_ari", environment: serverEnvironment)
             _ = try await NativeSyncEngine(store: memory, transport: memoryTransport, clock: { Self.now })
                 .bootstrapAndDrain(configuration: Self.configuration, trigger: .launch, scope: scope)
-            #expect(await memoryTransport.sentClientMutationIDs() == ["cm_siri_milk"])
+            #expect(await memoryTransport.sentClientMutationIDs() == ["cm_siri_milk", "cm_siri_bread"])
             #expect(await memory.loadSnapshot().parkedQueues.isEmpty)
         }
     }
@@ -251,8 +258,8 @@ struct NativeQueueParkingTests {
         #expect(try JSONDecoder().decode(NativeSyncSnapshot.self, from: JSONEncoder().encode(parked)) == parked)
     }
 
-    private static func edit(_ clientMutationID: String, name: String = "milk") -> NativeQueuedMutation {
-        .shoppingAddItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: clientMutationID, createdAt: "2026-10-09T08:00:00.000Z")
+    private static func edit(_ clientMutationID: String, name: String = "milk", createdAt: String = "2026-10-09T08:00:00.000Z") -> NativeQueuedMutation {
+        .shoppingAddItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: clientMutationID, createdAt: createdAt)
     }
 
     private static func withDirectory(_ body: (URL) async throws -> Void) async throws {

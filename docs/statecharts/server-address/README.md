@@ -12,6 +12,11 @@ A TLA+ model, checked by TLC, of how a kitchen on the cook's own Spoonjoy server
 - `Now.cfg`: a synced page also brings back the edits parked under the server's own word. Every rule holds.
 - `Before.cfg`: it doesn't. `NoEditIsStranded` breaks: Siri queues an edit, the app updates, and the first sync parks the edit for good. `NativeQueueParkingTests` has that path as a test.
 
+The model covers the app's own syncs and leaves out two things:
+
+- **Order:** which edit is sent first. `NativeQueueParkingTests` checks that they go in the order they were made.
+- **Siri's own sync:** if it read the server's word just before the app's first sync, it can file the kitchen back under that word. No edit is lost, and the app's next sync files it under the address again.
+
 Run it with Java and [`tla2tools.jar`](https://github.com/tlaplus/tlaplus/releases). `-deadlock` lets the story end:
 
 ```sh

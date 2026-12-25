@@ -101,6 +101,19 @@ enum NativeMutationQueueParking {
         return NativeMutationQueue(validatedMutations: queues.flatMap(\.mutations).filter { seen.insert($0.clientMutationID).inserted })
     }
 
+    /// Joins two queues the cook filled side by side, oldest edit first, so clearing the list never takes away what was
+    /// added after it. Each queue keeps its own order.
+    static func interleaved(_ first: NativeMutationQueue, _ second: NativeMutationQueue) -> NativeMutationQueue {
+        let madeAt = { (edit: NativeQueuedMutation) in NativeSyncClockFormatting.date(from: edit.createdAt) ?? .distantPast }
+        var left = first.mutations[...]
+        var right = second.mutations[...]
+        var ordered: [NativeQueuedMutation] = []
+        while let leftEdit = left.first, let rightEdit = right.first {
+            ordered.append(madeAt(rightEdit) < madeAt(leftEdit) ? right.removeFirst() : left.removeFirst())
+        }
+        return merged([NativeMutationQueue(validatedMutations: ordered + left + right)])
+    }
+
     private static func replacing(
         accountID: String?,
         environment: NativeCacheEnvironment?,

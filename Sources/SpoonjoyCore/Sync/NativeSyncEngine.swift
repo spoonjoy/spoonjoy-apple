@@ -528,7 +528,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
         // Builds before #536 filed this account's Siri and Shortcuts edits under the server's own word for itself.
         if let serverEnvironment = syncData.serverEnvironment {
             let misfiled = NativeMutationQueueParking.taking(accountID: accountID, environment: serverEnvironment, from: parkedQueues)
-            queue = NativeMutationQueueParking.merged([misfiled.queue, queue])
+            queue = NativeMutationQueueParking.interleaved(misfiled.queue, queue)
             parkedQueues = misfiled.parked
         }
 
@@ -785,7 +785,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         // Builds before #536 filed this account's Siri and Shortcuts edits under the server's own word for itself.
         if let serverEnvironment = syncData.serverEnvironment {
             let misfiled = NativeMutationQueueParking.taking(accountID: accountID, environment: serverEnvironment, from: parkedQueues)
-            queue = try resolved(NativeMutationQueueParking.merged([misfiled.queue, queue]))
+            queue = try resolved(NativeMutationQueueParking.interleaved(misfiled.queue, queue))
             parkedQueues = misfiled.parked
         }
 
@@ -5710,7 +5710,7 @@ private extension ShoppingListItem {
     }
 }
 
-private enum NativeSyncClockFormatting {
+enum NativeSyncClockFormatting {
     static func isoString(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
