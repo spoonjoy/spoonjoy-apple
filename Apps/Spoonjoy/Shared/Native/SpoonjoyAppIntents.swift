@@ -2521,8 +2521,8 @@ private struct SpoonjoyIntentStateWriter {
         guard let authVault else {
             throw NativeIntentActionError.authRequired
         }
-        try await purgePrivateEntityIndexesForCurrentScope()
         await stopDeviceNotifications()
+        try await purgePrivateEntityIndexesForCurrentScope()
         switch operation {
         case .logout, .signOutLocally:
             try await authVault.clearSession()
@@ -2542,15 +2542,22 @@ private struct SpoonjoyIntentStateWriter {
     private func stopDeviceNotifications() async {
         guard let syncSnapshot = try? await syncStore.loadSnapshot(),
               let scope = try? await trustedIntentScope(from: syncSnapshot),
-              let snapshot = loadScopedCacheSnapshot(scope: scope),
-              case .apnsStatus(let deviceID, .registered)? = snapshot.record(for: .apnsStatus)?.payload else {
+              case .apnsStatus(let deviceID, .registered)? = loadScopedCacheSnapshot(scope: scope)?.record(for: .apnsStatus)?.payload else {
             return
         }
-        _ = try? await executeSettingsActionRequest(
-            PrivateAccountRequests.revokeAPNSDevice(deviceID: deviceID, clientMutationID: "cm_apns_stop_\(UUID().uuidString)"),
-            responseHandling: .refreshOnly
-        )
-        try? cacheStore.save(snapshot.withoutDeviceNotifications())
+        do {
+            _ = try await executeSettingsRequest(
+                PrivateAccountRequests.revokeAPNSDevice(deviceID: deviceID, clientMutationID: "cm_apns_stop_\(UUID().uuidString)"),
+                responseHandling: .refreshOnly
+            )
+            try await syncStore.removeDeviceRegistrations(accountID: scope.accountID, environment: scope.environment)
+            // Read again: the app may have saved something while the server answered.
+            if let snapshot = loadScopedCacheSnapshot(scope: scope) {
+                try cacheStore.save(snapshot.withoutDeviceNotifications())
+            }
+        } catch {
+            // The server keeps sending, so signing back in still shows them as on, with a way to stop.
+        }
     }
 
     private func purgePrivateEntityIndexesForCurrentScope() async throws {
