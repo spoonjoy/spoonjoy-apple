@@ -13,9 +13,9 @@
 
 require "fileutils"
 require "json"
-require "net/http"
 require "optparse"
-require "uri"
+
+require_relative "lib/v2_file"
 
 ROOT = File.expand_path("..", __dir__)
 LOCAL_DIRECTORY = File.join(ROOT, "docs/source/spoonjoy-v2-api-recordings")
@@ -28,24 +28,11 @@ OptionParser.new do |parser|
   parser.on("--source DIR", "Read recordings from a local spoonjoy-v2 directory instead of GitHub") { |dir| options[:source] = File.expand_path(dir) }
 end.parse!
 
-def fetch(url, attempts: 3)
-  uri = URI(url)
-  attempts.times do |attempt|
-    response = Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 15, read_timeout: 30) do |http|
-      http.get(uri.request_uri, "User-Agent" => "spoonjoy-apple-recording-check")
-    end
-    return response.body if response.is_a?(Net::HTTPSuccess)
-    raise "#{url} answered #{response.code}" if response.is_a?(Net::HTTPNotFound) || attempt == attempts - 1
-  rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNRESET, SocketError
-    raise if attempt == attempts - 1
-  end
-end
-
 def read_source(options, file)
   if options[:source]
     File.read(File.join(options[:source], file))
   else
-    fetch(format(REMOTE_BASE, ref: options[:ref], file: file))
+    V2File.fetch(format(REMOTE_BASE, ref: options[:ref], file: file))
   end
 end
 
