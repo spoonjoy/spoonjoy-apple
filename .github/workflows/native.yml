@@ -24,7 +24,7 @@ concurrency:
 # with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job finds it idle (a merge-queue run also waits behind one job there), and
-# on hosted xcode-27 otherwise. This repository is public: the pick sends only the merge queue, main and release
+# on hosted xcode-27 otherwise. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
@@ -124,10 +124,12 @@ jobs:
           ruby scripts/test/xray_expectations_test.rb
           ruby scripts/test/ouro_ui_pin_test.rb
           ruby scripts/test/live_journey_failure_test.rb
+          ruby scripts/test/v2_file_test.rb
           ruby scripts/test/journey_time_allowance_test.rb
           ruby scripts/test/parity_sheet_test.rb
           ruby scripts/test/release_workflow_test.rb
           ruby scripts/test/optional_checks_wait_test.rb
+          ruby scripts/test/local_actions_exist_test.rb
           ruby scripts/test/draft_runs_lane_b_test.rb
           ruby scripts/test/no_design_hex_test.rb
           ruby scripts/test/siri_journey_isolation_test.rb
@@ -229,7 +231,7 @@ jobs:
           ruby scripts/check-cook-shopping-surfaces.rb
           ruby scripts/check-search-capture-settings-surfaces.rb
       - name: Check journey house rules
-        run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
+        run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
       - name: Generate AASA validation or blocker artifact
         run: ruby scripts/validate-aasa.rb --artifact-root "$RUNNER_TEMP/aasa"
       - name: Run native scenario verifier

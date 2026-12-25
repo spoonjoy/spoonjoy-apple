@@ -21,10 +21,14 @@ jobs:
     name: Find the published build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      # Write: cancels this run when it has no build to test, so that a run that tests nothing doesn't show as a pass.
+      actions: write
     outputs:
       sha: ${{ steps.published.outputs.sha }}
     steps:
-      # A TestFlight run also finishes without publishing: main had moved on, or the publish failed.
+      # A TestFlight run also finishes without publishing: main had moved on, or the publish failed. And it finishes again
+      # after each retry of its other jobs, with the publish job shown as if it had just run.
       - id: published
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,16 +41,19 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "No commit in the TestFlight run's name: $TITLE" >&2; exit 1; }
           published="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '[.jobs[] | select(.name == "Publish internal TestFlight") | .steps[]? | select(.name == "Publish exact candidate to Spoonjoy Internal" and .conclusion == "success")] | length')"
-          if [[ "$published" == 0 ]]; then
-            echo "::notice::That TestFlight run published no iPhone build."
-          else
-            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/feel-each-build.yml/runs?per_page=100" \
+            --jq "[.workflow_runs[] | select(.display_title == \"Feel of TestFlight $sha\" and .id != $GITHUB_RUN_ID and .conclusion != \"cancelled\") | .html_url][0] // empty")"
+          if [[ "$published" == 0 || -n "$tested" ]]; then
+            echo "::notice::Not tested: ${tested:-that TestFlight run published no iPhone build.}${tested:+ has this build.}"
+            gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+            sleep 240
+            exit 1
           fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   feel:
     name: Feel
     needs: build
-    if: needs.build.outputs.sha != ''
     # Lane c, one phone at a time, so it never takes more than one Mac: see the note at the top of native.yml.
     concurrency:
       group: spoonjoy-macos-lane-c3

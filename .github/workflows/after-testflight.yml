@@ -1,10 +1,10 @@
 name: After TestFlight
 
-# main's optional macOS checks (Journeys, Feel, Beta SDK, the App Intents X-ray behaviour stage) run
+# main's optional macOS checks (Journeys, Feel, Beta SDK, the App Intents X-ray behaviour stage, Two phones) run
 # here, on main's head, each time a TestFlight run finishes, so they don't start beside the publish jobs of the build
 # that run made. The chain is Native (push to main) -> TestFlight -> this. Every finished TestFlight
 # run triggers it, whether it published, skipped or failed, so a red Native on main still gets its optional checks.
-# Pull requests run the same workflows from Native instead (native.yml).
+# Pull requests run the same workflows from Native instead (native.yml), except Two phones, which runs only here.
 on:
   workflow_run:
     workflows: [TestFlight]
@@ -76,3 +76,11 @@ jobs:
     name: App Intents X-ray
     needs: commit
     uses: ./.github/workflows/app-intents-xray.yml
+
+  # Asks for a Mac only once Feel is done with its own, whatever Feel found, so it never goes ahead of Feel. Cancelled
+  # with no runner means GitHub never gave it a Mac, not that the walk failed.
+  two-phones:
+    name: Two phones
+    needs: [commit, feel]
+    if: ${{ !cancelled() && needs.commit.result == 'success' }}
+    uses: ./.github/workflows/two-phones.yml

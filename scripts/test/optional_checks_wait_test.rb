@@ -109,6 +109,21 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
+  # A pull request's optional checks stop when it merges, so a walk of about 30 minutes would almost never finish there.
+  # On main it queues for a Mac only after Feel, and runs whatever Feel found.
+  def test_two_phones_runs_only_on_main_and_after_feel
+    callers = Dir[File.join(WORKFLOWS, "*.yml")].select do |path|
+      YAML.safe_load(File.read(path)).fetch("jobs").values.any? { |job| job["uses"] == "./.github/workflows/two-phones.yml" }
+    end
+    assert_equal ["after-testflight.yml"], callers.map { |path| File.basename(path) }
+    job = workflow("after-testflight.yml").fetch("jobs").fetch("two-phones")
+    assert_equal %w[commit feel], job.fetch("needs")
+    assert_equal "${{ !cancelled() && needs.commit.result == 'success' }}", job.fetch("if")
+    doc = workflow("two-phones.yml")
+    assert_equal %w[workflow_call workflow_dispatch], triggers(doc).keys.sort
+    assert_includes doc.fetch("jobs").fetch("two-phones").fetch("concurrency").fetch("group"), "spoonjoy-macos-lane-c3"
+  end
+
   # Runs the gate's script with a fake gh that answers with the given earlier runs of this commit, and returns
   # whether the script let the checks go on, and whether it cancelled its own run.
   def gate(earlier)
@@ -162,6 +177,40 @@ class OptionalChecksWaitTest < Minitest::Test
     [publish.fetch("name"), step.fetch("name")].each { |name| assert_includes script, %(.name == "#{name}") }
   end
 
+  # Its first two runs found no published build, skipped the phones and showed as a pass (51689211561, 51694093915).
+  # A retried TestFlight run finishes again, so a build that a run already has is not tested twice.
+  def test_a_builds_phone_checks_cancel_themselves_when_there_is_no_new_build
+    script = workflow("feel-each-build.yml").dig("jobs", "build", "steps", 0, "run")
+    refute workflow("feel-each-build.yml").dig("jobs", "feel").key?("if"), "a skipped Feel job shows as a pass"
+    find = lambda do |conclusion, others = []|
+      steps = [{ "name" => "Publish exact candidate to Spoonjoy Internal", "conclusion" => conclusion }]
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "jobs.json"), JSON.generate("jobs" => [{ "name" => "Publish internal TestFlight", "steps" => steps }]))
+        runs = [{ "id" => 9, "conclusion" => nil }, *others].map { |run| { "display_title" => "Feel of TestFlight #{'a' * 40}", "html_url" => "u" }.merge(run) }
+        File.write(File.join(dir, "runs.json"), JSON.generate("workflow_runs" => runs))
+        File.write(File.join(dir, "gh"), <<~SH)
+          #!/bin/bash
+          [[ "$1" == api && "$2" == */feel-each-build.yml/runs* ]] && exec jq -r "$4" "#{dir}/runs.json"
+          [[ "$1" == api ]] && exec jq -r "$4" "#{dir}/jobs.json"
+          echo "$*" > "#{dir}/cancelled"
+        SH
+        File.write(File.join(dir, "sleep"), "#!/bin/bash\n")
+        %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
+        env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "GITHUB_REPOSITORY" => "o/r", "GITHUB_RUN_ID" => "9", "RUN_ID" => "8",
+                "TITLE" => "TestFlight #{'a' * 40}", "GITHUB_OUTPUT" => File.join(dir, "out") }
+        _, status = Open3.capture2e(env, "bash", "-c", script)
+        read = ->(name) { File.exist?(File.join(dir, name)) ? File.read(File.join(dir, name)).strip : nil }
+        [status.success?, read.("cancelled"), read.("out")]
+      end
+    end
+    assert_equal [true, nil, "sha=#{'a' * 40}"], find.("success")
+    untested = [false, "run cancel 9 --repo o/r", nil]
+    assert_equal untested, find.("skipped")
+    [nil, "success", "failure"].each { |earlier| assert_equal untested, find.("success", [{ "id" => 7, "conclusion" => earlier }]) }
+    assert find.("success", [{ "id" => 7, "conclusion" => "cancelled" }]).first, "that run tested nothing"
+    assert find.("success", [{ "id" => 7, "display_title" => "Feel of TestFlight #{'b' * 40}", "conclusion" => "success" }]).first, "another build"
+  end
+
   # A build goes on to the App Store only when its own commit passed Launch smoke, so TestFlight runs it for the
   # commit it publishes, beside the publish jobs. After TestFlight ran it hours later and only for main's head.
   def test_testflight_runs_launch_smoke_for_the_commit_it_publishes
@@ -174,11 +223,11 @@ class OptionalChecksWaitTest < Minitest::Test
 
     called = workflow("launch-smoke.yml")
     assert_equal "string", triggers(called).fetch("workflow_call").fetch("inputs").fetch("ref").fetch("type")
-    called.fetch("jobs").each do |id, job|
-      steps = job.fetch("steps")
-      assert_equal "${{ inputs.ref }}", steps.first.fetch("with").fetch("ref"), "#{id} checks out the named commit"
-      assert_includes job.fetch("concurrency").fetch("group"), "inputs.ref != ''", "#{id} stays out of lane c for TestFlight"
-    end
+    assert_equal 1, called.fetch("jobs").size, "each job more is one more Mac GitHub may never place"
+    job = called.fetch("jobs").values.first
+    assert_equal "${{ inputs.ref }}", job.fetch("steps").first.fetch("with").fetch("ref"), "it checks out the named commit"
+    assert_match(/\A\$\{\{ github\.event_name == 'pull_request' && 'spoonjoy-macos-lane-c3'\s+\|\| format\(/,
+                 job.fetch("concurrency").fetch("group"), "it stays out of lane c for TestFlight")
   end
 
   # The record is what the App Store workflow sends from, so it needs both platforms' numbers and Launch smoke's answer.

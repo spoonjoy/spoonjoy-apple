@@ -94,15 +94,15 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   end
 
   # A rerun can't put a merge-queue entry whose run failed back in line: its pull request
-  # goes back in the queue instead (#511 dropped three times on 2026-12-15 for this alone, #514). A push to main or a
-  # release branch has TestFlight waiting on it: on 2026-12-15 Native #2036, #2038 and #2048 on main each lost a job to
+  # goes back in the queue instead (#511 dropped three times on 2026-12-15 for this alone, #514). A push to main
+  # has TestFlight waiting on it: on 2026-12-15 Native #2036, #2038 and #2048 on main each lost a job to
   # an unplaced runner and stayed red, holding TestFlight, until someone reran them by hand.
-  def test_requeues_a_merge_queue_entry_and_reruns_pushes_to_main_or_a_release_branch
+  def test_requeues_a_merge_queue_entry_and_reruns_pushes_to_main_only
     jobs = [job("App bundle", "cancelled", runner: "", messages: [UNPLACED])]
     assert_equal :requeue, decide(event: "merge_group", jobs: jobs).first
     assert_equal :none, decide(event: "merge_group", attempt: 3, jobs: jobs).first
     assert_equal :rerun, decide(event: "push", branch: "main", jobs: jobs).first
-    assert_equal :rerun, decide(event: "push", branch: "release/1.3", jobs: jobs).first
+    assert_equal :none, decide(event: "push", branch: "release/1.3", jobs: jobs).first
     assert_equal :none, decide(event: "push", branch: "slugger/x", jobs: jobs).first
   end
 
@@ -241,6 +241,32 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     run = TESTFLIGHT_RUN.merge("display_title" => "Feel of TestFlight #{'a' * 40}")
     _, calls = run_main(jobs: [phones], run: run, head: "b" * 40, testflight_runs: [TESTFLIGHT_RUN.merge("id" => 8, "status" => "in_progress")])
     assert_includes calls, %w[run rerun 9 --failed --repo o/r]
+
+    nothing_published = [{ "id" => 1, "name" => "Find the published build", "conclusion" => "cancelled", "runner_name" => "GitHub Actions 1" },
+                         { "id" => 2, "name" => "Feel", "conclusion" => "skipped", "runner_name" => "" }]
+    _, calls = run_main(jobs: nothing_published, run: run, messages: { 1 => "The run was canceled by @github-actions[bot]." })
+    assert_empty calls.select { |call| call.first(2) == %w[run rerun] }, "it cancelled itself: there was no build to test"
+  end
+
+  # A hung Mac doesn't stop the retry (#558, #594). A Launch smoke that failed does, and so does a cancel.
+  def test_testflight_is_retried_beside_a_hung_mac_but_never_after_a_red_launch_smoke
+    retry_for = ->(*jobs) { decide(event: "workflow_run", branch: "main", jobs: jobs).first }
+    unplaced = ->(name) { job(name, "cancelled", runner: "", messages: [UNPLACED]) }
+    publish, mac = RerunUnplacedMacJobs::PUBLISHERS
+    red = ->(name) { job(name, "failure", runner: "GitHub Actions 1", messages: ["Process completed with exit code 1."]) }
+    smoke = "Launch smoke / Launch smoke (iPhone Duo, iPhone, iPad)"
+    assert_equal :rerun, retry_for.(unplaced.(publish), unplaced.(mac), dead(smoke))
+    assert_equal :rerun, retry_for.(dead(smoke))
+    assert_equal :none, retry_for.(unplaced.(publish), red.(smoke)), "a crash that passes on a second try would reach the App Store"
+    crashed_then_hung = dead(smoke)
+    crashed_then_hung["steps"].unshift("name" => "Install fresh", "status" => "completed", "conclusion" => "failure")
+    assert_equal :none, retry_for.(unplaced.(publish), crashed_then_hung)
+    by_hand = ->(name) { job(name, "cancelled", runner: "GitHub Actions 1", messages: ["The run was canceled by someone."]) }
+    assert_equal :none, retry_for.(unplaced.(publish), by_hand.(smoke)), "a person stopped it"
+    assert_equal :none, retry_for.(unplaced.(smoke), dead(mac)), "it may have uploaded"
+    assert_equal :none, retry_for.(unplaced.(smoke), red.(publish))
+    names = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/testflight.yml"))).fetch("jobs").values.map { |entry| entry["name"] }
+    assert_empty RerunUnplacedMacJobs::PUBLISHERS - names, "testflight.yml renamed a job that uploads"
   end
 
   def test_reruns_a_pull_requests_run_only_while_it_is_for_the_newest_commit
@@ -342,9 +368,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     job = wf["jobs"].fetch("rerun")
     assert_match(/ubuntu/, job["runs-on"])
     assert_includes job["if"], %(["pull_request","merge_group"])
-    assert_includes job["if"], "github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.head_branch == 'main'"
+    assert_includes job["if"], %(contains(fromJSON('["workflow_run","push"]'), github.event.workflow_run.event) && github.event.workflow_run.head_branch == 'main')
     assert_includes job["if"], %(["failure","cancelled"]), "a run whose machine died ends as cancelled"
-    assert_includes job["if"], "github.event.workflow_run.event == 'push'"
     app = job["steps"].find { |step| step["id"] == "app-token" }
     assert_match(%r{\Aactions/create-github-app-token@\h{40} }, "#{app['uses']} ")
     assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")

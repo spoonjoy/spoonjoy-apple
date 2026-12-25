@@ -36,7 +36,7 @@ module PickMacRunner
 
   module_function
 
-  # Only trusted runs may use the Mac, because this repository is public: the merge queue, pushes to main or release/**,
+  # Only trusted runs may use the Mac, because this repository is public: the merge queue, pushes to main,
   # and Ari opening, or pushing to, his own pull request from a branch of this repository. Reopening one or marking it
   # ready doesn't count: someone else may have pushed its last commit. The Mac's job-started hook has the same rule, but a
   # pull request that edits the workflow can get around both. What keeps strangers off the Mac is the repository setting
@@ -49,7 +49,7 @@ module PickMacRunner
              [pull.dig("user", "login"), payload.dig("sender", "login")] == [OWNER, OWNER]
     end
 
-    event == "push" && (ref == "refs/heads/main" || ref.to_s.start_with?("refs/heads/release/"))
+    event == "push" && ref == "refs/heads/main"
   end
 
   # Returns [runner, reason]; runner is "local" or "hosted".

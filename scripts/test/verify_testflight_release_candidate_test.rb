@@ -13,7 +13,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   SOURCE = "a" * 40
   MAIN = "b" * 40
 
-  Evidence = Struct.new(:ancestor) do
+  Evidence = Struct.new(:ancestor, :overtaken?) do
     def checked_out_sha
       VerifyTestFlightReleaseCandidateTest::SOURCE
     end
@@ -31,11 +31,11 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     TestFlightReleaseCandidateVerifier.new(
       source_sha: SOURCE, repository: "spoonjoy/spoonjoy-apple", allow_rollback: allow_rollback,
       rollback_reason: allow_rollback ? "test" : "", rollback_notes: "", output_dir: dir,
-      evidence: Evidence.new(ancestor), superseded_ok: superseded_ok, github_output: File.join(dir, "out")
+      evidence: Evidence.new(ancestor, true), superseded_ok: superseded_ok, github_output: File.join(dir, "out")
     ).verify
   end
 
-  def test_automatic_run_skips_when_main_has_moved_past_it
+  def test_a_rerun_skips_when_a_newer_run_has_overtaken_it
     Dir.mktmpdir do |dir|
       assert verify(dir, superseded_ok: true)["superseded"]
       assert_includes File.read(File.join(dir, "out")), "superseded=true"
@@ -113,6 +113,13 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       Dir.mktmpdir do |dir|
         out, status = run_step(dir, run, main: MAIN)
         assert status.success?, out
+        assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")), "main moved while it waited for a Mac (#616)")
+        refute JSON.parse(File.read(File.join(dir, "artifacts/apple", step["run"][%r{ci-[a-z-]+}], "release-candidate/testflight-release-candidate.json")))["rollback"]
+      end
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "overtaken"), "")
+        out, status = run_step(dir, run, main: MAIN)
+        assert status.success?, out
         assert_match(/^superseded=true$/, File.read(File.join(dir, "out")))
       end
       Dir.mktmpdir do |dir|
@@ -122,6 +129,41 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
         assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")))
       end
     end
+  end
+
+  # Is this job's rerun behind a newer run whose attempts ended the given upload step this way?
+  def overtaken?(*conclusions, attempt: 2, number: 11, status: "completed", step: "Publish exact candidate to Spoonjoy Internal", job: "publish-internal")
+    replies = { "repos/o/r/actions/workflows/testflight.yml/runs" => { "workflow_runs" => [{ "id" => 5, "run_number" => number }] },
+                "repos/o/r/actions/runs/5/jobs" => { "jobs" => conclusions.map { |ended| { "steps" => [{ "name" => step, "status" => status, "conclusion" => ended }] } } } }
+    runner = Object.new
+    runner.define_singleton_method(:capture) do |*arguments|
+      raise "jobs of every attempt" if arguments[4].end_with?("/jobs") && !arguments.include?("filter=all")
+
+      CommandRunner::Result.new(stdout: JSON.generate(replies.fetch(arguments[4])), stderr: "", status: 0)
+    end
+    before = ENV.to_h
+    ENV.update("GITHUB_RUN_ATTEMPT" => attempt.to_s, "GITHUB_RUN_NUMBER" => "10", "GITHUB_JOB" => job)
+    LiveCandidateEvidence.new(repository: "o/r", output_dir: Dir.tmpdir, runner: runner).overtaken?
+  ensure
+    ENV.replace(before)
+  end
+
+  def test_only_a_rerun_behind_a_newer_upload_is_overtaken
+    assert overtaken?("success", nil), "the newer run uploaded, and is being rerun itself"
+    assert overtaken?("failure"), "it may have uploaded before it failed"
+    refute overtaken?("success", attempt: 1), "a first attempt started as main's newest, and runs go one at a time"
+    refute overtaken?, "a run replaced while it waited has no jobs"
+    assert overtaken?(nil, status: "in_progress"), "its Mac died while uploading"
+    refute overtaken?(nil, status: "pending"), "it never reached the upload"
+    refute overtaken?("skipped", nil)
+    refute overtaken?("success", number: 9)
+    refute overtaken?("success", job: "publish-mac-app-store"), "only its iPhone build went out"
+    assert overtaken?("success", job: "publish-mac-app-store", step: "Upload exact candidate to App Store Connect")
+  end
+
+  def test_the_upload_steps_exist_in_testflight_yml
+    jobs = YAML.safe_load(File.read(File.expand_path("../../.github/workflows/testflight.yml", __dir__)), aliases: true).fetch("jobs")
+    LiveCandidateEvidence::UPLOAD_STEPS.each { |id, step| assert_includes jobs.fetch(id).fetch("steps").map { |entry| entry["name"] }, step }
   end
 
   class FakeRunner

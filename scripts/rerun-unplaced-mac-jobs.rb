@@ -1,14 +1,15 @@
 # frozen_string_literal: true
 
-# Reruns a Native run of a pull request, or of a push to main or a release branch (TestFlight waits on those), when its
+# Reruns a Native run of a pull request, or of a push to main (TestFlight waits on it), when its
 # only failures are jobs GitHub's hosted macOS pool never placed: they wait 15 to 35 minutes with no runner, then GitHub
 # cancels them with "The job was not acquired by Runner of type hosted even after multiple attempts" (#450). Up to
 # attempt 3; a run with any other failure is left for a person. A merge-queue run that fails only that way costs
 # its pull request its place, so the pull request is put back in the queue instead, with a comment that counts toward
 # the same 3 attempts (#514). The Ouro Current app enqueues: an entry the workflow's own token enqueues starts no
 # merge_group run (ourostack/gatefold's requeue.yml), so it would stall.
-# A job whose machine died partway counts the same as one never placed (#558). A TestFlight run is retried only for jobs
-# never placed (#594), because a publish job that died may have uploaded its build.
+# A job whose machine died partway counts the same as one never placed (#558). In a TestFlight run (#594), a job that
+# publishes is retried only when it was never placed, because one that started may have uploaded its build. A Launch smoke
+# that failed is never retried: passing on a second try would send a build that crashed to the App Store.
 #
 # Run: ruby scripts/rerun-unplaced-mac-jobs.rb (in rerun-unplaced-mac-jobs.yml; tests in
 # scripts/test/rerun_unplaced_mac_jobs_test.rb)
@@ -77,13 +78,19 @@ module RerunUnplacedMacJobs
       job["messages"].any? { |message| message.include?(TIMED_OUT) }
   end
 
+  def step_failed?(job)
+    Array(job["steps"]).any? { |step| step["conclusion"] == "failure" }
+  end
+
+  # testflight.yml's jobs that upload a build.
+  PUBLISHERS = ["Publish internal TestFlight", "Upload Mac App Store build"].freeze
   REQUEUE_MARKER = "<!-- rerun-unplaced-mac-jobs:requeued -->"
   QUEUE_BRANCH = %r{\Agh-readonly-queue/[^/]+/pr-(\d+)-}
 
-  # A check waits on a pull request's run and a merge-queue entry's, and TestFlight on a push to main or a release branch.
+  # A check waits on a pull request's run and a merge-queue entry's, and TestFlight on a push to main.
   # Native starts main's TestFlight run, and that one a build's Feel run, so their own event is workflow_run.
   def waited_on?(event, branch)
-    %w[pull_request merge_group].include?(event) || (event == "workflow_run" && branch == "main") || (event == "push" && (branch == "main" || branch.to_s.start_with?("release/")))
+    %w[pull_request merge_group].include?(event) || (%w[workflow_run push].include?(event) && branch == "main")
   end
 
   # Returns [:rerun, :requeue or :none, reason]. For a merge-queue run, attempt counts the times its pull request was
@@ -93,7 +100,7 @@ module RerunUnplacedMacJobs
 
     failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
     unplaced, rest = failed.partition { |job| unplaced?(job) }
-    died, other = rest.partition { |job| event != "workflow_run" && machine_died?(job) }
+    died, other = rest.partition { |job| machine_died?(job) && !step_failed?(job) && !PUBLISHERS.include?(job["name"]) }
     names = ->(list) { list.map { |job| job["name"] }.join(", ") }
     return [:none, "no job went unplaced or lost its machine"] if unplaced.empty? && died.empty?
     return [:none, "#{names[other]} failed for another reason"] unless other.empty?
@@ -233,7 +240,7 @@ module RerunUnplacedMacJobs
   end
 
   # TestFlight runs one at a time and keeps one waiting, so a retry would replace a waiting rollback or hold up a newer
-  # commit. The run's name carries its commit (testflight.yml); main's automatic run for an older one publishes nothing.
+  # commit. The run's name carries its commit (testflight.yml).
   def testflight_turn?(repo, run)
     newest = "TestFlight #{JSON.parse(gh('api', "repos/#{repo}/commits/main"))['sha']}"
     others = JSON.parse(gh("api", "repos/#{repo}/actions/workflows/testflight.yml/runs?per_page=30"))["workflow_runs"].reject do |other|
