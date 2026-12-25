@@ -66,14 +66,23 @@ class LiveCandidateEvidence
     gh_json("repos/#{@repository}/actions/runs/#{run_id}/jobs", "-f", "per_page=100")
   end
 
-  # Whether this is a rerun of a TestFlight run that a newer one has already followed. Never true of a first attempt: runs
-  # go one at a time, and testflight.yml's release gate starts only main's newest commit.
+  # The step of each testflight.yml job that puts its build on App Store Connect, by job ID.
+  UPLOAD_STEPS = {
+    "publish-internal" => "Publish exact candidate to Spoonjoy Internal",
+    "publish-mac-app-store" => "Upload exact candidate to App Store Connect"
+  }.freeze
+
+  # Whether a newer TestFlight run has already uploaded this job's kind of build, or may have, in any of its attempts.
+  # Only a rerun can find one: runs go one at a time, and testflight.yml's release gate starts only main's newest commit.
   def overtaken?
     return false unless ENV["GITHUB_RUN_ATTEMPT"].to_i > 1
 
-    runs = gh_json("repos/#{@repository}/actions/workflows/testflight.yml/runs", "-f", "per_page=30").fetch("workflow_runs")
-    runs.any? do |run|
-      run["run_number"] > Integer(ENV.fetch("GITHUB_RUN_NUMBER")) && run["status"] == "completed" && run["conclusion"] != "skipped"
+    upload = UPLOAD_STEPS.fetch(ENV.fetch("GITHUB_JOB"))
+    runs = gh_json("repos/#{@repository}/actions/workflows/testflight.yml/runs", "-f", "per_page=100").fetch("workflow_runs")
+    runs.select { |run| run["run_number"] > Integer(ENV.fetch("GITHUB_RUN_NUMBER")) }.any? do |run|
+      gh_json("repos/#{@repository}/actions/runs/#{run.fetch('id')}/jobs", "-f", "filter=all", "-f", "per_page=100").fetch("jobs")
+        .flat_map { |job| job["steps"] || [] }
+        .any? { |step| step["name"] == upload && ![nil, "skipped"].include?(step["conclusion"]) }
     end
   end
 
@@ -241,7 +250,7 @@ class TestFlightReleaseCandidateVerifier
 
   # An automatic run publishes its commit even when main moved on while it waited for a Mac. Stepping aside for the newer
   # commit published nothing for most of a day, because that one's run waited and stepped aside too (#616). Only a rerun
-  # that a newer run has overtaken is skipped, so an older build never follows a newer one.
+  # is skipped, once a newer run has uploaded, so an older build never follows a newer one.
   def superseded?(main_sha)
     @superseded_ok && !@allow_rollback && @source_sha != main_sha && @evidence.overtaken?
   end
@@ -471,7 +480,7 @@ if $PROGRAM_NAME == __FILE__
     )
     attestation = verifier.verify
     if attestation["superseded"]
-      puts "Skipping #{attestation.fetch("sourceSha")}: this rerun comes after a newer TestFlight run."
+      puts "Skipping #{attestation.fetch("sourceSha")}: a newer TestFlight run has already uploaded its build."
       exit 0
     end
     puts "Verified TestFlight release candidate #{attestation.fetch("sourceSha")} from Native run #{attestation.fetch("nativeRunId")}."
