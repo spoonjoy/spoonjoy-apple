@@ -15,7 +15,8 @@ extension SpoonjoyReinsShell {
             // `KitchenView`: a kitchen with no recipes and no cookbooks leads with its hero instead.
             "emptyHero": content.recipes.isEmpty && content.cookbooks.isEmpty ? ["title": "Add a recipe", "choices": ["Add a recipe", "Import"]] : .null,
             "hero": heroState(layout),
-            "cookingNow": .array(layout.cookingNow.map(Self.cookingNowRow)),
+            // Less the recipe the hero leads with, so an empty list doesn't mean nothing is cooking.
+            "alsoOnTheStove": .array(layout.cookingNow.map(Self.cookingNowRow)),
         ], actions: (ids.isEmpty ? [] : [
             ReinsAction("openRecipe", "Open a recipe", input: RecipeID.self) { [unowned self] in self.openRecipe($0.id) }.narrowed(recipeInput),
             ReinsAction("startCooking", "Start cooking a recipe", input: RecipeID.self) { [unowned self] in self.startCooking($0.id) }.narrowed(recipeInput),
