@@ -95,7 +95,7 @@ struct RecipesJourney {
 
             // The Kitchen still leads with a recipe and keeps both of its actions.
             let kitchen = try await after.expect("kitchen", describing: "the kitchen lists the recipe") { $0.state.recipeTitles.contains(Self.title) }
-            #expect(kitchen.state["lead"]?["title"]?.stringValue != nil, "the Kitchen has a lead recipe")
+            #expect(kitchen.state["hero"]?["title"]?.stringValue != nil, "the Kitchen has a lead recipe")
             #expect(kitchen.actionNames.contains("startCooking") && kitchen.actionNames.contains("openRecipe"))
 
             try await after.do("selectTab", ["tab": "recipes"], until: { $0.focus == "recipes" && $0.state.rowTitles.contains(Self.title) })
