@@ -9,7 +9,8 @@ name: Self-hosted server
 # Docker, and the image is private. The build does what self-host/Dockerfile does (the production Worker build, the
 # self-host runtime's npm install, build/server as an ES module), run under Node instead of inside the image.
 on:
-  # Pull requests run this from Native, after every required check passes (see native.yml).
+  # Pull requests run this from Native, after every required check passes (see native.yml). self-hosted-daily.yml runs it
+  # on main once a day.
   workflow_call:
   workflow_dispatch:
 
@@ -17,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: self-hosted-server-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: self-hosted-server-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
