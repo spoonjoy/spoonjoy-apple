@@ -292,6 +292,9 @@ class OptionalChecksWaitTest < Minitest::Test
     Dir.children(File.join(ROOT, "Sources")).each do |target|
       assert_equal project.include?(target), app_changed?("Sources/#{target}/Nodes/Node.swift"), "Sources/#{target}"
     end
+    # The project file would not name a target of ours that SpoonjoyCore itself started to use.
+    core = File.read(File.join(ROOT, "Package.swift"))[/\.target\(\s*name: "SpoonjoyCore",\s*dependencies: \[(.*?)\],/m, 1]
+    assert_empty core.gsub(/\.product\([^)]*\)/, "").scan(/"[^"]+"/), "App paths must list what SpoonjoyCore is built from"
   end
 
   def test_a_change_to_the_app_or_to_an_optional_check_starts_them_all
