@@ -2093,6 +2093,19 @@ struct NativeLiveStoreTests {
                 records: [preexistingRecipeRecord],
                 dismissedIndicators: []
             ))
+            // Notifications turned on while the settings are still on their way.
+            let savedDuringTheFetch = try NativeDurableCacheSnapshot(
+                schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
+                accountID: "chef_ari",
+                environment: .production,
+                createdAt: Self.now,
+                records: [preexistingRecipeRecord, Self.cacheRecord(
+                    domain: .apnsStatus,
+                    payload: .apnsStatus(deviceID: "phone_1", registrationState: .registered),
+                    accountID: "chef_ari"
+                )],
+                dismissedIndicators: []
+            )
             let liveStore = Self.liveStore(
                 directory: directory,
                 vault: vault,
@@ -2100,6 +2113,7 @@ struct NativeLiveStoreTests {
                 syncStore: syncStore,
                 transport: syncTransport,
                 settingsSurfaceFetch: { accountID, environment, configuration, cache, _ in
+                    try NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")).save(savedDuringTheFetch)
                     await settingsFetchRecorder.record(
                         accountID: accountID,
                         environment: environment,
@@ -2121,8 +2135,8 @@ struct NativeLiveStoreTests {
             #expect(content.settingsSurfaceData?.offline == settingsData.offline)
             #expect(content.settingsSurfaceData?.source == .live(requestID: "req_settings_cache", validatedAt: Self.now))
             #expect(content.settingsSurfaceViewModel.profileDraft?.username == "settingsari")
-            // This Device shows as soon as the settings arrive, not at the next launch.
-            #expect(content.notificationAPNsSurfaceViewModel?.isRegistered == false)
+            // This Device shows as soon as the settings arrive, not at the next launch, and the refresh keeps it on.
+            #expect(content.notificationAPNsSurfaceViewModel?.isRegistered == true)
             #expect(await settingsFetchRecorder.calls() == [
                 SettingsSurfaceFetchCall(
                     accountID: "chef_ari",
@@ -9082,6 +9096,37 @@ extension NativeLiveStoreTests {
 
             #expect(try await vault.loadSession() == nil)
             #expect(!Self.notificationsAreOn(store))
+            // The server hears about the device that was being turned on, too.
+            #expect(await api.requests == [Self.register, Self.revokeDevice])
+        }
+    }
+
+    @MainActor
+    @Test("stopping while a launch registers the device again leaves it off")
+    func stoppingDuringTheRenewalWins() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.phone(directory: directory, vault: vault, syncStore: syncStore, api: api)
+            let planner = NotificationAPNsActionPlanner(connectivity: .online)
+            try await store.changeDeviceNotifications(planner.plan(Self.turnOn))
+            let stop = try planner.plan(Self.turnOff)
+            await api.duringNextRequest { try? await store.changeDeviceNotifications(stop) }
+
+            await store.renewDeviceNotifications { Self.turnOn }
+
+            #expect(!Self.notificationsAreOn(store))
+            // The last word to the server is stop.
+            #expect(await api.requests == [Self.register, Self.register, Self.revokeDevice, Self.revokeDevice])
+
+            // Stopped while Apple was asked for the token: nothing is registered at all.
+            try await store.changeDeviceNotifications(planner.plan(Self.turnOn))
+            await store.renewDeviceNotifications {
+                try await store.changeDeviceNotifications(stop)
+                return Self.turnOn
+            }
+            #expect(await api.requests.suffix(2) == [Self.register, Self.revokeDevice])
         }
     }
 
@@ -9125,6 +9170,15 @@ extension NativeLiveStoreTests {
 
             #expect(await api.requests == [Self.register, Self.revokeDevice])
             #expect(!Self.notificationsAreOn(store))
+
+            // Signing back in to the same account does not claim they are still on.
+            let signedInAgain = try await Self.phone(
+                directory: directory,
+                vault: Self.signedInVault(accountID: "chef_ari"),
+                syncStore: syncStore,
+                api: api
+            )
+            #expect(!Self.notificationsAreOn(signedInAgain))
         }
     }
 
