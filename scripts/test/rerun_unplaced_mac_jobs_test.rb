@@ -241,6 +241,11 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     run = TESTFLIGHT_RUN.merge("display_title" => "Feel of TestFlight #{'a' * 40}")
     _, calls = run_main(jobs: [phones], run: run, head: "b" * 40, testflight_runs: [TESTFLIGHT_RUN.merge("id" => 8, "status" => "in_progress")])
     assert_includes calls, %w[run rerun 9 --failed --repo o/r]
+
+    nothing_published = [{ "id" => 1, "name" => "Find the published build", "conclusion" => "cancelled", "runner_name" => "GitHub Actions 1" },
+                         { "id" => 2, "name" => "Feel", "conclusion" => "skipped", "runner_name" => "" }]
+    _, calls = run_main(jobs: nothing_published, run: run, messages: { 1 => "The run was canceled by @github-actions[bot]." })
+    assert_empty calls.select { |call| call.first(2) == %w[run rerun] }, "it cancelled itself: there was no build to test"
   end
 
   def test_reruns_a_pull_requests_run_only_while_it_is_for_the_newest_commit

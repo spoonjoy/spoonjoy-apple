@@ -157,6 +157,32 @@ class OptionalChecksWaitTest < Minitest::Test
     [publish.fetch("name"), step.fetch("name")].each { |name| assert_includes script, %(.name == "#{name}") }
   end
 
+  # Its first two runs found no published build, skipped the phones and showed as a pass (51689211561, 51694093915).
+  def test_a_builds_phone_checks_cancel_themselves_when_no_build_was_published
+    script = workflow("feel-each-build.yml").dig("jobs", "build", "steps", 0, "run")
+    refute workflow("feel-each-build.yml").dig("jobs", "feel").key?("if"), "a skipped Feel job shows as a pass"
+    find = lambda do |conclusion|
+      steps = [{ "name" => "Publish exact candidate to Spoonjoy Internal", "conclusion" => conclusion }]
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "jobs.json"), JSON.generate("jobs" => [{ "name" => "Publish internal TestFlight", "steps" => steps }]))
+        File.write(File.join(dir, "gh"), <<~SH)
+          #!/bin/bash
+          [[ "$1" == api ]] && exec jq -r "$4" "#{dir}/jobs.json"
+          echo "$*" > "#{dir}/cancelled"
+        SH
+        File.write(File.join(dir, "sleep"), "#!/bin/bash\n")
+        %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
+        env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "GITHUB_REPOSITORY" => "o/r", "GITHUB_RUN_ID" => "9", "RUN_ID" => "8",
+                "TITLE" => "TestFlight #{'a' * 40}", "GITHUB_OUTPUT" => File.join(dir, "out") }
+        _, status = Open3.capture2e(env, "bash", "-c", script)
+        read = ->(name) { File.exist?(File.join(dir, name)) ? File.read(File.join(dir, name)).strip : nil }
+        [status.success?, read.("cancelled"), read.("out")]
+      end
+    end
+    assert_equal [true, nil, "sha=#{'a' * 40}"], find.("success")
+    assert_equal [false, "run cancel 9 --repo o/r", nil], find.("skipped")
+  end
+
   # A build goes on to the App Store only when its own commit passed Launch smoke, so TestFlight runs it for the
   # commit it publishes, beside the publish jobs. After TestFlight ran it hours later and only for main's head.
   def test_testflight_runs_launch_smoke_for_the_commit_it_publishes

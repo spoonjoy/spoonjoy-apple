@@ -21,6 +21,9 @@ jobs:
     name: Find the published build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      # Write: cancels this run when no build was published, so that a run that tests nothing doesn't show as a pass.
+      actions: write
     outputs:
       sha: ${{ steps.published.outputs.sha }}
     steps:
@@ -38,15 +41,16 @@ jobs:
           published="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '[.jobs[] | select(.name == "Publish internal TestFlight") | .steps[]? | select(.name == "Publish exact candidate to Spoonjoy Internal" and .conclusion == "success")] | length')"
           if [[ "$published" == 0 ]]; then
-            echo "::notice::That TestFlight run published no iPhone build."
-          else
-            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not tested: that TestFlight run published no iPhone build."
+            gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+            sleep 240
+            exit 1
           fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   feel:
     name: Feel
     needs: build
-    if: needs.build.outputs.sha != ''
     # Lane c, one phone at a time, so it never takes more than one Mac: see the note at the top of native.yml.
     concurrency:
       group: spoonjoy-macos-lane-c3
