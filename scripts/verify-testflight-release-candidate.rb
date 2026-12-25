@@ -26,7 +26,12 @@ class CommandRunner
 end
 
 class LiveCandidateEvidence
-  def initialize(repository:, output_dir:, runner: CommandRunner.new)
+  # Seconds to wait before each new try of a read that GitHub answered with its own outage (#471).
+  RETRY_WAITS = [5, 15, 30].freeze
+  OUTAGE = /HTTP 5\d\d|timeout|timed out|connection reset|unexpected EOF|TLS handshake/i
+
+  def initialize(repository:, output_dir:, runner: CommandRunner.new, sleeper: ->(seconds) { sleep(seconds) })
+    @sleeper = sleeper
     @repository = repository
     @output_dir = File.expand_path(output_dir)
     @runner = runner
@@ -93,24 +98,40 @@ class LiveCandidateEvidence
 
   def release_notes_path(run_id, artifact_name)
     destination = File.join(@output_dir, artifact_name)
-    FileUtils.rm_rf(destination)
-    FileUtils.mkdir_p(destination)
-    @runner.capture(
-      "gh", "run", "download", run_id.to_s,
-      "--repo", @repository,
-      "--name", artifact_name,
-      "--dir", destination
-    )
+    retrying do
+      FileUtils.rm_rf(destination)
+      FileUtils.mkdir_p(destination)
+      @runner.capture(
+        "gh", "run", "download", run_id.to_s,
+        "--repo", @repository,
+        "--name", artifact_name,
+        "--dir", destination
+      )
+    end
     File.join(destination, "testflight-release-notes.json")
   end
 
   private
 
   def gh_json(endpoint, *fields)
-    result = @runner.capture("gh", "api", "--method", "GET", endpoint, *fields)
+    result = retrying { @runner.capture("gh", "api", "--method", "GET", endpoint, *fields) }
     JSON.parse(result.stdout)
   rescue JSON::ParserError => error
     raise CandidateVerificationError, "GitHub returned invalid JSON for #{endpoint}: #{error.message}"
+  end
+
+  # Only an outage is tried again; any other refusal is an answer.
+  def retrying
+    waits = RETRY_WAITS.dup
+    begin
+      yield
+    rescue CandidateVerificationError => error
+      raise if waits.empty? || !error.message.match?(OUTAGE)
+
+      warn "GitHub did not answer; trying again. #{error.message}"
+      @sleeper.call(waits.shift)
+      retry
+    end
   end
 end
 

@@ -13,6 +13,7 @@ require "shellwords"
 require "tempfile"
 require "tmpdir"
 require "yaml"
+require_relative "lib/advisory_download"
 
 ROOT = Pathname.new(__dir__).join("..").expand_path
 DEFAULT_POLICY = ROOT.join("security/native-advisory-pipeline.yml")
@@ -89,7 +90,7 @@ def verify_installed_scanner(policy, skip_gem_sha:, output_path:)
   return if skip_gem_sha
 
   Dir.mktmpdir("spoonjoy-bundler-audit-gem") do |dir|
-    stdout, stderr, status = Open3.capture3("gem", "fetch", expected_name, "--version", expected_version, chdir: dir)
+    stdout, stderr, status = AdvisoryDownload.retrying("The scanner gem download") { Open3.capture3("gem", "fetch", expected_name, "--version", expected_version, chdir: dir) }
     fail_scan("failed to fetch scanner gem for SHA verification", output_path: output_path, details: { stdout: stdout, stderr: stderr, exitStatus: status.exitstatus }) unless status.success?
     gem_path = Pathname.new(dir).join("#{expected_name}-#{expected_version}.gem")
     fail_scan("scanner gem fetch did not produce #{gem_path.basename}", output_path: output_path) unless gem_path.file?
@@ -108,7 +109,7 @@ def prepare_advisory_database(policy, output_path:)
   fail_scan("failed to initialize advisory database checkout", output_path: output_path, details: { stdout: stdout, stderr: stderr, exitStatus: status.exitstatus }) unless status.success?
   stdout, stderr, status = Open3.capture3("git", "-C", dir.to_s, "remote", "add", "origin", repository)
   fail_scan("failed to configure advisory database remote", output_path: output_path, details: { stdout: stdout, stderr: stderr, exitStatus: status.exitstatus }) unless status.success?
-  stdout, stderr, status = Open3.capture3("git", "-C", dir.to_s, "fetch", "--depth", "1", "origin", ref)
+  stdout, stderr, status = AdvisoryDownload.retrying("The advisory database fetch") { Open3.capture3(AdvisoryDownload.sign_in, "git", "-C", dir.to_s, "fetch", "--depth", "1", "origin", ref) }
   fail_scan("failed to fetch pinned ruby-advisory-db ref", output_path: output_path, details: { repository: repository, ref: ref, stdout: stdout, stderr: stderr, exitStatus: status.exitstatus }) unless status.success?
   stdout, stderr, status = Open3.capture3("git", "-C", dir.to_s, "checkout", "--quiet", "FETCH_HEAD")
   fail_scan("failed to checkout pinned ruby-advisory-db ref", output_path: output_path, details: { repository: repository, ref: ref, stdout: stdout, stderr: stderr, exitStatus: status.exitstatus }) unless status.success?

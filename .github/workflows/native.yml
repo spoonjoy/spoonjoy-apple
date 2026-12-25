@@ -52,6 +52,8 @@ jobs:
       - name: Check native advisory pipeline contract
         run: ruby scripts/check-native-advisory-pipeline.rb
       - name: Scan Ruby dependencies for advisories
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/native-advisory"
@@ -107,6 +109,7 @@ jobs:
       - name: Check App Store listing and review demo kitchen
         run: |
           ruby scripts/test/app_store_listing_test.rb
+          ruby scripts/test/advisory_download_test.rb
           ruby scripts/test/review_demo_kitchen_test.rb
           ruby scripts/test/testflight_crash_gate_test.rb
           ruby scripts/test/release_train_builds_test.rb
