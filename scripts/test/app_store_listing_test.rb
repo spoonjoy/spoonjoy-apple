@@ -806,6 +806,38 @@ class AppStoreListingTest < Minitest::Test
     assert_equal ["GET answered HTTP 403", 0], replace_duo_set(AppStoreListing::Error.new("GET answered HTTP 403"))
   end
 
+  def test_a_check_that_hangs_stops_in_time_to_say_so
+    now = 0
+    client = FakeScreenshotClient.new(Net::ReadTimeout.new, uploaded: true)
+    step = { "action" => "check_screenshots", "summary" => "Check", "displayType" => "APP_IPHONE_DUO", "setId" => "set1",
+             "files" => [{ "path" => "/x/outer-01.png", "checksum" => "abc" }] }
+    waits = 0
+    error = assert_raises(AppStoreListing::Error) do
+      AppStoreListing::Executor.new(client, "app1", log: StringIO.new, sleeper: ->(_) { waits += 1 }, clock: -> { now += 130 }).run([step])
+    end
+    assert_includes error.message, "APP_IPHONE_DUO could not be read back"
+    assert_equal 2, waits
+  end
+
+  # Net::HTTP as the client uses it, answering every request with one status.
+  def failure_for(status, klass)
+    client = AppStoreListing::Client.new(key_id: "k", issuer_id: "i", private_key_pem: OpenSSL::PKey::EC.generate("prime256v1").to_pem)
+    response = klass.new("1.1", status, "")
+    response.instance_variable_set(:@read, true)
+    response.body = "{}"
+    original = Net::HTTP.method(:start)
+    Net::HTTP.define_singleton_method(:start) { |*_arguments, **_options| response }
+    assert_raises(AppStoreListing::Error) { client.get("/v1/apps") }.class
+  ensure
+    Net::HTTP.define_singleton_method(:start, original)
+  end
+
+  def test_only_apples_own_trouble_counts_as_an_outage
+    assert_equal AppStoreListing::Unavailable, failure_for("502", Net::HTTPBadGateway)
+    assert_equal AppStoreListing::Unavailable, failure_for("429", Net::HTTPTooManyRequests)
+    assert_equal AppStoreListing::Error, failure_for("404", Net::HTTPNotFound)
+  end
+
   # The step a second staging plans for a set whose checksums already match.
   def replanned(states)
     client = Class.new(FakeVersionClient) do
