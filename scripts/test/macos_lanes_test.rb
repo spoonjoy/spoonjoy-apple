@@ -6,6 +6,7 @@
 # a time (see the note at the top of native.yml), so it leaves those slots to the required checks, which wait in no
 # lane. These tests fail an optional macOS job with no lane, as a new Siri journey job was on 2026-11-11, including in
 # every reusable workflow that a workflow_run workflow calls, and a required one that waits for anything but a runner.
+# The phone checks of each published build (feel-each-build.yml) have a lane of their own; optional_checks_wait_test.rb checks it.
 require "minitest/autorun"
 require "yaml"
 

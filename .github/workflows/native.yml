@@ -29,7 +29,8 @@ concurrency:
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
 # Required checks wait for nothing but a runner. Optional jobs (lane c, spoonjoy-macos-lane-c3) run one at a time, so
-# they leave the org's 5 macOS slots to the required checks. After TestFlight runs one main commit at a time.
+# they leave the org's 5 macOS slots to the required checks. After TestFlight runs one main commit at a time. The phone
+# checks of each published build (feel-each-build.yml) have a lane of their own, also one at a time.
 
 permissions:
   contents: read
