@@ -724,4 +724,63 @@ class AppStoreListingTest < Minitest::Test
     assert_includes detail, "/v1/appStoreVersions/x: ENTITY_ERROR.ATTRIBUTE.REQUIRED missing whatsNew is required"
     assert_equal "plain", AppStoreListing::Client.error_detail("plain")
   end
+
+  # Holds one iPhone Duo set. Each read after the upload gets the next of `reads`, and the last one again after that.
+  class FakeScreenshotClient
+    def initialize(*reads)
+      @reads = reads
+      @uploaded = false
+    end
+
+    def get_all(_path, _query = {})
+      return [] unless @uploaded
+
+      (@reads.length > 1 ? @reads.shift : @reads.first).map { |attributes| { "attributes" => attributes } }
+    end
+
+    def post(_path, _body)
+      { "data" => { "id" => "shot", "attributes" => { "uploadOperations" => [] } } }
+    end
+
+    def patch(_path, _body)
+      @uploaded = true
+    end
+  end
+
+  def shot(state, checksum: "abc", errors: [])
+    { "fileName" => "outer-01.png", "sourceFileChecksum" => checksum, "assetDeliveryState" => { "state" => state, "errors" => errors } }
+  end
+
+  def replace_duo_set(*reads)
+    waits = 0
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "outer-01.png")
+      File.binwrite(path, "abc")
+      step = { "action" => "sync_screenshots", "summary" => "Replace", "displayType" => "APP_IPHONE_DUO", "setId" => "set1",
+               "localizationId" => "vl", "files" => [{ "path" => path, "checksum" => "abc" }] }
+      AppStoreListing::Executor.new(FakeScreenshotClient.new(*reads), "app1", log: StringIO.new, sleeper: ->(_) { waits += 1 }).run([step])
+    end
+    [nil, waits]
+  rescue AppStoreListing::Error => e
+    [e.message, waits]
+  end
+
+  def test_a_replaced_set_is_staged_once_apple_holds_it
+    assert_equal [nil, 0], replace_duo_set([shot("COMPLETE")])
+    assert_equal [nil, 2], replace_duo_set([], [shot("UPLOAD_COMPLETE", checksum: nil)], [shot("COMPLETE")])
+  end
+
+  def test_a_set_that_does_not_stick_fails_and_says_what_apple_holds
+    message, waits = replace_duo_set([shot("COMPLETE", checksum: "old")])
+    assert_equal 59, waits
+    assert_equal "Screenshots did not stick. APP_IPHONE_DUO should hold 1 (abc) and holds 1 (outer-01.png: COMPLETE, checksum old).", message
+    message, waits = replace_duo_set([])
+    assert_equal ["Screenshots did not stick. APP_IPHONE_DUO should hold 1 (abc) and holds 0.", 59], [message, waits]
+  end
+
+  def test_a_screenshot_apple_refuses_fails_at_once
+    message, waits = replace_duo_set([shot("FAILED", errors: [{ "code" => "IMAGE_INCORRECT_DIMENSIONS" }])])
+    assert_equal 0, waits
+    assert_includes message, "outer-01.png: FAILED, checksum abc, IMAGE_INCORRECT_DIMENSIONS"
+  end
 end

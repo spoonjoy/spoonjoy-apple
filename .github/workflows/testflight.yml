@@ -85,7 +85,13 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_run" ]]; then
             SOURCE_SHA="$RUN_HEAD_SHA"
-            main_head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            # One GitHub outage must not cost a build (#471), so the read is tried four times.
+            for wait in 5 15 30 0; do
+              if main_head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"; then break; fi
+              main_head=""
+              sleep "$wait"
+            done
+            [[ -n "$main_head" ]] || { echo "::error::GitHub did not say what main's newest commit is."; exit 1; }
             if [[ "$SOURCE_SHA" != "$main_head" ]]; then
               echo "Skipping $SOURCE_SHA: main has moved to $main_head, whose own Native run will publish it." >> "$GITHUB_STEP_SUMMARY"
               echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"

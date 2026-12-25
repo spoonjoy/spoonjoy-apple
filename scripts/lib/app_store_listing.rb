@@ -661,11 +661,17 @@ module AppStoreListing
 
   # Applies plan steps. "$version" and "$version_localization" refer to objects created earlier in the run.
   class Executor
-    def initialize(client, app_id, log: $stdout)
+    # App Store Connect works on uploaded screenshots for a while before it calls them COMPLETE.
+    SCREENSHOT_CHECKS = 60
+    SCREENSHOT_CHECK_SECONDS = 10
+
+    def initialize(client, app_id, log: $stdout, sleeper: ->(seconds) { sleep(seconds) })
       @client = client
       @app_id = app_id
       @refs = {}
       @log = log
+      @sleeper = sleeper
+      @replaced_sets = []
     end
 
     def run(steps)
@@ -673,6 +679,7 @@ module AppStoreListing
         @log.puts AppStoreListing.describe([step]).first
         send("apply_#{step.fetch('action')}", step)
       end
+      verify_replaced_sets
     end
 
     private
@@ -856,6 +863,38 @@ module AppStoreListing
           type: "appScreenshots", id: reservation["id"], attributes: { uploaded: true, sourceFileChecksum: file["checksum"] }
         })
       end
+      @replaced_sets << { "id" => set_id, "displayType" => step["displayType"], "checksums" => step["files"].map { |file| file["checksum"] } }
+    end
+
+    # Reads every replaced set back until App Store Connect holds exactly what was uploaded. The iPhone Duo set once
+    # didn't stick while staging reported success (#515), so a set that doesn't match fails, and says what it holds.
+    def verify_replaced_sets
+      waiting = @replaced_sets
+      @replaced_sets = []
+      problems = {}
+      SCREENSHOT_CHECKS.times do |check|
+        @sleeper.call(SCREENSHOT_CHECK_SECONDS) if check.positive?
+        waiting = waiting.reject do |set|
+          shots = @client.get_all("/v1/appScreenshotSets/#{set['id']}/appScreenshots").map { |shot| shot["attributes"] }
+          states = shots.map { |shot| shot.dig("assetDeliveryState", "state") }
+          stuck = shots.map { |shot| shot["sourceFileChecksum"] } == set["checksums"] && states.all?("COMPLETE")
+          problems[set["displayType"]] = screenshot_problem(set, shots) unless stuck
+          problems.delete(set["displayType"]) if stuck
+          stuck || states.include?("FAILED")
+        end
+        break if waiting.empty?
+      end
+      raise Error, "Screenshots did not stick. #{problems.values.join(' ')}" unless problems.empty?
+    end
+
+    def screenshot_problem(set, shots)
+      held = shots.map do |shot|
+        errors = Array(shot.dig("assetDeliveryState", "errors")).map { |error| error["description"] || error["code"] }
+        ["#{shot['fileName']}: #{shot.dig('assetDeliveryState', 'state') || 'no state'}",
+         "checksum #{shot['sourceFileChecksum'] || 'none'}", *errors].join(", ")
+      end
+      "#{set['displayType']} should hold #{set['checksums'].length} (#{set['checksums'].join(', ')}) and holds " \
+        "#{shots.length}#{held.empty? ? '' : " (#{held.join('; ')})"}."
     end
   end
 end

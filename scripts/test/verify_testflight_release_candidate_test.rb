@@ -204,4 +204,71 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     LiveCandidateEvidence.new(repository: "o/r", output_dir: Dir.tmpdir, runner: runner).main_ancestor?(SOURCE, MAIN)
     refute(runner.calls.any? { |call| call[1] == "fetch" })
   end
+
+  # Answers each capture with the next of `answers`: a message to refuse with, or the text GitHub sends.
+  class AnsweringRunner
+    def initialize(*answers)
+      @answers = answers
+    end
+
+    def capture(*_arguments, **)
+      answer = @answers.shift
+      raise CandidateVerificationError, answer if answer.start_with?("command failed")
+
+      CommandRunner::Result.new(stdout: answer, stderr: "", status: 0)
+    end
+  end
+
+  def read_main(*answers)
+    waited = []
+    evidence = LiveCandidateEvidence.new(repository: "o/r", output_dir: Dir.tmpdir, runner: AnsweringRunner.new(*answers),
+                                         sleeper: ->(seconds) { waited << seconds })
+    result = nil
+    capture_io do
+      result = evidence.main_ref
+    rescue CandidateVerificationError => error
+      result = error.message
+    end
+    [result, waited]
+  end
+
+  OUTAGE = "command failed (gh api): gh: Server Error (HTTP 502)"
+
+  def test_a_github_outage_is_waited_out
+    assert_equal [{ "ref" => "main" }, [5, 15]], read_main(OUTAGE, OUTAGE, '{"ref":"main"}')
+    assert_equal [OUTAGE, [5, 15, 30]], read_main(OUTAGE, OUTAGE, OUTAGE, OUTAGE)
+  end
+
+  def test_any_other_refusal_is_final
+    refused = "command failed (gh api): gh: Not Found (HTTP 404)"
+    assert_equal [refused, []], read_main(refused)
+  end
+
+  # Runs testflight.yml's own step against a gh that fails `failures` times first.
+  def select_commit(failures)
+    workflow = YAML.safe_load(File.read(File.expand_path("../../.github/workflows/testflight.yml", __dir__)), aliases: true)
+    step = workflow.dig("jobs", "release-gate", "steps").find { |entry| entry["id"] == "select" }
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "gh"), <<~SH)
+        #!/bin/bash
+        echo call >> "#{dir}/calls"
+        if (( $(wc -l < "#{dir}/calls") <= #{failures} )); then echo '{"message":"Server Error"}'; exit 1; fi
+        echo #{SOURCE}
+      SH
+      File.write(File.join(dir, "sleep"), "#!/bin/bash\n")
+      %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
+      out = File.join(dir, "out")
+      _log, status = Open3.capture2e({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "EVENT_NAME" => "workflow_run", "RUN_HEAD_SHA" => SOURCE,
+                                       "SOURCE_SHA" => "", "ALLOW_ROLLBACK" => "", "ROLLBACK_REASON" => "", "GITHUB_REPOSITORY" => "o/r",
+                                       "GITHUB_OUTPUT" => out, "GITHUB_STEP_SUMMARY" => File.join(dir, "summary") }, "bash", "-c", step.fetch("run"))
+      [status.success?, File.exist?(out) ? File.read(out) : ""]
+    end
+  end
+
+  def test_the_release_gate_waits_out_an_outage_and_never_guesses
+    published = "source_sha=#{SOURCE}\npublish=true\n"
+    assert_equal [true, published], select_commit(0)
+    assert_equal [true, published], select_commit(3)
+    assert_equal [false, ""], select_commit(4)
+  end
 end
