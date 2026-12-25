@@ -101,7 +101,8 @@ struct NotificationAPNsSettingsView: View {
                     .accessibilityIdentifier("permissionDenied")
                 }
 
-                if let registration = viewModel.apnsRegistration {
+                // Not asked yet on this device, such as after moving to a new one: Turn On has to ask first.
+                if checkedPermission != .notDetermined, let registration = viewModel.apnsRegistration {
                     if banner == nil {
                         Label(deviceSetupReadyMessage, systemImage: "bell.badge")
                             .font(KitchenTableTheme.bodyNote.weight(.semibold))
@@ -242,6 +243,11 @@ struct NotificationAPNsSettingsView: View {
                 }
                 await performNotificationAPNsAction(try await requestDeviceRegistrationAction("cm_apns_register_\(UUID().uuidString)"))
             } catch {
+                // The Mac may answer a refusal with an error, and then the banner is the answer.
+                checkedPermission = await checkNotificationPermission()
+                if case .denied? = checkedPermission {
+                    return
+                }
                 notificationActionError = notificationActionErrorMessage(for: error, fallback: "Device notifications could not be updated.")
             }
         }
