@@ -7541,6 +7541,7 @@ private actor DeviceNotificationsAPI {
     private var whileSending: (@Sendable () async -> Void)?
 
     func goOffline() { isOffline = true }
+    func goOnline() { isOffline = false }
 
     /// Runs `action` once, while the next request is on its way.
     func duringNextRequest(_ action: @escaping @Sendable () async -> Void) { whileSending = action }
@@ -9098,6 +9099,67 @@ extension NativeLiveStoreTests {
             #expect(!Self.notificationsAreOn(store))
             // The server hears about the device that was being turned on, too.
             #expect(await api.requests == [Self.register, Self.revokeDevice])
+        }
+    }
+
+    @MainActor
+    @Test("signing out without a connection keeps saying notifications are on, because the server still sends them")
+    func signingOutOfflineKeepsDeviceNotifications() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.phone(directory: directory, vault: Self.signedInVault(accountID: "chef_ari"), syncStore: syncStore, api: api)
+            try await store.changeDeviceNotifications(NotificationAPNsActionPlanner(connectivity: .online).plan(Self.turnOn))
+            await api.goOffline()
+
+            try await store.performSettingsSessionOperation(.logout)
+            #expect(!Self.notificationsAreOn(store))
+
+            let signedInAgain = try await Self.phone(directory: directory, vault: Self.signedInVault(accountID: "chef_ari"), syncStore: syncStore, api: api)
+            #expect(Self.notificationsAreOn(signedInAgain))
+        }
+    }
+
+    @MainActor
+    @Test("signing out drops a change still waiting to turn notifications on")
+    func signingOutDropsAQueuedRegistration() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.phone(directory: directory, vault: vault, syncStore: syncStore, api: api)
+            await api.goOffline()
+            try await store.changeDeviceNotifications(NotificationAPNsActionPlanner(connectivity: .online).plan(Self.turnOn))
+            #expect(try await syncStore.loadQueue().mutations.map(\.clientMutationID) == ["cm_turn_on"])
+            await api.goOnline()
+
+            try await store.performSettingsSessionOperation(.logout)
+
+            #expect(try await syncStore.loadQueue().mutations.isEmpty)
+            #expect(await syncStore.loadSnapshot().parkedQueues.isEmpty)
+            #expect(await api.requests == [Self.register, Self.revokeDevice])
+        }
+    }
+
+    @MainActor
+    @Test("a token that arrives while signing out does not register the device again")
+    func lateTokenDuringSignOutIsIgnored() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.phone(directory: directory, vault: vault, syncStore: syncStore, api: api)
+            let turnOn = try NotificationAPNsActionPlanner(connectivity: .online).plan(Self.turnOn)
+            try await store.changeDeviceNotifications(turnOn)
+            await api.duringNextRequest {
+                try? await store.changeDeviceNotifications(turnOn)
+                await store.renewDeviceNotifications { Self.turnOn }
+            }
+
+            try await store.performSettingsSessionOperation(.logout)
+
+            #expect(await api.requests == [Self.register, Self.revokeDevice])
+            #expect(!Self.notificationsAreOn(store))
         }
     }
 
