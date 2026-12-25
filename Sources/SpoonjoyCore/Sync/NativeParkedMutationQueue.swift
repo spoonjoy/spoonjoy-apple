@@ -102,11 +102,11 @@ enum NativeMutationQueueParking {
     }
 
     /// Joins two queues the cook filled side by side, oldest edit first, so clearing the list never takes away what was
-    /// added after it. Each queue keeps its own order.
+    /// added after it. Each queue keeps its own order. An edit whose time can't be read goes ahead of the other queue's.
     static func interleaved(_ first: NativeMutationQueue, _ second: NativeMutationQueue) -> NativeMutationQueue {
         let madeAt = { (edit: NativeQueuedMutation) in NativeSyncClockFormatting.date(from: edit.createdAt) ?? .distantPast }
-        var left = first.mutations[...]
-        var right = second.mutations[...]
+        var left = ArraySlice(first.mutations)
+        var right = ArraySlice(second.mutations)
         var ordered: [NativeQueuedMutation] = []
         while let leftEdit = left.first, let rightEdit = right.first {
             ordered.append(madeAt(rightEdit) < madeAt(leftEdit) ? right.removeFirst() : left.removeFirst())

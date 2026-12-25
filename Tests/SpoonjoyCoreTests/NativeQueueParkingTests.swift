@@ -225,6 +225,17 @@ struct NativeQueueParkingTests {
         #expect(NativeMutationQueueParking.parking(try NativeMutationQueue(mutations: [one]), accountID: nil, environment: nil, in: []).isEmpty)
     }
 
+    @Test("joining two queues loses no edit when one's time can't be read: it goes first")
+    func interleavingKeepsAnEditWithAnUnreadableTime() throws {
+        let timed = Self.edit("cm_timed")
+        let unreadable = Self.edit("cm_unreadable", createdAt: "yesterday")
+        let joined = NativeMutationQueueParking.interleaved(
+            try NativeMutationQueue(mutations: [timed]),
+            try NativeMutationQueue(mutations: [unreadable])
+        )
+        #expect(joined.mutations == [unreadable, timed])
+    }
+
     @Test("an edit with neither an account nor an environment, made while the store serves an account, is kept for nobody")
     func editWithNoScopeIsNotParked() async throws {
         let active = Self.edit("cm_active")
