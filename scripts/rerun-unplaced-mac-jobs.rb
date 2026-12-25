@@ -22,7 +22,8 @@
 # restarted: no merge waits on them. A stuck merge-queue run is left alone too, because cancelling it would drop its
 # pull request from the queue, unless its App bundle waits for Ari's Mac (pick-mac-runner.rb). When that Mac goes offline
 # GitHub keeps the job for it, up to a day, and never offers it to another. So a build that has waited there over
-# LOCAL_STUCK_MINUTES is stopped in any Native run, and the rerun, or the entry put back in the queue, picks a Mac again.
+# LOCAL_STUCK_MINUTES is stopped in the Native run of a pull request, of main's newest commit or of a live queue entry,
+# and the rerun, or the entry put back in the queue, picks a Mac again.
 # A Native run whose pull request is closed, or has a newer commit, is cancelled:
 # GitHub runs no pull_request workflow for a conflicted pull request, closing included, so neither pr-closed.yml nor
 # Native's own cancel-in-progress stops those (#497's run held lane c3 for over two hours on 2026-12-15).
@@ -259,6 +260,12 @@ module RerunUnplacedMacJobs
     true
   end
 
+  def newest?(repo, run)
+    return pull_request_open?(repo, run) if run["event"] == "pull_request"
+
+    JSON.parse(gh("api", "repos/#{repo}/commits/main"))["sha"] == run["head_sha"]
+  end
+
   # TestFlight runs one at a time and keeps one waiting, so a retry would replace a waiting rollback or hold up a newer
   # commit. The run's name carries its commit (testflight.yml).
   def testflight_turn?(repo, run)
@@ -291,8 +298,7 @@ module RerunUnplacedMacJobs
     cancelled = []
     failed = []
     token = env["QUEUE_TOKEN"].to_s
-    # Oldest first: the queue rebuilds the entries behind one that is taken out, so only its first stuck run is stopped.
-    runs.select { |run| run["path"].to_s.start_with?(".github/workflows/native.yml") }.sort_by { |run| run["id"] }.each do |run|
+    runs.select { |run| run["path"].to_s.start_with?(".github/workflows/native.yml") }.each do |run|
       open = run["event"] != "pull_request" || pull_request_open?(repo, run)
       action, reason = decide_sweep(event: run["event"], attempt: run["run_attempt"], stuck: stuck_jobs(jobs[run["id"]]),
                                     busy_hosted_macs: busy, pull_request_open: open)
@@ -300,18 +306,25 @@ module RerunUnplacedMacJobs
       next if action == :none
 
       if run["event"] == "merge_group"
-        next if cancelled.any? { |other, _| other["event"] == "merge_group" }
         raise "no Ouro Current app token to put #{run['head_branch']}'s pull request back" if token.empty?
 
-        attempt = queue_attempt(queued_pull_request(repo, run["head_branch"], token))
-        next puts("run #{run['id']}: not stopped: attempt #{attempt} was the last") if attempt >= LAST_ATTEMPT
+        # A queue run can outlast its entry: a person took the pull request out, or another check failed.
+        pr = queued_pull_request(repo, run["head_branch"], token)
+        failed_check = jobs[run["id"]].any? { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
+        next puts("run #{run['id']}: not stopped: its entry failed or left the queue") if failed_check || !failed_entry?(pr, run["head_sha"])
+        next puts("run #{run['id']}: not stopped: attempt #{queue_attempt(pr)} was the last") if queue_attempt(pr) >= LAST_ATTEMPT
       end
+      # An older main commit's run would take the one waiting place TestFlight has from the newest commit's.
+      next puts("run #{run['id']}: not stopped: main has a newer commit") if run["event"] == "push" && !newest?(repo, run)
+      next puts("run #{run['id']}: not stopped: its job has a Mac now") if action == :restart && stuck_jobs(gh_jobs(repo, run["id"])).empty?
+
       gh("run", "cancel", run["id"].to_s, "--repo", repo)
       cancelled << [run, reason] if action == :restart
     rescue RuntimeError => e
       failed << "run #{run['id']}: #{e.message}"
     end
-    cancelled.each do |run, reason|
+    # The queue's first: a pull request left out of it is the worst thing to run out of time on.
+    cancelled.partition { |run, _| run["event"] == "merge_group" }.flatten(1).each do |run, reason|
       # GitHub gives a cancelled job up to 5 minutes to stop, and refuses to rerun the run until then (#553 waited 5:01).
       36.times do
         break if JSON.parse(gh("api", "repos/#{repo}/actions/runs/#{run['id']}"))["status"] == "completed"
@@ -323,7 +336,7 @@ module RerunUnplacedMacJobs
         next requeue(repo, without_failed_entry(repo, run["head_branch"], run["head_sha"], pr, token), reason, token)
       end
       # Rerunning an old commit's run would cancel the checks of one pushed meanwhile.
-      next puts("run #{run['id']}: not rerun: its pull request closed or has a newer commit") if run["event"] == "pull_request" && !pull_request_open?(repo, run)
+      next puts("run #{run['id']}: not rerun: its pull request closed, or there is a newer commit") unless newest?(repo, run)
 
       rerun_elsewhere(repo, run["id"], gh_jobs(repo, run["id"]))
     rescue RuntimeError => e
