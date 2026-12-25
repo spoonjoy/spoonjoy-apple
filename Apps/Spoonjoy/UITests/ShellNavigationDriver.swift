@@ -15,7 +15,7 @@ struct ShellNavigationDriver {
 
     /// A place the shell can go: its tab on the phone, its sidebar row on the iPad.
     enum Place: String {
-        case kitchen, recipes, cookbooks, chefs, shopping
+        case kitchen, recipes, cookbooks, chefs, shopping, search
 
         var tabIdentifier: String {
             switch self {
@@ -23,6 +23,7 @@ struct ShellNavigationDriver {
             case .recipes: "dock.recipes"
             case .cookbooks: "dock.cookbooks"
             case .shopping: "dock.shopping"
+            case .search: "dock.search"
             }
         }
 
@@ -33,6 +34,7 @@ struct ShellNavigationDriver {
             case .recipes: "Recipes"
             case .cookbooks: "Cookbooks"
             case .shopping: "Shopping"
+            case .search: "Search"
             }
         }
 
@@ -43,6 +45,7 @@ struct ShellNavigationDriver {
             case .cookbooks: "Cookbooks"
             case .chefs: "Chefs"
             case .shopping: "Shopping List"
+            case .search: "Kitchen Search"
             }
         }
     }
@@ -129,6 +132,10 @@ struct ShellNavigationDriver {
             // The page then widens to the whole window; let it settle so the next tap lands where it aims.
             RunLoop.current.run(until: Date().addingTimeInterval(1))
         } else {
+            // Once chosen, the Search tab turns into its field and leaves the dock.
+            if place == .search, app.searchFields.firstMatch.exists {
+                return
+            }
             // The dock's identifiers are attached through UIKit and sometimes arrive late; its titles are always there.
             let identified = element(place.tabIdentifier)
             var tab = identified.waitForExistence(timeout: 3) ? identified : app.tabBars.buttons[place.tabTitle]
@@ -141,6 +148,9 @@ struct ShellNavigationDriver {
             }
             XCTAssertTrue(tab.waitForExistence(timeout: 10), "The tab bar has no \(place.rawValue) tab.", file: file, line: line)
             tab.tap()
+            if place == .search {
+                return
+            }
             // Tapping the selected tab again pops it to its root.
             tab.tap()
             if place == .chefs {

@@ -102,6 +102,8 @@ public struct SpoonjoyReinsPageState {
 /// A sheet the shell presents over the page.
 public enum SpoonjoyReinsSheet: Equatable {
     case addRecipe
+    /// Shopping's Add from recipe (ShoppingRecipePicker).
+    case pickShoppingRecipe
     /// The report sheet (ReportContentSheet): the reason picked so far, and whether the report was sent.
     case report(ContentReportTarget, subject: String, reason: ContentReportReason?, sent: Bool)
     /// The Block <chef> confirmation.
@@ -116,6 +118,7 @@ public enum SpoonjoyReinsSheet: Equatable {
     var name: String {
         switch self {
         case .addRecipe: "addRecipe"
+        case .pickShoppingRecipe: "pickShoppingRecipe"
         case .report: "report"
         case .blockChef: "blockChef"
         case .blockedChefs: "blockedChefs"
@@ -180,6 +183,7 @@ extension SpoonjoyReinsShell: ReinsDrivable {
     func sheetNode(_ sheet: SpoonjoyReinsSheet) -> ReinsNode {
         switch sheet {
         case .addRecipe: addRecipeNode
+        case .pickShoppingRecipe: pickShoppingRecipeNode
         case .report(let target, let subject, let reason, let sent): reportSheetNode(target, subject: subject, reason: reason, sent: sent)
         case .blockChef(let chef, let target): blockChefSheetNode(chef, from: target)
         case .blockedChefs: blockedChefsSheetNode

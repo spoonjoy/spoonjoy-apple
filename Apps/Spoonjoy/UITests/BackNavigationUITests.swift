@@ -76,6 +76,48 @@ final class BackNavigationUITests: XCTestCase {
         )
     }
 
+    /// A recipe found in Search goes back to the results (#225: the page had no back button and no swipe).
+    func testARecipeFoundInSearchGoesBackToTheResults() {
+        openApp()
+        shell.assertGoesBack(
+            "Search, then a recipe", from: .search,
+            home: { self.app.searchFields.firstMatch },
+            open: {
+                // The second way back starts on the results the first one came back to.
+                let field = self.app.searchFields.firstMatch
+                if field.value as? String != "toast" {
+                    field.tap()
+                    field.typeText("toast\n")
+                }
+                self.shell.element("search.result").firstMatchTap()
+            },
+            page: { self.shell.element("recipeDetail.cook") },
+            backTo: { self.shell.element("search.result") }
+        )
+    }
+
+    /// Add from recipe chooses a recipe over the Shopping List and comes back to it (#226: it left for the Search tab,
+    /// which had no way back). Choosing one puts its ingredients on the list.
+    func testAddFromRecipeStaysOnTheShoppingList() {
+        openApp()
+        let addFromRecipe = app.buttons["Add from recipe"].firstMatch
+        for way in ["Close", "a swipe down", "choosing a recipe"] {
+            shell.go(to: .shopping)
+            XCTAssertTrue(addFromRecipe.waitForExistence(timeout: 15), "The list has no Add from recipe.")
+            addFromRecipe.tap()
+            let close = app.buttons["Close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 10), "Add from recipe has no close control.")
+            switch way {
+            case "Close": close.tap()
+            case "a swipe down": shell.swipeSheetDown(holding: close)
+            default: app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tomato Toast'")).firstMatch.firstMatchTap()
+            }
+            XCTAssertTrue(shell.waitUntil(8) { !close.exists && addFromRecipe.isHittable }, "\(way) did not go back to the list.")
+        }
+        XCTAssertTrue(shell.waitUntil(10) { self.app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'tomato'")).count > 0 },
+                      "Tomato Toast's ingredients are not on the list.")
+    }
+
     /// Cook mode started from the Kitchen's counter closes back to the Kitchen, by its Close and by a pull on the lower
     /// edge of its own bar (#215: Close pushed the recipe, and a pull there did nothing).
     func testCookModeFromTheKitchenClosesBackToTheKitchen() {

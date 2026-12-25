@@ -65,6 +65,10 @@ struct PlatformNavigationView: View {
     @State private var cookLogSheet: CookLogSheetPlace?
     /// What happened after a recipe row's Add to list, shown briefly over the page.
     @State private var listAddNotice: RecipeListAddNotice?
+    /// Shopping's Add from recipe is open.
+    @State private var isPickingShoppingRecipe = false
+    /// The recipe picked there, until the list adds it.
+    @State private var pickedShoppingRecipe: Recipe?
 #if os(iOS)
     @State private var shellWindowSize: CGSize = .zero
     @State private var shellHingeDivision: SpreadDivision?
@@ -217,6 +221,15 @@ struct PlatformNavigationView: View {
         }
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
+        }
+        // Here rather than on the list, which is rebuilt when a Duo folds or a window narrows.
+        .sheet(isPresented: $isPickingShoppingRecipe) {
+            ShoppingRecipePicker(recipes: contentState.recipes) { pickedShoppingRecipe = $0 }
+        }
+        .onChange(of: navigation.route) { _, route in
+            if route != .shoppingList {
+                (isPickingShoppingRecipe, pickedShoppingRecipe) = (false, nil)
+            }
         }
         // A blank editor route (a `/recipes/new` link, a restored page, or anything else that still names it)
         // opens Add a recipe over the page the chef was on instead of a form.
@@ -1629,7 +1642,8 @@ struct PlatformNavigationView: View {
                     shoppingMutationFeedback: shoppingMutationFeedback,
                     retryShoppingMutationRecovery: retryShoppingMutationRecovery,
                     hasRecipes: !contentState.recipes.isEmpty,
-                    openSearch: openSearchFromDock,
+                    pickRecipe: { isPickingShoppingRecipe = true },
+                    pickedRecipe: $pickedShoppingRecipe,
                     createRecipe: createRecipe,
                     onDismissOfflineIndicator: dismissOfflineIndicator
                 )
@@ -1772,12 +1786,6 @@ struct PlatformNavigationView: View {
     private func sidebarLink(section: AppSection, title: String, systemImage: String) -> some View {
         Label(title, systemImage: systemImage)
             .tag(LibrarySidebarDestination.section(section))
-    }
-
-    private func openSearchFromDock() {
-        Task {
-            await performSearch(search)
-        }
     }
 
     private func navigateToSidebar(_ section: AppSection) {
