@@ -16,6 +16,12 @@ on:
         description: Window size in points (1440x900 gives the 2880x1800 Mac App Store size)
         required: false
         default: '1440x900'
+      kitchen:
+        description: demo (the App Review kitchen, with photos, as in the store pictures) or fixture (the tests' small one)
+        required: false
+        default: demo
+        type: choice
+        options: [demo, fixture]
 
 permissions:
   contents: read
@@ -46,11 +52,26 @@ jobs:
       # be smaller than the window, so the displays are logged here for when a shot comes out the wrong size.
       - name: Show the displays
         run: system_profiler SPDisplaysDataType || true
+      # A hosted Mac draws at 1x, and the store pictures are 2x. Without it the shots are the same, only softer.
+      - name: Give the Mac a Retina display
+        run: |
+          set -euo pipefail
+          clang -fobjc-arc -undefined dynamic_lookup -framework Foundation -framework CoreGraphics \
+            .github/scripts/retina-display.m -o "$RUNNER_TEMP/retina-display"
+          log="$RUNNER_TEMP/retina-display.log"
+          nohup "$RUNNER_TEMP/retina-display" 1920 1200 > "$log" 2>&1 &
+          for _ in $(seq 1 30); do
+            if grep -q '^ready$' "$log"; then break; fi
+            sleep 1
+          done
+          cat "$log"
+          grep -q '^ready$' "$log" || echo "::warning::No Retina display on this Mac, so these photographs are at 1x."
       - name: Photograph each screen, light and dark
         env:
           WINDOW: ${{ inputs.window }}
           # Captures run from the saved kitchen with no server; hide the "Saved copy" line a chef online never sees.
           SPOONJOY_SCREENSHOT_HIDE_OFFLINE_STATUS: '1'
+          SPOONJOY_CAPTURE_KITCHEN: ${{ inputs.kitchen }}
         run: |
           set -euo pipefail
           export SPOONJOY_SCREENSHOT_MACOS_APP_PATH="$RUNNER_TEMP/DerivedData-macOS/Build/Products/BootstrapDebug/Spoonjoy.app"
