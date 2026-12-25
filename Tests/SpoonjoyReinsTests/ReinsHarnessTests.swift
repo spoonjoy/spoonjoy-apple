@@ -20,7 +20,7 @@ struct ReinsHarnessTests {
     /// The journey, as an agent or a behavior test drives it.
     private func journey(_ session: ReinsSession) async throws {
         let journey = ReinsJourney(session, timeout: HeadlessApp.stepDeadline)
-        try await journey.expect("kitchen", describing: "the lead recipe is the toast, updated after the pasta") { $0.state["lead"]?["id"] == .string(Self.toast) }
+        try await journey.expect("kitchen", describing: "the lead recipe is the toast, updated after the pasta") { $0.state["hero"]?["id"] == .string(Self.toast) }
         try await journey.do("openRecipe", ["id": .string(Self.pasta)], until: { $0.focus == "recipe" && $0.state["title"] == "Lemon Pantry Pasta" })
         try await journey.do("startCooking", until: { $0.focus == "cook" && $0.state["step"] == "Step 1 of 3" })
         try await journey.do("nextStep", until: { $0.state["step"] == "Step 2 of 3" && $0.actionNames.contains("previousStep") })
