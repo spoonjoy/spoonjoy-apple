@@ -350,7 +350,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
 
   # Sweeps the given runs, each with an App bundle that has waited for the local Mac since 2000 and the other `jobs`.
   # `entries` holds the queue entry's commit at each read of the pull request (nil: not in the queue), then keeps the last.
-  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", placed: false)
+  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false)
     calls = []
     entries = entries.dup
     runs = runs.map { |run| { "head_sha" => "sha#{run['id']}", "run_attempt" => 1, "path" => ".github/workflows/native.yml", "status" => "queued" }.merge(run) }
@@ -368,7 +368,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
                 end
         JSON.generate([{ "jobs" => [{ "id" => 5, "name" => "Mac runner", "status" => "completed", "conclusion" => "success" }, build.merge(state), *jobs] }])
       when %r{runs/\d+\z} then JSON.generate("status" => "completed")
-      when %r{repos/o/r/commits/main\z} then JSON.generate("sha" => main)
+      when %r{repos/o/r/commits/main\z} then JSON.generate("sha" => calls.any? { |call| call.first(2) == %w[run cancel] } ? main_later : main)
       when %r{repos/o/r/pulls .*head=:g\z} then JSON.generate([{ "head" => { "sha" => "sha7" } }])
       when %r{repos/o/r/pulls } then "[]"
       when /enqueuePullRequest|\Arun (cancel|rerun)|\Apr comment/ then ""
@@ -416,6 +416,9 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     out, calls, = sweep_local([MAIN], main: "newer")
     assert_includes out, "main has a newer commit"
     assert_empty cancels(calls)
+    out, calls, = sweep_local([MAIN], main_later: "newer")
+    assert_includes out, "not rerun"
+    refute(calls.any? { |call| call.first(2) == %w[run rerun] })
   end
 
   def test_the_sweep_puts_a_stuck_queue_entry_back_before_it_reruns_a_pull_request
@@ -435,7 +438,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # #590 left the queue at 03:56Z on 2026-12-24 when its Swift tests failed, while its App bundle stayed queued till 04:11Z.
   def test_the_sweep_leaves_a_queue_run_alone_when_its_entry_is_gone_or_failing
     { "taken out" => { entries: [nil] }, "rebuilt" => { entries: ["newer"] },
-      "failing" => { jobs: [{ "name" => "Swift tests", "status" => "completed", "conclusion" => "failure" }] } }.each do |name, state|
+      "failing" => { jobs: [{ "name" => "Swift tests", "status" => "completed", "conclusion" => "failure" }] },
+      "stopped" => { jobs: [{ "name" => "Swift tests", "status" => "completed", "conclusion" => "cancelled" }] } }.each do |name, state|
       out, calls, error = sweep_local([QUEUED], **state)
       assert_nil error, name
       assert_includes out, "its entry failed or left the queue", name
