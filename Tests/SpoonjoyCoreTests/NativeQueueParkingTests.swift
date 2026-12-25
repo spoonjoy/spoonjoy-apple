@@ -104,6 +104,41 @@ struct NativeQueueParkingTests {
         }
     }
 
+    @Test("an edit an older build filed under a self-hosted server's own name is sent, after a sync files the kitchen under its address", arguments: [NativeCacheEnvironment.local, .production])
+    func editFiledUnderTheServersOwnNameIsSent(serverEnvironment: NativeCacheEnvironment) async throws {
+        try await Self.withDirectory { directory in
+            let address = NativeCacheEnvironment.preview(host: "kitchen.example")
+            let siri = Self.edit("cm_siri_milk")
+            let inApp = Self.edit("cm_app_eggs")
+            let someoneElses = NativeParkedMutationQueue(accountID: "chef_second", environment: serverEnvironment, queue: try NativeMutationQueue(mutations: [Self.edit("cm_second")]))
+            let old = NativeSyncSnapshot(
+                accountID: "chef_ari",
+                environment: serverEnvironment,
+                checkpoint: nil,
+                queue: try NativeMutationQueue(mutations: [siri]),
+                parkedQueues: [someoneElses, NativeParkedMutationQueue(accountID: "chef_ari", environment: address, queue: try NativeMutationQueue(mutations: [inApp]))]
+            )
+            let file = try FileBackedNativeSyncStore(fileURL: directory.appendingPathComponent("sync.json"), fallback: old)
+            let memory = InMemoryNativeSyncStore(accountID: old.accountID, environment: old.environment, checkpoint: nil, queue: old.queue)
+            let scope = NativeSyncExecutionScope(expectedAccountID: "chef_ari", environment: address)
+
+            let fileTransport = AccountSyncTransport(accountID: "chef_ari", environment: serverEnvironment)
+            _ = try await NativeSyncEngine(store: file, transport: fileTransport, clock: { Self.now })
+                .bootstrapAndDrain(configuration: Self.configuration, trigger: .launch, scope: scope)
+            #expect(await fileTransport.sentClientMutationIDs() == ["cm_siri_milk", "cm_app_eggs"])
+            let synced = try await file.loadSnapshot()
+            #expect(synced.environment == address)
+            #expect(synced.queue.mutations.isEmpty)
+            #expect(synced.parkedQueues == [someoneElses])
+
+            let memoryTransport = AccountSyncTransport(accountID: "chef_ari", environment: serverEnvironment)
+            _ = try await NativeSyncEngine(store: memory, transport: memoryTransport, clock: { Self.now })
+                .bootstrapAndDrain(configuration: Self.configuration, trigger: .launch, scope: scope)
+            #expect(await memoryTransport.sentClientMutationIDs() == ["cm_siri_milk"])
+            #expect(await memory.loadSnapshot().parkedQueues.isEmpty)
+        }
+    }
+
     @Test("switching accounts keeps the first account's edits, unsent, until that account signs in again")
     func switchingAccountsParksEditsUntilTheAccountReturns() async throws {
         try await Self.withDirectory { directory in
@@ -230,17 +265,19 @@ struct NativeQueueParkingTests {
 /// Answers the bootstrap as `accountID` and accepts every edit.
 private actor AccountSyncTransport: NativeSyncTransport {
     private let accountID: String
+    private let environment: NativeCacheEnvironment
     private var sent: [String] = []
 
-    init(accountID: String) {
+    init(accountID: String, environment: NativeCacheEnvironment = .production) {
         self.accountID = accountID
+        self.environment = environment
     }
 
     func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
         .syncData(NativeSyncData(
             freshness: NativeSyncFreshness(
                 accountID: accountID,
-                environment: .production,
+                environment: environment,
                 schemaVersion: 1,
                 sourceEndpoint: "/api/v1/me/sync",
                 generatedAt: "2026-10-09T08:00:00.000Z",
