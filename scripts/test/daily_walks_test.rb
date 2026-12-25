@@ -1,10 +1,11 @@
 # frozen_string_literal: true
 
-# Run: ruby scripts/test/two_phone_walks_test.rb
+# Run: ruby scripts/test/daily_walks_test.rb
 require "minitest/autorun"
-require_relative "../two-phone-walks"
+require_relative "../daily-walks"
 
-class TwoPhoneWalksTest < Minitest::Test
+class DailyWalksTest < Minitest::Test
+  TWO_PHONES = DailyWalks::WALKS.fetch("two-phones")
   NOW = Time.utc(2026, 12, 28, 12)
 
   class FakeIssues
@@ -20,17 +21,17 @@ class TwoPhoneWalksTest < Minitest::Test
 
   # Each run is [hours since it was made, hours since its walk got a Mac or nil, the walk's conclusion].
   # The last one is this run. Returns [what happened, whether it cancelled itself].
-  def walk(command, *runs, issue_open: false, due: "success")
+  def walk(command, *runs, issue_open: false, due: "success", of: TWO_PHONES)
     ago = ->(hours) { (NOW - (hours * 3600)).iso8601 }
     list = runs.each_with_index.map { |(made, _, _), id| { "id" => id, "created_at" => ago.(made) } }
     jobs = runs.each_with_index.map do |(made, started, conclusion), id|
-      { "run_id" => id, "name" => TwoPhoneWalks::JOB, "conclusion" => conclusion, "runner_name" => started ? "GitHub Actions 1" : "",
+      { "run_id" => id, "name" => of.job, "conclusion" => conclusion, "runner_name" => started ? "GitHub Actions 1" : "",
         "started_at" => ago.(started || made), "html_url" => "https://example.com/walk", "head_sha" => "abc" }
     end
     cancelled = false
     gh = lambda do |*args|
       case args
-      in ["api", /two-phones\.yml\/runs\?branch=main&/] then JSON.generate("workflow_runs" => list)
+      in ["api", %r{/workflows/#{Regexp.escape(of.workflow)}/runs\?branch=main&}] then JSON.generate("workflow_runs" => list)
       in ["api", %r{/actions/runs/(\d+)/jobs}] then JSON.generate("jobs" => [{ "name" => "Due", "conclusion" => "success", "runner_name" => "x" }, jobs[Regexp.last_match(1).to_i]])
       in ["run", "cancel", id, "--repo", "o/r"]
         assert_equal (runs.size - 1).to_s, id, "it cancels only itself"
@@ -38,7 +39,7 @@ class TwoPhoneWalksTest < Minitest::Test
       end
     end
     issues = FakeIssues.new(issue_open)
-    walks = TwoPhoneWalks.new(repo: "o/r", run_id: (runs.size - 1).to_s, issues: issues, gh: gh, now: NOW, pause: ->(_) {})
+    walks = DailyWalks.new(walk: of, repo: "o/r", run_id: (runs.size - 1).to_s, issues: issues, gh: gh, now: NOW, pause: ->(_) {})
     capture_io do
       command == :report ? walks.report(due: due) : walks.due
     rescue RuntimeError
@@ -66,7 +67,7 @@ class TwoPhoneWalksTest < Minitest::Test
   def test_a_failed_walk_opens_one_issue_and_a_pass_closes_it
     log, cancelled = walk(:report, [1, 1, "failure"])
     refute cancelled, "a walk that failed stays red"
-    assert_equal [[:create, TwoPhoneWalks::TITLE]], log.map { |entry| entry.first(2) }
+    assert_equal [[:create, TWO_PHONES.title]], log.map { |entry| entry.first(2) }
     assert_includes log[0][2], "https://example.com/walk"
     # A job stopped at its time limit ends as cancelled, but it had a Mac (run 51650481692).
     log, cancelled = walk(:report, [1, 1, "cancelled"])
@@ -87,7 +88,7 @@ class TwoPhoneWalksTest < Minitest::Test
     assert_equal [[], true], walk(:report, [80, 60, "success"], never), "it got its Mac within three days"
     log, cancelled = walk(:report, [80, nil, "cancelled"], [30, nil, "cancelled"], never)
     assert cancelled
-    assert_equal [[:create, TwoPhoneWalks::TITLE]], log.map { |entry| entry.first(2) }
+    assert_equal [[:create, TWO_PHONES.title]], log.map { |entry| entry.first(2) }
     assert_equal [[], true], walk(:report, [80, nil, "cancelled"], never, issue_open: true), "it is already said"
   end
 
@@ -99,9 +100,20 @@ class TwoPhoneWalksTest < Minitest::Test
     assert_equal [[], false], walk(:report, skipped, due: "failure", issue_open: true)
   end
 
+  def test_each_walk_reads_its_own_runs_and_has_its_own_issue
+    DailyWalks::WALKS.each_value do |of|
+      assert walk(:due, [3, 2, "success"], THIS, of: of).last
+      log, = walk(:report, [1, 1, "failure"], of: of)
+      assert_equal of.title, log[0][1]
+      assert_includes log[0][2], of.results
+      assert_includes log[0][2], "`#{of.workflow}` tries"
+    end
+    %i[workflow job title label].each { |field| assert_equal DailyWalks::WALKS.size, DailyWalks::WALKS.values.map(&field).uniq.size, field.to_s }
+  end
+
   def test_a_run_github_does_not_cancel_ends_as_a_failure
     gh = ->(*args) { args.first == "api" ? JSON.generate("workflow_runs" => [], "jobs" => []) : "" }
-    walks = TwoPhoneWalks.new(repo: "o/r", run_id: "1", issues: FakeIssues.new(false), gh: gh, now: NOW, pause: ->(_) {})
+    walks = DailyWalks.new(walk: TWO_PHONES, repo: "o/r", run_id: "1", issues: FakeIssues.new(false), gh: gh, now: NOW, pause: ->(_) {})
     capture_io { assert_raises(RuntimeError) { walks.report(due: "success") } }
   end
 end

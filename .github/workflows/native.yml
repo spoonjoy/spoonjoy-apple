@@ -131,7 +131,7 @@ jobs:
           ruby scripts/test/release_workflow_test.rb
           ruby scripts/test/optional_checks_wait_test.rb
           ruby scripts/test/local_actions_exist_test.rb
-          ruby scripts/test/two_phone_walks_test.rb
+          ruby scripts/test/daily_walks_test.rb
           ruby scripts/test/draft_runs_lane_b_test.rb
           ruby scripts/test/no_design_hex_test.rb
           ruby scripts/test/siri_journey_isolation_test.rb

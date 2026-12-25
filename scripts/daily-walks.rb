@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
-# Decides whether the two-phone walk (two-phones.yml) runs, and makes sure a failed one is noticed.
+# Decides whether a walk that runs on main once a day goes ahead, and makes sure a failed one is noticed. WALKS lists them.
 #
-# Run: ruby scripts/two-phone-walks.rb due|report (in two-phones.yml; tests in scripts/test/two_phone_walks_test.rb)
+# Run: ruby scripts/daily-walks.rb two-phones|self-hosted due|report (in each walk's workflow; tests in
+# scripts/test/daily_walks_test.rb)
 #
 #   due     Before a scheduled walk: cancels this run when a walk really ran on main in the last RECENT_HOURS.
-#   report  After a walk on main: one that failed opens the issue TITLE, or comments on it; one that passed closes it. A
+#   report  After a walk on main: one that failed opens the walk's issue, or comments on it; one that passed closes it. A
 #           walk that never got a Mac tested nothing, so its run ends as cancelled, never as a pass. When none has got
 #           one for SILENT_DAYS, or when `due` itself broke, that opens the issue too.
 #
@@ -17,10 +18,18 @@ require "open3"
 require "time"
 require_relative "lib/github_issues"
 
-class TwoPhoneWalks
-  WORKFLOW = "two-phones.yml"
-  JOB = "Chef and cook on two phones"
-  TITLE = "The two-phone walk needs a look"
+class DailyWalks
+  # job is the name GitHub shows: a job in a workflow that another calls has the calling job's name in front.
+  Walk = Struct.new(:workflow, :job, :title, :label, :about, :results, keyword_init: true)
+  WALKS = {
+    "two-phones" => Walk.new(workflow: "two-phones.yml", job: "Chef and cook on two phones",
+                             title: "The two-phone walk needs a look", label: "two-phones", about: "The two-phone walk on main",
+                             results: "Both phones' results are in the run's `two-phones-*` artifact."),
+    "self-hosted" => Walk.new(workflow: "self-hosted-daily.yml", job: "Self-hosted server / Self-hosted server journey",
+                              title: "The self-hosted server walk needs a look", label: "self-hosted-server",
+                              about: "The self-hosted server walk on main",
+                              results: "The app's screens and the server's log are in the run's `self-hosted-journey-xcresult-*` artifact.")
+  }.freeze
   # A day's three tries start about 3 hours apart, so a walk stops the later ones. Longer would also stop the next day's
   # when a walk waited until the afternoon for its Mac.
   RECENT_HOURS = 12
@@ -33,7 +42,8 @@ class TwoPhoneWalks
     out
   end
 
-  def initialize(repo:, run_id:, issues:, gh: self.class.method(:gh), now: Time.now, pause: method(:sleep))
+  def initialize(walk:, repo:, run_id:, issues:, gh: self.class.method(:gh), now: Time.now, pause: method(:sleep))
+    @walk = walk
     @repo = repo
     @run_id = Integer(run_id)
     @issues = issues
@@ -53,15 +63,15 @@ class TwoPhoneWalks
   # due: how the job before the walk ended. When it broke, there was no walk, and the run is red already.
   def report(due:)
     if due != "success"
-      tell(nil, "The check before the walk [failed](https://github.com/#{@repo}/actions/runs/#{@run_id}), so there was no walk.") unless @issues.open_issue(TITLE)
+      tell(nil, "The check before the walk [failed](https://github.com/#{@repo}/actions/runs/#{@run_id}), so there was no walk.") unless @issues.open_issue(@walk.title)
       return
     end
-    walk = jobs(@run_id).find { |job| job["name"] == JOB }
+    walk = jobs(@run_id).find { |job| job["name"] == @walk.job }
     return unplaced unless walk && ran?(walk)
 
-    issue = @issues.open_issue(TITLE)
+    issue = @issues.open_issue(@walk.title)
     if walk["conclusion"] != "success"
-      tell(issue, "The walk [failed](#{walk['html_url']}) on #{walk['head_sha']}. Both phones' results are in the run's `two-phones-*` artifact.")
+      tell(issue, "The walk [failed](#{walk['html_url']}) on #{walk['head_sha']}. #{@walk.results}")
     elsif issue
       @issues.comment(issue["number"], "The walk [passed](#{walk['html_url']}) on #{walk['head_sha']}.")
       @issues.update(issue["number"], "state" => "closed")
@@ -73,7 +83,7 @@ class TwoPhoneWalks
   def unplaced
     # The oldest run shows that the schedule has been going long enough to judge.
     going = runs.any? { |run| Time.parse(run["created_at"]) < @now - (SILENT_DAYS * 86_400) }
-    if going && walks.none? { |job| Time.parse(job["started_at"]) > @now - (SILENT_DAYS * 86_400) } && !@issues.open_issue(TITLE)
+    if going && walks.none? { |job| Time.parse(job["started_at"]) > @now - (SILENT_DAYS * 86_400) } && !@issues.open_issue(@walk.title)
       tell(nil, "No walk has run on `main` for #{SILENT_DAYS} days: GitHub never gave one a Mac. The latest try is https://github.com/#{@repo}/actions/runs/#{@run_id}.")
     end
     stop("GitHub never gave this walk a Mac: it neither passed nor failed")
@@ -83,7 +93,7 @@ class TwoPhoneWalks
     return @issues.comment(issue["number"], text) if issue
 
     @issues.ensure_label
-    @issues.create(TITLE, "#{text}\n\n`two-phones.yml` tries the walk on `main` each day. This issue closes itself when one passes.")
+    @issues.create(@walk.title, "#{text}\n\n`#{@walk.workflow}` tries the walk on `main` each day. This issue closes itself when one passes.")
   end
 
   # A run whose walk was skipped would show as a pass, as main's Feel did for three days (#596).
@@ -100,14 +110,14 @@ class TwoPhoneWalks
 
   # The walks that really ran, newest first.
   def walks
-    @walks ||= runs.flat_map { |run| jobs(run["id"]) }.select { |job| job["name"] == JOB && ran?(job) }
+    @walks ||= runs.flat_map { |run| jobs(run["id"]) }.select { |job| job["name"] == @walk.job && ran?(job) }
                    .sort_by { |job| job["started_at"] }.reverse
   end
 
   # A run can wait most of a day for its Mac, so this reads a day further back than SILENT_DAYS.
   def runs
     since = (@now - ((SILENT_DAYS + 1) * 86_400)).utc.iso8601
-    @runs ||= JSON.parse(@gh.call("api", "repos/#{@repo}/actions/workflows/#{WORKFLOW}/runs?branch=main&created=%3E#{since}&per_page=100"))["workflow_runs"]
+    @runs ||= JSON.parse(@gh.call("api", "repos/#{@repo}/actions/workflows/#{@walk.workflow}/runs?branch=main&created=%3E#{since}&per_page=100"))["workflow_runs"]
   end
 
   def jobs(run_id)
@@ -117,12 +127,11 @@ class TwoPhoneWalks
 end
 
 if $PROGRAM_NAME == __FILE__
+  name, command = ARGV
+  walk = DailyWalks::WALKS[name]
+  abort "Usage: ruby scripts/daily-walks.rb #{DailyWalks::WALKS.keys.join('|')} due|report" unless walk && ARGV.size == 2 && %w[due report].include?(command)
   repo = ENV.fetch("GITHUB_REPOSITORY")
-  issues = GitHubIssues.new(repo: repo, token: ENV.fetch("GH_TOKEN"), label: "two-phones", description: "The two-phone walk on main")
-  walks = TwoPhoneWalks.new(repo: repo, run_id: ENV.fetch("GITHUB_RUN_ID"), issues: issues)
-  case ARGV
-  when ["due"] then walks.due
-  when ["report"] then walks.report(due: ENV.fetch("DUE"))
-  else abort "Usage: ruby scripts/two-phone-walks.rb due|report"
-  end
+  issues = GitHubIssues.new(repo: repo, token: ENV.fetch("GH_TOKEN"), label: walk.label, description: walk.about)
+  walks = DailyWalks.new(walk: walk, repo: repo, run_id: ENV.fetch("GITHUB_RUN_ID"), issues: issues)
+  command == "due" ? walks.due : walks.report(due: ENV.fetch("DUE"))
 end

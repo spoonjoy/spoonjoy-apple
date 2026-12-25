@@ -107,9 +107,9 @@ class MacosLanesTest < Minitest::Test
   # A step may ask only how earlier steps went, or what the caller asked for.
   STEP_CONDITION = /(always|failure|cancelled)\(\)|steps\.[\w-]+\.outcome|steps\.attempt1\.outputs\.class|inputs\.ax5/
 
-  # The two-phone walk runs on main by its own schedule, under the same rules.
+  # The daily walks run on main by their own schedules, under the same rules.
   def test_mains_optional_jobs_always_do_their_work
-    [*called_workflows("after-testflight.yml"), "two-phones.yml"].each do |name|
+    [*called_workflows("after-testflight.yml"), *called_workflows("self-hosted-daily.yml"), "two-phones.yml"].each do |name|
       macos_jobs(name).each do |id, job|
         job.fetch("steps").each do |step|
           rest = step["if"].to_s.gsub(STEP_CONDITION, "").gsub(/'[^']*'/, "")
@@ -138,7 +138,7 @@ class MacosLanesTest < Minitest::Test
   def test_credential_cleanup_on_main_always_runs_and_only_deletes
     cleanups = 0
     called = all_workflows.select { |name| triggers(workflow(name)).include?("workflow_run") }.map { |caller| called_workflows(caller) }
-    [*called, ["two-phones.yml"]].each do |names|
+    [*called, called_workflows("self-hosted-daily.yml"), ["two-phones.yml"]].each do |names|
       names.each do |name|
         macos_jobs(name).each do |id, job|
           job.fetch("steps").select { |step| step["name"] == CREDENTIAL_CLEANUP }.each do |step|

@@ -122,9 +122,26 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal "due", walk.fetch("needs")
     refute walk.key?("if"), "a skipped walk shows as a pass"
     assert_equal({ "group" => "spoonjoy-macos-lane-c3", "queue" => "max" }, walk.fetch("concurrency"))
-    assert_includes File.read(File.join(ROOT, "scripts/two-phone-walks.rb")), %(JOB = "#{walk.fetch('name')}")
+    assert_includes File.read(File.join(ROOT, "scripts/daily-walks.rb")), %(job: "#{walk.fetch('name')}")
     # Any condition on the jobs before it would leave a walk that failed or got no Mac, or a broken `due`, unreported.
     assert_equal "${{ !cancelled() && github.ref == 'refs/heads/main' }}", jobs.fetch("report").fetch("if")
+  end
+
+  # Merging stops a pull request's run of this too: it finished 4 times in about 100 (#536).
+  def test_the_self_hosted_server_walk_runs_on_its_own_daily_schedule
+    doc = workflow("self-hosted-daily.yml")
+    assert_equal %w[schedule workflow_dispatch], triggers(doc).keys.sort
+    assert_equal false, doc.fetch("concurrency").fetch("cancel-in-progress"), "a later try never stops a walk"
+    jobs = doc.fetch("jobs")
+    walk = jobs.fetch("self-hosted-server")
+    assert_equal "./.github/workflows/self-hosted-server.yml", walk.fetch("uses")
+    assert_equal "due", walk.fetch("needs")
+    refute walk.key?("if"), "a skipped walk shows as a pass"
+    journey = workflow("self-hosted-server.yml").fetch("jobs").fetch("self-hosted-journey").fetch("name")
+    assert_includes File.read(File.join(ROOT, "scripts/daily-walks.rb")), %(job: "#{walk.fetch('name')} / #{journey}")
+    assert_equal "${{ !cancelled() && github.ref == 'refs/heads/main' }}", jobs.fetch("report").fetch("if")
+    times = %w[two-phones.yml self-hosted-daily.yml].flat_map { |name| triggers(workflow(name)).fetch("schedule").map { |try| try.fetch("cron") } }
+    assert_equal times.uniq, times, "the two walks share one lane, so they don't start together"
   end
 
   # Runs the gate's script with a fake gh that answers with the given earlier runs of this commit, and returns
