@@ -66,9 +66,9 @@ jobs:
       group: spoonjoy-macos-lane-c3
       queue: max
     # Package.swift's commit of the kit, for the workflow and the scripts it runs.
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@eaa8e9b70742d0ab8c614b5f6653729af83d6fb8
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@e352be71f068c1ef2aec7d075433d2a7364e462a
     with:
-      tooling-ref: eaa8e9b70742d0ab8c614b5f6653729af83d6fb8
+      tooling-ref: e352be71f068c1ef2aec7d075433d2a7364e462a
       app-ref: ${{ needs.build.outputs.sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj

@@ -1094,7 +1094,6 @@ private struct EditorInputStyle: ViewModifier {
         let focus = external ?? $ownFocus
         content
             .focused(focus)
-            .ouroKeepsFocus(focus, name)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(minHeight: KitchenTableTheme.minimumTouchTarget, alignment: .topLeading)
@@ -1104,6 +1103,7 @@ private struct EditorInputStyle: ViewModifier {
                 RoundedRectangle(cornerRadius: KitchenTableTheme.Radius.cover, style: .continuous)
                     .strokeBorder(KitchenTableTheme.lineStrong, lineWidth: 1)
             )
+            .ouroKeepsFocus(focus, name)
             .contentShape(Rectangle())
             .onTapGesture {
                 focus.wrappedValue = true
