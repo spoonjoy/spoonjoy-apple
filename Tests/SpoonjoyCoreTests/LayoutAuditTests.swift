@@ -487,4 +487,41 @@ struct LayoutAuditTests {
         let measured = control(5, .init(x: 0, y: 700, width: 100, height: 200), viewport: page, viewportIndex: 4, scroll: metrics(page, content: (400, 1200), offset: (0, 10), insets: (1, 2, 3, 4)))
         #expect(try JSONDecoder().decode(LayoutAuditElement.self, from: JSONEncoder().encode(measured)) == measured)
     }
+
+    private func button(_ identifier: String, _ label: String, _ frame: LayoutAuditRect) -> LayoutAuditElement {
+        LayoutAuditElement(index: 0, ancestors: [], role: .interactive, type: "button", identifier: identifier, label: label, frame: frame, viewport: nil, container: nil)
+    }
+
+    @Test("a control whose whole label is drawn on two lines, one under the other, is wrapped")
+    func labelBrokenOverLinesIsWrapped() {
+        let cook = button("kitchen.recipe.cook", "Start cooking", .init(x: 20, y: 600, width: 160, height: 64))
+        let wrapped = LayoutAudit.wrappedLabels([cook], drawnText: [
+            drawn("▶ Start", .init(x: 60, y: 608, width: 70, height: 22)),
+            drawn("cooking", .init(x: 60, y: 634, width: 80, height: 22))
+        ], screen: screen)
+
+        #expect(wrapped.map(\.identifier) == ["kitchen.recipe.cook"])
+        #expect(wrapped.map(\.label) == ["Start cooking"])
+    }
+
+    @Test("a label on one line, words side by side, a row's parts or another control's words are not wrapped")
+    func labelOnOneLineIsNotWrapped() {
+        let cook = button("cook", "Start cooking", .init(x: 20, y: 600, width: 200, height: 52))
+        let row = button("row", "Lemon Herb Rice, Serves 4", .init(x: 0, y: 100, width: 400, height: 72))
+        let save = button("save", "Save recipe", .init(x: 240, y: 600, width: 140, height: 64))
+
+        #expect(LayoutAudit.wrappedLabels([cook], drawnText: [drawn("Start cooking", .init(x: 40, y: 615, width: 150, height: 22))], screen: screen).isEmpty)
+        #expect(LayoutAudit.wrappedLabels([cook], drawnText: [
+            drawn("Start", .init(x: 40, y: 615, width: 60, height: 22)),
+            drawn("cooking", .init(x: 104, y: 616, width: 80, height: 22))
+        ], screen: screen).isEmpty)
+        #expect(LayoutAudit.wrappedLabels([row], drawnText: [
+            drawn("Lemon Herb Rice", .init(x: 80, y: 108, width: 160, height: 24)),
+            drawn("Serves 4", .init(x: 80, y: 136, width: 70, height: 18))
+        ], screen: screen).isEmpty)
+        #expect(LayoutAudit.wrappedLabels([save], drawnText: [
+            drawn("Start", .init(x: 260, y: 608, width: 60, height: 22)),
+            drawn("cooking", .init(x: 260, y: 634, width: 80, height: 22))
+        ], screen: screen).isEmpty)
+    }
 }

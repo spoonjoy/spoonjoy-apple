@@ -130,6 +130,46 @@ public enum LayoutAudit {
         return false
     }
 
+    /// The controls on screen whose whole label is drawn broken over lines, one under another, such as "Start" over
+    /// "cooking" on a button given half a row. The lines drawn inside a control's frame, read in order, must give
+    /// exactly its label's words (ignoring case, punctuation and a lone mark such as an icon read as text). A label
+    /// that joins parts with punctuation, such as a row's "Lemon Herb Rice, Serves 4", is left alone: its parts sit on
+    /// their own lines by design. Large text sizes wrap labels by design, so this is not part of `audit`: a journey
+    /// asks for it at the default size.
+    public static func wrappedLabels(
+        _ elements: [LayoutAuditElement],
+        drawnText: [LayoutAuditDrawnText],
+        screen: LayoutAuditRect
+    ) -> [LayoutAuditReport.ElementReference] {
+        elements.compactMap { element in
+            let label = labelWords(element.label)
+            guard element.role == .interactive,
+                  !element.isDockItem,
+                  screen.contains(element.frame),
+                  element.viewport.map({ $0.contains(element.frame) }) ?? true,
+                  label.count > 1,
+                  element.label.rangeOfCharacter(from: CharacterSet(charactersIn: ",;:·|\n")) == nil else {
+                return nil
+            }
+            let lines = drawnText
+                .filter { element.frame.contains(point: $0.frame.center) }
+                .sorted { first, second in
+                    abs(first.frame.center.y - second.frame.center.y) < min(first.frame.height, second.frame.height) / 2
+                        ? first.frame.x < second.frame.x
+                        : first.frame.y < second.frame.y
+                }
+            guard let top = lines.first, lines.contains(where: { $0.frame.y >= top.frame.center.y }) else {
+                return nil
+            }
+            let drawn = lines.flatMap { labelWords($0.text) }.filter { $0.count > 1 || label.contains($0) }
+            return drawn == label ? LayoutAuditReport.ElementReference(element) : nil
+        }
+    }
+
+    private static func labelWords(_ text: String) -> [String] {
+        text.lowercased().split { !($0.isLetter || $0.isNumber) }.map(String.init)
+    }
+
     private static func geometryProblems(for text: LayoutAuditElement, crossesScreen: Bool) -> [LayoutAuditReport.TextProblem] {
         var kinds: [LayoutAuditReport.TextProblem.Kind] = []
         if crossesScreen {
