@@ -10,31 +10,57 @@ name: Two phones
 #
 # No push is checked: a GitHub runner is a virtual machine, and its simulators can't get a push token.
 on:
-  # main runs this from after-testflight.yml. Pull requests don't: an optional check starts as the pull request merges, and
-  # merging stops it, so a walk of about 30 minutes would almost never finish there.
-  workflow_call:
+  # Once a day on main: the first try that gets a Mac is the day's walk, and a later try stops itself. Pull requests don't
+  # run it: an optional check starts as the pull request merges, and merging stops it, so a walk of about 30 minutes would
+  # almost never finish there. After TestFlight doesn't either: main had one turn in 13 hours, and it got no Mac.
+  #
+  # Meant to ask for a Mac between about 00:00 and 09:00 UTC, when GitHub places most of ours. The times are 7 hours
+  # earlier because GitHub starts this org's schedules about 7 hours late (never under 4 in December 2026).
+  schedule:
+    - cron: '17 17 * * *'
+    - cron: '17 20 * * *'
+    - cron: '17 23 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A scheduled try never stops one that is running. It waits for it, then sees whether a walk ran. A walk started by hand
+# always runs, so it has a group of its own.
 concurrency:
-  group: two-phones-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: two-phones-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}
+  cancel-in-progress: false
 
 env:
   SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
 
 jobs:
+  due:
+    name: See whether a walk ran today
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Write: cancels this run when a walk already ran, so that a run that tests nothing doesn't show as a pass.
+      actions: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Cancel this run if a walk already ran today
+        if: ${{ github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby scripts/two-phone-walks.rb due
+
   two-phones:
+    # scripts/two-phone-walks.rb finds the walk by this name.
     name: Chef and cook on two phones
+    needs: due
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('two-phones-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+      group: spoonjoy-macos-lane-c3
       queue: max
     timeout-minutes: 60
     steps:
@@ -95,7 +121,7 @@ jobs:
         if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: two-phones-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: two-phones-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/two-phones/build.log
             ${{ runner.temp }}/two-phones/A.log
@@ -105,3 +131,24 @@ jobs:
             ${{ runner.temp }}/two-phones/B.xcresult
           if-no-files-found: warn
           retention-days: 30
+
+  report:
+    name: Say how the walk went
+    needs: [due, two-phones]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Write: cancels this run when the walk never got a Mac, so that it shows as not run.
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Open, update or close the walk's issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUE: ${{ needs.due.result }}
+        run: ruby scripts/two-phone-walks.rb report
