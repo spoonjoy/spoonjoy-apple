@@ -52,10 +52,7 @@ final class FeelUITests: XCTestCase {
     /// (jank item 7: a chef page had neither).
     func testTheWayBackFromChefs() {
         openApp()
-        let chefs = FeelEntry("Chefs") { app in
-            let button = app.buttons["kitchen.chefs"].firstMatch
-            if button.waitForExistence(timeout: 30) { button.tap() }
-        }
+        let chefs = FeelEntry("Chefs") { Self.open(Self.chefs, in: $0) }
         let feel = OuroFeel(app)
         feel.expect(feel.wayBack(from: [chefs], follow: FeelFollow(types: [.button]), depth: 1, limit: 12))
     }
@@ -77,13 +74,7 @@ final class FeelUITests: XCTestCase {
                     if button.waitForExistence(timeout: 30) { button.tap() }
                 }
             }
-            + [FeelEntry("Chefs") { app in
-                let button = app.buttons["kitchen.chefs"].firstMatch
-                if button.waitForExistence(timeout: 30) { button.tap() }
-            }, FeelEntry("Account and settings") { app in
-                let button = app.buttons["kitchen.account"].firstMatch
-                if button.waitForExistence(timeout: 30) { button.tap() }
-            }]
+            + [FeelEntry("Chefs") { open(chefs, in: $0) }, FeelEntry("Account and settings") { open(account, in: $0) }]
     }
 
     /// What a walk of the whole app taps: rows, links and buttons, but nothing that deletes, signs out, pays or sends
@@ -259,22 +250,27 @@ final class FeelUITests: XCTestCase {
 
     static func button(_ key: String) -> (XCUIApplication) -> XCUIElement? { { $0.buttons[key].firstMatch } }
 
-    static func tap(_ key: String) -> (XCUIApplication) -> Void {
+    static let chefs = inBar("kitchen.chefs", "Chefs")
+    static let account = inBar("kitchen.account", "Account and settings", "Settings")
+
+    /// A button of the kitchen's bar. An iPhone Duo folded shut hasn't room for all of them, so iOS puts the last ones in
+    /// a More menu, which this opens.
+    static func inBar(_ key: String, _ labels: String...) -> (XCUIApplication) -> XCUIElement? {
         { app in
-            let button = app.buttons[key].firstMatch
-            if button.waitForExistence(timeout: 30) { button.tap() }
-            Thread.sleep(forTimeInterval: 1)
+            let button = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", key, labels)).firstMatch
+            let more = app.buttons["BottomOverflowBarButtonItem"].firstMatch
+            if !button.waitForExistence(timeout: 5), more.exists { more.tap() }
+            return button
         }
     }
 
     static func tab(_ title: String) -> (XCUIApplication) -> XCUIElement? { { ShellNavigationDriver(app: $0).tab(title) } }
 
-    static func tapTab(_ title: String) -> (XCUIApplication) -> Void {
-        { app in
-            let tab = ShellNavigationDriver(app: app).tab(title)
-            if tab.waitForExistence(timeout: 30) { tab.tap() }
-            Thread.sleep(forTimeInterval: 1)
-        }
+    static func tapTab(_ title: String) -> (XCUIApplication) -> Void { { open(tab(title), in: $0) } }
+
+    static func open(_ door: (XCUIApplication) -> XCUIElement?, in app: XCUIApplication) {
+        if let button = door(app), button.waitForExistence(timeout: 30) { button.tap() }
+        Thread.sleep(forTimeInterval: 1)
     }
 
     static func then(_ steps: ((XCUIApplication) -> Void)...) -> (XCUIApplication) -> Void {
@@ -317,12 +313,12 @@ final class FeelUITests: XCTestCase {
                 if let book = firstCookbook(app), book.waitForExistence(timeout: 30) { book.tap() }
                 Thread.sleep(forTimeInterval: 1)
             }), door: firstNumberedRecipe, arrival: .zooms, anchors: ["recipeDetail.title"]),
-            Landing(name: "Chefs", parent: kitchen, door: button("kitchen.chefs")),
-            Landing(name: "Chef", parent: tap("kitchen.chefs"), door: button("chefs.chef.row"), arrival: .loads),
+            Landing(name: "Chefs", parent: kitchen, door: chefs),
+            Landing(name: "Chef", parent: { open(chefs, in: $0) }, door: button("chefs.chef.row"), arrival: .loads),
             Landing(name: "Search result", parent: then(tapTab("Search"), searchToast), door: button("search.result"),
                     arrival: .zooms, anchors: ["recipeDetail.title"]),
             Landing(name: "Cook mode", parent: kitchen, door: button("kitchen.recipe.cook")),
-            Landing(name: "Account and settings", parent: kitchen, door: button("kitchen.account")),
+            Landing(name: "Account and settings", parent: kitchen, door: account),
             Landing(name: "Add a recipe", parent: kitchen, door: button("kitchen.addRecipe")),
             Landing(name: "Add from recipe", parent: tapTab("Shopping"), door: button("Add from recipe")),
         ]
