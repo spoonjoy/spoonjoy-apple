@@ -1,9 +1,8 @@
 name: Launch smoke
 
 # App Review's automated check rejected 1.0 because "the app crashed after the initial launch". This installs the
-# Release build fresh on the newest iOS runtime each device supports (iOS 27.1 ships only for the iPhone Duo; other
-# iPhones and iPads stop at 27.0), launches it three times signed out, and fails if it stops running or leaves a crash
-# report, or if its first sync fails instead of reaching the sign-in screen.
+# Release build fresh on iOS 27.2, launches it three times signed out on each device, and fails if it stops running or
+# leaves a crash report, or if its first sync fails instead of reaching the sign-in screen.
 on:
   # Pull requests run this from Native, after every required check passes (see native.yml). TestFlight runs it for
   # each commit of main it publishes, with `ref` naming that commit: a build goes on to the App Store only when the
@@ -25,19 +24,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    # The three families install the same Release app, so it is built once and shared.
-    name: Launch smoke (build the Release app)
+  launch-smoke:
+    # One job on one Mac for the build and all three devices. As four jobs it needed GitHub to place four Macs, and on
+    # 2026-12-24 none of the 9 TestFlight runs that published got all four, so no iPhone build could go to the App Store.
+    name: Launch smoke (iPhone Duo, iPhone, iPad)
     runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml. A TestFlight run's copy takes a group of its own, like main's
-    # other jobs: the build it judges is already on its way to people.
+    # Lane c on a pull request: see the note at the top of native.yml. A TestFlight run's copy takes a group of its own,
+    # like main's other jobs, because the build it judges is already on its way to people. So does a run started by hand.
     concurrency:
       group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.ref != '')
-        && format('launch-smoke-build-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+        ${{ github.event_name == 'pull_request' && 'spoonjoy-macos-lane-c3'
+        || format('launch-smoke-{0}-{1}', github.run_id, github.run_attempt) }}
       queue: max
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -62,119 +61,88 @@ jobs:
           found="$(nm -U "$binary" | grep -c 'OuroFeelRecorder' || true)"
           echo "OuroFeelRecorder symbols in the Release binary: $found"
           if [ "$found" -gt 0 ]; then echo "::error::The Release app links the Ouro Feel recorder"; exit 1; fi
-      - name: Pack the app
-        # tar keeps the bundle's symlinks, modes and signature, which the artifact zip would not.
-        run: tar -C "$RUNNER_TEMP/smoke-dd/Build/Products/Release-iphonesimulator" -cf "$RUNNER_TEMP/Spoonjoy-app.tar" Spoonjoy.app
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: launch-smoke-app
-          path: ${{ runner.temp }}/Spoonjoy-app.tar
-          if-no-files-found: error
-          retention-days: 3
-          overwrite: true
-
-  launch-smoke:
-    name: Launch smoke (${{ matrix.family }})
-    needs: build
-    runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml. A TestFlight run's copy takes a group of its own, like main's
-    # other jobs: the build it judges is already on its way to people.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.ref != '')
-        && format('launch-smoke-launch-smoke-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
-      queue: max
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        family: [iPhone Duo, iPhone, iPad]
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: ./.github/actions/select-xcode
-      - name: Create a ${{ matrix.family }} on the newest iOS runtime
-        id: sim
-        # Each try has its own limits inside the script, with one retry on a fresh device for a runner fault (#218).
-        timeout-minutes: 26
-        env:
-          FAMILY: ${{ matrix.family }}
+      - name: Select Xcode 27.2 for its simulators
+        # With 27.1 an iPhone or iPad gets iOS 27.0, whose first boot swamped the Mac for good: the iPad never got as far as
+        # launching in 3 of 3 runs (load 794 on 3 cores in run 51709217848). The app is still built with 27.1, as shipped.
+        run: sh "$RUNNER_TEMP/smoke-dd/SourcePackages/checkouts/ouro-ui-apple/scripts/select-xcode.sh" --exact 27.2
+      - name: Install fresh and launch three times on each device
+        # No limit of its own: at a step limit a hung Mac looks like a failed launch, which is never retried. The job's
+        # limit leaves the step open, which the retry reads as a dead Mac (#558).
         run: |
-          set -euo pipefail
-          .github/scripts/create-and-boot-simulator.sh "$FAMILY" "launch-smoke-${FAMILY// /-}" "$RUNNER_TEMP/sim.udid"
-          echo "udid=$(cat "$RUNNER_TEMP/sim.udid")" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: launch-smoke-app
-          path: ${{ runner.temp }}
-      - name: Unpack the app
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/smoke-dd/Build/Products/Release-iphonesimulator"
-          tar -C "$RUNNER_TEMP/smoke-dd/Build/Products/Release-iphonesimulator" -xf "$RUNNER_TEMP/Spoonjoy-app.tar"
-      - name: Install fresh and launch three times
-        timeout-minutes: 8
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-        run: |
-          set -euo pipefail
+          set -uo pipefail
           app="$RUNNER_TEMP/smoke-dd/Build/Products/Release-iphonesimulator/Spoonjoy.app"
           bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
           mkdir -p "$RUNNER_TEMP/smoke-shots"
-          xcrun simctl install "$UDID" "$app"
-          failed=0
-          for attempt in 1 2 3; do
-            xcrun simctl launch "$UDID" "$bundle_id"
-            sleep 20
-            # The iPhone Duo has two displays, and simctl refuses to guess which one to capture.
-            xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/smoke-shots/launch-$attempt.png" 2>/dev/null \
-              || xcrun simctl io "$UDID" screenshot --display=1 "$RUNNER_TEMP/smoke-shots/launch-$attempt.png" || true
-            # Capture first: grep -q closes the pipe early, and pipefail turns launchctl's SIGPIPE into a false miss.
-            services="$(xcrun simctl spawn "$UDID" launchctl list)"
-            if grep -q "UIKitApplication:$bundle_id" <<<"$services"; then
-              echo "Launch $attempt: running"
-            else
-              echo "::error::Launch $attempt: Spoonjoy is not running 20 seconds after launch"
-              failed=1
-            fi
-            xcrun simctl terminate "$UDID" "$bundle_id" || true
-            sleep 3
-          done
-          # A launch that stays up but shows "We couldn't load your kitchen" is not a pass: a fresh, signed-out
-          # install must reach the sign-in screen, so any first-sync failure the app logs fails the job.
-          bootstrap="$(xcrun simctl spawn "$UDID" log show --last 5m --style compact \
-            --predicate 'process == "Spoonjoy" AND eventMessage CONTAINS "native_app_bootstrap_"' || true)"
-          echo "$bootstrap"
-          if grep -q "native_app_bootstrap_failed" <<<"$bootstrap"; then
-            echo "::error::Spoonjoy could not finish its first launch sync (native_app_bootstrap_failed)"
-            failed=1
-          fi
-          if ls "$HOME/Library/Logs/DiagnosticReports"/Spoonjoy* >/dev/null 2>&1; then
-            echo "::error::Spoonjoy left a crash report"
-            failed=1
-          fi
-          exit "$failed"
+
+          # Runs a command with a limit in seconds (macOS has no timeout(1)), so one stuck simctl call can't use up the step.
+          # Its output goes to a file where it is read back: "$(...)" would wait on for a child the limit didn't stop.
+          limit() { local seconds="$1"; shift; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$seconds" "$@"; }
+
+          # Ends the step at the first failure, so a Mac that dies later can't hide it and earn the build a second try.
+          fail() { echo "::error::$1"; exit 1; }
+          mac_state() { echo "$(date -u +%T) Mac: load $(sysctl -n vm.loadavg), swap $(sysctl -n vm.swapusage)"; ps -Aro %cpu,rss,comm | sed -n 1,6p; }
+
+          smoke() {
+            local family="$1" device="$RUNNER_TEMP/sim-${1// /-}" udid launch started out="$RUNNER_TEMP/smoke-out"
+            mac_state
+            .github/scripts/create-and-boot-simulator.sh "$family" "launch-smoke-${family// /-}" "$device" || fail "$family: no simulator"
+            udid="$(cat "$device")"
+            # A new simulator's first-day jobs (indexing, widgets, photo analysis) can keep 3 cores busy for longer than the
+            # launches take (#269). Ouro UI for Apple's script removes them, then waits for the Mac to calm down.
+            limit 1200 python3 -c 'import runpy, sys; kit = runpy.run_path(sys.argv[1]); kit["quiet"](*sys.argv[2:]); kit["settle"]("after booting " + sys.argv[2], alone=True)' \
+              "$RUNNER_TEMP/smoke-dd/SourcePackages/checkouts/ouro-ui-apple/scripts/two-phones.py" "$family" "$udid" \
+              || echo "::warning::$family: the simulator's first-day jobs may still be running"
+            limit 180 xcrun simctl install "$udid" "$app" || fail "$family: Spoonjoy did not install"
+            started="$(date '+%F %T')"
+            for launch in 1 2 3; do
+              limit 120 xcrun simctl launch "$udid" "$bundle_id" || fail "$family, launch $launch: Spoonjoy did not launch"
+              sleep 20
+              limit 120 xcrun simctl spawn "$udid" launchctl list > "$out" \
+                || fail "$family, launch $launch: the simulator did not answer, so whether Spoonjoy is running is unknown"
+              grep -q "UIKitApplication:$bundle_id" "$out" \
+                || fail "$family, launch $launch: Spoonjoy is not running 20 seconds after launch"
+              echo "$(date -u +%T) $family, launch $launch: running"
+              # For people to look at; no result depends on it. The iPhone Duo has two displays, and simctl refuses to
+              # guess which one to capture.
+              limit 60 xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/smoke-shots/${family// /-}-$launch.png" 2>/dev/null \
+                || limit 60 xcrun simctl io "$udid" screenshot --display=1 "$RUNNER_TEMP/smoke-shots/${family// /-}-$launch.png" || true
+              limit 60 xcrun simctl terminate "$udid" "$bundle_id" || true
+              sleep 3
+            done
+            # A launch that stays up but shows "We couldn't load your kitchen" is not a pass: a fresh, signed-out
+            # install must reach the sign-in screen, so any first-sync failure the app logs fails the job.
+            limit 180 xcrun simctl spawn "$udid" log show --start "$started" --style compact \
+              --predicate 'process == "Spoonjoy" AND eventMessage CONTAINS "native_app_bootstrap_"' > "$out" \
+              || fail "$family: the app's log could not be read, so its first sync is unknown"
+            cat "$out"
+            ! grep -q "native_app_bootstrap_failed" "$out" \
+              || fail "$family: Spoonjoy could not finish its first launch sync (native_app_bootstrap_failed)"
+            ! ls "$HOME/Library/Logs/DiagnosticReports"/Spoonjoy* >/dev/null 2>&1 || fail "$family: Spoonjoy left a crash report"
+            limit 60 xcrun simctl shutdown "$udid" || true
+            limit 60 xcrun simctl delete "$udid" || true
+            echo "- $family: passed" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+
+          for family in iPad iPhone "iPhone Duo"; do smoke "$family"; done
+      # A Mac still running a simulator it can't cope with took 48 more minutes to end run 51674644394, which passed the
+      # job's limit, and GitHub then keeps no log.
+      - name: Stop the simulators
+        if: ${{ always() }}
+        timeout-minutes: 3
+        run: perl -e 'alarm 60; exec @ARGV' xcrun simctl shutdown all || killall -9 launchd_sim || true
+      # For people to read: the launch step has already judged the build, so neither of these can fail it.
       - name: Print crash reports
         if: ${{ always() }}
+        timeout-minutes: 3
+        continue-on-error: true
         run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
-      - name: Print the app's log
-        if: ${{ failure() }}
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-        run: xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate 'process == "Spoonjoy"' | tail -200 || true
       - name: Upload screenshots
         if: ${{ always() }}
+        timeout-minutes: 5
+        continue-on-error: true
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: launch-smoke-${{ matrix.family == 'iPhone Duo' && 'duo' || matrix.family }}
+          name: launch-smoke
           path: ${{ runner.temp }}/smoke-shots
           if-no-files-found: ignore
-      - name: Delete the simulator
-        if: ${{ always() }}
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-        run: |
-          if [ -n "$UDID" ]; then xcrun simctl shutdown "$UDID" || true; xcrun simctl delete "$UDID" || true; fi
+          overwrite: true

@@ -24,7 +24,7 @@ concurrency:
 # with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job finds it idle (a merge-queue run also waits behind one job there), and
-# on hosted xcode-27 otherwise. This repository is public: the pick sends only the merge queue, main and release
+# on hosted xcode-27 otherwise. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
