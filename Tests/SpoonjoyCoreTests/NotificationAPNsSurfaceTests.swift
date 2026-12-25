@@ -376,8 +376,8 @@ struct NotificationAPNsSurfaceTests {
             message: "Turn on notifications for Spoonjoy in System Settings, then register this device again.",
             actionTitle: "Open System Settings"
         ))
-        #expect(viewModel.deliveryBlockerState == .developmentOnly(.localValidation))
-        #expect(viewModel.productionBlocker == .localValidation)
+        #expect(viewModel.deliveryBlockerState == .available)
+        #expect(viewModel.productionBlocker == nil)
         #expect(viewModel.offlineIndicator.display == .stale(domain: .notificationPreferences))
         #expect(viewModel.lastValidatedAt == lastValidatedAt)
     }
@@ -544,6 +544,34 @@ struct NotificationAPNsSurfaceTests {
         ))
         #expect(developmentPlan.remoteRequestBuilder != nil)
         #expect(developmentPlan.offlineFallbackMutation?.queueableKind == .apnsDeviceRegister)
+    }
+
+    @Test("a TestFlight or App Store build registers its device for production notifications")
+    func releaseBuildRegistersItsDeviceForProduction() throws {
+        // `swift test` builds for Debug, so this names the environment a Release build uses.
+        let plan = try NotificationAPNsActionPlanner(connectivity: .online).plan(.registerDevice(
+            deviceID: "device_ios_1",
+            platform: .ios,
+            environment: .production,
+            token: "production-token",
+            deviceName: "Ari's iPhone",
+            appVersion: "1.4.0",
+            clientMutationID: "cm_apns_release"
+        ))
+
+        #expect(plan.deliveryBlocker == nil)
+        #expect(plan.userFacingMessage == nil)
+        try assertJSONRequest(try #require(plan.remoteRequestBuilder).urlRequest(configuration: Self.configuration), method: .post, path: "/api/v1/me/apns-devices", expected: [
+            "clientMutationId": "cm_apns_release",
+            "deviceId": "device_ios_1",
+            "platform": "ios",
+            "environment": "production",
+            "token": "production-token",
+            "deviceName": "Ari's iPhone",
+            "appVersion": "1.4.0"
+        ])
+        #expect(NativeAPNSRuntimeDefaults.currentEnvironment == .development)
+        #expect(APNsDeliveryCapability.available.blocker(for: .production) == nil)
     }
 
     @Test("notification APNs planner covers queued online only and error decisions")
