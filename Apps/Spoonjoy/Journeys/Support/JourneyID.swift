@@ -109,6 +109,8 @@ enum JourneyID {
     static let recipeDetailLogCook = "recipeDetail.logCook"
     static let cookLogStart = "cookLog.start"
     static let cookLogNote = "cookLog.note"
+    /// The form's Log cook button, on the recipe page and in the Cooks sheet.
+    static let cookLogSave = "cookLog.save"
     /// The Cooks sheet's Done button; only the sheet has it, while the recipe page shows the same note field.
     static let cookLogDone = "cookLog.done"
 

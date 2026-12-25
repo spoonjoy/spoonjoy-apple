@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/feel-dd" \
+            -destination 'generic/platform=iOS Simulator' -only-testing:SpoonjoyShoppingUITests -derivedDataPath "$RUNNER_TEMP/feel-dd" \
             ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tail -20
       - name: Create an iPhone on the newest iOS runtime
         id: sim

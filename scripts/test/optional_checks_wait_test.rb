@@ -109,6 +109,21 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
+  # A pull request's optional checks stop when it merges, so a walk of about 30 minutes would almost never finish there.
+  # On main it queues for a Mac only after Feel, and runs whatever Feel found.
+  def test_two_phones_runs_only_on_main_and_after_feel
+    callers = Dir[File.join(WORKFLOWS, "*.yml")].select do |path|
+      YAML.safe_load(File.read(path)).fetch("jobs").values.any? { |job| job["uses"] == "./.github/workflows/two-phones.yml" }
+    end
+    assert_equal ["after-testflight.yml"], callers.map { |path| File.basename(path) }
+    job = workflow("after-testflight.yml").fetch("jobs").fetch("two-phones")
+    assert_equal %w[commit feel], job.fetch("needs")
+    assert_equal "${{ !cancelled() && needs.commit.result == 'success' }}", job.fetch("if")
+    doc = workflow("two-phones.yml")
+    assert_equal %w[workflow_call workflow_dispatch], triggers(doc).keys.sort
+    assert_includes doc.fetch("jobs").fetch("two-phones").fetch("concurrency").fetch("group"), "spoonjoy-macos-lane-c3"
+  end
+
   # Runs the gate's script with a fake gh that answers with the given earlier runs of this commit, and returns
   # whether the script let the checks go on, and whether it cancelled its own run.
   def gate(earlier)

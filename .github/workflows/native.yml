@@ -128,6 +128,7 @@ jobs:
           ruby scripts/test/parity_sheet_test.rb
           ruby scripts/test/release_workflow_test.rb
           ruby scripts/test/optional_checks_wait_test.rb
+          ruby scripts/test/local_actions_exist_test.rb
           ruby scripts/test/draft_runs_lane_b_test.rb
           ruby scripts/test/no_design_hex_test.rb
           ruby scripts/test/siri_journey_isolation_test.rb
@@ -229,7 +230,7 @@ jobs:
           ruby scripts/check-cook-shopping-surfaces.rb
           ruby scripts/check-search-capture-settings-surfaces.rb
       - name: Check journey house rules
-        run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
+        run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
       - name: Generate AASA validation or blocker artifact
         run: ruby scripts/validate-aasa.rb --artifact-root "$RUNNER_TEMP/aasa"
       - name: Run native scenario verifier

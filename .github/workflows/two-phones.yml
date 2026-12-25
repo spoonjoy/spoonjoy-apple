@@ -1,0 +1,107 @@
+name: Two phones
+
+# Two people, two iPhone simulators, one recipe: the chef's phone and the cook's phone run at once against QA. The cook
+# opens the chef's recipe, logs that they cooked it, and the chef has to find that cook on their own phone
+# (Apps/Spoonjoy/Journeys/TwoPhones). A journey on one phone can't see that a change never reaches the other person.
+#
+# Ouro UI for Apple's scripts/two-phones.py boots both simulators, builds, runs both tests and judges them. This job calls
+# the script itself rather than ouro-ui-apple's reusable two-phones.yml, because QA's accounts must have their passwords
+# rotated, and the results scanned for them, before anything is uploaded.
+#
+# No push is checked: a GitHub runner is a virtual machine, and its simulators can't get a push token.
+on:
+  # main runs this from after-testflight.yml. Pull requests don't: an optional check starts as the pull request merges, and
+  # merging stops it, so a walk of about 30 minutes would almost never finish there.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: two-phones-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
+
+jobs:
+  two-phones:
+    name: Chef and cook on two phones
+    runs-on: xcode-27
+    # Lane c: see the note at the top of native.yml.
+    concurrency:
+      group: >-
+        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
+        && format('two-phones-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
+        || 'spoonjoy-macos-lane-c3' }}
+      queue: max
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-xcode
+      - name: Fetch the pinned Ouro UI for Apple
+        # The runner script comes from the release the tests' OuroPhone does, so the two always speak alike.
+        run: swift package resolve
+      - name: Select Xcode 27.2
+        # Not the other jobs' 27.1: beside it an iPhone gets iOS 27.0, and one such phone, just booted, swamped the runner
+        # for good (run 51650481692). Ouro UI for Apple's own iOS 27 walk passes on 27.2.
+        run: sh .build/checkouts/ouro-ui-apple/scripts/select-xcode.sh --exact 27.2
+      - name: Create the chef's and the cook's QA accounts
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 2 --out "$RUNNER_TEMP/two-phones-secrets/accounts.json"
+      - name: Walk it on both phones
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          # As in the Journeys job, the tests get only the path of the accounts file, never a credential.
+          export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/two-phones-secrets/accounts.json"
+          export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
+          python3 -I .build/checkouts/ouro-ui-apple/scripts/two-phones.py run --project Spoonjoy.xcodeproj --scheme "Spoonjoy iOS" \
+            --configuration BootstrapDebug --min-ios 27.2 \
+            --a SpoonjoyTwoPhonesJourneys/TwoPhonesJourney/testChefSeesTheCookJourney \
+            --b SpoonjoyTwoPhonesJourneys/TwoPhonesJourney/testCookLogsTheChefsRecipeJourney \
+            --build-argument=-only-testing:SpoonjoyTwoPhonesJourneys \
+            --build-argument=ARCHS=arm64 --build-argument=CODE_SIGNING_ALLOWED=NO \
+            --limit 1200 --out "$RUNNER_TEMP/two-phones" --derived-data "$RUNNER_TEMP/two-phones-build"
+      - name: Print app crash reports
+        if: ${{ failure() }}
+        run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
+      - name: Rotate the accounts' passwords
+        id: rotate
+        if: ${{ always() }}
+        run: scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$RUNNER_TEMP/two-phones-secrets/accounts.json"
+      - name: Scan the results for passwords
+        id: scan
+        if: ${{ always() }}
+        run: |
+          scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/two-phones-secrets/accounts.json" \
+            "$RUNNER_TEMP/two-phones/build.log" \
+            "$RUNNER_TEMP/two-phones/A.log" \
+            "$RUNNER_TEMP/two-phones/B.log" \
+            "$RUNNER_TEMP/two-phones/phones" \
+            "$RUNNER_TEMP/two-phones/A.xcresult" \
+            "$RUNNER_TEMP/two-phones/B.xcresult"
+      - name: Remove credentials
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/two-phones-secrets"
+      - name: Upload both phones' results
+        # Only after every old password is proven dead and no password was found in these files.
+        if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: two-phones-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/two-phones/build.log
+            ${{ runner.temp }}/two-phones/A.log
+            ${{ runner.temp }}/two-phones/B.log
+            ${{ runner.temp }}/two-phones/phones
+            ${{ runner.temp }}/two-phones/A.xcresult
+            ${{ runner.temp }}/two-phones/B.xcresult
+          if-no-files-found: warn
+          retention-days: 30

@@ -42,6 +42,8 @@ SIRI_JOURNEYS_TARGET = "SpoonjoySiriJourneys"
 SIRI_JOURNEYS_BUNDLE_ID = "app.spoonjoy.siri-journeys"
 SELF_HOSTED_JOURNEYS_TARGET = "SpoonjoySelfHostedJourneys"
 SELF_HOSTED_JOURNEYS_BUNDLE_ID = "app.spoonjoy.self-hosted-journeys"
+TWO_PHONES_JOURNEYS_TARGET = "SpoonjoyTwoPhonesJourneys"
+TWO_PHONES_JOURNEYS_BUNDLE_ID = "app.spoonjoy.two-phones-journeys"
 WIDGET_TARGET = "SpoonjoyCookTimerWidget"
 WIDGET_BUNDLE_ID = "app.spoonjoy.cook-timer-widget"
 WIDGET_INFO_PLIST = APP_ROOT.join("LiveActivity/Widget/Info.plist")
@@ -238,22 +240,25 @@ end
 # (Journeys/Duo) is another, which the Duo journeys job runs, and the parity capture (Journeys/Parity) another, which
 # the Parity job runs, and the Siri journey (Journeys/Siri) another, the only one that may import AppIntentsTesting;
 # and the self-hosted server journey (Journeys/SelfHosted) another, which signs in to a server the workflow runs;
+# and the two-phone walk (Journeys/TwoPhones) another, whose two tests the Two phones job runs at once;
 # every target shares Journeys/Support.
 wide_journey_files = swift_files_under(APP_ROOT.join("Journeys/Wide"))
 duo_journey_files = swift_files_under(APP_ROOT.join("Journeys/Duo"))
 parity_journey_files = swift_files_under(APP_ROOT.join("Journeys/Parity"))
 siri_journey_files = swift_files_under(APP_ROOT.join("Journeys/Siri"))
 self_hosted_journey_files = swift_files_under(APP_ROOT.join("Journeys/SelfHosted"))
+two_phones_journey_files = swift_files_under(APP_ROOT.join("Journeys/TwoPhones"))
 support_journey_files = swift_files_under(APP_ROOT.join("Journeys/Support"))
 layout_audit_collector = APP_ROOT.join("UITests/LayoutAuditCollector.swift").to_s
 {
   # Every journey target also compiles the UI tests' layout audit, to hold screens to no truncated text.
-  JOURNEYS_TARGET => [JOURNEYS_BUNDLE_ID, (swift_files_under(APP_ROOT.join("Journeys")) - wide_journey_files - duo_journey_files - parity_journey_files - siri_journey_files - self_hosted_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/**/*.swift outside Wide/, Duo/, Parity/, Siri/ and SelfHosted/, and UITests/LayoutAuditCollector.swift"],
+  JOURNEYS_TARGET => [JOURNEYS_BUNDLE_ID, (swift_files_under(APP_ROOT.join("Journeys")) - wide_journey_files - duo_journey_files - parity_journey_files - siri_journey_files - self_hosted_journey_files - two_phones_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/**/*.swift outside Wide/, Duo/, Parity/, Siri/, SelfHosted/ and TwoPhones/, and UITests/LayoutAuditCollector.swift"],
   SIRI_JOURNEYS_TARGET => [SIRI_JOURNEYS_BUNDLE_ID, (siri_journey_files + support_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/{Siri,Support}/**/*.swift and UITests/LayoutAuditCollector.swift"],
   WIDE_JOURNEYS_TARGET => [WIDE_JOURNEYS_BUNDLE_ID, (wide_journey_files + support_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/{Wide,Support}/**/*.swift and UITests/LayoutAuditCollector.swift"],
   DUO_JOURNEYS_TARGET => [DUO_JOURNEYS_BUNDLE_ID, (duo_journey_files + support_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/{Duo,Support}/**/*.swift and UITests/LayoutAuditCollector.swift"],
   PARITY_JOURNEYS_TARGET => [PARITY_JOURNEYS_BUNDLE_ID, (parity_journey_files + support_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/{Parity,Support}/**/*.swift and UITests/LayoutAuditCollector.swift"],
-  SELF_HOSTED_JOURNEYS_TARGET => [SELF_HOSTED_JOURNEYS_BUNDLE_ID, (self_hosted_journey_files + support_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/{SelfHosted,Support}/**/*.swift and UITests/LayoutAuditCollector.swift"]
+  SELF_HOSTED_JOURNEYS_TARGET => [SELF_HOSTED_JOURNEYS_BUNDLE_ID, (self_hosted_journey_files + support_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/{SelfHosted,Support}/**/*.swift and UITests/LayoutAuditCollector.swift"],
+  TWO_PHONES_JOURNEYS_TARGET => [TWO_PHONES_JOURNEYS_BUNDLE_ID, (two_phones_journey_files + support_journey_files + [layout_audit_collector]).sort, "Apps/Spoonjoy/Journeys/{TwoPhones,Support}/**/*.swift and UITests/LayoutAuditCollector.swift"]
 }.each do |name, (bundle_id, expected_sources, description)|
   target = target_by_name[name] || fail_check("missing target #{name}")
   fail_check("#{name} must be a UI test bundle") unless target.symbol_type == :ui_test_bundle
@@ -320,7 +325,7 @@ def assert_package_product(target, product_name)
   fail_check("#{target.name} has duplicate #{product_name} Frameworks entries") if framework_entries.length > 1
 end
 
-[ios_target, mac_target, target_by_name[JOURNEYS_TARGET], target_by_name[WIDE_JOURNEYS_TARGET], target_by_name[DUO_JOURNEYS_TARGET], target_by_name[PARITY_JOURNEYS_TARGET], target_by_name[SELF_HOSTED_JOURNEYS_TARGET]].each { |target| assert_package_product(target, PACKAGE_PRODUCT) }
+[ios_target, mac_target, target_by_name[JOURNEYS_TARGET], target_by_name[WIDE_JOURNEYS_TARGET], target_by_name[DUO_JOURNEYS_TARGET], target_by_name[PARITY_JOURNEYS_TARGET], target_by_name[SELF_HOSTED_JOURNEYS_TARGET], target_by_name[TWO_PHONES_JOURNEYS_TARGET]].each { |target| assert_package_product(target, PACKAGE_PRODUCT) }
 
 # OuroHX (ourostack/ouro-ui-apple) gives the apps and the widget their motion, haptics and cookbook colours. The
 # project pins the exact version Package.swift pins, so the app and `swift test` build against the same tokens.
@@ -342,6 +347,7 @@ end
 # The UI tests carry Ouro Feel's recorder from the same pin and load it into the app to film a push; the app itself
 # never links it, so the App Store build cannot carry it.
 assert_package_product(ui_test_target, "OuroFeelRecorderInjectable")
+assert_package_product(target_by_name[TWO_PHONES_JOURNEYS_TARGET], "OuroHXTesting")
 [ios_target, mac_target, widget_target].each do |target|
   if target.package_product_dependencies.any? { |dependency| dependency.product_name.start_with?("OuroFeel") }
     fail_check("#{target.name} must not link Ouro Feel; the UI tests load its recorder into the app")

@@ -26,4 +26,6 @@ enum JourneyCopy {
     static let openInNewWindow = "Open in New Window"
     /// The editor's confirmation for leaving with unsaved changes.
     static let discardChanges = "Discard Changes"
+    /// The recipe page's line for one cook (`SpoonCookLogRow.chefLine`).
+    static func cooked(by username: String) -> String { "\(username) cooked this" }
 }
