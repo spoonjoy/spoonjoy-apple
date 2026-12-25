@@ -5,7 +5,7 @@
 # work is the same script on the same commit; ourostack/spoonjoy-apple-builds only lends the Mac.
 #
 #   ruby scripts/borrow-mac.rb run JOB KEY=VALUE...   start JOB at GITHUB_SHA, wait, fail unless it passed
-#   ruby scripts/borrow-mac.rb stop JOB               stop it, when this run is cancelled
+#   ruby scripts/borrow-mac.rb stop                   stop what `run` started, when this run is cancelled
 #
 # BORROW_TOKEN may write contents in that repository, which is what starting a run takes. GH_TOKEN only reads.
 # What the job made is left in $RUNNER_TEMP/borrowed.
@@ -14,8 +14,7 @@ require "open3"
 
 module BorrowMac
   REPO = "ourostack/spoonjoy-apple-builds"
-  POLL_SECONDS = 30
-  FIND_SECONDS = 300
+  TRIES = 3
 
   module_function
 
@@ -26,69 +25,87 @@ module BorrowMac
     out
   end
 
-  # GitHub drops a read now and then. One lost answer says nothing about the build, so it is asked for again.
-  def read(path)
-    JSON.parse(gh("api", path))
-  rescue RuntimeError, JSON::ParserError => e
-    puts "Couldn't read the borrowed run (#{e.message}); asking again."
-    nil
-  end
-
-  # Names this attempt's borrowed run: it is in the run's title, and a stop with the same id cancels the run.
-  def id(job, env) = [job, env.fetch("GITHUB_RUN_ID"), env.fetch("GITHUB_RUN_ATTEMPT")].join("-")
-
-  def dispatch(type, job, env, extra = {})
-    payload = { "id" => id(job, env), "sha" => env.fetch("GITHUB_SHA") }.merge(extra)
-    gh("api", "repos/#{REPO}/dispatches", "--input", "-", token: env.fetch("BORROW_TOKEN"),
-       input: JSON.generate("event_type" => type, "client_payload" => payload))
-  end
-
   def pause(seconds) = sleep(seconds)
 
-  def find(title, tries: FIND_SECONDS / 10)
-    tries.times do
-      runs = read("repos/#{REPO}/actions/runs?event=repository_dispatch&per_page=50")
-      run = runs&.fetch("workflow_runs")&.find { |r| r["display_title"].end_with?("(#{title})") }
+  # GitHub drops a request now and then. That says nothing about the build, so it is sent again.
+  def insist(tries: 5)
+    yield
+  rescue RuntimeError, JSON::ParserError => e
+    raise if (tries -= 1).zero?
+
+    puts "#{e.message}. Asking again."
+    pause(20)
+    retry
+  end
+
+  def read(path) = insist { JSON.parse(gh("api", "repos/#{REPO}/actions/#{path}")) }
+
+  # `stop` reads the id back: a stop joins the concurrency group of the run with its id, which cancels that run.
+  def id_file(env) = File.join(env.fetch("RUNNER_TEMP"), "borrowed-id")
+
+  def dispatch(type, id, env, extra = {})
+    payload = extra.merge("id" => id, "sha" => env.fetch("GITHUB_SHA"))
+    insist do
+      gh("api", "repos/#{REPO}/dispatches", "--input", "-", token: env.fetch("BORROW_TOKEN"),
+         input: JSON.generate("event_type" => type, "client_payload" => payload))
+    end
+  end
+
+  def find(title)
+    30.times do
+      run = read("runs?event=repository_dispatch&per_page=50").fetch("workflow_runs").find { |r| r["display_title"] == title }
       return run if run
 
       pause(10)
     end
-    abort "::error::GitHub started no run in #{REPO} for #{title}."
+    nil
   end
 
-  def wait(run)
-    state = nil
-    loop do
-      now = read("repos/#{REPO}/actions/runs/#{run.fetch('id')}")
-      if now && now["status"] != state
-        state = now["status"]
-        puts "#{Time.now.utc.strftime('%H:%MZ')} #{state}"
-      end
-      return now["conclusion"] if state == "completed"
+  def finish(run)
+    until (now = read("runs/#{run.fetch('id')}"))["status"] == "completed"
+      pause(60)
+    end
+    now["conclusion"]
+  end
 
-      pause(POLL_SECONDS)
+  # GitHub never gave the job a Mac, or the Mac died and left a step open (#558). Only then is it asked for again.
+  def lost?(run)
+    read("runs/#{run.fetch('id')}/jobs").fetch("jobs").any? do |job|
+      job["conclusion"] == "cancelled" &&
+        (job["runner_name"].to_s.empty? || job["steps"].any? { |step| step["status"] == "in_progress" })
     end
   end
 
-  def run(job, extra, env)
-    dispatch(job, job, env, extra)
-    run = find(id(job, env))
-    puts "#{job} runs on a Mac of ourostack's: #{run.fetch('html_url')}"
-    File.write(env["GITHUB_STEP_SUMMARY"], "#{job} ran on a Mac of ourostack's: #{run['html_url']}\n", mode: "a") if env["GITHUB_STEP_SUMMARY"]
-    conclusion = wait(run)
-    abort "::error::#{job} ended #{conclusion} on the borrowed Mac. Its log: #{run['html_url']}" unless conclusion == "success"
+  def borrow(job, extra, env)
+    1.upto(TRIES) do |try|
+      id = [job, env.fetch("GITHUB_RUN_ID"), env.fetch("GITHUB_RUN_ATTEMPT"), try].join("-")
+      File.write(id_file(env), id)
+      dispatch(job, id, env, extra)
+      unless (run = find("#{job} at #{env.fetch('GITHUB_SHA')} (#{id})"))
+        puts "GitHub started no run for #{id}."
+        next stop(env)
+      end
+      puts "#{job} waits for one of ourostack's Macs and runs there: #{run.fetch('html_url')}"
+      conclusion = finish(run)
+      return run if conclusion == "success"
 
-    gh("run", "download", run.fetch("id").to_s, "-R", REPO, "-n", "result", "-D", File.join(env.fetch("RUNNER_TEMP"), "borrowed"))
+      abort "::error::#{job} ended #{conclusion} on the borrowed Mac. Its log: #{run['html_url']}" unless lost?(run)
+      puts "GitHub gave it no Mac, or the Mac died."
+    end
+    abort "::error::GitHub lost #{job} #{TRIES} times on borrowed Macs."
   end
+
+  def stop(env) = File.exist?(id_file(env)) && dispatch("stop", File.read(id_file(env)), env)
 
   def main(argv = ARGV, env = ENV)
     $stdout.sync = true
     verb, job, *pairs = argv
-    case verb
-    when "run" then run(job, pairs.to_h { |pair| pair.split("=", 2) }, env)
-    when "stop" then dispatch("stop", job, env)
-    else abort "usage: borrow-mac.rb run|stop JOB [KEY=VALUE...]"
-    end
+    return stop(env) if verb == "stop"
+
+    abort "usage: borrow-mac.rb run JOB [KEY=VALUE...] | stop" unless verb == "run" && job
+    run = borrow(job, pairs.to_h { |pair| pair.split("=", 2) }, env)
+    result = File.join(env.fetch("RUNNER_TEMP"), "borrowed")
+    insist { gh("run", "download", run.fetch("id").to_s, "-R", REPO, "-n", "result", "-D", result) }
   end
 end
 

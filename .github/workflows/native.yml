@@ -351,7 +351,7 @@ jobs:
         if: cancelled() && needs.mac-runner.outputs.mac == 'borrowed'
         env:
           BORROW_TOKEN: ${{ steps.unborrow.outputs.token }}
-        run: ruby scripts/borrow-mac.rb stop app-bundle
+        run: ruby scripts/borrow-mac.rb stop
 
   app-paths:
     # The optional macOS checks below say nothing about a pull request that changes neither the app nor the checks
@@ -383,7 +383,7 @@ jobs:
               scripts/live-journeys.rb|scripts/lib/live_journey_failure.rb|scripts/parity-sheet.rb|scripts/lib/parity*|\
               scripts/check-feel.sh|scripts/capture-native-screenshots.sh|scripts/journey-qa-accounts.sh|\
               scripts/self-hosted-journey-account.sh|scripts/duo/*|scripts/fail-on-warning.rb|\
-              scripts/check-xray.rb|scripts/lib/xray_expectations.rb)
+              scripts/app-bundle.sh|scripts/check-xray.rb|scripts/lib/xray_expectations.rb)
                 echo "Optional checks run: $path changed"
                 changed=true
                 ;;
