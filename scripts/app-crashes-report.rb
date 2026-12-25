@@ -20,4 +20,7 @@ begin
   puts AppCrashesReport.new(asc, app_id: app["id"]).outline
 rescue AppStoreListing::Error => e
   abort e.message
+rescue StandardError => e
+  # Its message could repeat a signed address or a line of the report, and this log is public.
+  abort "Could not read the report (#{e.class})"
 end
