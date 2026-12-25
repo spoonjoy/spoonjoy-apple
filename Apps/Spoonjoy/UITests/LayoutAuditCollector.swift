@@ -12,15 +12,16 @@ import XCTest
 /// without an ellipsis; a label overflowing its container or the screen is caught from its frame instead.
 @MainActor
 enum LayoutAuditCollector {
-    static let method = "XCUITest snapshot frames and Vision text recognition of a screenshot taken right after the snapshot, not at the same instant. noOverlap: no two visible controls' frames cross, apart from a control inside another, two of the dock's tab items (identifiers dock.*), which UIKit lays out, sharing at most \(Int(LayoutAudit.dockNeighbourOverlapLimit)) pt, and a control in a scroll view that runs at most \(Int(LayoutAudit.dockUnderlapLimit)) pt under the floating dock, or any depth while it runs off the scroll view's edge where scrolling reveals it and the dock sits within \(Int(LayoutAudit.dockUnderlapLimit)) pt of that edge. controlsOnScreen: no control runs off the screen, or off a scroll view's edge where nothing else in that scroll view starts at or past that edge, unless a dock item in that scroll view sits within \(Int(LayoutAudit.dockUnderlapLimit)) pt of that edge and the scroll view's measured metrics (content size, offset and adjusted inset, from the app's debug probe) show it scrolls along that edge's axis with room left to carry the control past the dock; a control wholly off screen outside any scroll view is clipped. textFits: every visible label lies inside its container and the screen, and no drawn line ends in an ellipsis unless the label of the element holding it does (so such a label can hide a real truncation). Labels cut by a scroll view's edge are skipped. Text is not compared with other text or with controls."
+    static let method = "XCUITest snapshot frames and Vision text recognition of a screenshot taken right after the snapshot, not at the same instant. noOverlap: no two visible controls' frames cross, apart from a control inside another, two of the dock's tab items (buttons outside any scroll view that carry a tab's title), which UIKit lays out, sharing at most \(Int(LayoutAudit.dockNeighbourOverlapLimit)) pt, and a control in a scroll view that runs at most \(Int(LayoutAudit.dockUnderlapLimit)) pt under the floating dock, or any depth while it runs off the scroll view's edge where scrolling reveals it and the dock sits within \(Int(LayoutAudit.dockUnderlapLimit)) pt of that edge. controlsOnScreen: no control runs off the screen, or off a scroll view's edge where nothing else in that scroll view starts at or past that edge, unless a dock item in that scroll view sits within \(Int(LayoutAudit.dockUnderlapLimit)) pt of that edge and the scroll view's measured metrics (content size, offset and adjusted inset, from the app's debug probe) show it scrolls along that edge's axis with room left to carry the control past the dock; a control wholly off screen outside any scroll view is clipped. textFits: every visible label lies inside its container and the screen, and no drawn line ends in an ellipsis unless the label of the element holding it does (so such a label can hide a real truncation). Labels cut by a scroll view's edge are skipped. Text is not compared with other text or with controls."
 
     private static let interactiveTypes: Set<XCUIElement.ElementType> = [
         .button, .link, .switch, .toggle, .slider, .stepper, .textField, .secureTextField, .searchField,
         .segmentedControl, .menuButton, .popUpButton, .picker, .datePicker, .colorWell, .disclosureTriangle,
         .incrementArrow, .decrementArrow
     ]
-    /// The dock's tab items carry `dock.<tab>` identifiers (`DockAccessibilityIdentifiers`).
-    private static let dockIdentifierPrefix = "dock."
+    /// The dock's tab items are the buttons outside any scroll view that carry a tab's title. The title, not the tab bar,
+    /// marks them: XCUITest reports no tab bar for the rail a closed Duo stands its tabs in.
+    private static let dockTitles: Set<String> = ["Kitchen", "Recipes", "Cookbooks", "Shopping", "Search"]
     private static let scrollingTypes: Set<XCUIElement.ElementType> = [.scrollView, .table, .collectionView, .webView]
     private static let unboundedTypes: Set<XCUIElement.ElementType> = [.application, .window]
 
@@ -62,7 +63,7 @@ enum LayoutAuditCollector {
                     viewportIndex: viewport?.index,
                     scroll: viewport?.scroll,
                     container: container.map(rect),
-                    isDockItem: role == .interactive && node.identifier.hasPrefix(dockIdentifierPrefix)
+                    isDockItem: type == .button && viewport == nil && node.identifier != "BackButton" && dockTitles.contains(node.label)
                 ))
             }
             let scrolls = scrollingTypes.contains(type)

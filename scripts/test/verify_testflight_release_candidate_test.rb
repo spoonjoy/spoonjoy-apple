@@ -71,11 +71,11 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     steps.select { |step| step["run"].to_s.include?("verify-testflight-release-candidate.rb") }
   end
 
-  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {})
+  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, note_attempt: 1)
     time = "2026-12-24T00:00:00Z"
     { "checked-out-sha.txt" => SOURCE, "is-main-ancestor.txt" => "true",
       "main-ref.json" => { "object" => { "sha" => main } },
-      "runs.json" => { "workflow_runs" => [{ "id" => 7, "run_number" => 3, "run_attempt" => 1, "head_sha" => SOURCE,
+      "runs.json" => { "workflow_runs" => [{ "id" => 7, "run_number" => 3, "run_attempt" => attempt, "head_sha" => SOURCE,
                                               "head_branch" => "main", "event" => "push",
                                               "path" => ".github/workflows/native.yml", "status" => "completed",
                                               "conclusion" => conclusion, "created_at" => time, "updated_at" => time }] },
@@ -84,7 +84,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       end },
       "artifacts.json" => { "artifacts" => [{ "id" => 9, "name" => "testflight-release-notes-#{SOURCE}", "expired" => false }] },
       "testflight-release-notes.json" => { "schemaVersion" => 1, "sourceSha" => SOURCE, "nativeRunId" => 7,
-                                             "nativeRunAttempt" => 1, "generatedAt" => time, "notes" => "A tale." } }
+                                             "nativeRunAttempt" => note_attempt, "generatedAt" => time, "notes" => "A tale." } }
       .each { |name, content| File.write(File.join(dir, name), content.is_a?(String) ? content : JSON.generate(content)) }
     script = File.expand_path("../verify-testflight-release-candidate.rb", __dir__)
     command = run.sub("../scripts/verify-testflight-release-candidate.rb", '"$RUBY" "$SCRIPT" --fixture-dir "$FIXTURES"')
@@ -127,6 +127,18 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
                                                              "ROLLBACK_REASON" => "a bad build" })
         assert status.success?, out
         assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")))
+      end
+    end
+  end
+
+  # Rerunning a run's failed jobs keeps the note an earlier attempt wrote.
+  def test_accepts_a_note_from_this_or_an_earlier_attempt_of_the_run
+    run = verify_steps.first["run"]
+    { 1 => true, 2 => true, 3 => false, 0 => false, "1" => false }.each do |note_attempt, accepted|
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, run, attempt: 2, note_attempt: note_attempt)
+        assert_equal accepted, status.success?, "note from attempt #{note_attempt.inspect} of 2: #{out}"
+        assert_match(/release note Native run attempt/, out) unless accepted
       end
     end
   end

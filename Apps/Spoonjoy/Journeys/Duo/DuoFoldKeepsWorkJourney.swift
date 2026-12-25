@@ -4,10 +4,10 @@ import XCTest
 /// Opening or shutting the iPhone Duo keeps what the cook was doing: the recipe editor with its unsaved text, the
 /// Cooks sheet with a half-written note, and cook mode on its step. Each starts on the closed Duo, opens it and shuts
 /// it again, and checks after each move. The fold swaps the app between its phone layout and its wide layout, which is
-/// what an iPad window does when its width changes.
+/// what an iPad window does when its width changes. The recipe page keeps its scroll place the same way.
 ///
 /// XCTest runs the target's classes in name order, so this runs after the parity capture and before DuoJourney, which
-/// turns the Duo. All three tests share one account; each makes a recipe of its own.
+/// turns the Duo. All four tests share one account; each makes a recipe of its own.
 @MainActor
 final class DuoFoldKeepsWorkJourney: JourneyTestCase {
     override func setUpWithError() throws {
@@ -48,12 +48,12 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         // UI: opened, the editor is still up, on the step being written.
         try DuoHinge.set(.open)
         try capture("fold-editor-2-opened")
-        assertEditorKept(journey, step: typedStep, after: "opening the Duo")
+        journey.assertEditorKept(step: typedStep, after: "opening the Duo")
 
         // UI: shut again, the same.
         try DuoHinge.set(.closed)
         try capture("fold-editor-3-closed-again")
-        assertEditorKept(journey, step: typedStep, after: "shutting the Duo")
+        journey.assertEditorKept(step: typedStep, after: "shutting the Duo")
 
         // Live: the title typed before the first fold is what Save sends.
         journey.saveOpenRecipeEditor()
@@ -74,7 +74,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
     func testFoldKeepsTheCookLogSheetJourney() async throws {
         let account = try JourneyAccounts.account(3)
         let token = try JourneyAccounts.runToken()
-        let note = "Fold note \(token): more lemon"
+        var note = "Fold note \(token): more lemon"
         let qa = try await JourneyQAClient.signIn(account)
         let recipeID = try await qa.createRecipe(
             title: "Journey \(token) Fold Cook Log",
@@ -97,6 +97,13 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         journey.tap(JourneyID.recipeDetailLogCook)
         journey.tap(JourneyID.cookLogStart)
         journey.enterText(note, into: JourneyID.cookLogNote)
+        // The caret goes to the note's start by a tap (a closed Duo ignores XCUITest's arrow keys), then behind the "#",
+        // and what is typed after each move has to land right there.
+        let field = journey.focusedField(JourneyID.cookLogNote)
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.25)).tap()
+        field.typeText("#")
+        note = "#" + note
+        journey.assertFieldValue(JourneyID.cookLogNote, equals: note)
         try capture("fold-cooklog-1-closed")
 
         // UI: opened, the sheet is still up with the note in it, and once the Duo has settled it is on screen once, not twice.
@@ -111,6 +118,9 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             "After the Duo opened and settled, the Cooks sheet is on screen more than once. \(opening.summary)"
         )
         assertCookLogSheetKept(journey, note: note, after: "opening the Duo")
+        field.typeText("*")
+        note = note.replacingOccurrences(of: "#", with: "#*")
+        journey.assertFieldValue(JourneyID.cookLogNote, equals: note)
 
         // UI: shut again, the same.
         let shutting = SheetWatch()
@@ -124,6 +134,9 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             "After the Duo shut and settled, the Cooks sheet is on screen more than once. \(shutting.summary)"
         )
         assertCookLogSheetKept(journey, note: note, after: "shutting the Duo")
+        field.typeText("+")
+        note = note.replacingOccurrences(of: "#*", with: "#*+")
+        journey.assertFieldValue(JourneyID.cookLogNote, equals: note)
 
         // The half-written cook is there after a cold start too.
         verifyAfterRelaunch(journey) {
@@ -156,7 +169,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         journey.openLink(recipeLink)
         journey.tap(JourneyID.recipeDetailCook)
         journey.tap(JourneyID.cookCoverGlanceNext)
-        let cookOnStepTwo = cookOnStepTwo(journey, stepLabel: stepTwo)
+        let cookOnStepTwo = self.cookOnStepTwo(journey, stepLabel: stepTwo)
         XCTAssertTrue(
             cookOnStepTwo.waitForExistence(timeout: JourneyApp.interactionTimeout),
             "Next did not turn cook mode to \(stepTwo). Screen: \(journey.screen)"
@@ -187,6 +200,50 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         }
     }
 
+    /// A long recipe is scrolled to its ninth step of twelve, which neither layout shows from its top.
+    func testFoldKeepsTheRecipesScrollPlaceJourney() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let qa = try await JourneyQAClient.signIn(account)
+        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Scroll", steps: JourneyRecipes.filoSteps)
+        let journey = try await signedInOnTheClosedDuo(account)
+
+        let recipeLink = try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)"))
+        journey.openLink(recipeLink)
+        let phoneStep = journey.element(JourneyID.recipeDetailStep(9))
+        journey.scrollRecipe(to: phoneStep)
+        try capture("fold-scroll-1-closed")
+
+        // UI: opened, the spread's method page shows that step.
+        try DuoHinge.set(.open)
+        try capture("fold-scroll-2-opened")
+        XCTAssertTrue(
+            journey.comesIntoView(journey.element(JourneyID.recipeSpreadStep(9))),
+            "After opening the Duo, step 9 is not in view. Screen: \(journey.screen)"
+        )
+
+        // UI: shut again, the phone's page is on that step, not back at the photo.
+        try DuoHinge.set(.closed)
+        try capture("fold-scroll-3-closed-again")
+        XCTAssertTrue(
+            journey.comesIntoView(phoneStep),
+            "After shutting the Duo, step 9 is not in view. Screen: \(journey.screen)"
+        )
+        XCTAssertFalse(
+            journey.element(JourneyID.recipeDetailCover).isHittable,
+            "After shutting the Duo, the recipe is back at its photo. Screen: \(journey.screen)"
+        )
+
+        // A cold start is a new visit: the recipe opens at its photo.
+        verifyAfterRelaunch(journey) {
+            journey.openLink(recipeLink)
+            XCTAssertTrue(
+                journey.comesIntoView(journey.element(JourneyID.recipeDetailCover)),
+                "After a relaunch, the recipe does not open at its photo. Screen: \(journey.screen)"
+            )
+        }
+    }
+
     /// Shuts the Duo and launches the app signed in. The Mac installs the session, as in DuoJourney: the sign-in
     /// form's paste fails on the Duo simulator.
     private func signedInOnTheClosedDuo(_ account: JourneyAccount) async throws -> JourneyApp {
@@ -200,37 +257,6 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             "The installed session did not open the kitchen. Screen: \(journey.screen)"
         )
         return journey
-    }
-
-    /// The editor is still the page, its step holds the typed text, the caret is still in that step, and the step is
-    /// still in view.
-    private func assertEditorKept(
-        _ journey: JourneyApp,
-        step: String,
-        after move: String,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        XCTAssertTrue(
-            journey.element(JourneyID.editorSave).waitForExistence(timeout: JourneyApp.interactionTimeout),
-            "After \(move), the recipe editor is gone. Screen: \(journey.screen)",
-            file: file,
-            line: line
-        )
-        journey.assertFieldValue(JourneyID.editorStepDescription(1), equals: step, file: file, line: line)
-        let focused = journey.focusedField(JourneyID.editorStepDescription(1))
-        XCTAssertTrue(
-            focused.waitForExistence(timeout: JourneyApp.interactionTimeout),
-            "After \(move), the step being written lost the caret. Screen: \(journey.screen)",
-            file: file,
-            line: line
-        )
-        XCTAssertTrue(
-            focused.isHittable,
-            "After \(move), the step being written is no longer in view. Screen: \(journey.screen)",
-            file: file,
-            line: line
-        )
     }
 
     /// The Cooks sheet is still up (only the sheet has Done), its note holds the typed text and the caret is still in it.

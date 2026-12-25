@@ -72,9 +72,6 @@ struct NativeMobileDesignContractTests {
                 "recipeSpread(layout)",
                 "RecipeSpreadIngredientIndex(stepSections: viewModel.stepSections)",
                 "spreadSelection.toggle(stepID: stepID)",
-                "scrollIngredientPage(to: target)",
-                ".scrollPosition($spreadIngredientScrollPosition)",
-                ".scrollPosition(id: $spreadMethodScrollAnchor, anchor: .top)",
                 ".spreadPagePadding(.leading)",
                 ".spreadPagePadding(.trailing)",
                 "cookLogView(showsHeader: true)"
@@ -360,7 +357,6 @@ struct NativeMobileDesignContractTests {
             shopping,
             in: shoppingPath,
             contains: [
-                "@State private var viewMode: ShoppingListViewMode = .all",
                 "shoppingModeStrip",
                 "shoppingCategoryFilters",
                 "shoppingReceiptComposer",
@@ -1071,7 +1067,7 @@ struct NativeMobileDesignContractTests {
                 "case loaded(RecipeDetailScreenViewModel)",
                 "case missing(message: String)",
                 "case failed(message: String)",
-                "@State private var routeState: RecipeDetailRouteState",
+                "@OuroKeptState private var routeState: RecipeDetailRouteState",
                 "let hasVisibleCurrentRecipe = routeState.currentViewModel?.id == recipeID",
                 "if !hasVisibleCurrentRecipe",
                 "private var recipeMasthead",
@@ -1398,7 +1394,6 @@ struct NativeMobileDesignContractTests {
             in: shoppingPath,
             contains: [
                 "@FocusState private var isItemFieldFocused",
-                "openSearch: @escaping () -> Void",
                 ".focused($isItemFieldFocused)",
                 "shoppingHeaderTools",
                 "Menu",
@@ -1503,8 +1498,7 @@ struct NativeMobileDesignContractTests {
             forbids: [
                 "ScrollView",
                 "LazyVStack",
-                "Label(\"Done\", systemImage: \"checkmark\")",
-                "KitchenTableReceiptRow(name: item.name, amount: item.displayQuantity)"
+                "Label(\"Done\", systemImage: \"checkmark\")"
             ]
         )
 
@@ -1613,7 +1607,7 @@ struct NativeMobileDesignContractTests {
             in: navigationPath,
             contains: [
                 "@State private var compactTabs: CompactTabNavigation",
-                "updateShell { $0.followRoute() }",
+                "updateShell { $0.followRoute(inSidebar: !usesCompactMobileShell) }",
                 "CookSheetLayer(",
                 "compactFullScreenContent(for: cookSheet.route)",
                 "compactImmersiveRouteContent(for: route)",

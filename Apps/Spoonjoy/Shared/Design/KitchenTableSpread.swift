@@ -1,3 +1,4 @@
+import OuroHX
 import SpoonjoyCore
 import SwiftUI
 #if os(iOS)
@@ -108,6 +109,7 @@ struct SpreadLayoutReader<Content: View>: View {
                 allowsTallSpread: allowsTallSpread
             )
             content(layout)
+                .ouroKeepsState(layout: layout.isSpread)
 #if DEBUG
                 .onChange(of: layout, initial: true) { _, layout in
                     SpreadLayoutProbe.record(layout, size: proxy.size)

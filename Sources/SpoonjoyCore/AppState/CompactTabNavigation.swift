@@ -8,12 +8,6 @@ public enum CompactTab: String, CaseIterable, Hashable, Sendable {
     case shopping
     case search
 
-    /// The dock's accessibility identifier for this tab. It comes from the case, not the localized title, so UI tests
-    /// and the layout audit find the tab in any language.
-    public var dockAccessibilityIdentifier: String {
-        "dock.\(rawValue)"
-    }
-
     /// Whether a page pushed onto a tab shows the dock. Folded shut and held sideways, a foldable's cover stacks the
     /// page's bar buttons and the dock in one short side column with no room for both, so the pushed page gives the
     /// column to its own buttons; Back returns to the tab's root, where the dock fits.
@@ -154,6 +148,12 @@ public struct CompactTabNavigation: Equatable, Sendable {
         selectedTab = tab
         fullScreenRoute = nil
         return route
+    }
+
+    /// A cookbook chosen in the wide layout's sidebar: alone on the Cookbooks tab, once the tab bar is back.
+    public mutating func showSidebarCookbook(_ id: String) {
+        selectedTab = .cookbooks
+        paths[.cookbooks] = [.cookbookDetail(id: id)]
     }
 
     /// Records a stack the user changed (back button, swipe back, re-tapping the tab) and returns the route

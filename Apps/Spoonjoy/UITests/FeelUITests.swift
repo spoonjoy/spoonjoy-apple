@@ -68,9 +68,9 @@ final class FeelUITests: XCTestCase {
     /// Where a walk of the whole app starts: the kitchen, each tab in the dock, Chefs, and Account and settings.
     static var everyEntry: [FeelEntry] {
         [FeelEntry("Kitchen") { _ in }]
-            + ["recipes", "cookbooks", "shopping", "search"].map { tab in
-                FeelEntry(tab.capitalized) { app in
-                    let button = app.buttons["dock.\(tab)"].firstMatch
+            + ["Recipes", "Cookbooks", "Shopping", "Search"].map { title in
+                FeelEntry(title) { app in
+                    let button = ShellNavigationDriver(app: app).tab(title)
                     if button.waitForExistence(timeout: 30) { button.tap() }
                 }
             }
@@ -184,21 +184,7 @@ final class FeelUITests: XCTestCase {
             openApp()
             screen.parent(app)
             if screen.name != "Kitchen" {
-                var found = wayIn(to: screen)
-                if found == nil {
-                    // Once, a simulator left every tab out of the accessibility tree until the next launch (iPhone Air,
-                    // ouro-ui-apple run 51297358325). Missing on a second launch too, it is the app's.
-                    // If one phone keeps doing it, VoiceOver may lose the tabs there too, so the warning names the phone.
-                    let phone = ProcessInfo.processInfo.environment
-                    print("::warning title=Way in missing, app opened again::\(screen.name) on "
-                          + "\(phone["SIMULATOR_DEVICE_NAME"] ?? "an unnamed phone"), iOS \(phone["SIMULATOR_RUNTIME_VERSION"] ?? "unknown"). "
-                          + "If this keeps happening on one phone, VoiceOver may lose it too.")
-                    app.terminate()
-                    openApp()
-                    screen.parent(app)
-                    found = wayIn(to: screen)
-                }
-                guard let door = found else {
+                guard let door = wayIn(to: screen) else {
                     XCTFail("\(screen.name): its way in was not on screen, so it was not checked")
                     continue
                 }
@@ -278,7 +264,9 @@ final class FeelUITests: XCTestCase {
         }
     }
 
-    static func tap(_ key: String) -> (XCUIApplication) -> Void { { open(button(key), in: $0) } }
+    static func tab(_ title: String) -> (XCUIApplication) -> XCUIElement? { { ShellNavigationDriver(app: $0).tab(title) } }
+
+    static func tapTab(_ title: String) -> (XCUIApplication) -> Void { { open(tab(title), in: $0) } }
 
     static func open(_ door: (XCUIApplication) -> XCUIElement?, in app: XCUIApplication) {
         if let button = door(app), button.waitForExistence(timeout: 30) { button.tap() }
@@ -305,11 +293,11 @@ final class FeelUITests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label MATCHES '^[0-9]+\\. .*'")).firstMatch
         }
         return [
-            Landing(name: "Recipes tab", parent: kitchen, door: button("dock.recipes"), arrival: .appears),
-            Landing(name: "Cookbooks tab", parent: kitchen, door: button("dock.cookbooks"), arrival: .appears),
-            Landing(name: "Shopping List tab", parent: kitchen, door: button("dock.shopping"), arrival: .appears),
-            Landing(name: "Search tab", parent: kitchen, door: button("dock.search"), arrival: .appears),
-            Landing(name: "Kitchen tab", parent: tap("dock.recipes"), door: button("dock.kitchen"), arrival: .appears),
+            Landing(name: "Recipes tab", parent: kitchen, door: tab("Recipes"), arrival: .appears),
+            Landing(name: "Cookbooks tab", parent: kitchen, door: tab("Cookbooks"), arrival: .appears),
+            Landing(name: "Shopping List tab", parent: kitchen, door: tab("Shopping"), arrival: .appears),
+            Landing(name: "Search tab", parent: kitchen, door: tab("Search"), arrival: .appears),
+            Landing(name: "Kitchen tab", parent: tapTab("Recipes"), door: tab("Kitchen"), arrival: .appears),
             Landing(name: "Recipe", parent: kitchen, door: button("kitchen.recipe.open"), arrival: .zooms,
                     anchors: ["recipeDetail.title"]),
             // See all switches to the Recipes tab, so it appears as a tab does rather than travelling in.
@@ -317,25 +305,22 @@ final class FeelUITests: XCTestCase {
             // Everyone's recipes: the fixture kitchen's recipes are another chef's, so Mine and Saved are empty there.
             // The fixture chef owns the fixture recipes in these checks (check-feel.sh), so the Recipes tab lists them
             // without the network.
-            Landing(name: "Recipe from Recipes", parent: tap("dock.recipes"),
+            Landing(name: "Recipe from Recipes", parent: tapTab("Recipes"),
                     door: { $0.descendants(matching: .any)["recipes.row"].firstMatch }, arrival: .zooms,
                     anchors: ["recipeDetail.title"]),
-            Landing(name: "Cookbook", parent: tap("dock.cookbooks"), door: firstCookbook),
-            Landing(name: "Recipe in a cookbook", parent: then(tap("dock.cookbooks"), { app in
+            Landing(name: "Cookbook", parent: tapTab("Cookbooks"), door: firstCookbook),
+            Landing(name: "Recipe in a cookbook", parent: then(tapTab("Cookbooks"), { app in
                 if let book = firstCookbook(app), book.waitForExistence(timeout: 30) { book.tap() }
                 Thread.sleep(forTimeInterval: 1)
             }), door: firstNumberedRecipe, arrival: .zooms, anchors: ["recipeDetail.title"]),
             Landing(name: "Chefs", parent: kitchen, door: chefs),
             Landing(name: "Chef", parent: { open(chefs, in: $0) }, door: button("chefs.chef.row"), arrival: .loads),
-            Landing(name: "Search result", parent: then(tap("dock.search"), searchToast), door: button("search.result"),
+            Landing(name: "Search result", parent: then(tapTab("Search"), searchToast), door: button("search.result"),
                     arrival: .zooms, anchors: ["recipeDetail.title"]),
             Landing(name: "Cook mode", parent: kitchen, door: button("kitchen.recipe.cook")),
             Landing(name: "Account and settings", parent: kitchen, door: account),
             Landing(name: "Add a recipe", parent: kitchen, door: button("kitchen.addRecipe")),
-            // Add from recipe switches to the Search tab.
-            Landing(name: "Add from recipe", parent: tap("dock.shopping"), door: { app in
-                app.buttons.matching(NSPredicate(format: "label == 'Add from recipe' OR identifier == 'book'")).firstMatch
-            }, arrival: .appears),
+            Landing(name: "Add from recipe", parent: tapTab("Shopping"), door: button("Add from recipe")),
         ]
     }
 

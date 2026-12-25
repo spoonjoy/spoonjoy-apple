@@ -171,6 +171,31 @@ class PickMacRunnerTest < Minitest::Test
     end
   end
 
+  # On 2026-12-25 three picks met a run seconds old, and one sent a merge-queue run to the hosted Macs past the idle Mac.
+  def test_a_run_too_new_to_have_jobs_does_not_rule_out_the_local_mac
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "gh"), <<~SH)
+        #!/bin/bash
+        case "${@: -1}" in
+          *status=queued*) echo '[{"workflow_runs":[{"id":1},{"id":2}]}]' ;;
+          *status=*) echo '[{"workflow_runs":[]}]' ;;
+          *runs/1/*) echo '[{"jobs":[{"status":"queued","labels":["spoonjoy-local-mac"]}]}]' ;;
+          *) echo '{"status":"404"}'; echo "gh: $REPLY_2" >&2; exit 1 ;;
+        esac
+      SH
+      File.chmod(0o755, File.join(dir, "gh"))
+      path = ENV.fetch("PATH")
+      count = lambda do |reply|
+        ENV.update("PATH" => "#{dir}:#{path}", "REPLY_2" => reply)
+        PickMacRunner.active_local_jobs("o/r")
+      ensure
+        ENV.update("PATH" => path, "REPLY_2" => nil)
+      end
+      assert_equal 1, count.("Not Found (HTTP 404)")
+      assert_raises(RuntimeError) { count.("Server Error (HTTP 502)") }
+    end
+  end
+
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts, not when the Mac runner job runs. On 2026-11-24 merge-queue
   # runs reached their Mac runner job 8 and 12 minutes after starting, while the heartbeat was written every 2 minutes,
   # and both picks called it stale (620s and 747s). So the heartbeat's age is measured from the attempt's start.

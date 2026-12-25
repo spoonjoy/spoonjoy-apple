@@ -98,7 +98,6 @@ REQUIRED_TOKENS = {
   ],
   "Apps/Spoonjoy/Shared/Views/RecipesView.swift" => [
     "recipeIndex(rows: state.rows)",
-    "@State private var query",
     "@State private var isLoading",
     ".searchable(text: $query",
     "loadingTitle: String = \"Loading recipes\"",

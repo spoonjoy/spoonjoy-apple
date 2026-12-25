@@ -111,9 +111,9 @@ jobs:
     name: Ouro Feel
     needs: release-gate
     if: needs.release-gate.outputs.publish == 'true'
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@2c0d0155c4dbff10a7fbf59dc465105b2b629aa1
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@304917a78512d76ba712a6397b6b7a2739c265ad
     with:
-      tooling-ref: 2c0d0155c4dbff10a7fbf59dc465105b2b629aa1
+      tooling-ref: 304917a78512d76ba712a6397b6b7a2739c265ad
       app-ref: ${{ needs.release-gate.outputs.source_sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj

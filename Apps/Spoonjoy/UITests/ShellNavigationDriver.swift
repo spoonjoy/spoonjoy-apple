@@ -15,24 +15,15 @@ struct ShellNavigationDriver {
 
     /// A place the shell can go: its tab on the phone, its sidebar row on the iPad.
     enum Place: String {
-        case kitchen, recipes, cookbooks, chefs, shopping
+        case kitchen, recipes, cookbooks, chefs, shopping, search
 
-        var tabIdentifier: String {
-            switch self {
-            case .kitchen, .chefs: "dock.kitchen"
-            case .recipes: "dock.recipes"
-            case .cookbooks: "dock.cookbooks"
-            case .shopping: "dock.shopping"
-            }
-        }
-
-        /// The tab's title, for a dock whose identifiers have not been attached yet.
         var tabTitle: String {
             switch self {
             case .kitchen, .chefs: "Kitchen"
             case .recipes: "Recipes"
             case .cookbooks: "Cookbooks"
             case .shopping: "Shopping"
+            case .search: "Search"
             }
         }
 
@@ -43,6 +34,7 @@ struct ShellNavigationDriver {
             case .cookbooks: "Cookbooks"
             case .chefs: "Chefs"
             case .shopping: "Shopping List"
+            case .search: "Kitchen Search"
             }
         }
     }
@@ -119,6 +111,13 @@ struct ShellNavigationDriver {
         XCTAssertTrue(waitUntil(10) { sidebarShows }, "The sidebar button did not show the sidebar.", file: file, line: line)
     }
 
+    /// A tab by its title, which every tab button carries from the start (VoiceOver reads it). A closed Duo stands its
+    /// tabs in a rail that XCUITest doesn't report as a tab bar; there the tab is the button with its title.
+    func tab(_ title: String) -> XCUIElement {
+        guard !app.tabBars.firstMatch.exists else { return app.tabBars.buttons[title].firstMatch }
+        return app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != 'BackButton'", title)).firstMatch
+    }
+
     func go(to place: Place, file: StaticString = #filePath, line: UInt = #line) {
         if usesSidebar {
             showSidebar(file: file, line: line)
@@ -129,18 +128,22 @@ struct ShellNavigationDriver {
             // The page then widens to the whole window; let it settle so the next tap lands where it aims.
             RunLoop.current.run(until: Date().addingTimeInterval(1))
         } else {
-            // The dock's identifiers are attached through UIKit and sometimes arrive late; its titles are always there.
-            let identified = element(place.tabIdentifier)
-            var tab = identified.waitForExistence(timeout: 3) ? identified : app.tabBars.buttons[place.tabTitle]
+            // Once chosen, the Search tab turns into its field and leaves the dock.
+            if place == .search, app.searchFields.firstMatch.exists {
+                return
+            }
+            let tab = tab(place.tabTitle)
+            _ = tab.waitForExistence(timeout: 3)
             // The tab bar shrinks to the current tab when a page scrolls down (.tabBarMinimizeBehavior(.onScrollDown));
             // scrolling back up brings the other tabs back.
             for _ in 0..<4 where !tab.exists {
                 app.swipeDown(velocity: .fast)
-                let byIdentifier = element(place.tabIdentifier)
-                tab = byIdentifier.exists ? byIdentifier : app.tabBars.buttons[place.tabTitle]
             }
             XCTAssertTrue(tab.waitForExistence(timeout: 10), "The tab bar has no \(place.rawValue) tab.", file: file, line: line)
             tab.tap()
+            if place == .search {
+                return
+            }
             // Tapping the selected tab again pops it to its root.
             tab.tap()
             if place == .chefs {
@@ -171,6 +174,16 @@ struct ShellNavigationDriver {
         let window = app.windows.firstMatch.frame
         let start = bar.exists ? bar.frame : control.frame
         grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: window.maxY - start.midY - 20)), withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    /// Waits until the element has stopped moving, so a touch aimed at its frame lands on it.
+    func waitUntilStill(_ element: XCUIElement) -> Bool {
+        var last = CGRect.null
+        return waitUntil(10) {
+            Thread.sleep(forTimeInterval: 0.3)
+            defer { last = element.frame }
+            return element.frame == last
+        }
     }
 
     func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {

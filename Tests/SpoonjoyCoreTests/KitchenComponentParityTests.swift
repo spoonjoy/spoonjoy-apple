@@ -141,8 +141,8 @@ struct KitchenComponentParityTests {
         // VoiceOver reads the whole handle, not the break points or the ellipsis.
         #expect(header.contains(".accessibilityLabel(titleIsHandle ? \"@\\(title)\" : title)"))
         #expect(!header.contains("minimumScaleFactor"), "Below the accessibility sizes the handle keeps the title size.")
-        #expect(header.contains(".lineLimit(titleIsHandle ? 2 : 3)"))
-        #expect(header.contains(".truncationMode(titleIsHandle ? .middle : .tail)"), "Past two lines the handle keeps its start and end.")
+        #expect(header.contains(".lineLimit(titleIsHandle ? 2 : nil)"), "A title that is not a handle wraps in full.")
+        #expect(header.contains(".truncationMode(.middle)"), "Past two lines the handle keeps its start and end.")
 
         let profile = try Self.source("\(Self.views)/ProfileView.swift")
         #expect(Self.containsLines(profile, ["title: viewModel.header.username,", "subtitle: viewModel.header.joinedLabel,", "titleFont: KitchenTableTheme.recipeTitle,", "titleIsHandle: true"]), "The handle is set at web's title size, not display size.")
@@ -182,6 +182,9 @@ struct KitchenComponentParityTests {
         let row = try Self.declaration("struct RecipeIndexRow: View", in: "\(Self.components)/RecipeIndexRow.swift")
         #expect(row.contains("Text(content.title)"))
         #expect(!row.contains(".lineLimit("), "An index row's title and detail wrap in full at every text size.")
+
+        let object = try Self.declaration("struct KitchenTableObjectRow", in: "Apps/Spoonjoy/Shared/Design/KitchenTableTheme.swift")
+        #expect(!object.contains(".lineLimit("), "The rows on Cookbooks, Profile and Search wrap too (#250).")
 
         let meta = try Self.source("\(Self.views)/RecipeDetailView.swift")
         // The byline under the title carries the chef, as web's does; the meta row no longer repeats them.

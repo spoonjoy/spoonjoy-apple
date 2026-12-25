@@ -10,7 +10,8 @@ final class CookbooksJourney: JourneyTestCase {
     func testCookbooksJourney() async throws {
         let account = try JourneyAccounts.account(4)
         let token = try JourneyAccounts.runToken()
-        let cookbookTitle = "Journey \(token) Shelf J5"
+        // Long enough to need more lines than the caps the page's header and the search row once had (#250).
+        let cookbookTitle = "Journey \(token) Shelf J5 of slow Sunday suppers and quick weeknight dinners"
         let titles = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"].map { "Journey \(token) \($0) J5" }
 
         // Six recipes, so the page is long enough to scroll.
@@ -23,6 +24,7 @@ final class CookbooksJourney: JourneyTestCase {
         try await addRecipe(titles[4], number: 5, to: cookbookID, using: qa)
         try await addRecipe(titles[5], number: 6, to: cookbookID, using: qa)
         let cookbookLink = try XCTUnwrap(URL(string: "spoonjoy://cookbooks/\(cookbookID)"))
+        let searchLink = try XCTUnwrap(URL(string: "spoonjoy://search?q=\(token)&scope=cookbooks"))
 
         let journey = JourneyApp.launchFresh()
         journey.signIn(as: account.username, password: account.password)
@@ -40,6 +42,7 @@ final class CookbooksJourney: JourneyTestCase {
                 "The cookbook page did not open. Screen: \(journey.screen)"
             )
             journey.attachScreenshot(named: "02-cookbook-top", to: self)
+            JourneyTruncation.assertNone(journey, on: "The cookbook page")
             journey.swipeUpUntilHittable(cookbookRow(journey, titles[0]))
             XCTAssertTrue(
                 cookbookRow(journey, titles[0]).waitForExistence(timeout: JourneyApp.interactionTimeout),
@@ -69,6 +72,15 @@ final class CookbooksJourney: JourneyTestCase {
             )
             XCTAssertTrue(journey.element(JourneyID.cookbookSearchEmpty).exists, "Closing the keyboard lost the no-match message. Screen: \(journey.screen)")
             journey.attachScreenshot(named: "05b-cookbook-search-keyboard-closed", to: self)
+
+            // UI: the cookbook's row in Search wraps its long title too.
+            journey.openLink(searchLink)
+            XCTAssertTrue(
+                journey.element(JourneyID.searchResult, labelContaining: cookbookTitle).waitForExistence(timeout: JourneyApp.networkTimeout),
+                "Search does not list the cookbook. Screen: \(journey.screen)"
+            )
+            journey.attachScreenshot(named: "06-search-long-title", to: self)
+            JourneyTruncation.assertNone(journey, on: "Search results")
         }
     }
 

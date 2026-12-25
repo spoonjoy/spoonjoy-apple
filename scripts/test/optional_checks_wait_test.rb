@@ -182,17 +182,19 @@ class OptionalChecksWaitTest < Minitest::Test
   def test_a_builds_phone_checks_cancel_themselves_when_there_is_no_new_build
     script = workflow("feel-each-build.yml").dig("jobs", "build", "steps", 0, "run")
     refute workflow("feel-each-build.yml").dig("jobs", "feel").key?("if"), "a skipped Feel job shows as a pass"
-    find = lambda do |conclusion, others = []|
+    find = lambda do |conclusion, others = [], older_jobs = []|
       steps = [{ "name" => "Publish exact candidate to Spoonjoy Internal", "conclusion" => conclusion }]
       Dir.mktmpdir do |dir|
         File.write(File.join(dir, "jobs.json"), JSON.generate("jobs" => [{ "name" => "Publish internal TestFlight", "steps" => steps }]))
         runs = [{ "id" => 9, "conclusion" => nil }, *others].map { |run| { "display_title" => "Feel of TestFlight #{'a' * 40}", "html_url" => "u" }.merge(run) }
         File.write(File.join(dir, "runs.json"), JSON.generate("workflow_runs" => runs))
+        File.write(File.join(dir, "older.json"), JSON.generate("jobs" => older_jobs))
         File.write(File.join(dir, "gh"), <<~SH)
           #!/bin/bash
           [[ "$1" == api && "$2" == */feel-each-build.yml/runs* ]] && exec jq -r "$4" "#{dir}/runs.json"
-          [[ "$1" == api ]] && exec jq -r "$4" "#{dir}/jobs.json"
-          echo "$*" > "#{dir}/cancelled"
+          [[ "$1" == api && "$2" == */runs/8/jobs* ]] && exec jq -r "$4" "#{dir}/jobs.json"
+          [[ "$1" == api ]] && exec jq -r "$4" "#{dir}/older.json"
+          echo "$*" >> "#{dir}/cancelled"
         SH
         File.write(File.join(dir, "sleep"), "#!/bin/bash\n")
         %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
@@ -209,6 +211,14 @@ class OptionalChecksWaitTest < Minitest::Test
     [nil, "success", "failure"].each { |earlier| assert_equal untested, find.("success", [{ "id" => 7, "conclusion" => earlier }]) }
     assert find.("success", [{ "id" => 7, "conclusion" => "cancelled" }]).first, "that run tested nothing"
     assert find.("success", [{ "id" => 7, "display_title" => "Feel of TestFlight #{'b' * 40}", "conclusion" => "success" }]).first, "another build"
+
+    # One run held lane c for over four hours while three newer builds waited (51729235464).
+    older = { "id" => 7, "display_title" => "Feel of TestFlight #{'b' * 40}", "status" => "pending" }
+    cancelled = ->(run, *runners) { find.("success", [older.merge(run)], runners.map { |runner| { "name" => "Feel / phone", "runner_name" => runner } })[1] }
+    assert_equal "run cancel 7 --repo o/r", cancelled.({}, nil)
+    assert_nil cancelled.({}, "GitHub Actions 1", nil), "it has tested a phone, and waits for a Mac for the next"
+    assert_nil cancelled.({ "status" => "completed" }, nil)
+    assert_nil cancelled.({ "id" => 10 }, nil), "a newer build"
   end
 
   # A build goes on to the App Store only when its own commit passed Launch smoke, so TestFlight runs it for the
@@ -269,7 +279,7 @@ class OptionalChecksWaitTest < Minitest::Test
     step = job.fetch("steps").find { |candidate| candidate["id"] == "paths" }
     assert_equal({ "changed" => "${{ steps.paths.outputs.changed }}" }, job.fetch("outputs"))
     Dir.mktmpdir do |dir|
-      git = ->(*args) { assert system("git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", *args, out: File::NULL, err: File::NULL), args.join(" ") }
+      git = ->(*args) { assert system("git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false", *args, out: File::NULL, err: File::NULL), args.join(" ") }
       write = lambda do |*paths|
         paths.each { |path| FileUtils.mkdir_p(File.dirname(File.join(dir, path))) && File.write(File.join(dir, path), "x") }
         git.("add", "-A")

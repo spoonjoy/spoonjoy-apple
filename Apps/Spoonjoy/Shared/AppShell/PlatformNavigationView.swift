@@ -1,5 +1,6 @@
 import SpoonjoyCore
 import Foundation
+import OuroHX
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -58,13 +59,14 @@ struct PlatformNavigationView: View {
     @State private var isRetryingCoverUpload = false
     /// Add a recipe replaces the old New Recipe form: every create entry, ⌘N and `/recipes/new` open this sheet.
     @State private var isAddRecipePresented = false
-    /// What someone has open that must outlast a change of layout. Folding an iPhone Duo or resizing an iPad window
-    /// swaps the shell below and rebuilds every page, so a page's own state starts again. These are held here, above
-    /// that choice: the open editors' drafts, and where the Cooks sheet is up.
-    @State private var editorVisits = RecipeEditorVisitStore()
+    /// Where the Cooks sheet is up. The shell holds it, so that going back or switching tabs closes it.
     @State private var cookLogSheet: CookLogSheetPlace?
     /// What happened after a recipe row's Add to list, shown briefly over the page.
     @State private var listAddNotice: RecipeListAddNotice?
+    /// Shopping's Add from recipe is open.
+    @State private var isPickingShoppingRecipe = false
+    /// The recipe picked there, until the list adds it.
+    @State private var pickedShoppingRecipe: Recipe?
 #if os(iOS)
     @State private var shellWindowSize: CGSize = .zero
     @State private var shellHingeDivision: SpreadDivision?
@@ -82,7 +84,8 @@ struct PlatformNavigationView: View {
     /// Asks the live store to sync. The store owns the sync task, so this view going away cannot cancel it.
     /// Nil only for the hermetic fixture, which supplies its own coordinator.
     private let requestSync: (@MainActor @Sendable () async -> Void)?
-    private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> Void
+    private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void
+    private let recordSentCookChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
     private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> String?
     private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
@@ -127,7 +130,8 @@ struct PlatformNavigationView: View {
         retryHeldChanges: @escaping @Sendable () async -> Void = {},
         resolveRecipeEditConflict: @escaping @Sendable (String, NativeRecipeEditChoice) async throws -> Void = { _, _ in },
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
-        executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> Void,
+        executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void,
+        recordSentCookChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
         executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> String?,
         executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
@@ -172,6 +176,7 @@ struct PlatformNavigationView: View {
         self.resolveRecipeEditConflict = resolveRecipeEditConflict
         self.requestSync = requestSync
         self.executeRecipeEditorRequest = executeRecipeEditorRequest
+        self.recordSentCookChanges = recordSentCookChanges
         self.executeRecipeCreateRequest = executeRecipeCreateRequest
         self.executeSettingsActionRequest = executeSettingsActionRequest
         self.executeCaptureImportRequest = executeCaptureImportRequest
@@ -215,8 +220,18 @@ struct PlatformNavigationView: View {
                 desktopClassShell(spotlightPayload: spotlightPayload)
             }
         }
+        .ouroKeepsState()
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
+        }
+        // Here rather than on the list, which is rebuilt when a Duo folds or a window narrows.
+        .sheet(isPresented: $isPickingShoppingRecipe) {
+            ShoppingRecipePicker(recipes: contentState.recipes) { pickedShoppingRecipe = $0 }
+        }
+        .onChange(of: navigation.route) { _, route in
+            if route != .shoppingList {
+                (isPickingShoppingRecipe, pickedShoppingRecipe) = (false, nil)
+            }
         }
         // A blank editor route (a `/recipes/new` link, a restored page, or anything else that still names it)
         // opens Add a recipe over the page the chef was on instead of a form.
@@ -231,9 +246,10 @@ struct PlatformNavigationView: View {
                 isAddRecipePresented = true
             }
         }
-        .onChange(of: currentShell.openEditorIdentities) { _, open in
-            editorVisits.keep(only: open)
-        }
+        // Every route change, from a tap, a deep link, Spotlight or an App Intent, moves the tabs. Changes the tabs made
+        // themselves come back here as the route they already show, which changes nothing. The wide layout moves them
+        // too, so its page is on the same tab when a fold or a narrower window brings the tab bar back.
+        .onChange(of: navigation.route, initial: true) { updateShell { $0.followRoute(inSidebar: !usesCompactMobileShell) } }
         // The Cooks sheet belongs to the recipe page on screen, so going back or switching tabs closes it.
         .onChange(of: cookLogSheet.map(currentShell.keeps) ?? true) { _, keeps in
             if !keeps {
@@ -318,14 +334,11 @@ struct PlatformNavigationView: View {
                 cookLaunchSources.progress = 0
             }
 #endif
-            // Every route change, from a tap, a deep link, Spotlight or an App Intent, moves the tabs. Changes the
-            // tabs made themselves come back here as the route they already show, which changes nothing.
             .onChange(of: navigation.route, initial: true) { _, route in
                 // The shell turns a blank editor route into the Add a recipe sheet, so no tab pushes a form.
                 guard route != .recipeEditor(id: nil) else {
                     return
                 }
-                updateShell { $0.followRoute() }
                 if liveSearchRequestMarker?.routeIdentifier != route.stateIdentifier {
                     liveSearchRequestMarker = nil
                 }
@@ -686,9 +699,6 @@ struct PlatformNavigationView: View {
         // selected tab, matching the web dock's brass primary button. Pages set their own action tint.
         .tint(KitchenTableTheme.brass)
         .background(KitchenTableTheme.page.ignoresSafeArea())
-#if os(iOS)
-        .background(DockAccessibilityIdentifiers(selection: compactTabs.selectedTab, depth: compactTabs.path(for: compactTabs.selectedTab).count))
-#endif
         // ⌘[ goes back a page in a narrow window with a keyboard too.
         .focusedSceneValue(\.spoonjoyGoBack, compactGoBackAction)
     }
@@ -725,11 +735,6 @@ struct PlatformNavigationView: View {
                 }
         }
         .environment(\.recipeZoomNamespace, zoom)
-#if os(iOS)
-        .onScrollPhaseChange { _, _ in
-            NotificationCenter.default.post(name: DockAccessibilityIdentifiers.dockMayRebuild, object: nil)
-        }
-#endif
         if tab == .search {
             // Only the Search tab owns the search field. Attached to the TabView, iOS also drew a
             // "Search Spoonjoy" field in the navigation bar of every other tab (it showed on a pull-down
@@ -1451,6 +1456,15 @@ struct PlatformNavigationView: View {
             openRoute: openRoute,
             performRecipeAction: performRecipeAction,
             performSpoonCookLogAction: performSpoonCookLogAction,
+            serverCooksDidLoad: { cooks in
+                // `contentState` here is from before the load began, so a cook saved meanwhile isn't mistaken for a deleted one.
+                guard let saved = recipe(id: id) else { return }
+                try? await recordSentCookChanges(saved.missedCookDeletions(
+                    serverCooks: cooks,
+                    queuedMutations: contentState.queuedMutations,
+                    at: Date().ISO8601Format()
+                ))
+            },
             recordSpoonCookLogDraft: recordSpoonCookLogDraft(_:forRecipeID:),
             discardSpoonCookLogConflict: discardSpoonCookLogConflict(clientMutationID:),
             performShoppingAction: performShoppingAction,
@@ -1480,6 +1494,14 @@ struct PlatformNavigationView: View {
             .environment(\.spoonjoyBackToRecipes) { openRoute(.recipes) }
             // A recipe row's long-press menu adds its ingredients to the shopping list.
             .environment(\.spoonjoyAddRecipeToList, addRecipeToList)
+            // Folding an iPhone Duo or resizing an iPad window swaps the shell and builds the page again: what the
+            // cook had open and typed on it is kept until they leave it. The same page on another tab is another page.
+            .ouroKeptPage("\((tab ?? currentShell.compactTabs.selectedTab).rawValue).\(pageIdentity(for: route))")
+    }
+
+    /// An editor's page is one visit to it; any other page is its route.
+    private func pageIdentity(for route: AppRoute) -> String {
+        if case .recipeEditor = route { navigation.editorIdentity(for: route) } else { route.stateIdentifier }
     }
 
     @ViewBuilder private func destinationRoute(for route: AppRoute, tab: CompactTab?) -> some View {
@@ -1547,8 +1569,6 @@ struct PlatformNavigationView: View {
             if let editorViewModel = recipeEditorViewModel(id: id) {
                 RecipeEditorView(
                     viewModel: editorViewModel,
-                    visits: editorVisits,
-                    visitIdentity: navigation.editorIdentity(for: route),
                     mutationDidPlan: handleRecipeEditorPlan,
                     mutationsDidQueue: queueMutations,
                     conflictDidDiscardLocalChange: discardRecipeEditorLocalChange,
@@ -1629,7 +1649,8 @@ struct PlatformNavigationView: View {
                     shoppingMutationFeedback: shoppingMutationFeedback,
                     retryShoppingMutationRecovery: retryShoppingMutationRecovery,
                     hasRecipes: !contentState.recipes.isEmpty,
-                    openSearch: openSearchFromDock,
+                    pickRecipe: { isPickingShoppingRecipe = true },
+                    pickedRecipe: $pickedShoppingRecipe,
                     createRecipe: createRecipe,
                     onDismissOfflineIndicator: dismissOfflineIndicator
                 )
@@ -1758,6 +1779,7 @@ struct PlatformNavigationView: View {
                     isSearchFieldFocused = false
                     // A book chosen in the sidebar is a sidebar destination like the sections, so it is the root.
                     splitDetail.showRoot(.cookbookDetail(id: id))
+                    compactTabs.showSidebarCookbook(id)
                     navigation.navigate(to: .cookbookDetail(id: id))
                 case nil:
                     break
@@ -1772,12 +1794,6 @@ struct PlatformNavigationView: View {
     private func sidebarLink(section: AppSection, title: String, systemImage: String) -> some View {
         Label(title, systemImage: systemImage)
             .tag(LibrarySidebarDestination.section(section))
-    }
-
-    private func openSearchFromDock() {
-        Task {
-            await performSearch(search)
-        }
     }
 
     private func navigateToSidebar(_ section: AppSection) {
@@ -2442,109 +2458,54 @@ struct PlatformNavigationView: View {
             queuedMutations: contentState.queuedMutations,
             queueMutation: queueMutation,
             queueMutations: queueMutations,
-            execute: executeRecipeEditorRequest
+            execute: { try await executeRecipeEditorRequest($0, nil) }
         )
     }
 
     private func performRecipeAction(_ plan: RecipeActionPlan) async throws {
-        if let queuedMutation = plan.queuedMutation {
-            try await queueMutation(queuedMutation)
-            return
-        }
-
-        if let offlineFallbackMutation = plan.offlineFallbackMutation,
-           hasQueuedMutation(withDependencyKey: offlineFallbackMutation.dependencyKey) {
-            _ = try await queueMutations([offlineFallbackMutation], true)
-            return
-        }
-
-        if let requestBuilder = plan.remoteRequestBuilder {
-            do {
-                try await executeRecipeEditorRequest(requestBuilder)
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = plan.offlineFallbackMutation {
-                    try await queueMutation(offlineFallbackMutation)
-                    return
-                }
-                throw error
-            }
-        }
+        _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
     }
 
     private func performCookbookAction(_ plan: CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation? {
-        if let queuedMutation = plan.queuedMutation {
-            try await queueMutation(queuedMutation)
-            return queuedMutation
-        }
+        try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
+    }
 
-        if let offlineFallbackMutation = plan.offlineFallbackMutation,
-           hasQueuedMutation(withDependencyKey: offlineFallbackMutation.dependencyKey) {
-            _ = try await queueMutations([offlineFallbackMutation], true)
-            return offlineFallbackMutation
+    /// Makes a change now, or saves it for later when it was planned offline, waits behind a queued change, or finds no
+    /// connection. Returns the change if it was saved for later.
+    private func perform(
+        _ request: APIRequestBuilder?,
+        queued: NativeQueuedMutation?,
+        offlineFallback: NativeQueuedMutation?
+    ) async throws -> NativeQueuedMutation? {
+        if let queued {
+            try await queueMutation(queued)
+            return queued
         }
-
-        if let requestBuilder = plan.remoteRequestBuilder {
-            do {
-                try await executeRecipeEditorRequest(requestBuilder)
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = plan.offlineFallbackMutation {
-                    try await queueMutation(offlineFallbackMutation)
-                    return offlineFallbackMutation
-                }
+        if let offlineFallback, hasQueuedMutation(withDependencyKey: offlineFallback.dependencyKey) {
+            _ = try await queueMutations([offlineFallback], true)
+            return offlineFallback
+        }
+        guard let request else {
+            return nil
+        }
+        do {
+            try await executeRecipeEditorRequest(request, offlineFallback)
+            return nil
+        } catch let error as APITransportError where error.isOffline {
+            guard let offlineFallback else {
                 throw error
             }
+            try await queueMutation(offlineFallback)
+            return offlineFallback
         }
-        return nil
     }
 
     private func performCoverAction(_ plan: RecipeCoverControlsMutationPlan) async throws {
-        if let queuedMutation = plan.queuedMutation {
-            try await queueMutation(queuedMutation)
-            return
-        }
-
-        if let offlineFallbackMutation = plan.offlineFallbackMutation,
-           hasQueuedMutation(withDependencyKey: offlineFallbackMutation.dependencyKey) {
-            _ = try await queueMutations([offlineFallbackMutation], true)
-            return
-        }
-
-        if let requestBuilder = plan.remoteRequestBuilder {
-            do {
-                try await executeRecipeEditorRequest(requestBuilder)
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = plan.offlineFallbackMutation {
-                    try await queueMutation(offlineFallbackMutation)
-                    return
-                }
-                throw error
-            }
-        }
+        _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
     }
 
     private func performSpoonCookLogAction(_ plan: SpoonCookLogMutationPlan) async throws {
-        if let queuedMutation = plan.queuedMutation {
-            try await queueMutation(queuedMutation)
-            return
-        }
-
-        if let offlineFallbackMutation = plan.offlineFallbackMutation,
-           hasQueuedMutation(withDependencyKey: offlineFallbackMutation.dependencyKey) {
-            _ = try await queueMutations([offlineFallbackMutation], true)
-            return
-        }
-
-        if let requestBuilder = plan.remoteRequestBuilder {
-            do {
-                try await executeRecipeEditorRequest(requestBuilder)
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = plan.offlineFallbackMutation {
-                    try await queueMutation(offlineFallbackMutation)
-                    return
-                }
-                throw error
-            }
-        }
+        _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
     }
 
     /// Runs a settings plan through `SettingsActionPlan.perform` (SpoonjoyCore), the path Ouro Reins drives too.
@@ -3071,208 +3032,6 @@ private struct RecipeListAddNoticeView: View {
             .accessibilityIdentifier("shell.listAddNotice")
     }
 }
-
-#if os(iOS)
-/// SwiftUI's `Tab` takes no accessibility identifier, so the dock is named through UIKit. Each `UITab` gets
-/// `CompactTab.dockAccessibilityIdentifier` for its position (the TabView declares its tabs in `CompactTab.allCases`
-/// order). The name goes on the `UITab` itself: UIKit rebuilds the tab bar items and buttons from it whenever the
-/// dock's layout or appearance changes, and a name set only on a generated item was lost with it.
-private struct DockAccessibilityIdentifiers: UIViewRepresentable {
-    /// Only here so that a tab change or a push or pop, which can make UIKit rebuild the dock, runs `updateUIView` again.
-    let selection: CompactTab
-    let depth: Int
-
-    /// Posted when a page's scroll phase changes: the tab bar minimizes and expands on scroll, and UIKit rebuilds the
-    /// dock's buttons as it does, after the observer may have stopped.
-    static let dockMayRebuild = Notification.Name("SpoonjoyDockMayRebuild")
-
-    func makeUIView(context: Context) -> Probe {
-        Probe()
-    }
-
-    func updateUIView(_ uiView: Probe, context: Context) {
-        uiView.rearm()
-    }
-
-    /// Names the tabs whenever they might have been rebuilt: on layout, on a trait change and on a tab change. Until a
-    /// controller is found it retries every `retryInterval` for a few seconds, because on a slow launch the tab bar
-    /// controller joins the window late. Once one is found, a main run-loop observer that runs after every Core Animation
-    /// commit (where UIKit lays out the dock) names whatever the dock gained in that pass, so a button UIKit builds at any
-    /// time is named before the run loop sleeps. SwiftUI owns the tab bar controller and UIKit the dock's containers, so
-    /// neither's `layoutSubviews` can be overridden; the observer is the hook that follows every layout pass. It stops
-    /// once every dock button has carried its name for `settleInterval` with nothing to rename, and a tab change, a push
-    /// or pop, or a trait change (the moments UIKit rebuilds the dock) starts it again, so it doesn't run on every wake
-    /// of the app.
-    final class Probe: UIView {
-        private static let retryInterval: TimeInterval = 0.1
-        /// UIKit can rebuild the dock a moment after it first looks complete (a restored page settling, for one), so
-        /// the observer waits this long with nothing left to rename before it stops.
-        private static let settleInterval: TimeInterval = 3
-        private var lastRename = Date.distantPast
-        private weak var namedController: UITabBarController?
-        private var retriesLeft = 50
-        private var retryScheduled = false
-        private var layoutObserver: CFRunLoopObserver?
-        /// After `CATransaction`'s commit (order 2,000,000), where layout runs, and UIKit's after-commit handler.
-        private static let afterLayoutOrder: CFIndex = 2_002_000
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            registerForTraitChanges([
-                UITraitUserInterfaceStyle.self,
-                UITraitPreferredContentSizeCategory.self,
-                UITraitHorizontalSizeClass.self,
-                UITraitVerticalSizeClass.self
-            ]) { (probe: Probe, _: UITraitCollection) in
-                probe.rearm()
-            }
-            NotificationCenter.default.addObserver(self, selector: #selector(dockMayRebuild), name: DockAccessibilityIdentifiers.dockMayRebuild, object: nil)
-        }
-
-        /// Posted on the main thread by the pages' scroll phase changes.
-        @objc private func dockMayRebuild() {
-            rearm()
-        }
-
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) is not used")
-        }
-
-        isolated deinit {
-            stopObservingLayout()
-        }
-
-        /// A tab or trait change can make UIKit rebuild the dock's buttons, so the observer runs again until they're named.
-        func rearm() {
-            if window != nil, namedController != nil {
-                observeLayout()
-            }
-            apply()
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window == nil {
-                stopObservingLayout()
-            } else if namedController != nil {
-                observeLayout()
-            }
-            apply()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            apply()
-        }
-
-        func apply() {
-            if let namedController, Self.isNamed(namedController) {
-                return
-            }
-            guard let root = window?.rootViewController else { return }
-            var named = false
-            for controller in Self.tabBarControllers(from: root) where controller.tabs.count == CompactTab.allCases.count {
-                Self.name(controller)
-                named = true
-                namedController = controller
-                observeLayout()
-            }
-            if !named, retriesLeft > 0, !retryScheduled {
-                retriesLeft -= 1
-                retryScheduled = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryInterval) { [weak self] in
-                    self?.retryScheduled = false
-                    self?.apply()
-                }
-            }
-        }
-
-        private func observeLayout() {
-            guard layoutObserver == nil else {
-                return
-            }
-            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Self.afterLayoutOrder) { [weak self] _, _ in
-                MainActor.assumeIsolated {
-                    guard let self, let controller = self.namedController else {
-                        return
-                    }
-                    let pass = Self.name(controller)
-                    if pass.renamed || !pass.complete {
-                        self.lastRename = .now
-                    } else if Date.now.timeIntervalSince(self.lastRename) > Self.settleInterval {
-                        self.stopObservingLayout()
-                    }
-                }
-            }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-            layoutObserver = observer
-            lastRename = .now
-        }
-
-        private func stopObservingLayout() {
-            if let layoutObserver {
-                CFRunLoopObserverInvalidate(layoutObserver)
-                self.layoutObserver = nil
-            }
-        }
-
-        /// Names the controller's tabs if SwiftUI replaced them, and any dock button that lacks its tab's name. UIKit reads
-        /// the name from the `UITab` only when it builds a button, so a button built before the tab was named keeps the
-        /// image name. The walk skips the tabs' pages, where a back button can carry a tab's title; on iOS 27 the floating
-        /// dock sits beside them in the controller's view, not inside `tabBar`. Reports whether every tab has a named
-        /// button and whether this pass had to name anything.
-        @discardableResult
-        private static func name(_ controller: UITabBarController) -> (complete: Bool, renamed: Bool) {
-            var renamed = false
-            if !isNamed(controller) {
-                renamed = true
-                for (index, tab) in controller.tabs.enumerated() where index < CompactTab.allCases.count {
-                    tab.accessibilityIdentifier = CompactTab.allCases[index].dockAccessibilityIdentifier
-                }
-            }
-            var namedTabs = Set<String>()
-            Self.nameBuiltButtons(in: controller.view, skipping: Set(controller.children.compactMap(\.viewIfLoaded)), tabs: controller.tabs, named: &namedTabs, renamed: &renamed)
-            return (namedTabs.count == controller.tabs.count, renamed)
-        }
-
-        private static func nameBuiltButtons(in view: UIView, skipping content: Set<UIView>, tabs: [UITab], named: inout Set<String>, renamed: inout Bool) {
-            guard !content.contains(view) else {
-                return
-            }
-            if view is UIControl, let label = view.accessibilityLabel, let tab = tabs.first(where: { $0.title == label }) {
-                if view.accessibilityIdentifier != tab.accessibilityIdentifier {
-                    view.accessibilityIdentifier = tab.accessibilityIdentifier
-                    renamed = true
-                }
-                named.insert(tab.identifier)
-            }
-            for subview in view.subviews {
-                nameBuiltButtons(in: subview, skipping: content, tabs: tabs, named: &named, renamed: &renamed)
-            }
-        }
-
-        private static func isNamed(_ controller: UITabBarController) -> Bool {
-            controller.tabs.enumerated().allSatisfy { index, tab in
-                index < CompactTab.allCases.count && tab.accessibilityIdentifier == CompactTab.allCases[index].dockAccessibilityIdentifier
-            }
-        }
-
-        private static func tabBarControllers(from controller: UIViewController) -> [UITabBarController] {
-            var found: [UITabBarController] = []
-            if let tabs = controller as? UITabBarController {
-                found.append(tabs)
-            }
-            for child in controller.children {
-                found += tabBarControllers(from: child)
-            }
-            if let presented = controller.presentedViewController {
-                found += tabBarControllers(from: presented)
-            }
-            return found
-        }
-    }
-}
-#endif
 
 /// Gives a tab's scrolling pages room at the foot to scroll clear of the tab bar's floating accessory where the system
 /// leaves it out of the safe area, as on the closed iPhone Duo, whose tabs stand in a rail at the side. Where the tab bar

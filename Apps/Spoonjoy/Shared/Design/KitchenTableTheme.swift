@@ -264,6 +264,7 @@ struct KitchenTablePage<Content: View>: View {
             .frame(maxWidth: maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .ouroKeepsScroll("page")
         .background(KitchenTableTheme.page.ignoresSafeArea())
         .paperTopEdge()
     }
@@ -379,8 +380,8 @@ struct KitchenTableHeader<Trailing: View>: View {
                 WholeWordText(title, isHandle: titleIsHandle)
                     .font(titleFont)
                     .foregroundStyle(KitchenTableTheme.ink)
-                    .lineLimit(titleIsHandle ? 2 : 3)
-                    .truncationMode(titleIsHandle ? .middle : .tail)
+                    .lineLimit(titleIsHandle ? 2 : nil)
+                    .truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(titleIsHandle ? "@\(title)" : title)
             }
@@ -700,7 +701,6 @@ struct KitchenTableObjectRow<Leading: View, Trailing: View>: View {
     let detail: String?
     let ordinal: String?
     let titleFont: Font
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
@@ -744,19 +744,16 @@ struct KitchenTableObjectRow<Leading: View, Trailing: View>: View {
                 Text(title)
                     .font(titleFont)
                     .foregroundStyle(KitchenTableTheme.ink)
-                    .lineLimit(lineLimit)
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(KitchenTableTheme.uiLabel)
                         .foregroundStyle(KitchenTableTheme.ink2)
-                        .lineLimit(lineLimit)
                 }
                 if let detail, !detail.isEmpty {
                     Text(detail)
                         .font(KitchenTableTheme.meta)
                         .foregroundStyle(KitchenTableTheme.ink2)
-                        .lineLimit(lineLimit)
                 }
             }
 
@@ -771,11 +768,6 @@ struct KitchenTableObjectRow<Leading: View, Trailing: View>: View {
         }
         .contentShape(Rectangle())
     }
-
-    /// Two lines at the standard sizes; at the accessibility sizes the text wraps in full instead of truncating.
-    private var lineLimit: Int? {
-        dynamicTypeSize.isAccessibilitySize ? nil : 2
-    }
 }
 
 extension KitchenTableObjectRow where Trailing == EmptyView {
@@ -787,49 +779,6 @@ extension KitchenTableObjectRow where Trailing == EmptyView {
         @ViewBuilder leading: @escaping () -> Leading
     ) {
         self.init(title: title, subtitle: subtitle, detail: detail, ordinal: nil, titleFont: titleFont, leading: leading) {
-            EmptyView()
-        }
-    }
-}
-
-struct KitchenTableReceiptRow<Leading: View>: View {
-    let name: String
-    let amount: String
-    @ViewBuilder let leading: () -> Leading
-
-    init(name: String, amount: String, @ViewBuilder leading: @escaping () -> Leading) {
-        self.name = name
-        self.amount = amount
-        self.leading = leading
-    }
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            leading()
-            Text(name)
-                .font(KitchenTableTheme.bodyNote)
-                .foregroundStyle(KitchenTableTheme.ink)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 12)
-            Text(amount)
-                .font(KitchenTableTheme.uiLabel)
-                .foregroundStyle(KitchenTableTheme.ink2)
-                .multilineTextAlignment(.trailing)
-                .frame(minWidth: 72, alignment: .trailing)
-        }
-        .padding(.vertical, 9)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(KitchenTableTheme.hairline.opacity(0.34))
-                .frame(height: 1)
-        }
-    }
-}
-
-extension KitchenTableReceiptRow where Leading == EmptyView {
-    init(name: String, amount: String) {
-        self.init(name: name, amount: amount) {
             EmptyView()
         }
     }

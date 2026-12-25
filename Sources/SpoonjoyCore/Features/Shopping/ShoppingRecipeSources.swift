@@ -30,6 +30,35 @@ public struct ShoppingRecipeSource: Identifiable, Equatable, Sendable {
 /// ingredient's name. Matching names after light normalization (case, accents, punctuation, spacing and simple
 /// plurals) finds those recipes without guessing: an item matches only an ingredient with the same name.
 public enum ShoppingRecipeSources {
+    /// The narrowest container that shows the recipes beside the list.
+    static let minimumTwoPaneWidth: Double = 740
+
+    /// The list and its recipes side by side, or the list alone. A fold is always where the two part, so it never runs
+    /// through the list's amounts; with no fold the list takes the wider side.
+    public static func layout(width: Double, height: Double, division: SpreadDivision?) -> BookSpreadLayout {
+        if division != nil {
+            return .resolve(width: width, height: height, isRegularWidth: true, division: division)
+        }
+        guard width >= minimumTwoPaneWidth else {
+            return .singlePage
+        }
+        let pane = min(360, width * 0.4)
+        return .spread(
+            leading: SpreadColumn(minX: 0, width: width - pane),
+            gutter: SpreadColumn(minX: width - pane, width: 0),
+            trailing: SpreadColumn(minX: width - pane, width: pane),
+            source: .screenMiddle
+        )
+    }
+
+    /// The recipes Add from recipe offers: those whose title holds what the cook typed, by title.
+    public static func matching(_ query: String, in recipes: [Recipe]) -> [Recipe] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return recipes
+            .filter { query.isEmpty || $0.title.localizedStandardContains(query) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
     public static func sources(for items: [ShoppingListItem], recipes: [Recipe]) -> [ShoppingRecipeSource] {
         let listItems = items
             .filter { $0.deletedAt == nil }

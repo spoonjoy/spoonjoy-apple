@@ -684,9 +684,10 @@ final class JourneyApp {
         let margin: CGFloat = 24
         let top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
         var bottom = app.frame.maxY
-        if app.tabBars.firstMatch.exists {
-            bottom = min(bottom, app.tabBars.firstMatch.frame.minY)
-        }
+        // On a closed iPhone Duo the tab bar stands at the side, and leaves the bottom free.
+        let bars = [app.tabBars.firstMatch, element(JourneyID.cookingNowAccessoryBar)].filter(\.exists).map(\.frame.minY)
+        let middle = app.frame.midY
+        bottom = bars.filter { $0 > middle }.reduce(bottom, min)
         if app.keyboards.firstMatch.exists {
             // The keyboard's glass top edge sits about 70 pt above its reported frame.
             bottom = min(bottom, app.keyboards.firstMatch.frame.minY - 70)
@@ -724,9 +725,11 @@ final class JourneyApp {
         )
     }
 
-    /// A system edit-menu item (system copy, so it is matched by label).
+    /// A system edit-menu item (system copy, so it is matched by label). The iPad keyboard's shortcut bar has a Paste of
+    /// its own, there before the menu opens, which doesn't paste into the password field.
     private func editMenuItem(_ title: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'assistant'", title)).firstMatch
     }
 
     private func pastePassword(_ password: String, file: StaticString, line: UInt) {
@@ -741,6 +744,8 @@ final class JourneyApp {
         // it starts below the first screen, so it is scrolled into view before the tap too.
         scrollIntoView(field, dragsLeft: Self.scrollDrags)
         field.tap()
+        // A press while the focus is still moving here from the username opens no menu.
+        assertKeyboardFocus(in: query(JourneyID.signInPassword), named: "The password field", file: file, line: line)
         scrollIntoView(field, dragsLeft: Self.scrollDrags)
         field.press(forDuration: 1.2)
         let paste = editMenuItem(Self.pasteMenuTitle)

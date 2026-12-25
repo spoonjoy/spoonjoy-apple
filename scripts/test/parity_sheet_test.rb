@@ -124,14 +124,16 @@ class ParitySheetTest < Minitest::Test
     assert_equal :platform, ParitySheet.classify(pair.call("sheet-add-to-list", "iphone", nil, "/n.png"))
     # The web's cook mode has no Finish cooking to shoot yet: a product gap, which no capture closes.
     assert_equal :product, ParitySheet.classify(pair.call("cook-finish", "iphone", nil, "/n.png"))
-    # The web's capture could check a recipe's rows; it doesn't yet.
-    assert_equal :capture, ParitySheet.classify(pair.call("recipe-checked", "iphone", nil, "/n.png"))
+    # The app's capture could open the Recipes tab; it doesn't yet.
+    assert_equal :capture, ParitySheet.classify(pair.call("recipes", "iphone", "/w.png", nil))
+    # The web shoots the recipe with a row checked, so a missing web side has no known reason.
+    assert_equal :missing, ParitySheet.classify(pair.call("recipe-checked", "iphone", nil, "/n.png"))
     # Nothing explains a missing native recipe on the iPhone.
     assert_equal :missing, ParitySheet.classify(pair.call("recipe", "iphone", "/w.png", nil))
     # Both sides missing: the worst reason wins.
     assert_equal :missing, ParitySheet.classify(pair.call("recipe", "iphone", nil, nil))
     assert_equal :product, ParitySheet.classify(pair.call("cook-finish", "desktop", nil, nil))
-    assert_equal :capture, ParitySheet.classify(pair.call("recipe-checked", "desktop", nil, nil))
+    assert_equal :capture, ParitySheet.classify(pair.call("recipe-checked", "desktop", "/w.png", nil))
     assert_equal :platform, ParitySheet.classify(pair.call("second-window", "iphone", nil, nil))
   end
 

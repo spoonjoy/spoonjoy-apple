@@ -49,6 +49,13 @@ jobs:
             sleep 240
             exit 1
           fi
+          # Only the newest build waits for lane c: one run takes hours. An older run that has had a Mac keeps going.
+          for older in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/feel-each-build.yml/runs?per_page=100" \
+            --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and .status != \"completed\") | .id"); do
+            started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$older/jobs?per_page=100" \
+              --jq '[.jobs[] | select((.name | startswith("Feel")) and (.runner_name // "") != "")] | length')"
+            [[ "$started" != 0 ]] || gh run cancel "$older" --repo "$GITHUB_REPOSITORY" || echo "::warning::Run $older was not cancelled."
+          done
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   feel:
@@ -59,9 +66,9 @@ jobs:
       group: spoonjoy-macos-lane-c3
       queue: max
     # Package.swift's commit of the kit, for the workflow and the scripts it runs.
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@954f490b64cab6b40cb11a4d76bd4ce3151dea95
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@304917a78512d76ba712a6397b6b7a2739c265ad
     with:
-      tooling-ref: 954f490b64cab6b40cb11a4d76bd4ce3151dea95
+      tooling-ref: 304917a78512d76ba712a6397b6b7a2739c265ad
       app-ref: ${{ needs.build.outputs.sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj

@@ -104,6 +104,8 @@ struct RecipeDetailRouteView: View {
     let openRoute: (AppRoute) -> Void
     let performRecipeAction: @MainActor @Sendable (RecipeActionPlan) async throws -> Void
     let performSpoonCookLogAction: @MainActor @Sendable (SpoonCookLogMutationPlan) async throws -> Void
+    /// Told every cook the server has for this recipe, so the saved copy can drop one deleted elsewhere.
+    let serverCooksDidLoad: @MainActor ([RecipeDetailRecentSpoon]) async -> Void
     let recordSpoonCookLogDraft: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void
     let discardSpoonCookLogConflict: @MainActor @Sendable (String) async throws -> Void
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
@@ -115,11 +117,11 @@ struct RecipeDetailRouteView: View {
     let isCookLogSheetPresented: Binding<Bool>?
 
     @State private var ownCookLogSheetPresented = false
-    @State private var routeState: RecipeDetailRouteState
+    @OuroKeptState private var routeState: RecipeDetailRouteState
     /// Every cook the server listed when this page last loaded. The app's saved copy of a recipe has none of them.
-    @State private var loadedCooks: [RecipeDetailRecentSpoon] = []
+    @OuroKeptState private var loadedCooks: [RecipeDetailRecentSpoon] = []
     /// Counts loads, so a slow one can't replace what a later one showed.
-    @State private var latestLoad = 0
+    @OuroKeptState private var latestLoad = 0
     @State private var errorMessage: String?
     @Environment(\.moderation) private var moderation
 
@@ -142,6 +144,7 @@ struct RecipeDetailRouteView: View {
         openRoute: @escaping (AppRoute) -> Void,
         performRecipeAction: @escaping @MainActor @Sendable (RecipeActionPlan) async throws -> Void,
         performSpoonCookLogAction: @escaping @MainActor @Sendable (SpoonCookLogMutationPlan) async throws -> Void,
+        serverCooksDidLoad: @escaping @MainActor ([RecipeDetailRecentSpoon]) async -> Void,
         recordSpoonCookLogDraft: @escaping @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void,
         discardSpoonCookLogConflict: @escaping @MainActor @Sendable (String) async throws -> Void,
         performShoppingAction: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
@@ -164,6 +167,7 @@ struct RecipeDetailRouteView: View {
         self.openRoute = openRoute
         self.performRecipeAction = performRecipeAction
         self.performSpoonCookLogAction = performSpoonCookLogAction
+        self.serverCooksDidLoad = serverCooksDidLoad
         self.recordSpoonCookLogDraft = recordSpoonCookLogDraft
         self.discardSpoonCookLogConflict = discardSpoonCookLogConflict
         self.performShoppingAction = performShoppingAction
@@ -171,7 +175,7 @@ struct RecipeDetailRouteView: View {
         self.shellOfflineIndicatorDisplay = shellOfflineIndicatorDisplay
         self.cookLink = cookLink
         self.isCookLogSheetPresented = isCookLogSheetPresented
-        _routeState = State(initialValue: initialViewModel.map(RecipeDetailRouteState.loaded) ?? .loading(snapshotTitle: loadingTitle))
+        _routeState = OuroKeptState(wrappedValue: initialViewModel.map(RecipeDetailRouteState.loaded) ?? .loading(snapshotTitle: loadingTitle))
     }
 
     var body: some View {
@@ -269,6 +273,9 @@ struct RecipeDetailRouteView: View {
             )
             routeState = .loaded(RecipeDetailScreenViewModel(result: detailResult, context: context(detailResult.recipe)))
             errorMessage = nil
+            if let cooks {
+                await serverCooksDidLoad(cooks)
+            }
         } catch {
             // `RecipePageFailure` (SpoonjoyCore) names the failure, as Ouro Reins' not-found page does.
             if !hasVisibleCurrentRecipe, load == latestLoad {
@@ -343,34 +350,33 @@ struct RecipeDetailView: View {
     /// Whether the Cooks sheet is up. The shell holds it, so the sheet outlasts a page rebuilt by a fold or a resize.
     @Binding var isCookLogSheetPresented: Bool
 
-    @State private var actionErrorMessage: String?
-    @State private var actionStatusMessage: String?
-    @State private var activeConfirmationDialog: RecipeActionConfirmationDialog?
-    @State private var isCookbookSaveSheetPresented = false
+    @OuroKeptState private var actionErrorMessage: String? = nil
+    @OuroKeptState private var actionStatusMessage: String? = nil
+    @OuroKeptState private var activeConfirmationDialog: RecipeActionConfirmationDialog? = nil
+    @OuroKeptState private var isCookbookSaveSheetPresented = false
     @State private var didPresentCookLogForScreenshot = false
-    @State private var localSavedCookbookIDs: Set<String>?
-    @State private var localHasIngredientsInShoppingList: Bool?
-    @State private var checkedRecipeIngredientIDs: Set<String> = []
-    @State private var checkedRecipeStepDependencyIDs: Set<String> = []
-    @State private var shoppingScaleFactor: Double = 1
+    @OuroKeptState private var localSavedCookbookIDs: Set<String>? = nil
+    @OuroKeptState private var localHasIngredientsInShoppingList: Bool? = nil
+    @OuroKeptState private var checkedRecipeIngredientIDs: Set<String> = []
+    @OuroKeptState private var checkedRecipeStepDependencyIDs: Set<String> = []
+    @OuroKeptState private var shoppingScaleFactor: Double = 1
     /// The units the cook picked under Serves, kept on the device for every recipe, cook mode and the shopping list
     /// (web keeps the same choice in its `sj_units` cookie).
     @AppStorage(UnitSystem.storageKey) private var unitSystem: UnitSystem = .original
-    @State private var remindersSender = SpoonjoyRemindersSender()
-    @State private var spreadSelection = RecipeSpreadSelection()
-    /// The anchor each page of the spread is scrolled to. Setting one scrolls that page; the two pages scroll on
-    /// their own otherwise.
-    @State private var spreadIngredientScrollPosition = ScrollPosition(idType: String.self)
-    /// Where each ingredient group starts on the left page, measured in the page's content coordinates.
-    @State private var spreadIngredientGroupOffsets: [String: CGFloat] = [:]
-    @State private var spreadMethodScrollAnchor: String?
+    @OuroKeptState private var remindersSender = SpoonjoyRemindersSender()
+    @OuroKeptState private var spreadSelection = RecipeSpreadSelection()
+    /// Where each page of the spread is scrolled to. The two pages scroll on their own.
+    @State private var spreadIngredientScrollPosition = ScrollPosition()
+    @State private var spreadMethodScrollPosition = ScrollPosition()
+    /// Where each ingredient group and step starts on its page, measured in the page's content coordinates.
+    @State private var spreadOffsets: [String: CGFloat] = [:]
     /// How far the page is pulled down past its top; the photo stretches by this much.
     @State private var heroPull: CGFloat = 0
     /// How far the page has scrolled; paper covers the status bar once the photo has gone under it.
     @State private var heroScrollOffset: CGFloat = 0
     /// The hero page's height, which caps the photo on a short screen (`KitchenHeroStretch.heroHeight`).
     @State private var heroViewportHeight: CGFloat = 0
-    @State private var isServesPopoverPresented = false
+    @OuroKeptState private var isServesPopoverPresented = false
     /// The fold and hinge of a foldable, read from the system (iOS 27.1 SDK); empty everywhere else.
     @State private var foldReading = FoldReading()
 #if os(iOS)
@@ -382,7 +388,7 @@ struct RecipeDetailView: View {
     @ScaledMetric(relativeTo: .title3) private var scaledUtilityButtonSize = RecipeHeroMetrics.utilityButtonSize
     @ScaledMetric(relativeTo: .body) private var scaledBylineAvatarSize = RecipeHeroMetrics.bylineAvatarSize
     @Environment(\.dismiss) private var dismiss
-    @State private var moderationPrompt: ModerationPrompt?
+    @OuroKeptState private var moderationPrompt: ModerationPrompt? = nil
 
     var body: some View {
         Group {
@@ -407,7 +413,7 @@ struct RecipeDetailView: View {
                 actionErrorMessage = message
             }
         }
-        .sheet(isPresented: $isCookbookSaveSheetPresented) {
+        .ouroFoldSheet(isPresented: $isCookbookSaveSheetPresented, closeLabel: nil) {
             NavigationStack {
                 KitchenTablePage {
                     cookbookSave
@@ -422,7 +428,7 @@ struct RecipeDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $isCookLogSheetPresented) {
+        .ouroFoldSheet(isPresented: $isCookLogSheetPresented, closeLabel: nil) {
 #if os(iOS)
             cookLogSheet
 #else
@@ -517,11 +523,14 @@ struct RecipeDetailView: View {
                 hinge: reading.posture == .tabletop ? .partiallyOpen : .unknown,
                 band: reading.band
             )
-            if tabletop.isSplit {
-                recipeTabletop(tabletop)
-            } else {
-                widthLayout
+            Group {
+                if tabletop.isSplit {
+                    recipeTabletop(tabletop)
+                } else {
+                    widthLayout
+                }
             }
+            .ouroKeepsState(layout: tabletop.isSplit)
         }
         .readingFold($foldReading)
 #else
@@ -580,6 +589,7 @@ struct RecipeDetailView: View {
                     recipeMasthead
                     stepsSection
                     cookLogView(showsHeader: true)
+                        .ouroScrollMark(Self.cooksMark)
                 }
                 .padding(.horizontal, KitchenTableTheme.pagePadding)
                 .padding(.top, 26)
@@ -597,6 +607,7 @@ struct RecipeDetailView: View {
                 .padding(.top, -RecipeHeroMetrics.sheetOverlap)
             }
         }
+        .ouroKeepsScroll(Self.methodPlace)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top
         } action: { _, offset in
@@ -1211,6 +1222,7 @@ struct RecipeDetailView: View {
             } else {
                 ForEach(viewModel.stepSections) { section in
                     recipeStepSection(section, isLast: section.id == viewModel.stepSections.last?.id)
+                        .ouroScrollMark(section.id)
                 }
             }
         } accessory: {
@@ -1737,7 +1749,7 @@ extension RecipeDetailView {
                     .padding(.horizontal, KitchenTableTheme.pagePadding + 4)
                     .padding(.vertical, 16)
             }
-            .scrollPosition(id: $spreadMethodScrollAnchor, anchor: .top)
+            .ouroKeepsScroll(Self.methodPlace, position: $spreadMethodScrollPosition)
             .frame(height: CGFloat(layout.top?.height ?? 0))
             .accessibilityIdentifier("recipeTabletop.method")
 
@@ -1784,14 +1796,14 @@ extension RecipeDetailView {
                 spreadIngredientPage(index: index, pageWidth: CGFloat(layout.leadingPage?.width ?? 0))
                     .spreadPagePadding(.leading)
             }
-            .scrollPosition($spreadIngredientScrollPosition)
+            .ouroKeepsScroll("recipe.ingredients", position: $spreadIngredientScrollPosition)
             .accessibilityIdentifier("recipeSpread.ingredientsPage")
         } trailing: {
             ScrollView {
                 spreadMethodPage(index: index)
                     .spreadPagePadding(.trailing)
             }
-            .scrollPosition(id: $spreadMethodScrollAnchor, anchor: .top)
+            .ouroKeepsScroll(Self.methodPlace, position: $spreadMethodScrollPosition)
             .accessibilityIdentifier("recipeSpread.methodPage")
         }
 #if os(iOS)
@@ -1817,9 +1829,8 @@ extension RecipeDetailView {
             recipeMasthead
             spreadIngredientList(index: index)
         }
-        .scrollTargetLayout()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .coordinateSpace(name: Self.spreadIngredientContentSpace)
+        .coordinateSpace(name: Self.spreadContentSpace)
     }
 
     private var spreadIngredientHeading: some View {
@@ -1856,14 +1867,11 @@ extension RecipeDetailView {
         }
         .padding(.top, 6)
 
-        // The groups sit directly in the page's scroll target layout so the page can scroll to any of them.
         ForEach(index.groups) { group in
             spreadIngredientGroup(group, isHighlighted: spreadSelection.isHighlighted(groupID: group.id, in: index))
-                .id(Self.spreadIngredientAnchor(group.id))
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.frame(in: .named(Self.spreadIngredientContentSpace)).minY
-                } action: { minY in
-                    spreadIngredientGroupOffsets[Self.spreadIngredientAnchor(group.id)] = minY
+                .ouroScrollMark(group.id)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.spreadContentSpace)).minY } action: {
+                    spreadOffsets[Self.spreadIngredientAnchor(group.id)] = $0
                 }
         }
     }
@@ -1954,15 +1962,19 @@ extension RecipeDetailView {
             } else {
                 ForEach(viewModel.stepSections) { section in
                     spreadMethodStep(section, index: index)
-                        .id(Self.spreadMethodAnchor(section.id))
+                        .ouroScrollMark(section.id)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.spreadContentSpace)).minY } action: {
+                            spreadOffsets[Self.spreadMethodAnchor(section.id)] = $0
+                        }
                 }
             }
 
             cookLogView(showsHeader: true)
+                .ouroScrollMark(Self.cooksMark)
                 .padding(.top, 28)
         }
-        .scrollTargetLayout()
         .frame(maxWidth: .infinity, alignment: .leading)
+        .coordinateSpace(name: Self.spreadContentSpace)
     }
 
     private var spreadMethodSummary: String {
@@ -2050,26 +2062,25 @@ extension RecipeDetailView {
         Task { @MainActor in
             await Task.yield()
             withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                // By measured offset, so the target sits just under the top of the page: scrolling to an ID left the
+                // page where it was.
+                guard let minY = spreadOffsets[target] else { return }
+                let y = max(0, minY + Self.spreadPageTopPadding - 12)
                 if scrollIngredients {
-                    scrollIngredientPage(to: target)
+                    spreadIngredientScrollPosition.scrollTo(y: y)
                 } else {
-                    spreadMethodScrollAnchor = target
+                    spreadMethodScrollPosition.scrollTo(y: y)
                 }
             }
         }
     }
 
-    private nonisolated static let spreadIngredientContentSpace = "spread.ingredients.content"
+    private nonisolated static let spreadContentSpace = "spread.content"
 
-    /// Scrolls the ingredients page so a group sits just under the top of the page. The page scrolls by measured
-    /// offset: scrolling to the group's ID left the page where it was.
-    private func scrollIngredientPage(to anchor: String) {
-        guard let minY = spreadIngredientGroupOffsets[anchor] else {
-            spreadIngredientScrollPosition.scrollTo(id: anchor, anchor: .top)
-            return
-        }
-        spreadIngredientScrollPosition.scrollTo(y: max(0, minY + Self.spreadPageTopPadding - 12))
-    }
+    /// The steps are read on the phone's page, on the right of the spread and above a tabletop's fold: one place in the
+    /// recipe, whichever shows it.
+    private static let methodPlace = "recipe.method"
+    private static let cooksMark = "recipe.cooks"
 
     private static var spreadPageTopPadding: CGFloat { 24 }
 

@@ -105,7 +105,8 @@ struct SpoonjoyRootView: View {
                         shoppingMutationFeedback: nil,
                         retryShoppingMutationRecovery: { .synced },
                         hasRecipes: !Self.truthy("SPOONJOY_SHOPPING_UI_TEST_NO_RECIPES", in: ProcessInfo.processInfo.environment),
-                        openSearch: Self.shoppingUITestNavigationNoOp,
+                        pickRecipe: Self.shoppingUITestNavigationNoOp,
+                        pickedRecipe: .constant(nil),
                         createRecipe: Self.shoppingUITestNavigationNoOp,
                         onDismissOfflineIndicator: Self.shoppingUITestNavigationNoOp
                     )
@@ -475,8 +476,11 @@ struct SpoonjoyRootView: View {
                 try await liveStore.resolveRecipeEditConflict(clientMutationID: clientMutationID, keeping: choice)
             },
             requestSync: overrideSyncTriggerCoordinator == nil ? liveStoreSyncRequest : nil,
-            executeRecipeEditorRequest: { request in
-                try await liveStore.executeRecipeEditorRequest(request)
+            executeRecipeEditorRequest: { request, change in
+                try await liveStore.executeRecipeEditorRequest(request, making: change)
+            },
+            recordSentCookChanges: { changes in
+                try await liveStore.recordSentCookChanges(changes)
             },
             executeRecipeCreateRequest: { request in
                 try await liveStore.executeRecipeCreateRequest(request)
