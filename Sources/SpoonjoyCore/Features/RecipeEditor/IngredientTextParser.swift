@@ -208,5 +208,5 @@ public enum IngredientTextParser {
     }()
 
     /// The most words a unit name has ("imperial fl oz").
-    private static let longestUnitWords = unitAliases.keys.map { $0.split(separator: " ").count }.max() ?? 1
+    private static let longestUnitWords = unitAliases.keys.reduce(0) { max($0, $1.split(separator: " ").count) }
 }
