@@ -209,6 +209,52 @@ final class FeelUITests: XCTestCase {
         }
     }
 
+    /// No screen a cook lands on slides under a finger in a direction it doesn't scroll, or holds anything wider than
+    /// itself; and where the tab bar shows, the page runs underneath it and its last line still comes clear of it.
+    func testEveryScreenHoldsItsCanvas() {
+        let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
+        for screen in landings {
+            openApp()
+            screen.parent(app)
+            if screen.name != "Kitchen" {
+                guard let door = wayIn(to: screen) else {
+                    XCTFail("\(screen.name): its way in was not on screen, so it was not checked")
+                    continue
+                }
+                door.tap()
+            }
+            Thread.sleep(forTimeInterval: 2.5)
+            let feel = OuroFeel(app)
+            // The bar and not its tabs, because a page's title can read the same as a tab. Cook mode and Add a recipe
+            // hide it, so there is nothing to float there.
+            let bar = app.tabBars.firstMatch
+            let tabBar = bar.exists ? [bar.identifier, bar.label].first { !$0.isEmpty } ?? "Tab Bar" : nil
+            let toEnd: ((OuroFeel) -> Void)? = screen.name == "Account and settings" ? { Self.toTheEndOfAccount($0) } : nil
+            XCTContext.runActivity(named: screen.name) { _ in
+                // Cook mode turns its steps sideways, which accessibility doesn't say.
+                feel.expect(feel.viewportHolds(scrolling: ["cook.page": .horizontal], poses: [.current]))
+                if let tabBar {
+                    feel.expect(feel.chromeFloats([tabBar], toEnd: toEnd))
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    /// Account and settings is longer than the 15 swipes Ouro Feel gives a page, so this swipes until its last row,
+    /// Delete account, has stopped moving.
+    private static func toTheEndOfAccount(_ feel: OuroFeel) {
+        let last = feel.app.descendants(matching: .any)["settings.deleteAccount"].firstMatch
+        var before: CGRect?
+        for _ in 0..<40 {
+            feel.app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.6)
+            let now = last.exists ? last.frame : nil
+            if let now, now == before { return }
+            before = now
+        }
+    }
+
     /// A recipe's ingredients are the same distance apart all the way down: a name that wraps takes the room it needs
     /// rather than eating the space around it. scripts/check-feel.sh gives the fixture recipe a step with one that wraps.
     func testARecipesIngredientsKeepOneRhythm() {
