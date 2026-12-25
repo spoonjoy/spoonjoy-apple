@@ -488,50 +488,57 @@ struct LayoutAuditTests {
         #expect(try JSONDecoder().decode(LayoutAuditElement.self, from: JSONEncoder().encode(measured)) == measured)
     }
 
-    private func button(_ identifier: String, _ label: String, _ frame: LayoutAuditRect, viewport: LayoutAuditRect? = nil) -> LayoutAuditElement {
-        LayoutAuditElement(index: 0, ancestors: [], role: .interactive, type: "button", identifier: identifier, label: label, frame: frame, viewport: viewport, container: nil)
+    private func button(_ label: String, _ frame: LayoutAuditRect, viewport: LayoutAuditRect? = nil) -> LayoutAuditElement {
+        LayoutAuditElement(index: 0, ancestors: [], role: .interactive, type: "button", identifier: "button", label: label, frame: frame, viewport: viewport, container: nil)
     }
 
-    @Test("a control whose whole label is drawn on two lines, one under the other, is wrapped, its icon read as a letter or not")
-    func labelBrokenOverLinesIsWrapped() {
-        let cook = button("kitchen.recipe.cook", "Start cooking", .init(x: 20, y: 600, width: 160, height: 64))
-        let wrapped = LayoutAudit.wrappedLabels([cook], drawnText: [
-            drawn("▶ Start", .init(x: 60, y: 608, width: 70, height: 22)),
-            drawn("cooking", .init(x: 60, y: 634, width: 80, height: 22))
-        ], screen: screen)
-        let iconAsLetter = LayoutAudit.wrappedLabels([cook], drawnText: [
-            drawn("D Start", .init(x: 40, y: 608, width: 90, height: 22)),
-            drawn("cooking", .init(x: 60, y: 634, width: 80, height: 22))
-        ], screen: screen)
+    @Test("a label read whole on one line is one line: with its icon, an icon read as a letter, one word, or words read apart")
+    func labelReadOnOneLine() {
+        let cook = button("Start cooking", .init(x: 20, y: 600, width: 200, height: 52))
+        let recipe = button("Recipe", .init(x: 230, y: 600, width: 120, height: 52))
 
-        #expect(wrapped.map(\.identifier) == ["kitchen.recipe.cook"])
-        #expect(wrapped.map(\.label) == ["Start cooking"])
-        #expect(iconAsLetter.map(\.identifier) == ["kitchen.recipe.cook"])
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: [drawn("▶ Start cooking", .init(x: 40, y: 615, width: 160, height: 22))], screen: screen) == .oneLine)
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: [drawn("D Start cooking", .init(x: 40, y: 615, width: 160, height: 22))], screen: screen) == .oneLine)
+        #expect(LayoutAudit.labelLines(of: recipe, drawnText: [drawn("Recipe", .init(x: 260, y: 615, width: 70, height: 22))], screen: screen) == .oneLine)
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: [
+            drawn("cooking", .init(x: 104, y: 616, width: 80, height: 22)),
+            drawn("Start", .init(x: 40, y: 615, width: 60, height: 22))
+        ], screen: screen) == .oneLine)
     }
 
-    @Test("a label on one line, words side by side, a row's parts, another control's words or a control a scroll view cuts are not wrapped")
-    func labelOnOneLineIsNotWrapped() {
-        let cook = button("cook", "Start cooking", .init(x: 20, y: 600, width: 200, height: 52))
-        let cut = button("cut", "Start cooking", .init(x: 20, y: 600, width: 160, height: 64), viewport: .init(x: 0, y: 0, width: 400, height: 620))
-        let row = button("row", "Lemon Herb Rice, Serves 4", .init(x: 0, y: 100, width: 400, height: 72))
-        let save = button("save", "Save recipe", .init(x: 240, y: 600, width: 140, height: 64))
+    @Test("a label read whole over two lines, one under the other, is wrapped")
+    func labelReadOverTwoLines() {
+        let cook = button("Start cooking", .init(x: 20, y: 600, width: 160, height: 64))
 
-        #expect(LayoutAudit.wrappedLabels([cook], drawnText: [drawn("Start cooking", .init(x: 40, y: 615, width: 150, height: 22))], screen: screen).isEmpty)
-        #expect(LayoutAudit.wrappedLabels([cook], drawnText: [
-            drawn("Start", .init(x: 40, y: 615, width: 60, height: 22)),
-            drawn("cooking", .init(x: 104, y: 616, width: 80, height: 22))
-        ], screen: screen).isEmpty)
-        #expect(LayoutAudit.wrappedLabels([row], drawnText: [
-            drawn("Lemon Herb Rice", .init(x: 80, y: 108, width: 160, height: 24)),
-            drawn("Serves 4", .init(x: 80, y: 136, width: 70, height: 18))
-        ], screen: screen).isEmpty)
-        #expect(LayoutAudit.wrappedLabels([save], drawnText: [
-            drawn("Start", .init(x: 260, y: 608, width: 60, height: 22)),
-            drawn("cooking", .init(x: 260, y: 634, width: 80, height: 22))
-        ], screen: screen).isEmpty)
-        #expect(LayoutAudit.wrappedLabels([cut], drawnText: [
-            drawn("Start", .init(x: 60, y: 602, width: 60, height: 16)),
-            drawn("cooking", .init(x: 60, y: 634, width: 80, height: 22))
-        ], screen: screen).isEmpty)
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: [
+            drawn("cooking", .init(x: 60, y: 634, width: 80, height: 22)),
+            drawn("▶ Start", .init(x: 60, y: 608, width: 70, height: 22))
+        ], screen: screen) == .wrapped)
+    }
+
+    @Test("no text, part of the label, other words or a word split in two is unread, never one line")
+    func labelNotReadWholeIsUnread() {
+        let cook = button("Start cooking", .init(x: 20, y: 600, width: 160, height: 64))
+        let recipe = button("Recipe", .init(x: 230, y: 600, width: 120, height: 64))
+        let icon = button("", .init(x: 360, y: 600, width: 30, height: 30))
+
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: [], screen: screen) == .unread)
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: [drawn("Start", .init(x: 60, y: 608, width: 70, height: 22))], screen: screen) == .unread)
+        #expect(LayoutAudit.labelLines(of: cook, drawnText: [drawn("Save recipe", .init(x: 40, y: 615, width: 120, height: 22))], screen: screen) == .unread)
+        #expect(LayoutAudit.labelLines(of: recipe, drawnText: [
+            drawn("Reci", .init(x: 260, y: 608, width: 50, height: 22)),
+            drawn("pe", .init(x: 260, y: 634, width: 30, height: 22))
+        ], screen: screen) == .unread)
+        #expect(LayoutAudit.labelLines(of: icon, drawnText: [], screen: screen) == .unread)
+    }
+
+    @Test("a control off the screen or cut by its scroll view is not fully on screen, whatever is read inside it")
+    func controlNotFullyOnScreen() {
+        let line = [drawn("Start cooking", .init(x: 40, y: 760, width: 160, height: 22))]
+        let offScreen = button("Start cooking", .init(x: 20, y: 750, width: 200, height: 64))
+        let cut = button("Start cooking", .init(x: 20, y: 740, width: 200, height: 52), viewport: .init(x: 0, y: 0, width: 400, height: 760))
+
+        #expect(LayoutAudit.labelLines(of: offScreen, drawnText: line, screen: screen) == .notFullyOnScreen)
+        #expect(LayoutAudit.labelLines(of: cut, drawnText: line, screen: screen) == .notFullyOnScreen)
     }
 }
