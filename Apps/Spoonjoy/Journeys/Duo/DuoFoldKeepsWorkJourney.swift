@@ -10,6 +10,23 @@ import XCTest
 /// turns the Duo. All four tests share one account; each makes a recipe of its own.
 @MainActor
 final class DuoFoldKeepsWorkJourney: JourneyTestCase {
+    /// Probe only: where a test stops, both displays as the Mac sees them and the screen's element tree.
+    private var stopped = false
+    nonisolated override func record(_ issue: XCTIssue) {
+        super.record(issue)
+        guard issue.severity == .error, Thread.isMainThread else { return }
+        nonisolated(unsafe) let test = self
+        MainActor.assumeIsolated { test.keepWhereItStopped() }
+    }
+
+    private func keepWhereItStopped() {
+        guard !stopped else { return }
+        stopped = true
+        let place = "stopped-" + name.filter(\.isLetter)
+        attachText(place + "-tree", XCUIApplication().debugDescription)
+        try? DuoHinge.shot(place)
+    }
+
     override func setUpWithError() throws {
         try super.setUpWithError()
         executionTimeAllowance = 900
