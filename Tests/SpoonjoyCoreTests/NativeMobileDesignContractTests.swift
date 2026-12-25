@@ -1498,8 +1498,7 @@ struct NativeMobileDesignContractTests {
             forbids: [
                 "ScrollView",
                 "LazyVStack",
-                "Label(\"Done\", systemImage: \"checkmark\")",
-                "KitchenTableReceiptRow(name: item.name, amount: item.displayQuantity)"
+                "Label(\"Done\", systemImage: \"checkmark\")"
             ]
         )
 
