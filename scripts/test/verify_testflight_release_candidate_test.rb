@@ -131,23 +131,37 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     end
   end
 
-  def overtaken?(attempt, *runs)
+  # Is this job's rerun behind a newer run whose attempts ended the given upload step this way?
+  def overtaken?(*conclusions, attempt: 2, number: 11, step: "Publish exact candidate to Spoonjoy Internal", job: "publish-internal")
+    replies = { "repos/o/r/actions/workflows/testflight.yml/runs" => { "workflow_runs" => [{ "id" => 5, "run_number" => number }] },
+                "repos/o/r/actions/runs/5/jobs" => { "jobs" => conclusions.map { |ended| { "steps" => [{ "name" => step, "conclusion" => ended }] } } } }
     runner = Object.new
-    runner.define_singleton_method(:capture) { |*| CommandRunner::Result.new(stdout: JSON.generate("workflow_runs" => runs), stderr: "", status: 0) }
+    runner.define_singleton_method(:capture) do |*arguments|
+      raise "jobs of every attempt" if arguments[4].end_with?("/jobs") && !arguments.include?("filter=all")
+
+      CommandRunner::Result.new(stdout: JSON.generate(replies.fetch(arguments[4])), stderr: "", status: 0)
+    end
     before = ENV.to_h
-    ENV.update("GITHUB_RUN_ATTEMPT" => attempt.to_s, "GITHUB_RUN_NUMBER" => "10")
+    ENV.update("GITHUB_RUN_ATTEMPT" => attempt.to_s, "GITHUB_RUN_NUMBER" => "10", "GITHUB_JOB" => job)
     LiveCandidateEvidence.new(repository: "o/r", output_dir: Dir.tmpdir, runner: runner).overtaken?
   ensure
     ENV.replace(before)
   end
 
-  def test_only_a_rerun_behind_a_newer_finished_run_is_overtaken
-    newer = { "run_number" => 11, "status" => "completed", "conclusion" => "cancelled" }
-    assert overtaken?(2, newer), "it may have uploaded before it was cancelled"
-    refute overtaken?(1, newer), "a first attempt started as main's newest, and runs go one at a time"
-    refute overtaken?(2, newer.merge("status" => "pending", "conclusion" => nil))
-    refute overtaken?(2, newer.merge("conclusion" => "skipped")), "Native failed, so it had nothing to publish"
-    refute overtaken?(2, newer.merge("run_number" => 9), newer.merge("run_number" => 10))
+  def test_only_a_rerun_behind_a_newer_upload_is_overtaken
+    assert overtaken?("success", nil), "the newer run uploaded, and is being rerun itself"
+    assert overtaken?("failure"), "it may have uploaded before it failed"
+    refute overtaken?("success", attempt: 1), "a first attempt started as main's newest, and runs go one at a time"
+    refute overtaken?, "a run replaced while it waited has no jobs"
+    refute overtaken?("skipped", nil)
+    refute overtaken?("success", number: 9)
+    refute overtaken?("success", job: "publish-mac-app-store"), "only its iPhone build went out"
+    assert overtaken?("success", job: "publish-mac-app-store", step: "Upload exact candidate to App Store Connect")
+  end
+
+  def test_the_upload_steps_exist_in_testflight_yml
+    jobs = YAML.safe_load(File.read(File.expand_path("../../.github/workflows/testflight.yml", __dir__)), aliases: true).fetch("jobs")
+    LiveCandidateEvidence::UPLOAD_STEPS.each { |id, step| assert_includes jobs.fetch(id).fetch("steps").map { |entry| entry["name"] }, step }
   end
 
   class FakeRunner

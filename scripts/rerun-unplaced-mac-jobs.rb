@@ -233,7 +233,7 @@ module RerunUnplacedMacJobs
   end
 
   # TestFlight runs one at a time and keeps one waiting, so a retry would replace a waiting rollback or hold up a newer
-  # commit. The run's name carries its commit (testflight.yml); main's automatic run for an older one publishes nothing.
+  # commit. The run's name carries its commit (testflight.yml).
   def testflight_turn?(repo, run)
     newest = "TestFlight #{JSON.parse(gh('api', "repos/#{repo}/commits/main"))['sha']}"
     others = JSON.parse(gh("api", "repos/#{repo}/actions/workflows/testflight.yml/runs?per_page=30"))["workflow_runs"].reject do |other|
