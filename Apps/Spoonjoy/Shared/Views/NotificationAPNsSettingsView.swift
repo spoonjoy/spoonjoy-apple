@@ -61,7 +61,9 @@ struct NotificationAPNsSettingsView: View {
         Group {
             notificationPreferencesSection
             deviceNotificationsSection
-            apnsDeliverySection
+            if deliveryBlockerState != .available {
+                apnsDeliverySection
+            }
             notificationSyncSection
         }
     }
@@ -169,6 +171,8 @@ struct NotificationAPNsSettingsView: View {
         KitchenTableSection(title: "Push Delivery", subtitle: "What will arrive on this build") {
             OuroCard {
                 switch deliveryBlockerState {
+                case .available:
+                    EmptyView()
                 case .developmentOnly(let blocker):
                     AppleDeveloperProgramBlockerView(
                         blocker: blocker,
@@ -315,6 +319,8 @@ struct NotificationAPNsSettingsView: View {
 
     private var deviceSetupReadyMessage: String {
         switch deliveryBlockerState {
+        case .available:
+            "This device is set up for Spoonjoy notifications."
         case .developmentOnly, .blocked:
             "Device setup is saved. Push delivery is limited on this build."
         }
