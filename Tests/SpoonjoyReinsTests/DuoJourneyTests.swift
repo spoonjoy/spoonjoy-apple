@@ -52,7 +52,7 @@ struct DuoJourney {
             let kitchen = app.screen
             #expect(kitchen.state["hero"]?["id"] == .string(Self.pasta))
             #expect(kitchen.state["hero"]?["cooking"] == "Step 2 of 4")
-            #expect(kitchen.state["cookingNow"] == [["recipeID": .string(Self.chickpeas), "title": "Crispy Chickpeas", "step": "Step 2 of 3"]])
+            #expect(kitchen.state["alsoOnTheStove"] == [["recipeID": .string(Self.chickpeas), "title": "Crispy Chickpeas", "step": "Step 2 of 3"]])
 
             // On the Kitchen the strip is the switcher, so the tab bar has none.
             #expect(kitchen.context["tabs"]?["switcher"] == nil)
@@ -74,7 +74,7 @@ struct DuoJourney {
             try await app.journey.do("goBack", until: { $0.focus != "cook" })
             app.shell.openLink(try #require(URL(string: "spoonjoy://kitchen")))
             try await app.journey.expect("kitchen", describing: "the Kitchen lists the chickpeas under Cooking now") { screen in
-                screen.state["cookingNow"]?[0]?["recipeID"] == .string(Self.chickpeas)
+                screen.state["alsoOnTheStove"]?[0]?["recipeID"] == .string(Self.chickpeas)
             }
             try await app.journey.do("resumeCooking", ["id": .string(Self.chickpeas)], until: { $0.focus == "cook" && $0.state["step"] == "Step 2 of 3" })
         }
