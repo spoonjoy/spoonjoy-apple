@@ -1095,6 +1095,16 @@ write_sync_store() {
   ' "$path" "$route" "$capture_account_id" "$shopping_capture_variant" "$capture_surface_variant"
 }
 
+# SPOONJOY_CAPTURE_KITCHEN=demo shows the App Review demo kitchen, with its photos, for the Mac App Store pictures.
+use_demo_kitchen() {
+  [[ "${SPOONJOY_CAPTURE_KITCHEN:-fixture}" == "demo" ]] || return 0
+  ruby scripts/demo-kitchen-capture.rb "$1" "$2" "$capture_account_id"
+  case "$macos_window_title" in
+    "Lemon Pantry Pasta") macos_window_title="Honeycrisp Galette" ;;
+    "Weeknights") macos_window_title="The Orchard" ;;
+  esac
+}
+
 write_cache_state() {
   local path="$1"
   local route="$2"
@@ -2478,6 +2488,7 @@ if [[ ( "$capture_platform" == "all" || "$capture_platform" == "macos" ) && ! -f
   write_app_state "$state_file" "$expected_recorded_route"
   write_cache_state "$cache_file" "$screenshot_route"
   write_sync_store "$sync_file" "$screenshot_route"
+  use_demo_kitchen "$state_file" "$sync_file"
   run_cleanup_command "quit Spoonjoy before capture" osascript -e 'tell application id "app.spoonjoy" to quit' || true
   run_cleanup_command "kill Spoonjoy before capture" pkill -x Spoonjoy || true
   sleep 1
@@ -2565,6 +2576,7 @@ if [[ ( "$capture_platform" == "all" || "$capture_platform" == "macos" ) && ! -f
     write_app_state "$state_file" "$expected_recorded_route"
     write_cache_state "$cache_file" "$screenshot_route"
     write_sync_store "$sync_file" "$screenshot_route"
+    use_demo_kitchen "$state_file" "$sync_file"
     if ! open_macos_app; then
       write_blocker \
         "$macos_blocker" \
