@@ -1,5 +1,6 @@
 import Foundation
 import SpoonjoyCore
+import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
@@ -438,6 +439,77 @@ enum LayoutAuditScrollProbe {
         }
         for subview in view.subviews {
             collect(in: subview, window: window, into: &metrics)
+        }
+    }
+}
+#endif
+
+extension View {
+    /// Writes the fold this window reads for the open-Duo journeys (`LayoutAuditFoldProbe`); does nothing outside
+    /// debug builds on iOS.
+    @ViewBuilder func layoutAuditFoldProbe() -> some View {
+#if os(iOS) && DEBUG
+        modifier(LayoutAuditFoldProbe())
+#else
+        self
+#endif
+    }
+}
+
+#if os(iOS) && DEBUG
+/// Writes where the system says a vertical fold lies, in the screen points an accessibility snapshot reports, for the
+/// open-Duo journeys' fold check (`FoldAudit`): `{"minX": …, "width": …}`, or `null` while there is none. Active only
+/// in debug builds launched with `SPOONJOY_LAYOUT_AUDIT_FOLD_PATH`. It reads the fold with the same reader the spreads
+/// use (`readingFold`) and writes again each time the reading or the window's place changes, so the file holds the
+/// posture the screen is in.
+struct LayoutAuditFoldProbe: ViewModifier {
+    static let environmentKey = "SPOONJOY_LAYOUT_AUDIT_FOLD_PATH"
+    @State private var reading = FoldReading()
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let path = Self.outputPath {
+            content
+                .readingFold($reading)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onChange(of: Record(division: reading.division, origin: proxy.frame(in: .global).origin), initial: true) { _, record in
+                                record.write(to: path)
+                            }
+                    }
+                    .accessibilityHidden(true)
+                }
+        } else {
+            content
+        }
+    }
+
+    private static var outputPath: String? {
+        guard let path = ProcessInfo.processInfo.environment[environmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !path.isEmpty else {
+            return nil
+        }
+        return path
+    }
+
+    /// The fold in this view's space, and where this view sits in its window.
+    private struct Record: Equatable {
+        let division: SpreadDivision?
+        let origin: CGPoint
+
+        @MainActor func write(to path: String) {
+            // Window coordinates, offset by the window's own origin, are the screen points the snapshot reports.
+            let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.frame.origin ?? .zero
+            let object: Any
+            if let division {
+                object = ["minX": division.minX + Double(origin.x + window.x), "width": division.width]
+            } else {
+                object = NSNull()
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed]) else {
+                return
+            }
+            try? data.write(to: URL(fileURLWithPath: path), options: [.atomic])
         }
     }
 }
