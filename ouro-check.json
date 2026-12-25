@@ -4,7 +4,7 @@
       "surface": "cli",
       "flow": "cook a recipe, read the shopping list in metric, and open a recipe from a cookbook, with spoonjoy-reins",
       "seats": {
-        "the calling agent": "After a cook, the kitchen's empty \"cookingNow\" read as nothing cooking. It is now \"alsoOnTheStove\", and a second agent read it right. That agent took \"lead\" for the main dish, so it is gone: the app never showed it.",
+        "the calling agent": "After a cook, the kitchen showed \"cooking\":\"Step 2 of 3\" beside an empty \"cookingNow\", and the agent reported a possible bug. The list is now \"alsoOnTheStove\", and a second agent reported it as \"nothing besides the hero\", which is right. That agent took \"lead\" for the main dish, so it is gone: no screen read it.",
         "a confused agent": "Knowing only the name, it got the list in metric after three refused runs: --help isn't answered, each argument is a whole request, and every run starts afresh. Reported as ourostack/ouro-ui-apple#512.",
         "an agent on another harness": "A script can tell an action that isn't offered, a wrong id and broken JSON apart by error.code; the exit code is 2 for all three."
       },
@@ -20,6 +20,7 @@
         }
       ],
       "walked": [
+        "walks/spoonjoy-reins-cook-a-recipe-first.txt",
         "walks/spoonjoy-reins-cook-a-recipe.txt",
         "walks/spoonjoy-reins-only-the-name.txt",
         "walks/spoonjoy-reins-from-a-script.txt"
