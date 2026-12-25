@@ -94,9 +94,11 @@ struct PlatformNavigationView: View {
     private let retryShoppingMutationRecovery: @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome
     private let performSettingsSessionOperation: @MainActor @Sendable (SettingsSessionOperation) async throws -> Void
     private let retrySync: @MainActor @Sendable () async -> Void
+    private let checkNotificationPermission: @MainActor @Sendable () async -> APNsPermissionState
     private let requestNotificationPermission: @MainActor @Sendable () async throws -> APNsPermissionState
     private let requestDeviceRegistrationAction: @MainActor @Sendable (String) async throws -> NotificationAPNsAction
     private let openNotificationSettings: @MainActor @Sendable () -> Void
+    private let changeDeviceNotifications: @MainActor @Sendable (NotificationAPNsActionPlan) async throws -> Void
     private let recordNotificationAPNsBlockerHandler: @MainActor @Sendable (AppleDeveloperProgramBlocker) -> Void
     private let recordShoppingList: @MainActor @Sendable (ShoppingListState) -> Void
     private let recordCookProgress: @MainActor @Sendable (CookModeProgress) -> Void
@@ -140,9 +142,11 @@ struct PlatformNavigationView: View {
         retryShoppingMutationRecovery: @escaping @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome,
         performSettingsSessionOperation: @escaping @MainActor @Sendable (SettingsSessionOperation) async throws -> Void,
         retrySync: @escaping @MainActor @Sendable () async -> Void,
+        checkNotificationPermission: @escaping @MainActor @Sendable () async -> APNsPermissionState,
         requestNotificationPermission: @escaping @MainActor @Sendable () async throws -> APNsPermissionState,
         requestDeviceRegistrationAction: @escaping @MainActor @Sendable (String) async throws -> NotificationAPNsAction,
         openNotificationSettings: @escaping @MainActor @Sendable () -> Void,
+        changeDeviceNotifications: @escaping @MainActor @Sendable (NotificationAPNsActionPlan) async throws -> Void,
         recordNotificationAPNsBlocker: @escaping @MainActor @Sendable (AppleDeveloperProgramBlocker) -> Void,
         recordShoppingList: @escaping @MainActor @Sendable (ShoppingListState) -> Void,
         recordCookProgress: @escaping @MainActor @Sendable (CookModeProgress) -> Void,
@@ -185,9 +189,11 @@ struct PlatformNavigationView: View {
         self.retryShoppingMutationRecovery = retryShoppingMutationRecovery
         self.performSettingsSessionOperation = performSettingsSessionOperation
         self.retrySync = retrySync
+        self.checkNotificationPermission = checkNotificationPermission
         self.requestNotificationPermission = requestNotificationPermission
         self.requestDeviceRegistrationAction = requestDeviceRegistrationAction
         self.openNotificationSettings = openNotificationSettings
+        self.changeDeviceNotifications = changeDeviceNotifications
         self.recordNotificationAPNsBlockerHandler = recordNotificationAPNsBlocker
         self.recordShoppingList = recordShoppingList
         self.recordCookProgress = recordCookProgress
@@ -1699,6 +1705,7 @@ struct PlatformNavigationView: View {
                 notificationAPNsSurfaceViewModel: contentState.notificationAPNsSurfaceViewModel,
                 performSettingsAction: performSettingsAction,
                 performNotificationAPNsAction: performNotificationAPNsAction,
+                checkNotificationPermission: checkNotificationPermission,
                 requestNotificationPermission: requestNotificationPermission,
                 requestDeviceRegistrationAction: requestDeviceRegistrationAction,
                 openNotificationSettings: openNotificationSettings,
@@ -2528,6 +2535,7 @@ struct PlatformNavigationView: View {
         NotificationAPNsSettingsView(
             viewModel: viewModel,
             performNotificationAPNsAction: performNotificationAPNsAction,
+            checkNotificationPermission: checkNotificationPermission,
             requestNotificationPermission: requestNotificationPermission,
             requestDeviceRegistrationAction: requestDeviceRegistrationAction,
             openNotificationSettings: openNotificationSettings,
@@ -2538,6 +2546,11 @@ struct PlatformNavigationView: View {
     private func performNotificationAPNsAction(_ plan: NotificationAPNsActionPlan) async throws {
         if let blocker = plan.deliveryBlocker {
             recordNotificationAPNsBlocker(blocker)
+            return
+        }
+
+        if plan.deviceChange != nil {
+            try await changeDeviceNotifications(plan)
             return
         }
 

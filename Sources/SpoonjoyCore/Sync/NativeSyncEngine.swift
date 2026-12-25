@@ -2121,7 +2121,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         return value
     }
 
-    private func stringValue(_ key: String) -> String? {
+    func stringValue(_ key: String) -> String? {
         guard case .string(let value)? = values[key] else {
             return nil
         }

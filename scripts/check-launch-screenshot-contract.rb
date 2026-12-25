@@ -302,7 +302,6 @@ SCRIPT_CONTRACTS = {
       "settingsSurfaceProofArtifacts",
       "visibleSections",
       "SettingsView",
-      "Push Delivery",
       "Notification Sync"
     ]
   },
@@ -462,11 +461,11 @@ def route_accessibility_evidence(route)
     }
   when "settings"
     {
-      "voiceOverLabels" => ["Settings", "Profile", "Security", "Notifications", "This Device", "Push Delivery", "Notification Sync", "Turn On for This Device", "Open System Settings", "Session", "Sign In", "Hide offline status"],
+      "voiceOverLabels" => ["Settings", "Profile", "Security", "Notifications", "This Device", "Notification Sync", "Turn On for This Device", "Open System Settings", "Session", "Sign In", "Hide offline status"],
       "keyboardNavigationTargets" => ["profile form fields", "security token controls", "APNs device controls", "notification toggles", "notification sync status", "session handoff controls", "offline status dismiss"],
       "dynamicTypeTextStyles" => ["KitchenTableTheme.bodyNote", "KitchenTableTheme.uiLabel"],
       "contrastPairs" => ["charcoal on bone", "brass label on bone"],
-      "hierarchyAnchors" => ["SettingsView", "KitchenTableHeader", "KitchenTableSection", "OuroCard", "NotificationAPNsSettingsView", "AppleDeveloperProgramBlockerView", "NotificationDiagnosticsDisclosure", "OfflineStatusView"],
+      "hierarchyAnchors" => ["SettingsView", "KitchenTableHeader", "KitchenTableSection", "OuroCard", "NotificationAPNsSettingsView", "NotificationDiagnosticsDisclosure", "OfflineStatusView"],
       "declaredLayoutGuards" => ["kitchen-table-page", "text-fit", "no-tiny-clusters", "offline-status-section"]
     }
   when "cookbook-detail"
@@ -864,7 +863,7 @@ Dir.mktmpdir("spoonjoy-design-review-contract") do |directory|
     "settingsAPNsPermissionState" => "authorized",
     "settingsAPNsRegistrationState" => "registered",
     "settingsSeedAccountID" => "chef_settings_capture",
-    "settingsSections" => ["Profile", "Security", "Notifications", "This Device", "Push Delivery", "Notification Sync", "Agent Access"],
+    "settingsSections" => ["Profile", "Security", "Notifications", "This Device", "Notification Sync", "Agent Access"],
     "settingsSurfaceProofArtifacts" => ["apple/proof-ios.json", "apple/proof-macos.json"]
   )
   valid_profile_settings_manifest = REQUIRED_REVIEW_FIELDS.to_h { |field| [field, true] }.merge(
@@ -1578,7 +1577,7 @@ Dir.mktmpdir("spoonjoy-capture-script-contract") do |directory|
           route_evidence='{"voiceOverLabels":["Search","row.accessibilityLabel"],"keyboardNavigationTargets":["native search field","typed rows","SearchSurfaceSectionView buttons"],"dynamicTypeTextStyles":["KitchenTableTheme.bodyNote","KitchenTableTheme.uiLabel"],"contrastPairs":["charcoal on bone","herb tint on bone"],"hierarchyAnchors":["SearchView","SearchSurfaceContract.searchableScopes","SearchSurfaceContract.typedRows","SearchSurfaceSectionView","SearchSurfaceRowView"],"declaredLayoutGuards":["text-fit","no-tiny-clusters"]}'
           ;;
         settings)
-          route_evidence='{"voiceOverLabels":["Settings","Profile","Security","Notifications","This Device","Push Delivery","Notification Sync","Turn On for This Device","Open System Settings","Session","Sign In","Hide offline status"],"keyboardNavigationTargets":["profile form fields","security token controls","APNs device controls","notification toggles","notification sync status","session handoff controls","offline status dismiss"],"dynamicTypeTextStyles":["KitchenTableTheme.bodyNote","KitchenTableTheme.uiLabel"],"contrastPairs":["charcoal on bone","brass label on bone"],"hierarchyAnchors":["SettingsView","KitchenTableHeader","KitchenTableSection","OuroCard","NotificationAPNsSettingsView","AppleDeveloperProgramBlockerView","NotificationDiagnosticsDisclosure","OfflineStatusView"],"declaredLayoutGuards":["kitchen-table-page","text-fit","no-tiny-clusters","offline-status-section"]}'
+          route_evidence='{"voiceOverLabels":["Settings","Profile","Security","Notifications","This Device","Notification Sync","Turn On for This Device","Open System Settings","Session","Sign In","Hide offline status"],"keyboardNavigationTargets":["profile form fields","security token controls","APNs device controls","notification toggles","notification sync status","session handoff controls","offline status dismiss"],"dynamicTypeTextStyles":["KitchenTableTheme.bodyNote","KitchenTableTheme.uiLabel"],"contrastPairs":["charcoal on bone","brass label on bone"],"hierarchyAnchors":["SettingsView","KitchenTableHeader","KitchenTableSection","OuroCard","NotificationAPNsSettingsView","NotificationDiagnosticsDisclosure","OfflineStatusView"],"declaredLayoutGuards":["kitchen-table-page","text-fit","no-tiny-clusters","offline-status-section"]}'
           ;;
         cookbook-detail)
           route_evidence='{"voiceOverLabels":["Weeknights","Contents","Share Cookbook","Owner tools","Lemon Pantry Pasta","Tomato Toast"],"keyboardNavigationTargets":["cookbook primary actions","CookbookRecipeIndexRow buttons","share menu","CookbookOwnerToolsDisclosure"],"dynamicTypeTextStyles":["KitchenTableTheme.displayTitle","KitchenTableTheme.bodyNote","KitchenTableTheme.uiLabel"],"contrastPairs":["charcoal on bone","brass on bone","secondary text on bone"],"hierarchyAnchors":["CookbookDetailView","KitchenTableHeader","CookbookCoverArt","CookbookDetailHero","CookbookRecipeIndexRow","CookbookOwnerToolsDisclosure"],"declaredLayoutGuards":["text-fit","no-tiny-clusters","dock-safe-area"]}'
@@ -1652,7 +1651,7 @@ Dir.mktmpdir("spoonjoy-capture-script-contract") do |directory|
               source="WrongView"
               sections='["Kitchen"]'
             elif [[ "$focus" == "notifications" ]]; then
-              sections='["Notifications","This Device","Push Delivery","Notification Sync","Agent Access"]'
+              sections='["Notifications","This Device","Notification Sync","Agent Access"]'
             fi
             printf '{"route":"%s","visualFocus":"%s","visibleSections":%s,"source":"%s"}\n' "$route" "$focus" "$sections" "$source" > "$SIMCTL_CHILD_SPOONJOY_SCREENSHOT_PROOF_PATH"
           fi
@@ -1767,7 +1766,7 @@ PY
           route_evidence='{"voiceOverLabels":["Search","row.accessibilityLabel"],"keyboardNavigationTargets":["native search field","typed rows","SearchSurfaceSectionView buttons"],"dynamicTypeTextStyles":["KitchenTableTheme.bodyNote","KitchenTableTheme.uiLabel"],"contrastPairs":["charcoal on bone","herb tint on bone"],"hierarchyAnchors":["SearchView","SearchSurfaceContract.searchableScopes","SearchSurfaceContract.typedRows","SearchSurfaceSectionView","SearchSurfaceRowView"],"declaredLayoutGuards":["text-fit","no-tiny-clusters"]}'
           ;;
         settings)
-          route_evidence='{"voiceOverLabels":["Settings","Profile","Security","Notifications","This Device","Push Delivery","Notification Sync","Turn On for This Device","Open System Settings","Session","Sign In","Hide offline status"],"keyboardNavigationTargets":["profile form fields","security token controls","APNs device controls","notification toggles","notification sync status","session handoff controls","offline status dismiss"],"dynamicTypeTextStyles":["KitchenTableTheme.bodyNote","KitchenTableTheme.uiLabel"],"contrastPairs":["charcoal on bone","brass label on bone"],"hierarchyAnchors":["SettingsView","KitchenTableHeader","KitchenTableSection","OuroCard","NotificationAPNsSettingsView","AppleDeveloperProgramBlockerView","NotificationDiagnosticsDisclosure","OfflineStatusView"],"declaredLayoutGuards":["kitchen-table-page","text-fit","no-tiny-clusters","offline-status-section"]}'
+          route_evidence='{"voiceOverLabels":["Settings","Profile","Security","Notifications","This Device","Notification Sync","Turn On for This Device","Open System Settings","Session","Sign In","Hide offline status"],"keyboardNavigationTargets":["profile form fields","security token controls","APNs device controls","notification toggles","notification sync status","session handoff controls","offline status dismiss"],"dynamicTypeTextStyles":["KitchenTableTheme.bodyNote","KitchenTableTheme.uiLabel"],"contrastPairs":["charcoal on bone","brass label on bone"],"hierarchyAnchors":["SettingsView","KitchenTableHeader","KitchenTableSection","OuroCard","NotificationAPNsSettingsView","NotificationDiagnosticsDisclosure","OfflineStatusView"],"declaredLayoutGuards":["kitchen-table-page","text-fit","no-tiny-clusters","offline-status-section"]}'
           ;;
         cookbook-detail)
           route_evidence='{"voiceOverLabels":["Weeknights","Contents","Share Cookbook","Owner tools","Lemon Pantry Pasta","Tomato Toast"],"keyboardNavigationTargets":["cookbook primary actions","CookbookRecipeIndexRow buttons","share menu","CookbookOwnerToolsDisclosure"],"dynamicTypeTextStyles":["KitchenTableTheme.displayTitle","KitchenTableTheme.bodyNote","KitchenTableTheme.uiLabel"],"contrastPairs":["charcoal on bone","brass on bone","secondary text on bone"],"hierarchyAnchors":["CookbookDetailView","KitchenTableHeader","CookbookCoverArt","CookbookDetailHero","CookbookRecipeIndexRow","CookbookOwnerToolsDisclosure"],"declaredLayoutGuards":["text-fit","no-tiny-clusters","dock-safe-area"]}'
@@ -1829,7 +1828,7 @@ PY
           source="WrongView"
           sections='["Kitchen"]'
         elif [[ "$focus" == "notifications" ]]; then
-          sections='["Notifications","This Device","Push Delivery","Notification Sync","Agent Access"]'
+          sections='["Notifications","This Device","Notification Sync","Agent Access"]'
         fi
         printf '{"route":"%s","visualFocus":"%s","visibleSections":%s,"source":"%s"}\n' "$route" "$focus" "$sections" "$source" > "$proof_path"
       fi
@@ -2195,13 +2194,11 @@ PY
   record_failure("notification screenshot route mismatch") unless notification_review["screenshotRoute"] == "settings"
   record_failure("notification screenshot focus mismatch") unless notification_review["settingsVisualFocus"] == "notifications"
   record_failure("notification screenshot missing APNs surface flag") unless notification_review["settingsNotificationAPNsSurface"] == true
-  record_failure("notification screenshot missing push delivery section") unless notification_review.fetch("settingsSections", []).include?("Push Delivery")
   record_failure("notification screenshot missing proof artifacts") unless notification_review.fetch("settingsSurfaceProofArtifacts", []).length >= 2
   notification_review.fetch("settingsSurfaceProofArtifacts", []).each do |relative_path|
     proof = assert_json(artifact_root.join(relative_path), "notification screenshot proof artifact")
     record_failure("notification screenshot proof route mismatch") unless proof["route"] == "settings"
     record_failure("notification screenshot proof focus mismatch") unless proof["visualFocus"] == "notifications"
-    record_failure("notification screenshot proof missing push delivery") unless proof.fetch("visibleSections", []).include?("Push Delivery")
     record_failure("notification screenshot proof source mismatch") unless proof["source"] == "SettingsView"
   end
 

@@ -1603,7 +1603,7 @@ public struct NativeShellContentState {
         return try? SnapshotSettingsSurfaceRepository(snapshot: snapshot).fetchSettingsSurface().data
     }
 
-    private static func restoreNotificationAPNsSnapshot(cacheSnapshot: NativeDurableCacheSnapshot) -> NotificationAPNsSurfaceData? {
+    fileprivate static func restoreNotificationAPNsSnapshot(cacheSnapshot: NativeDurableCacheSnapshot) -> NotificationAPNsSurfaceData? {
         NotificationAPNsSurfaceData.restoredFromCacheSnapshot(cacheSnapshot, fallbackValidatedAt: cacheSnapshot.createdAt)
     }
 
@@ -1848,7 +1848,7 @@ public final class NativeLiveAppStore: ObservableObject {
             try await self.persistAlreadyAppliedShoppingBatch(mutations)
         },
         executeRemote: { [unowned self] request in
-            try await self.executeShoppingMutationRequest(request)
+            try await self.send(request)
         },
         fetchShoppingList: { [unowned self] in
             return try await self.fetchShoppingListForReconciliation()
@@ -2663,7 +2663,7 @@ public final class NativeLiveAppStore: ObservableObject {
         return RecipeCreateResponse.recipeID(from: envelope.data)
     }
 
-    private func executeShoppingMutationRequest(_ request: APIRequestBuilder) async throws {
+    private func send(_ request: APIRequestBuilder) async throws {
         let session = try await dependencies.authSessionRepository.validSession()
         configuration = APIClientConfiguration(
             baseURL: dependencies.configuration.baseURL,
@@ -2884,6 +2884,9 @@ public final class NativeLiveAppStore: ObservableObject {
             // make it run one more pass, which finds no session and shows the signed-out screen.
             authGeneration += 1
             queueVersion += 1
+            if operation != .signOutLocally {
+                await stopDeviceNotifications()
+            }
             await purgeLocalAccountData()
             if operation == .signOutLocally {
                 try await dependencies.authSessionRepository.clearLocalSession()
@@ -2892,6 +2895,89 @@ public final class NativeLiveAppStore: ObservableObject {
             }
         }
         await bootstrap()
+    }
+
+    /// Turns notifications on or off for this device: sends the change, or queues it when there is no connection. Then it
+    /// remembers the answer, because the server never tells the app which devices it sends to.
+    public func changeDeviceNotifications(_ plan: NotificationAPNsActionPlan) async throws {
+        guard let change = plan.deviceChange else {
+            return
+        }
+        let generation = authGeneration
+        if case .queueMutation(let mutation, let drainImmediately)? = plan.queuePreflightDecision(queuedMutations: currentContentState.queuedMutations) {
+            let result = try await queueMutations([mutation], drainImmediately: drainImmediately)
+            guard result.submittedConflicts.isEmpty else {
+                return
+            }
+        } else if let request = plan.remoteRequestBuilder {
+            do {
+                try await send(request)
+            } catch let error as APITransportError where error.isOffline {
+                try await queueMutations([plan.offlineFallbackMutation].compactMap(\.self))
+            }
+        }
+        // Signed out while it was sent: the answer belongs to the other account.
+        guard generation == authGeneration else {
+            return
+        }
+        // The change is made, so a failed cache write must not report it as failed.
+        try? rememberDeviceNotifications(change)
+    }
+
+    /// Registers this device again if notifications are on for it. Call it once per launch: Apple can change a device's
+    /// token at any time, and an old token gets nothing.
+    public func renewDeviceNotifications(_ registration: @MainActor () async throws -> NotificationAPNsAction) async {
+        guard deviceNotifications?.connectivity == .online, let action = try? await registration(),
+              // Asking Apple for the token takes a moment, and they may have been turned off meanwhile.
+              let plan = try? deviceNotifications?.actionPlanner.plan(action) else {
+            return
+        }
+        // If it fails, the next launch tries again.
+        try? await changeDeviceNotifications(plan)
+    }
+
+    /// Nil when notifications are off for this device.
+    private var deviceNotifications: NotificationAPNsSurfaceViewModel? {
+        currentContentState.notificationAPNsSurfaceViewModel.flatMap { $0.isRegistered ? $0 : nil }
+    }
+
+    /// The server keeps sending to a device after it signs out, so whoever uses it next would see this account's
+    /// notifications. Signing out goes ahead even if this fails, as it does when the session can't be revoked.
+    private func stopDeviceNotifications() async {
+        guard let viewModel = deviceNotifications, viewModel.connectivity == .online, let registration = viewModel.apnsRegistration else {
+            return
+        }
+        try? await send(PrivateAccountRequests.revokeAPNSDevice(
+            deviceID: registration.deviceID,
+            clientMutationID: "cm_apns_sign_out_\(UUID().uuidString)"
+        ))
+    }
+
+    private func rememberDeviceNotifications(_ change: APNsDeviceChange) throws {
+        let snapshot = try loadOrCreateCacheSnapshot(authSessionState: currentContentState.authSessionState).value
+        let domain = NativeCacheDomain.apnsStatus
+        var records = snapshot.records.filter { $0.id != domain.stableRecordID }
+        if change.isOn {
+            records.append(try NativeCacheRecord(
+                id: domain.stableRecordID,
+                metadata: NativeCacheRecordMetadata(
+                    accountID: snapshot.accountID,
+                    environment: snapshot.environment,
+                    schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
+                    domain: domain,
+                    fetchedAt: dependencies.now(),
+                    lastValidatedAt: dependencies.now(),
+                    sourceEndpoint: "/api/v1/me/apns-devices",
+                    serverRevision: nil
+                ),
+                payload: .apnsStatus(deviceID: change.deviceID, registrationState: .registered)
+            ))
+        }
+        let nextSnapshot = try snapshot.copy(records: records)
+        try dependencies.cacheStore.save(nextSnapshot)
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
+            notificationAPNsSurfaceData: .some(NativeShellContentState.restoreNotificationAPNsSnapshot(cacheSnapshot: nextSnapshot))
+        )))
     }
 
     /// After DELETE /api/v1/me succeeds the account, and every token it held, is gone on the server, so a revoke
@@ -3952,7 +4038,12 @@ public final class NativeLiveAppStore: ObservableObject {
         guard let result else {
             return
         }
-        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(settingsSurfaceData: result.data)))
+        // Right after signing in, the notification settings arrive with this refresh, so show them now, not next launch.
+        let snapshot = try? loadOrCreateCacheSnapshot(authSessionState: authSessionState).value
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
+            settingsSurfaceData: result.data,
+            notificationAPNsSurfaceData: snapshot.map(NativeShellContentState.restoreNotificationAPNsSnapshot(cacheSnapshot:))
+        )))
         for partialFailure in result.data.partialFailures {
             NativeLiveAppStoreTelemetry.settingsRefreshPartiallyFailed(partialFailure)
             await reportNativeTelemetry(
@@ -3981,8 +4072,10 @@ public final class NativeLiveAppStore: ObservableObject {
             grantedScopes(for: authSessionState)
         )
         let recordIDs = Set(result.persistedRecords.map(\.id))
-        let nextRecords = currentSnapshot.records.filter { !recordIDs.contains($0.id) } + result.persistedRecords
-        try dependencies.cacheStore.save(try currentSnapshot.copy(records: nextRecords))
+        // Read again: something else, such as turning notifications on, may have saved a record while this waited.
+        let latestSnapshot = try loadOrCreateCacheSnapshot(authSessionState: authSessionState).value
+        let nextRecords = latestSnapshot.records.filter { !recordIDs.contains($0.id) } + result.persistedRecords
+        try dependencies.cacheStore.save(try latestSnapshot.copy(records: nextRecords))
         return result
     }
 
