@@ -177,6 +177,11 @@ struct SpoonjoyRootView: View {
                 // The shell is up, so this is off the launch path: crash and hang reports waiting from an earlier
                 // launch go out now, with the token the store just restored.
                 Task { await SpoonjoyDiagnosticsReporter.shared.attach(liveStore) }
+                Task {
+                    await liveStore.renewDeviceNotifications {
+                        try await NotificationAPNsDeviceBridge.shared.registrationAction(clientMutationID: "cm_apns_renew_\(UUID().uuidString)")
+                    }
+                }
                 await reportLaunchCompletedWhenSettled()
             }
             .task {
@@ -503,6 +508,14 @@ struct SpoonjoyRootView: View {
                 await liveStore.bootstrap()
                 applyRestoredRouteIfNeeded()
             },
+            checkNotificationPermission: {
+#if DEBUG
+                if let staged = Self.screenshotAPNsPermissionState(environment: ProcessInfo.processInfo.environment) {
+                    return staged
+                }
+#endif
+                return await NotificationAPNsDeviceBridge.shared.currentPermission()
+            },
             requestNotificationPermission: {
                 try await NotificationAPNsDeviceBridge.shared.requestPermission()
             },
@@ -511,6 +524,9 @@ struct SpoonjoyRootView: View {
             },
             openNotificationSettings: {
                 NotificationAPNsDeviceBridge.shared.openNotificationSettings()
+            },
+            changeDeviceNotifications: { plan in
+                try await liveStore.changeDeviceNotifications(plan)
             },
             recordNotificationAPNsBlocker: liveStore.recordNotificationAPNsBlocker,
             recordShoppingList: liveStore.recordShoppingList,

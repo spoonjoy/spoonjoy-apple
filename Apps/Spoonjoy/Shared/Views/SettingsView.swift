@@ -26,6 +26,7 @@ struct SettingsView: View {
     var notificationAPNsSurfaceViewModel: NotificationAPNsSurfaceViewModel?
     var performSettingsAction: @MainActor @Sendable (SettingsActionPlan) async throws -> SettingsActionOutcome? = { _ in nil }
     var performNotificationAPNsAction: @MainActor @Sendable (NotificationAPNsActionPlan) async throws -> Void = { _ in }
+    var checkNotificationPermission: @MainActor @Sendable () async -> APNsPermissionState = { .notDetermined }
     var requestNotificationPermission: @MainActor @Sendable () async throws -> APNsPermissionState = { throw NotificationAPNsNativeBridgeError.unavailable }
     var requestDeviceRegistrationAction: @MainActor @Sendable (String) async throws -> NotificationAPNsAction = { _ in throw NotificationAPNsNativeBridgeError.unavailable }
     var openNotificationSettings: @MainActor @Sendable () -> Void = {}
@@ -95,7 +96,7 @@ struct SettingsView: View {
                         }
                         Self.writeScreenshotProof(
                             visualFocus: screenshotSettingsFocus,
-                            visibleSections: ["This Device", "Push Delivery", "Notification Sync", "Agent Access"]
+                            visibleSections: ["This Device", "Notification Sync", "Agent Access"]
                         )
                         await ScreenshotAccessibilityProofWriter.writeIfNeeded(
                             route: "settings",
@@ -332,6 +333,7 @@ struct SettingsView: View {
                     NotificationAPNsSettingsView(
                         viewModel: notificationAPNsSurfaceViewModel,
                         performNotificationAPNsAction: performNotificationAPNsAction,
+                        checkNotificationPermission: checkNotificationPermission,
                         requestNotificationPermission: requestNotificationPermission,
                         requestDeviceRegistrationAction: requestDeviceRegistrationAction,
                         openNotificationSettings: openNotificationSettings,

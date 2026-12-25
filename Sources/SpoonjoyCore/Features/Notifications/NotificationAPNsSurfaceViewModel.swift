@@ -52,7 +52,7 @@ public enum NotificationAPNsOnlineOnlyReason: Equatable, Sendable {
         case .permissionPrompt:
             return "Notification permission prompts are online-only and were not queued."
         case .deviceTokenAcquisition:
-            return "Device token acquisition is online-only and was not queued."
+            return "Connect to the internet to turn on notifications."
         }
     }
 }
@@ -86,7 +86,21 @@ public enum NotificationAPNsActionQueuePreflightDecision: Equatable, Sendable {
     case queueMutation(NativeQueuedMutation, drainImmediately: Bool)
 }
 
+/// Whether Spoonjoy sends notifications to a device.
+public struct APNsDeviceChange: Equatable, Sendable {
+    public let deviceID: String
+    public let isOn: Bool
+}
+
 public extension NotificationAPNsActionPlan {
+    /// The device this plan turns notifications on or off for, if it does either.
+    var deviceChange: APNsDeviceChange? {
+        guard let mutation = queuedMutation ?? offlineFallbackMutation, let deviceID = mutation.stringValue("deviceId") else {
+            return nil
+        }
+        return APNsDeviceChange(deviceID: deviceID, isOn: mutation.queueableKind == .apnsDeviceRegister)
+    }
+
     func queuePreflightDecision(queuedMutations: [NativeQueuedMutation]) -> NotificationAPNsActionQueuePreflightDecision? {
         if let queuedMutation {
             return .queueMutation(queuedMutation, drainImmediately: false)
@@ -290,12 +304,17 @@ public struct NotificationAPNsSurfaceViewModel: Sendable {
         )
     }
 
+    /// `checked` is what the system says now, which wins over the permission this data was saved with.
+    public func permissionDeniedBanner(checked: APNsPermissionState?) -> NotificationAPNsPermissionBanner? {
+        checked.map(Self.permissionDeniedBanner(for:)) ?? permissionDeniedBanner
+    }
+
     private static func permissionDeniedBanner(for state: APNsPermissionState) -> NotificationAPNsPermissionBanner? {
         switch state {
         case .denied:
             return NotificationAPNsPermissionBanner(
                 title: "Notifications are off in System Settings",
-                message: "Turn on notifications for Spoonjoy in System Settings, then register this device again.",
+                message: "Spoonjoy can't send anything to this device until you allow its notifications there.",
                 actionTitle: "Open System Settings"
             )
         case .authorized, .notDetermined:

@@ -605,7 +605,7 @@ write_design_review_success() {
       manifest["settingsSections"] = if settings_focus == "signed-out"
                                        ["Session", "Environment", "Offline"]
                                      elsif settings_focus == "notifications"
-                                       ["Notifications", "This Device", "Push Delivery", "Notification Sync", "Agent Access", "Offline"]
+                                       ["Notifications", "This Device", "Notification Sync", "Agent Access", "Offline"]
                                      else
                                        ["Profile", "Security", "Environment", "Offline"]
                                      end
@@ -1911,7 +1911,7 @@ validate_screenshot_surface_proof() {
     abort("#{platform} screenshot proof sections must be an array") unless sections.is_a?(Array)
     if screenshot_route == "settings"
       required_sections = if expected_focus == "notifications"
-                            ["This Device", "Push Delivery", "Notification Sync", "Agent Access"]
+                            ["This Device", "Notification Sync", "Agent Access"]
                           elsif expected_focus == "signed-out"
                             ["Session", "Environment", "Offline"]
                           else

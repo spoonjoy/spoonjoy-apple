@@ -21,7 +21,6 @@ struct SettingsAuthSurfaceContractTests {
                     "notificationActionFailureBanner",
                     "notificationActionErrorMessage(for:",
                     "notificationActionDiagnosticCode(for:",
-                    "Notification permission could not be checked.",
                     "Device notifications could not be updated."
                 ],
                 "Apps/Spoonjoy/Shared/Native/NotificationAPNsDeviceBridge.swift": [
@@ -63,7 +62,6 @@ struct SettingsAuthSurfaceContractTests {
                     "\"Session\"",
                     "\"Sign In\"",
                     "\"This Device\"",
-                    "\"Push Delivery\"",
                     "\"Notification Sync\"",
                     "\"Turn On for This Device\"",
                     "\"Open System Settings\"",
@@ -71,14 +69,12 @@ struct SettingsAuthSurfaceContractTests {
                     "\"APNs device controls\"",
                     "\"notification sync status\"",
                     "\"NotificationAPNsSettingsView\"",
-                    "\"AppleDeveloperProgramBlockerView\"",
                     "\"NotificationDiagnosticsDisclosure\""
                 ],
                 "scripts/validate-design-review.rb": [
                     "\"Session\"",
                     "\"Sign In\"",
                     "\"This Device\"",
-                    "\"Push Delivery\"",
                     "\"Notification Sync\"",
                     "\"session handoff controls\"",
                     "\"APNs device controls\"",
@@ -101,7 +97,6 @@ struct SettingsAuthSurfaceContractTests {
                     "\"Sign In\"",
                     "\"Agent Access\"",
                     "\"This Device\"",
-                    "\"Push Delivery\"",
                     "\"Notification Sync\""
                 ],
                 "scripts/capture-native-screenshot-matrix.sh": [
