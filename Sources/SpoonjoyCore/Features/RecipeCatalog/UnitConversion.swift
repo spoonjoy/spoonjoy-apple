@@ -126,6 +126,9 @@ public enum UnitConversion {
         uniqueKeysWithValues: units.flatMap { named in named.names.map { ($0, named.unit) } }
     )
 
+    /// Every name a recipe writes a convertible unit with (lower-case, without dots), and its unit's slug.
+    static let unitNames: [String: String] = unitsByName.mapValues(\.slug)
+
     /// The convertible unit a recipe's unit text names, or nil for a unit that is counted, loose or unknown.
     public static func resolveUnit(_ text: String?) -> KnownUnit? {
         let trimmed = text?.trimmingCharacters(in: javaScriptWhitespace) ?? ""

@@ -71,6 +71,29 @@ struct IngredientTextParserTests {
         }
     }
 
+    // Web's "reads every unit in the unit table" (test/lib/ingredient-text-parser.test.ts), case for case.
+    @Test("every name in the unit table is read, and written in a form the table reads back", arguments: UnitConversion.unitNames.sorted { $0.key < $1.key })
+    func everyUnitName(name: String, slug: String) throws {
+        let unit = try #require(IngredientTextParser.measuredUnitWritten[slug])
+        #expect(UnitConversion.resolveUnit(unit)?.slug == slug)
+        func line(_ quantity: Double, _ name: String) -> ParsedIngredientLine {
+            ParsedIngredientLine(quantity: quantity, unit: unit, name: name, hadExplicitQuantity: true)
+        }
+        #expect(parsed("2 \(name) chicken stock") == line(2, "chicken stock"))
+        #expect(parsed("1 1/2 \(name) of milk") == line(1.5, "milk"))
+        #expect(parsed("½ \(name.uppercased()) flour, sifted") == line(0.5, "flour, sifted"))
+        #expect(parsed("- about 3 \(name). water") == line(3, "water"))
+    }
+
+    @Test("the lines cooks write", arguments: [
+        ("1 quart chicken stock", 1.0, "qt", "chicken stock"), ("8 fl. oz. cream", 8, "fl oz", "cream"),
+        ("1 UK pint ale", 1, "imperial pint", "ale"), ("500 mg saffron", 500, "mg", "saffron"),
+        ("1 kilo potatoes", 1, "kg", "potatoes"), ("2 T butter", 2, "tbsp", "butter"), ("2 t butter", 2, "whole", "t butter"),
+    ])
+    func linesCooksWrite(line: String, quantity: Double, unit: String, name: String) {
+        #expect(parsed(line) == ParsedIngredientLine(quantity: quantity, unit: unit, name: name, hadExplicitQuantity: true))
+    }
+
     @Test("countable items use whole, and of after a unit is dropped")
     func countableAndOf() {
         #expect(parsed("2 eggs") == ParsedIngredientLine(quantity: 2, unit: "whole", name: "eggs", hadExplicitQuantity: true))

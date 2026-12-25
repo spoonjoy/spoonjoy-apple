@@ -45,9 +45,9 @@ public enum IngredientTextParser {
 
         var unit = wholeUnit
         var tokens = rest.split(whereSeparator: \.isWhitespace).map(String.init)
-        if let first = tokens.first, let canonical = canonicalUnit(first) {
-            unit = canonical
-            tokens.removeFirst()
+        if let found = leadingUnit(tokens) {
+            unit = found.unit
+            tokens.removeFirst(found.words)
             if tokens.first?.lowercased() == "of" {
                 tokens.removeFirst()
             }
@@ -153,23 +153,36 @@ public enum IngredientTextParser {
 
     // MARK: - Units
 
-    private static func canonicalUnit(_ token: String) -> String? {
-        let key = token.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,"))
-        return unitAliases[key]
+    /// The unit the line's first words name, longest name first, and how many words it took.
+    private static func leadingUnit(_ tokens: [String]) -> (unit: String, words: Int)? {
+        // A capital T is the tablespoon of handwritten cards; a lower-case t could be either spoon.
+        if tokens.first == "T" {
+            return ("tbsp", 1)
+        }
+        for words in stride(from: min(longestUnitWords, tokens.count), to: 0, by: -1) {
+            let name = tokens.prefix(words).joined(separator: " ").lowercased()
+                .replacingOccurrences(of: ".", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: ","))
+            if let unit = unitAliases[name] {
+                return (unit, words)
+            }
+        }
+        return nil
     }
 
+    /// How each unit `UnitConversion` can convert is written once parsed, as web's `MEASURED_UNIT_WRITTEN` has it.
+    static let measuredUnitWritten: [String: String] = [
+        "teaspoon": "tsp", "tablespoon": "tbsp", "us-fluid-ounce": "fl oz", "cup": "cup", "us-pint": "pt",
+        "us-quart": "qt", "us-gallon": "gal", "imperial-fluid-ounce": "imperial fl oz", "imperial-pint": "imperial pint",
+        "milliliter": "ml", "centiliter": "cl", "deciliter": "dl", "liter": "l", "milligram": "mg", "gram": "g",
+        "kilogram": "kg", "ounce": "oz", "pound": "lb",
+    ]
+
+    /// Every name `UnitConversion` reads, so a unit Spoonjoy can convert is one the parser reads, then the counted
+    /// units, which don't convert.
     private static let unitAliases: [String: String] = {
-        var aliases: [String: String] = [:]
-        let groups: [String: [String]] = [
-            "cup": ["cup", "cups"],
-            "tbsp": ["tbsp", "tbsps", "tbs", "tbl", "tablespoon", "tablespoons"],
-            "tsp": ["tsp", "tsps", "teaspoon", "teaspoons"],
-            "oz": ["oz", "ounce", "ounces"],
-            "lb": ["lb", "lbs", "pound", "pounds"],
-            "g": ["g", "gram", "grams"],
-            "kg": ["kg", "kilogram", "kilograms"],
-            "ml": ["ml", "milliliter", "milliliters", "millilitre", "millilitres"],
-            "l": ["l", "liter", "liters", "litre", "litres"],
+        var aliases = UnitConversion.unitNames.compactMapValues { measuredUnitWritten[$0] }
+        let counted: [String: [String]] = [
             "clove": ["clove", "cloves"],
             "pinch": ["pinch", "pinches"],
             "dash": ["dash", "dashes"],
@@ -186,11 +199,14 @@ public enum IngredientTextParser {
             "medium": ["medium"],
             "large": ["large"],
         ]
-        for (canonical, names) in groups {
+        for (canonical, names) in counted {
             for name in names {
                 aliases[name] = canonical
             }
         }
         return aliases
     }()
+
+    /// The most words a unit name has ("imperial fl oz").
+    private static let longestUnitWords = unitAliases.keys.map { $0.split(separator: " ").count }.max() ?? 1
 }
