@@ -676,13 +676,17 @@ module AppStoreListing
     # for each platform fits the staging job's 30.
     SCREENSHOT_CHECKS = 36
     SCREENSHOT_CHECK_SECONDS = 10
+    # Checks that hang stop here instead, so the run still says what it couldn't read.
+    SCREENSHOT_CHECK_LIMIT = 8 * 60
 
-    def initialize(client, app_id, log: $stdout, sleeper: ->(seconds) { sleep(seconds) })
+    def initialize(client, app_id, log: $stdout, sleeper: ->(seconds) { sleep(seconds) },
+                   clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
       @client = client
       @app_id = app_id
       @refs = {}
       @log = log
       @sleeper = sleeper
+      @clock = clock
       @unproven_sets = []
     end
 
@@ -889,7 +893,10 @@ module AppStoreListing
       waiting = @unproven_sets
       @unproven_sets = []
       problems = {}
+      started = @clock.call
       SCREENSHOT_CHECKS.times do |check|
+        break if @clock.call - started > SCREENSHOT_CHECK_LIMIT
+
         @sleeper.call(SCREENSHOT_CHECK_SECONDS) if check.positive?
         waiting = waiting.reject do |set|
           shots = @client.get_all("/v1/appScreenshotSets/#{set['id']}/appScreenshots")
