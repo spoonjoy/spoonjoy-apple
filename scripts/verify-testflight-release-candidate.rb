@@ -28,7 +28,7 @@ end
 class LiveCandidateEvidence
   # Seconds to wait before each new try of a read that GitHub answered with its own outage (#471).
   RETRY_WAITS = [5, 15, 30].freeze
-  OUTAGE = /HTTP 5\d\d|timeout|timed out|connection reset|unexpected EOF|TLS handshake/i
+  OUTAGE = /HTTP 5\d\d|returned error: 5\d\d|timeout|timed out|connection re(set|fused)|\bEOF\b|TLS handshake|error connecting to|could not resolve host/i
 
   def initialize(repository:, output_dir:, runner: CommandRunner.new, sleeper: ->(seconds) { sleep(seconds) })
     @sleeper = sleeper
@@ -50,7 +50,7 @@ class LiveCandidateEvidence
     commit_present = @runner.capture(
       "git", "cat-file", "-e", "#{main_sha}^{commit}", allowed_statuses: [0, 1, 128]
     ).status.zero?
-    @runner.capture("git", "fetch", "--no-tags", "--quiet", "origin", main_sha) unless commit_present
+    retrying { @runner.capture("git", "fetch", "--no-tags", "--quiet", "origin", main_sha) } unless commit_present
     result = @runner.capture(
       "git", "merge-base", "--is-ancestor", source_sha, main_sha,
       allowed_statuses: [0, 1]

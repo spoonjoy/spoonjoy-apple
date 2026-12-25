@@ -44,6 +44,8 @@ module AppStoreListing
   APP_LEVEL_PLATFORM = "IOS"
 
   class Error < StandardError; end
+  # App Store Connect's own trouble, or too many requests: asking again later can work.
+  class Unavailable < Error; end
 
   # Width, height and whether a PNG can carry transparency (an alpha channel or a tRNS chunk).
   PngInfo = Struct.new(:width, :height, :alpha, keyword_init: true)
@@ -256,7 +258,14 @@ module AppStoreListing
 
       existing = version.dig("screenshotSets", spec["displayType"])
       checksums = files.map { |file| file["checksum"] }
-      next if existing && existing["checksums"] == checksums
+      if existing && existing["checksums"] == checksums && !existing.fetch("states", []).include?("FAILED")
+        next if existing.fetch("states", []).all?("COMPLETE")
+
+        # An earlier staging uploaded these and App Store Connect was still working on them.
+        steps << { "action" => "check_screenshots", "summary" => "Check that the #{spec['displayType']} screenshots finish processing",
+                   "displayType" => spec["displayType"], "setId" => existing["id"], "files" => files }
+        next
+      end
 
       steps << { "action" => "sync_screenshots",
                  "summary" => "Replace #{spec['displayType']} screenshots with #{files.length} from #{folder}",
@@ -484,7 +493,8 @@ module AppStoreListing
       end
       response = Net::HTTP.start(uri.host, uri.port, use_ssl: true, read_timeout: 120) { |http| http.request(req) }
       unless response.is_a?(Net::HTTPSuccess)
-        raise Error, "#{klass::METHOD} #{path} answered HTTP #{response.code}: #{self.class.error_detail(response.body)}"
+        failure = response.code.match?(/\A(5\d\d|429)\z/) ? Unavailable : Error
+        raise failure, "#{klass::METHOD} #{path} answered HTTP #{response.code}: #{self.class.error_detail(response.body)}"
       end
       response.body.to_s.empty? ? {} : JSON.parse(response.body)
     end
@@ -560,7 +570,8 @@ module AppStoreListing
         @client.get_all("/v1/appStoreVersionLocalizations/#{localization['id']}/appScreenshotSets").each do |set|
           shots = @client.get_all("/v1/appScreenshotSets/#{set['id']}/appScreenshots")
           sets[set.dig("attributes", "screenshotDisplayType")] = {
-            "id" => set["id"], "checksums" => shots.map { |shot| shot.dig("attributes", "sourceFileChecksum") }
+            "id" => set["id"], "checksums" => shots.map { |shot| shot.dig("attributes", "sourceFileChecksum") },
+            "states" => shots.map { |shot| shot.dig("attributes", "assetDeliveryState", "state") }
           }
         end
       end
@@ -661,8 +672,9 @@ module AppStoreListing
 
   # Applies plan steps. "$version" and "$version_localization" refer to objects created earlier in the run.
   class Executor
-    # App Store Connect works on uploaded screenshots for a while before it calls them COMPLETE.
-    SCREENSHOT_CHECKS = 60
+    # Apple says it works on an uploaded screenshot for up to a few minutes before calling it COMPLETE. Six minutes
+    # for each platform fits the staging job's 30.
+    SCREENSHOT_CHECKS = 36
     SCREENSHOT_CHECK_SECONDS = 10
 
     def initialize(client, app_id, log: $stdout, sleeper: ->(seconds) { sleep(seconds) })
@@ -671,7 +683,7 @@ module AppStoreListing
       @refs = {}
       @log = log
       @sleeper = sleeper
-      @replaced_sets = []
+      @unproven_sets = []
     end
 
     def run(steps)
@@ -679,7 +691,7 @@ module AppStoreListing
         @log.puts AppStoreListing.describe([step]).first
         send("apply_#{step.fetch('action')}", step)
       end
-      verify_replaced_sets
+      verify_screenshot_sets
     end
 
     private
@@ -852,7 +864,7 @@ module AppStoreListing
         })
         set_id = body.dig("data", "id")
       end
-      step["files"].each do |file|
+      ids = step["files"].map do |file|
         bytes = File.binread(file["path"])
         reservation = @client.post("/v1/appScreenshots", data: {
           type: "appScreenshots", attributes: { fileName: File.basename(file["path"]), fileSize: bytes.bytesize },
@@ -862,39 +874,55 @@ module AppStoreListing
         @client.patch("/v1/appScreenshots/#{reservation['id']}", data: {
           type: "appScreenshots", id: reservation["id"], attributes: { uploaded: true, sourceFileChecksum: file["checksum"] }
         })
+        reservation["id"]
       end
-      @replaced_sets << { "id" => set_id, "displayType" => step["displayType"], "checksums" => step["files"].map { |file| file["checksum"] } }
+      @unproven_sets << step.slice("displayType", "files").merge("id" => set_id, "uploaded" => ids)
     end
 
-    # Reads every replaced set back until App Store Connect holds exactly what was uploaded. The iPhone Duo set once
+    def apply_check_screenshots(step)
+      @unproven_sets << step.slice("displayType", "files").merge("id" => step["setId"])
+    end
+
+    # Reads every set it uploaded back until App Store Connect holds exactly what was uploaded. The iPhone Duo set once
     # didn't stick while staging reported success (#515), so a set that doesn't match fails, and says what it holds.
-    def verify_replaced_sets
-      waiting = @replaced_sets
-      @replaced_sets = []
+    def verify_screenshot_sets
+      waiting = @unproven_sets
+      @unproven_sets = []
       problems = {}
       SCREENSHOT_CHECKS.times do |check|
         @sleeper.call(SCREENSHOT_CHECK_SECONDS) if check.positive?
         waiting = waiting.reject do |set|
-          shots = @client.get_all("/v1/appScreenshotSets/#{set['id']}/appScreenshots").map { |shot| shot["attributes"] }
-          states = shots.map { |shot| shot.dig("assetDeliveryState", "state") }
-          stuck = shots.map { |shot| shot["sourceFileChecksum"] } == set["checksums"] && states.all?("COMPLETE")
-          problems[set["displayType"]] = screenshot_problem(set, shots) unless stuck
-          problems.delete(set["displayType"]) if stuck
-          stuck || states.include?("FAILED")
+          shots = @client.get_all("/v1/appScreenshotSets/#{set['id']}/appScreenshots")
+          problems[set["displayType"]] = screenshot_problem(set, shots)
+          problems[set["displayType"]].nil? || shots.any? { |shot| refused?(set, shot) }
+        rescue Unavailable, IOError, SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError => e
+          # The uploads worked; only this look at them didn't, so look again.
+          problems[set["displayType"]] = "#{set['displayType']} could not be read back: #{e.message}."
+          false
         end
         break if waiting.empty?
       end
-      raise Error, "Screenshots did not stick. #{problems.values.join(' ')}" unless problems.empty?
+      raise Error, "Screenshots did not stick. #{problems.values.compact.join(' ')}" if problems.values.any?
     end
 
+    # FAILED is final for a screenshot of ours. One we deleted may still be listed for a moment, and doesn't count.
+    def refused?(set, shot)
+      shot.dig("attributes", "assetDeliveryState", "state") == "FAILED" && (set["uploaded"].nil? || set["uploaded"].include?(shot["id"]))
+    end
+
+    # What is wrong with a set, or nil when App Store Connect holds exactly its files, all processed.
     def screenshot_problem(set, shots)
-      held = shots.map do |shot|
+      wanted = set["files"].map { |file| file["checksum"] }
+      held = shots.map { |shot| shot["attributes"] }
+      return if held.map { |shot| [shot["sourceFileChecksum"], shot.dig("assetDeliveryState", "state")] } == wanted.map { |sum| [sum, "COMPLETE"] }
+
+      described = held.map do |shot|
         errors = Array(shot.dig("assetDeliveryState", "errors")).map { |error| error["description"] || error["code"] }
         ["#{shot['fileName']}: #{shot.dig('assetDeliveryState', 'state') || 'no state'}",
          "checksum #{shot['sourceFileChecksum'] || 'none'}", *errors].join(", ")
       end
-      "#{set['displayType']} should hold #{set['checksums'].length} (#{set['checksums'].join(', ')}) and holds " \
-        "#{shots.length}#{held.empty? ? '' : " (#{held.join('; ')})"}."
+      "#{set['displayType']} should hold #{wanted.length} (#{wanted.join(', ')}) and holds " \
+        "#{held.length}#{held.empty? ? '' : " (#{described.join('; ')})"}."
     end
   end
 end

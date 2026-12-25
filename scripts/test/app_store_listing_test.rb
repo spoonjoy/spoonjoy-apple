@@ -726,20 +726,29 @@ class AppStoreListingTest < Minitest::Test
   end
 
   # Holds one iPhone Duo set. Each read after the upload gets the next of `reads`, and the last one again after that.
+  # A read that is an error is raised.
   class FakeScreenshotClient
-    def initialize(*reads)
+    attr_reader :deleted
+
+    def initialize(*reads, uploaded: false)
       @reads = reads
-      @uploaded = false
+      @uploaded = uploaded
+      @deleted = []
     end
 
     def get_all(_path, _query = {})
-      return [] unless @uploaded
+      return [{ "id" => "old" }] unless @uploaded
 
-      (@reads.length > 1 ? @reads.shift : @reads.first).map { |attributes| { "attributes" => attributes } }
+      read = @reads.length > 1 ? @reads.shift : @reads.first
+      read.is_a?(Exception) ? raise(read) : read
+    end
+
+    def delete(path)
+      @deleted << path
     end
 
     def post(_path, _body)
-      { "data" => { "id" => "shot", "attributes" => { "uploadOperations" => [] } } }
+      { "data" => { "id" => "new", "attributes" => { "uploadOperations" => [] } } }
     end
 
     def patch(_path, _body)
@@ -747,40 +756,82 @@ class AppStoreListingTest < Minitest::Test
     end
   end
 
-  def shot(state, checksum: "abc", errors: [])
-    { "fileName" => "outer-01.png", "sourceFileChecksum" => checksum, "assetDeliveryState" => { "state" => state, "errors" => errors } }
+  def shot(state, checksum: "abc", errors: [], id: "new")
+    { "id" => id, "attributes" => { "fileName" => "outer-01.png", "sourceFileChecksum" => checksum,
+                                    "assetDeliveryState" => { "state" => state, "errors" => errors } } }
   end
 
-  def replace_duo_set(*reads)
+  # [the failure or nil, how many times it waited]
+  def run_duo_step(client, step)
     waits = 0
-    Dir.mktmpdir do |dir|
-      path = File.join(dir, "outer-01.png")
-      File.binwrite(path, "abc")
-      step = { "action" => "sync_screenshots", "summary" => "Replace", "displayType" => "APP_IPHONE_DUO", "setId" => "set1",
-               "localizationId" => "vl", "files" => [{ "path" => path, "checksum" => "abc" }] }
-      AppStoreListing::Executor.new(FakeScreenshotClient.new(*reads), "app1", log: StringIO.new, sleeper: ->(_) { waits += 1 }).run([step])
-    end
+    AppStoreListing::Executor.new(client, "app1", log: StringIO.new, sleeper: ->(_) { waits += 1 }).run([step])
     [nil, waits]
   rescue AppStoreListing::Error => e
     [e.message, waits]
   end
 
+  def replace_duo_set(*reads)
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "outer-01.png")
+      File.binwrite(path, "abc")
+      run_duo_step(FakeScreenshotClient.new(*reads),
+                   { "action" => "sync_screenshots", "summary" => "Replace", "displayType" => "APP_IPHONE_DUO", "setId" => "set1",
+                     "localizationId" => "vl", "files" => [{ "path" => path, "checksum" => "abc" }] })
+    end
+  end
+
   def test_a_replaced_set_is_staged_once_apple_holds_it
     assert_equal [nil, 0], replace_duo_set([shot("COMPLETE")])
-    assert_equal [nil, 2], replace_duo_set([], [shot("UPLOAD_COMPLETE", checksum: nil)], [shot("COMPLETE")])
+    assert_equal [nil, 3], replace_duo_set([], [shot("UPLOAD_COMPLETE", checksum: nil)], [shot("UPLOAD_COMPLETE")], [shot("COMPLETE")])
   end
 
   def test_a_set_that_does_not_stick_fails_and_says_what_apple_holds
-    message, waits = replace_duo_set([shot("COMPLETE", checksum: "old")])
-    assert_equal 59, waits
-    assert_equal "Screenshots did not stick. APP_IPHONE_DUO should hold 1 (abc) and holds 1 (outer-01.png: COMPLETE, checksum old).", message
-    message, waits = replace_duo_set([])
-    assert_equal ["Screenshots did not stick. APP_IPHONE_DUO should hold 1 (abc) and holds 0.", 59], [message, waits]
+    waits = AppStoreListing::Executor::SCREENSHOT_CHECKS - 1
+    assert_equal ["Screenshots did not stick. APP_IPHONE_DUO should hold 1 (abc) and holds 1 (outer-01.png: COMPLETE, checksum old).", waits],
+                 replace_duo_set([shot("COMPLETE", checksum: "old")])
+    assert_equal ["Screenshots did not stick. APP_IPHONE_DUO should hold 1 (abc) and holds 0.", waits], replace_duo_set([])
   end
 
-  def test_a_screenshot_apple_refuses_fails_at_once
+  def test_a_screenshot_apple_refuses_fails_at_once_but_a_deleted_one_does_not
     message, waits = replace_duo_set([shot("FAILED", errors: [{ "code" => "IMAGE_INCORRECT_DIMENSIONS" }])])
     assert_equal 0, waits
     assert_includes message, "outer-01.png: FAILED, checksum abc, IMAGE_INCORRECT_DIMENSIONS"
+    assert_equal [nil, 1], replace_duo_set([shot("FAILED", id: "old"), shot("UPLOAD_COMPLETE")], [shot("COMPLETE")])
+  end
+
+  def test_an_outage_while_checking_does_not_fail_a_good_staging
+    outage = AppStoreListing::Unavailable.new("GET answered HTTP 502")
+    assert_equal [nil, 2], replace_duo_set(outage, Errno::ECONNRESET.new, [shot("COMPLETE")])
+    assert_includes replace_duo_set(outage).first, "APP_IPHONE_DUO could not be read back: GET answered HTTP 502."
+    assert_equal ["GET answered HTTP 403", 0], replace_duo_set(AppStoreListing::Error.new("GET answered HTTP 403"))
+  end
+
+  # The step a second staging plans for a set whose checksums already match.
+  def replanned(states)
+    client = Class.new(FakeVersionClient) do
+      define_method(:get_all) do |path, query = {}|
+        case path
+        when %r{/appStoreVersionLocalizations$} then [{ "id" => "vl", "attributes" => { "locale" => "en-US" } }]
+        when %r{/appScreenshotSets$} then [{ "id" => "set1", "attributes" => { "screenshotDisplayType" => "APP_IPHONE_67" } }]
+        when %r{/appScreenshots$}
+          states.map { |state| { "attributes" => { "sourceFileChecksum" => "c1", "assetDeliveryState" => { "state" => state } } } }
+        else super(path, query)
+        end
+      end
+    end.new
+    version = AppStoreListing::Reader.new(client, listing).send(:version)
+    AppStoreListing.plan(listing: listing, snapshot: empty_snapshot.merge("version" => version), screenshots: shots, secrets: {})
+                   .select { |step| step["displayType"] == "APP_IPHONE_67" }
+  end
+
+  def test_staging_again_replaces_a_refused_set_and_checks_one_still_processing
+    assert_equal [], replanned(["COMPLETE"])
+    assert_equal ["sync_screenshots"], replanned(["FAILED"]).map { |step| step["action"] }
+    check = replanned(["UPLOAD_COMPLETE"])
+    assert_equal ["check_screenshots"], check.map { |step| step["action"] }
+
+    client = FakeScreenshotClient.new([shot("UPLOAD_COMPLETE", checksum: "c1")], [shot("COMPLETE", checksum: "c1")], uploaded: true)
+    assert_equal [nil, 1], run_duo_step(client, check.first)
+    assert_equal [], client.deleted
   end
 end
