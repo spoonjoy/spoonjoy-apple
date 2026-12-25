@@ -70,11 +70,11 @@ struct NativeSyncEngineTests {
         #expect(envelope.data.freshness.environment == .preview)
     }
 
-    @Test("sync engine scopes broad preview freshness to the configured preview host")
-    func syncEngineScopesBroadPreviewFreshnessToConfiguredPreviewHost() async throws {
+    @Test("a kitchen synced from a server known by its address is kept under that address, whatever the server calls itself", arguments: ["preview", "local", "production"])
+    func syncEngineKeepsAKitchenUnderItsServersAddress(serverEnvironment: String) async throws {
         let previewEnvelopeData = Data(
             String(decoding: Self.nativeSyncEnvelope, as: UTF8.self)
-                .replacingOccurrences(of: #""environment": "local""#, with: #""environment": "preview""#)
+                .replacingOccurrences(of: #""environment": "local""#, with: "\"environment\": \"\(serverEnvironment)\"")
                 .utf8
         )
         let syncData = try APIEnvelope<NativeSyncData>.decode(previewEnvelopeData).data
