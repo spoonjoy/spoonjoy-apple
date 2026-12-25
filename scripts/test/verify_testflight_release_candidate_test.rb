@@ -132,9 +132,9 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   end
 
   # Is this job's rerun behind a newer run whose attempts ended the given upload step this way?
-  def overtaken?(*conclusions, attempt: 2, number: 11, step: "Publish exact candidate to Spoonjoy Internal", job: "publish-internal")
+  def overtaken?(*conclusions, attempt: 2, number: 11, status: "completed", step: "Publish exact candidate to Spoonjoy Internal", job: "publish-internal")
     replies = { "repos/o/r/actions/workflows/testflight.yml/runs" => { "workflow_runs" => [{ "id" => 5, "run_number" => number }] },
-                "repos/o/r/actions/runs/5/jobs" => { "jobs" => conclusions.map { |ended| { "steps" => [{ "name" => step, "conclusion" => ended }] } } } }
+                "repos/o/r/actions/runs/5/jobs" => { "jobs" => conclusions.map { |ended| { "steps" => [{ "name" => step, "status" => status, "conclusion" => ended }] } } } }
     runner = Object.new
     runner.define_singleton_method(:capture) do |*arguments|
       raise "jobs of every attempt" if arguments[4].end_with?("/jobs") && !arguments.include?("filter=all")
@@ -153,6 +153,8 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     assert overtaken?("failure"), "it may have uploaded before it failed"
     refute overtaken?("success", attempt: 1), "a first attempt started as main's newest, and runs go one at a time"
     refute overtaken?, "a run replaced while it waited has no jobs"
+    assert overtaken?(nil, status: "in_progress"), "its Mac died while uploading"
+    refute overtaken?(nil, status: "pending"), "it never reached the upload"
     refute overtaken?("skipped", nil)
     refute overtaken?("success", number: 9)
     refute overtaken?("success", job: "publish-mac-app-store"), "only its iPhone build went out"

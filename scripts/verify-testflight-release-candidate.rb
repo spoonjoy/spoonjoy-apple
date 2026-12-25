@@ -82,7 +82,8 @@ class LiveCandidateEvidence
     runs.select { |run| run["run_number"] > Integer(ENV.fetch("GITHUB_RUN_NUMBER")) }.any? do |run|
       gh_json("repos/#{@repository}/actions/runs/#{run.fetch('id')}/jobs", "-f", "filter=all", "-f", "per_page=100").fetch("jobs")
         .flat_map { |job| job["steps"] || [] }
-        .any? { |step| step["name"] == upload && ![nil, "skipped"].include?(step["conclusion"]) }
+        # A step whose Mac died stays in progress for good (#558).
+        .any? { |step| step["name"] == upload && (step["status"] == "in_progress" || ![nil, "skipped"].include?(step["conclusion"])) }
     end
   end
 
