@@ -183,6 +183,16 @@ struct ShellNavigationDriver {
         grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: window.maxY - start.midY - 20)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
+    /// Waits until the element has stopped moving, so a touch aimed at its frame lands on it.
+    func waitUntilStill(_ element: XCUIElement) -> Bool {
+        var last = CGRect.null
+        return waitUntil(10) {
+            Thread.sleep(forTimeInterval: 0.3)
+            defer { last = element.frame }
+            return element.frame == last
+        }
+    }
+
     func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         repeat {
