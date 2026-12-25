@@ -48,6 +48,13 @@ private enum APIResponseEnvelope<Value: Decodable & Equatable>: Decodable {
         let message: String
         let status: Int
         let details: [String: JSONValue]?
+
+        /// What is wrong with the first field the server turned down, where `message` only says that some are invalid.
+        var refusedField: String? {
+            guard case .object(let fields)? = details?["fieldErrors"],
+                  case .string(let reason)? = fields.min(by: { $0.key < $1.key })?.value else { return nil }
+            return reason
+        }
     }
 
     init(from decoder: Decoder) throws {
@@ -68,7 +75,7 @@ private enum APIResponseEnvelope<Value: Decodable & Equatable>: Decodable {
                 APIError(
                     requestID: requestID,
                     code: error.code,
-                    message: error.message,
+                    message: error.refusedField ?? error.message,
                     status: error.status,
                     retryAfterSeconds: error.details?["retryAfterSeconds"]?.intValue,
                     details: error.details ?? [:]
