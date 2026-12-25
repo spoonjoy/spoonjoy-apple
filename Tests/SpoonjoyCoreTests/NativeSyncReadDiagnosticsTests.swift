@@ -33,12 +33,12 @@ struct NativeSyncReadDiagnosticsTests {
         #expect(NativeSyncReadDiagnostics.isRequested(environment: [NativeSyncReadDiagnostics.environmentKey: "0"]) == false)
     }
 
-    @Test("a chosen server's sync labelled local, preview or production is told apart")
+    @Test("a chosen server's sync is filed under its address, whether the server calls itself local, preview or production")
     func serverEnvironmentLabelIsToldApart() async throws {
         let local = NativeSyncReadDiagnostics()
         local.enable()
         try await Self.bootstrap(serverEnvironment: .local, reads: local)
-        #expect(local.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server said local yes, relabelled no, environment matches after relabelling no, server account matches yes | stored: not read | shown: not shown")
+        #expect(local.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server said local yes, relabelled yes, environment matches after relabelling yes, server account matches yes | stored: not read | shown: not shown")
 
         let preview = NativeSyncReadDiagnostics()
         preview.enable()
@@ -48,7 +48,7 @@ struct NativeSyncReadDiagnosticsTests {
         let production = NativeSyncReadDiagnostics()
         production.enable()
         try await Self.bootstrap(serverEnvironment: .production, reads: production)
-        #expect(production.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server said local no, relabelled no, environment matches after relabelling no, server account matches yes | stored: not read | shown: not shown")
+        #expect(production.summary == "sync: started 1, decoded 1, failed 0 (last: none), recipes received 1, recipes applied 1, server said local no, relabelled yes, environment matches after relabelling yes, server account matches yes | stored: not read | shown: not shown")
     }
 
     @Test("the reload says whether the stored kitchen matched and what Mine lists, with no identifiers")

@@ -35,11 +35,11 @@ public struct NativeSyncFreshness: Decodable, Equatable, Sendable {
 }
 
 extension NativeSyncData {
+    /// The page filed under the server the app talks to. The app keys a preview or a server the cook chose by its
+    /// address, while the server only knows its own kind: `preview`, or `local` or `production` for a self-hosted one
+    /// (#536). A page left under the server's own word is stored where the kitchen never looks, so it shows empty.
     func scoped(to environment: NativeCacheEnvironment?) -> NativeSyncData {
-        guard let environment,
-              freshness.environment == .preview,
-              environment.isPreview,
-              freshness.environment != environment else {
+        guard let environment, case .previewHost = environment else {
             return self
         }
         return NativeSyncData(

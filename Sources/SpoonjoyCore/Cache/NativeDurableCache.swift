@@ -47,15 +47,6 @@ public enum NativeCacheEnvironment: Codable, Equatable, Hashable, Sendable {
         return normalized.isEmpty ? .preview : .previewHost(normalized)
     }
 
-    public var isPreview: Bool {
-        switch self {
-        case .preview, .previewHost:
-            true
-        case .production, .local:
-            false
-        }
-    }
-
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         self.init(rawValue: try container.decode(String.self))
