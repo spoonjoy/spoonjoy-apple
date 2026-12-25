@@ -38,7 +38,8 @@ class PickMacRunnerTest < Minitest::Test
 
   def test_app_bundle_uses_the_local_mac_only_when_picked
     job = native.fetch("jobs").fetch("app-bundle")
-    assert_equal "${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}", job.fetch("runs-on")
+    assert_equal "${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || " \
+                 "needs.mac-runner.outputs.mac == 'borrowed' && 'ubuntu-24.04' || 'xcode-27' }}", job.fetch("runs-on")
     assert_equal "mac-runner", job.fetch("needs")
     assert job.fetch("if").start_with?("${{ !cancelled()"), "App bundle runs even when Mac runner fails"
   end
@@ -53,6 +54,18 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "runner.environment == 'self-hosted'", local["if"]
   end
 
+  def test_a_run_that_finds_the_local_mac_out_borrows_one_when_it_can
+    pick = lambda do |can_borrow|
+      Dir.mktmpdir do |dir|
+        output = File.join(dir, "output")
+        PickMacRunner.main({ "GITHUB_EVENT_NAME" => "pull_request", "GITHUB_OUTPUT" => output, "CAN_BORROW" => can_borrow }, out: StringIO.new)
+        File.read(output)
+      end
+    end
+    assert_equal "mac=borrowed\n", pick.call("true")
+    assert_equal "mac=hosted\n", pick.call("false"), "a fork's pull request sees no secrets"
+  end
+
   # A skipped job skips every job downstream whose if has no status function, so a Mac runner job skipped on pull
   # requests skipped all the optional jobs behind App bundle.
   def test_the_mac_runner_job_never_skips
@@ -63,8 +76,7 @@ class PickMacRunnerTest < Minitest::Test
   end
 
   def test_app_bundle_keeps_derived_data_in_runner_temp
-    steps = native.fetch("jobs").fetch("app-bundle").fetch("steps").map { |step| step["run"].to_s }.join("\n")
-    calls = steps.scan(/xcodebuild -project[^\n]*/)
+    calls = File.read(File.join(ROOT, "scripts/app-bundle.sh")).scan(/xcodebuild -project[^\n]*/)
     refute_empty calls
     calls.each { |call| assert_includes call, "-derivedDataPath \"$RUNNER_TEMP/DerivedData\"" }
   end

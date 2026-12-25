@@ -24,7 +24,7 @@ concurrency:
 # with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job finds it idle (a merge-queue run also waits behind one job there), and
-# on hosted xcode-27 otherwise. This repository is public: the pick sends only the merge queue, main
+# on one of ourostack's xcode-27 Macs otherwise (scripts/borrow-mac.rb), or here for a fork, which can't ask for one. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
@@ -139,6 +139,7 @@ jobs:
           ruby scripts/test/app_server_test.rb
           ruby scripts/test/macos_lanes_test.rb
           ruby scripts/test/pick_mac_runner_test.rb
+          ruby scripts/test/borrow_mac_test.rb
           ruby scripts/test/rerun_unplaced_mac_jobs_test.rb
           ruby scripts/test/fetch_swift_packages_test.rb
           ruby scripts/stage-app-store-listing.rb --validate-only
@@ -260,13 +261,15 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/pick-mac-runner.rb
           sparse-checkout-cone-mode: false
-      - name: Pick the local Mac or a hosted runner
+      - name: Pick the local Mac, a borrowed one or a hosted runner
         id: pick
         # A failed pick leaves the output empty, which means hosted: it never blocks App bundle.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           SPOONJOY_LOCAL_MAC: ${{ vars.SPOONJOY_LOCAL_MAC }}
+          # False in a fork's pull request, which sees no secrets: its build waits for a Mac of this organization's own.
+          CAN_BORROW: ${{ secrets.OURO_CURRENT_PRIVATE_KEY != '' && vars.OURO_CURRENT_CLIENT_ID != '' }}
         run: ruby scripts/pick-mac-runner.rb
 
   app-bundle:
@@ -277,12 +280,11 @@ jobs:
     # reruns Native on the same commit with App bundle. Re-running an old draft run replays draft: true, so it skips again.
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
-    timeout-minutes: 30
-    # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
-    # and the index store is only for editors. Warnings are errors in the project's own settings.
+    # borrowed: this job only waits, on Linux, while one of ourostack's Macs builds the commit (scripts/borrow-mac.rb).
+    runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || needs.mac-runner.outputs.mac == 'borrowed' && 'ubuntu-24.04' || 'xcode-27' }}
+    timeout-minutes: ${{ needs.mac-runner.outputs.mac == 'borrowed' && 180 || 30 }}
     env:
-      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO
+      COMPILE_JOURNEYS: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -301,33 +303,28 @@ jobs:
           echo /opt/homebrew/opt/ruby@3.3/bin >> "$GITHUB_PATH"
           /opt/homebrew/opt/ruby@3.3/bin/ruby -e 'abort "Ruby #{RUBY_VERSION} is not 3.3" unless RUBY_VERSION.start_with?("3.3.")'
       - uses: ./.github/actions/select-xcode
-      # Every xcodebuild here uses $RUNNER_TEMP/DerivedData, which the runner empties after each job, so the local
-      # Mac keeps no build products and never shares DerivedData with other work on it.
-      - name: Build iOS and macOS app bundles
+        if: needs.mac-runner.outputs.mac != 'borrowed'
+      - name: Build and check both apps
+        if: needs.mac-runner.outputs.mac != 'borrowed'
+        run: scripts/app-bundle.sh
+      - name: Sign in as the Ouro Current app
+        id: borrow
+        if: needs.mac-runner.outputs.mac == 'borrowed'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.OURO_CURRENT_CLIENT_ID }}
+          private-key: ${{ secrets.OURO_CURRENT_PRIVATE_KEY }}
+          owner: ourostack
+          repositories: spoonjoy-apple-builds
+          permission-contents: write
+      - name: Build and check both apps on a borrowed Mac
+        if: needs.mac-runner.outputs.mac == 'borrowed'
+        env:
+          BORROW_TOKEN: ${{ steps.borrow.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          ios_build_log="$RUNNER_TEMP/xcode-ios-build.log"
-          macos_build_log="$RUNNER_TEMP/xcode-macos-build.log"
-          # On a pull request the same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise
-          # build only in the optional Journeys job after the required checks (#532). The merge queue and main keep `build`.
-          ios_action="build"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then ios_action="build-for-testing -only-testing:SpoonjoyJourneys"; fi
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS $ios_action 2>&1 | tee "$ios_build_log"
-          ruby scripts/fail-on-warning.rb --log "$ios_build_log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_build_log"
-          ruby scripts/fail-on-warning.rb --log "$macos_build_log"
-      # The App Intents X-ray job reads the iOS app's App Intents metadata, Info.plist and any skills bundles; only
-      # this runner has the iOS 27 SDK to build them, so they travel as a small artifact.
-      - name: Collect the iOS app's App Intents metadata for the X-ray
-        run: |
-          set -euo pipefail
-          app="$(xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' -showBuildSettings -json 2>/dev/null | ruby -rjson -e 'settings = JSON.parse(STDIN.read).find { |entry| entry["target"] == "Spoonjoy iOS" }.fetch("buildSettings"); puts File.join(settings.fetch("BUILT_PRODUCTS_DIR"), settings.fetch("WRAPPER_NAME"))')"
-          out="$RUNNER_TEMP/xray-input/Spoonjoy.app"
-          mkdir -p "$out"
-          cp "$app/Info.plist" "$out/"
-          cp -R "$app/Metadata.appintents" "$out/"
-          (cd "$app" && find . -name '*.skillsbundle' -type d -prune -exec rsync -R -a {} "$out/" \;)
-          ls -R "$out" | head -40
+          ruby scripts/borrow-mac.rb run app-bundle journeys="$COMPILE_JOURNEYS"
+          mv "$RUNNER_TEMP/borrowed" "$RUNNER_TEMP/xray-input"
       # Siri only offers a phrase that names the app and whose placeholders are entities; this holds what Xcode compiled
       # to config/app-shortcuts.json, the list the device checklist reads out.
       - name: Check the App Shortcuts Siri can reach
@@ -339,47 +336,22 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           overwrite: true
-      # App Store review rejects an upload whose bundle has no privacy manifest (ITMS-91053).
-      - name: Check both app bundles ship the privacy manifest
-        run: |
-          set -euo pipefail
-          for spec in "Spoonjoy iOS|generic/platform=iOS Simulator|" "Spoonjoy macOS|generic/platform=macOS|Contents/Resources/"; do
-            IFS='|' read -r scheme destination resources <<<"$spec"
-            app="$(xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "$scheme" -configuration BootstrapDebug -destination "$destination" -showBuildSettings -json 2>/dev/null | ruby -rjson -e 'target = ARGV[0]; settings = JSON.parse(STDIN.read).find { |entry| entry["target"] == target }.fetch("buildSettings"); puts File.join(settings.fetch("BUILT_PRODUCTS_DIR"), settings.fetch("WRAPPER_NAME"))' "$scheme")"
-            manifest="$app/${resources}PrivacyInfo.xcprivacy"
-            if [ ! -f "$manifest" ]; then
-              echo "$scheme bundle is missing ${resources}PrivacyInfo.xcprivacy ($app)"
-              exit 1
-            fi
-            plutil -lint "$manifest"
-          done
-      # Web's typefaces render only where they are bundled: the iOS app, its cook timer widget and the Mac app each
-      # carry every face the type roles use, with its SIL Open Font License text.
-      - name: Check every bundle ships the fonts and their licences
-        run: |
-          set -euo pipefail
-          fonts=("Fraunces[SOFT,WONK,opsz,wght].ttf" "SourceSerif4[opsz,wght].ttf" IBMPlexSansCondensed-{Regular,Medium,SemiBold,Bold}.ttf OFL-{Fraunces,SourceSerif4,IBMPlexSansCondensed}.txt)
-          for spec in "Spoonjoy iOS|generic/platform=iOS Simulator|" "Spoonjoy iOS|generic/platform=iOS Simulator|PlugIns/SpoonjoyCookTimerWidget.appex/" "Spoonjoy macOS|generic/platform=macOS|Contents/Resources/"; do
-            IFS='|' read -r scheme destination resources <<<"$spec"
-            app="$(xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "$scheme" -configuration BootstrapDebug -destination "$destination" -showBuildSettings -json 2>/dev/null | ruby -rjson -e 'target = ARGV[0]; settings = JSON.parse(STDIN.read).find { |entry| entry["target"] == target }.fetch("buildSettings"); puts File.join(settings.fetch("BUILT_PRODUCTS_DIR"), settings.fetch("WRAPPER_NAME"))' "$scheme")"
-            for font in "${fonts[@]}"; do
-              if [ ! -f "$app/$resources$font" ]; then
-                echo "$scheme bundle is missing $resources$font ($app)"
-                exit 1
-              fi
-            done
-            echo "$scheme $resources: ${#fonts[@]} font and licence files"
-          done
-      - name: Build the shipping Release configuration (unsigned)
-        # TestFlight ships Release, so Release-only code (#if !DEBUG paths, iOS 27 minimums) must compile before release day.
-        run: |
-          set -euo pipefail
-          ios_release_log="$RUNNER_TEMP/xcode-ios-release-build.log"
-          macos_release_log="$RUNNER_TEMP/xcode-macos-release-build.log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration Release -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build 2>&1 | tee "$ios_release_log"
-          ruby scripts/fail-on-warning.rb --log "$ios_release_log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration Release -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_release_log"
-          ruby scripts/fail-on-warning.rb --log "$macos_release_log"
+      - name: Sign in again to stop the borrowed Mac
+        # The first token lasts an hour.
+        id: unborrow
+        if: cancelled() && needs.mac-runner.outputs.mac == 'borrowed'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.OURO_CURRENT_CLIENT_ID }}
+          private-key: ${{ secrets.OURO_CURRENT_PRIVATE_KEY }}
+          owner: ourostack
+          repositories: spoonjoy-apple-builds
+          permission-contents: write
+      - name: Stop the borrowed Mac
+        if: cancelled() && needs.mac-runner.outputs.mac == 'borrowed'
+        env:
+          BORROW_TOKEN: ${{ steps.unborrow.outputs.token }}
+        run: ruby scripts/borrow-mac.rb stop app-bundle
 
   app-paths:
     # The optional macOS checks below say nothing about a pull request that changes neither the app nor the checks

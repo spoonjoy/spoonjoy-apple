@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 # Picks where Native's App bundle job runs: Ari's Mac (the self-hosted runner labelled spoonjoy-local-mac) when it is up
-# and idle, otherwise a hosted xcode-27 runner. GitHub's runs-on can't say "whichever is free", so the "Mac runner" job
+# and idle, otherwise a GitHub Mac borrowed from ourostack (borrow-mac.rb), or this organization's own hosted xcode-27
+# runner when the run can't borrow. GitHub's runs-on can't say "whichever is free", so the "Mac runner" job
 # decides and App bundle reads its output. A merge-queue run also waits behind one job there: on 2026-12-23 most of the
 # queue's App bundles sent to hosted runners were never placed, and a pull request's build here sent the next one back
 # to them.
@@ -133,7 +134,9 @@ module PickMacRunner
     end
     runner, reason = choose(trusted: trusted, heartbeat: env["SPOONJOY_LOCAL_MAC"], now: Time.now.to_i,
                             active_local_jobs: active, run_started: run_started, merge_queue: event == "merge_group")
-    out.puts "App bundle runs on #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}: #{reason}."
+    runner = "borrowed" if runner == "hosted" && env["CAN_BORROW"] == "true"
+    where = { "local" => "the local Mac", "borrowed" => "a Mac borrowed from ourostack" }.fetch(runner, "a hosted runner")
+    out.puts "App bundle runs on #{where}: #{reason}."
     File.open(env["GITHUB_OUTPUT"], "a") { |file| file.puts "mac=#{runner}" } if env["GITHUB_OUTPUT"]
     if env["GITHUB_STEP_SUMMARY"]
       File.open(env["GITHUB_STEP_SUMMARY"], "a") { |file| file.puts "App bundle: **#{runner}**, #{reason}." }
