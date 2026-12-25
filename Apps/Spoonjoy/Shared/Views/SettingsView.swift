@@ -1286,6 +1286,7 @@ struct FontLicencesView: View {
             .padding(KitchenTableTheme.Spacing.marginCompact)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ouroKeepsScroll()
         .background(KitchenTableTheme.page)
         .navigationTitle("Font licences")
         .accessibilityIdentifier("settings.fontLicences")

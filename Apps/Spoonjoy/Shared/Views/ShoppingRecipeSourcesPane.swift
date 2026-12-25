@@ -19,16 +19,19 @@ struct ShoppingWithRecipeSources<ListContent: View>: View {
         } else {
             GeometryReader { proxy in
                 let layout = ShoppingRecipeSources.layout(width: Double(proxy.size.width), height: Double(proxy.size.height), division: division)
-                if layout.isSpread {
-                    KitchenTableSpread(layout: layout) {
-                        // The list has its own page margins; this widens the gutter side past the fold's shade.
-                        list().padding(.trailing, CGFloat(BookSpreadLayout.innerMargin - BookSpreadLayout.outerMargin))
-                    } trailing: {
-                        ShoppingRecipeSourcesPane(sources: sources, openRecipe: openRecipe)
+                Group {
+                    if layout.isSpread {
+                        KitchenTableSpread(layout: layout) {
+                            // The list has its own page margins; this widens the gutter side past the fold's shade.
+                            list().padding(.trailing, CGFloat(BookSpreadLayout.innerMargin - BookSpreadLayout.outerMargin))
+                        } trailing: {
+                            ShoppingRecipeSourcesPane(sources: sources, openRecipe: openRecipe)
+                        }
+                    } else {
+                        list()
                     }
-                } else {
-                    list()
                 }
+                .ouroKeepsState(layout: layout.isSpread)
             }
             .readingHingeDivision($division)
         }
@@ -82,6 +85,7 @@ struct ShoppingRecipeSourcesPane: View {
             .padding(.bottom, 40)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ouroKeepsScroll()
         .background(KitchenTableTheme.page.ignoresSafeArea())
         .accessibilityIdentifier("shopping.recipeSources")
     }

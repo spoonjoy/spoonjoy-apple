@@ -1467,6 +1467,7 @@ extension CookModeView {
                 ScrollView {
                     tabletopStepPage
                 }
+                .ouroKeepsScroll("cook.text.\(currentStep?.id ?? "")")
             }
             .frame(height: topHeight)
             .contentShape(Rectangle())

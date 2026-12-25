@@ -1778,6 +1778,8 @@ extension RecipeDetailView {
                 .padding(.horizontal, KitchenTableTheme.pagePadding + 4)
                 .padding(.vertical, 16)
             }
+            // Its own place: this half can show one step's ingredients, the spread's page always shows them all.
+            .ouroKeepsScroll("recipe.tabletopIngredients")
             .frame(height: CGFloat(layout.bottom?.height ?? 0))
             .background(KitchenTableTheme.raised)
             .accessibilityIdentifier("recipeTabletop.ingredients")
