@@ -335,7 +335,86 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_empty stuck([queued("Journeys / Duo journeys", 512, labels: ["xcode-27"])]), "its wait was for its lane"
     assert_empty stuck([queued("Swift tests", 120, status: "in_progress", runner: "GitHub Actions 1")])
     assert_empty stuck([queued("Contracts", 120, labels: ["ubuntu-24.04"])])
-    assert_empty stuck([queued("App bundle", 120, labels: ["spoonjoy-local-mac"])]), "the local Mac is not GitHub's pool"
+    assert_empty stuck([queued("App bundle", 30, labels: ["spoonjoy-local-mac"])]), "it may be behind two builds"
+  end
+
+  # GitHub keeps a job for a self-hosted Mac that went offline, and offers it to no other.
+  def test_moves_a_build_that_waited_too_long_for_the_local_mac_in_any_run
+    build = [queued("App bundle", 31, labels: ["spoonjoy-local-mac"])]
+    assert_equal build, stuck(build)
+    assert_empty stuck([queued("App bundle", 120, labels: ["spoonjoy-local-mac"], status: "in_progress", runner: "spoonjoy-local-mac-m1pro")])
+    %w[pull_request merge_group push].each { |event| assert_equal :restart, sweep(event: event, stuck: build, busy: 5).first, event }
+    assert_equal :none, sweep(stuck: build, attempt: 3).first
+    assert_equal :cancel, sweep(stuck: build, open: false).first
+  end
+
+  # Sweeps the given runs, each with an App bundle that has waited for the local Mac since 2000.
+  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [])
+    calls = []
+    runs = runs.map { |run| { "head_sha" => "sha#{run['id']}", "run_attempt" => 1, "path" => ".github/workflows/native.yml", "status" => "queued" }.merge(run) }
+    build = queued("App bundle", 0, labels: ["spoonjoy-local-mac"]).merge("started_at" => "2000-01-01T00:00:00Z")
+    fake = lambda do |*args, token: nil|
+      calls << args
+      case args.join(" ")
+      when /actions\/runs\?status=(\w+)/ then JSON.generate("workflow_runs" => Regexp.last_match(1) == "queued" ? runs : [])
+      when %r{runs/(\d+)/jobs}
+        done = calls.include?(["run", "cancel", Regexp.last_match(1), "--repo", "o/r"])
+        JSON.generate([{ "jobs" => [{ "id" => 5, "name" => "Mac runner", "status" => "completed", "conclusion" => "success" },
+                                    done ? build.merge("status" => "completed", "conclusion" => "cancelled") : build] }])
+      when %r{runs/\d+\z} then JSON.generate("status" => "completed")
+      when /pullRequest\(number/
+        raise "asked without the app's token" unless token == "app"
+
+        JSON.generate("data" => { "repository" => { "pullRequest" => {
+          "id" => "PR", "number" => args.join(" ")[/number=(\d+)/, 1].to_i, "state" => "OPEN", "isInMergeQueue" => false,
+          "comments" => { "nodes" => comments.map { |body| { "body" => body } } }
+        } } })
+      else ""
+      end
+    end
+    original = RerunUnplacedMacJobs.method(:gh)
+    RerunUnplacedMacJobs.define_singleton_method(:gh, &fake)
+    error = nil
+    out, = capture_io do
+      RerunUnplacedMacJobs.sweep({ "GITHUB_REPOSITORY" => "o/r" }.merge(env))
+    rescue RuntimeError => e
+      error = e.message
+    end
+    [out, calls, error]
+  ensure
+    RerunUnplacedMacJobs.define_singleton_method(:gh, original) if original
+  end
+
+  def cancels(calls) = calls.select { |call| call.first(2) == %w[run cancel] }.map { |call| call[2] }
+
+  def queue_run(id, number) = { "id" => id, "event" => "merge_group", "head_branch" => "gh-readonly-queue/main/pr-#{number}-abc" }
+
+  def test_the_sweep_picks_a_mac_again_for_mains_build
+    _, calls, error = sweep_local([{ "id" => 3, "event" => "push", "head_branch" => "main" }])
+    assert_nil error
+    assert_equal ["3"], cancels(calls)
+    assert_includes calls, %w[run rerun --job 5 --repo o/r], "Mac runner picks again, and App bundle follows"
+  end
+
+  def test_the_sweep_puts_only_the_first_stuck_queue_entry_back
+    _, calls, error = sweep_local([queue_run(12, 512), queue_run(11, 511)])
+    assert_nil error
+    assert_equal ["11"], cancels(calls), "the queue rebuilds the entries behind it"
+    assert_equal 1, calls.count { |call| call.join(" ").include?("enqueuePullRequest") }
+    comment = calls.find { |call| call.first(2) == %w[pr comment] }
+    assert_equal "511", comment[2]
+    assert_includes comment.last, "waited over 30 minutes for Ari's Mac"
+    assert_includes comment.last, RerunUnplacedMacJobs::REQUEUE_MARKER
+    refute(calls.any? { |call| call.first(2) == %w[run rerun] })
+  end
+
+  def test_the_sweep_never_stops_a_queue_run_it_cannot_put_back
+    _, calls, error = sweep_local([queue_run(11, 511)], env: {})
+    assert_includes error, "app token"
+    assert_empty cancels(calls)
+    out, calls, = sweep_local([queue_run(11, 511)], comments: [RerunUnplacedMacJobs::REQUEUE_MARKER] * 2)
+    assert_includes out, "attempt 3 was the last"
+    assert_empty cancels(calls)
   end
 
   def sweep(event: "pull_request", attempt: 1, stuck: [queued("Reins journeys", 101)], busy: 1, open: true)
@@ -523,5 +602,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     refute job.key?("if"), "every trigger sweeps, a finished Native run included"
     assert_includes job["steps"].last["run"], "ruby scripts/rerun-unplaced-mac-jobs.rb --sweep"
     assert_equal "rerun-unplaced-mac-jobs-sweep", job.dig("concurrency", "group"), "one sweep at a time"
+    assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
+    pick = native.find { |other| other["name"] == "App bundle" }
+    assert_includes pick["runs-on"], "'#{RerunUnplacedMacJobs::LOCAL_MAC_LABEL}'"
   end
 end
