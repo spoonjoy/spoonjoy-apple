@@ -374,8 +374,9 @@ class TestFlightReleaseCandidateVerifier
     fail_with("release note schema version is unsupported") unless payload["schemaVersion"] == RELEASE_NOTES_SCHEMA_VERSION
     fail_with("release note source SHA does not match selected source SHA") unless payload["sourceSha"] == @source_sha
     fail_with("release note Native run ID does not match selected run") unless payload["nativeRunId"] == run["id"]
-    unless payload["nativeRunAttempt"] == run["run_attempt"]
-      fail_with("release note Native run attempt does not match selected run")
+    # A rerun of failed jobs keeps the note an earlier attempt wrote.
+    unless (1..integer_value(run, "run_attempt")).include?(payload["nativeRunAttempt"])
+      fail_with("release note Native run attempt is not one of the selected run's")
     end
 
     generated_at = parse_time(payload["generatedAt"], "release note generatedAt")
