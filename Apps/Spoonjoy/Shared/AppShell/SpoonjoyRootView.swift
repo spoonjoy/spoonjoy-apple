@@ -71,6 +71,11 @@ struct SpoonjoyRootView: View {
         return try? JSONDecoder().decode(ShoppingListState.self, from: Data(encoded.utf8))
     }
 
+    private static var shoppingUITestRecipes: [Recipe] {
+        let encoded = ProcessInfo.processInfo.environment["SPOONJOY_SHOPPING_UI_TEST_RECIPES"] ?? "[]"
+        return (try? JSONDecoder().decode([Recipe].self, from: Data(encoded.utf8))) ?? []
+    }
+
     private static func shoppingUITestNavigationNoOp() {}
 
     private var shoppingUITestFixture: some View {
@@ -104,8 +109,7 @@ struct SpoonjoyRootView: View {
                         },
                         shoppingMutationFeedback: nil,
                         retryShoppingMutationRecovery: { .synced },
-                        hasRecipes: !Self.truthy("SPOONJOY_SHOPPING_UI_TEST_NO_RECIPES", in: ProcessInfo.processInfo.environment),
-                        openSearch: Self.shoppingUITestNavigationNoOp,
+                        recipes: Self.shoppingUITestRecipes,
                         createRecipe: Self.shoppingUITestNavigationNoOp,
                         onDismissOfflineIndicator: Self.shoppingUITestNavigationNoOp
                     )

@@ -1628,8 +1628,7 @@ struct PlatformNavigationView: View {
                     actionDidPlan: performShoppingAction,
                     shoppingMutationFeedback: shoppingMutationFeedback,
                     retryShoppingMutationRecovery: retryShoppingMutationRecovery,
-                    hasRecipes: !contentState.recipes.isEmpty,
-                    openSearch: openSearchFromDock,
+                    recipes: contentState.recipes,
                     createRecipe: createRecipe,
                     onDismissOfflineIndicator: dismissOfflineIndicator
                 )
@@ -1772,12 +1771,6 @@ struct PlatformNavigationView: View {
     private func sidebarLink(section: AppSection, title: String, systemImage: String) -> some View {
         Label(title, systemImage: systemImage)
             .tag(LibrarySidebarDestination.section(section))
-    }
-
-    private func openSearchFromDock() {
-        Task {
-            await performSearch(search)
-        }
     }
 
     private func navigateToSidebar(_ section: AppSection) {

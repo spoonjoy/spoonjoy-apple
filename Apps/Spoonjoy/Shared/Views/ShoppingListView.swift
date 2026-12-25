@@ -16,6 +16,7 @@ struct ShoppingListView: View {
     @State private var viewMode: ShoppingListViewMode = .all
     @State private var activeCategory = "all"
     @State private var checkHapticTick = 0
+    @State private var isPickingRecipe = false
     @State private var remindersSender = SpoonjoyRemindersSender()
     /// The units the list's amounts are written in, picked in its menu as on web, kept on the device.
     @AppStorage(UnitSystem.storageKey) private var unitSystem: UnitSystem = .original
@@ -31,8 +32,7 @@ struct ShoppingListView: View {
     private let actionDidPlan: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     private let shoppingMutationFeedback: ShoppingMutationFeedback?
     private let retryShoppingMutationRecovery: @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome
-    private let hasRecipes: Bool
-    private let openSearch: () -> Void
+    private let recipes: [Recipe]
     private let createRecipe: () -> Void
     private let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
@@ -41,8 +41,7 @@ struct ShoppingListView: View {
         actionDidPlan: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
         shoppingMutationFeedback: ShoppingMutationFeedback?,
         retryShoppingMutationRecovery: @escaping @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome,
-        hasRecipes: Bool,
-        openSearch: @escaping () -> Void,
+        recipes: [Recipe],
         createRecipe: @escaping () -> Void,
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void
     ) {
@@ -70,7 +69,7 @@ struct ShoppingListView: View {
         (self.actionDidPlan, self.shoppingMutationFeedback, self.retryShoppingMutationRecovery) = (
             actionDidPlan, shoppingMutationFeedback, retryShoppingMutationRecovery
         )
-        (self.hasRecipes, self.openSearch, self.createRecipe) = (hasRecipes, openSearch, createRecipe)
+        (self.recipes, self.createRecipe) = (recipes, createRecipe)
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
     }
 
@@ -88,6 +87,9 @@ struct ShoppingListView: View {
             shoppingReceiptState
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+        .sheet(isPresented: $isPickingRecipe) {
+            ShoppingRecipePicker(recipes: recipes, addRecipe: addIngredients)
+        }
         .spoonjoyRemindersSend(remindersSender)
         .onChange(of: remindersSender.statusMessage) { _, message in
             if let message {
@@ -481,8 +483,24 @@ struct ShoppingListView: View {
         .accessibilityLabel(Self.addItemLabel)
     }
 
+    private var hasRecipes: Bool { !recipes.isEmpty }
+
+    private func pickRecipe() {
+        isItemFieldFocused = false
+        isPickingRecipe = true
+    }
+
+    private func addIngredients(of recipe: Recipe) {
+        runAction(.addRecipeIngredients(
+            recipeID: recipe.id,
+            scaleFactor: 1,
+            recipeIngredients: recipe.steps.flatMap(\.ingredients),
+            clientMutationID: clientMutationID(prefix: "shopping-recipe")
+        ))
+    }
+
     private var addFromRecipeButton: some View {
-        Button(action: openSearch) {
+        Button(action: pickRecipe) {
             Label("Add from recipe", systemImage: "book")
         }
         .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
@@ -499,7 +517,7 @@ struct ShoppingListView: View {
     /// The phone composer keeps the recipe action beside the add button as an icon, so it costs no row.
     @ViewBuilder private var compactRecipeActionButton: some View {
         if hasRecipes {
-            Button(action: openSearch) {
+            Button(action: pickRecipe) {
                 Label("Add from recipe", systemImage: "book")
                     .labelStyle(.iconOnly)
                     .font(.headline)
@@ -524,7 +542,7 @@ struct ShoppingListView: View {
 
     @ViewBuilder private var recipeActionButton: some View {
         if isAccessibilityLayout && hasRecipes {
-            Button(action: openSearch) {
+            Button(action: pickRecipe) {
                 Label("Recipes", systemImage: "book")
             }
             .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))

@@ -475,8 +475,8 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         if let outcome {
             app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_OUTCOME"] = outcome
         }
-        if noRecipes {
-            app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_NO_RECIPES"] = "1"
+        if !noRecipes {
+            app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_RECIPES"] = Self.recipesJSON
         }
         if platformFixture {
             app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_PLATFORM"] = "1"
@@ -499,6 +499,7 @@ final class SpoonjoyShoppingUITests: XCTestCase {
     }
 
     private static let shoppingStateJSON = #"{"id":"shopping_ui_test","chef":{"id":"chef_ui_test","username":"ui-test"},"items":[{"id":"item_lemons","name":"lemons","quantity":2,"unit":"each","checked":false,"checkedAt":null,"deletedAt":null,"categoryKey":"produce","iconKey":"citrus","sortIndex":0,"updatedAt":"2026-08-21T20:00:00.000Z"},{"id":"item_parmesan","name":"parmesan","quantity":0.5,"unit":"cup","checked":true,"checkedAt":"2026-08-21T20:01:00.000Z","deletedAt":null,"categoryKey":"dairy","iconKey":"milk","sortIndex":1,"updatedAt":"2026-08-21T20:01:00.000Z"}],"nextCursor":"ui-test","updatedAt":"2026-08-21T20:01:00.000Z"}"#
+    private static let recipesJSON = #"[{"id":"recipe_tomato_toast","title":"Tomato Toast","description":"A quick summer toast with salted tomato and herbs.","servings":"2","chef":{"id":"chef_ari","username":"ari"},"coverImageUrl":null,"coverProvenanceLabel":null,"coverSourceType":null,"coverVariant":null,"href":"/recipes/recipe_tomato_toast","canonicalUrl":"https://spoonjoy.app/recipes/recipe_tomato_toast","attribution":{"creditText":"Tomato Toast by ari on Spoonjoy","canonicalUrl":"https://spoonjoy.app/recipes/recipe_tomato_toast","sourceUrl":null,"sourceHost":null,"sourceRecipe":null},"createdAt":"2026-06-01T00:10:00.000Z","updatedAt":"2026-06-01T00:10:00.000Z","steps":[{"id":"step_tomato_toast_1","stepNum":1,"stepTitle":"Assemble","description":"Toast bread, rub with garlic, and pile on salted tomato.","duration":7,"ingredients":[{"id":"ingredient_tomato_toast_tomato","name":"tomato","quantity":1,"unit":"each"}]}],"cookbooks":[{"id":"cookbook_weeknights","title":"Weeknights","href":"/cookbooks/cookbook_weeknights","canonicalUrl":"https://spoonjoy.app/cookbooks/cookbook_weeknights"}]}]"#
     private static let emptyShoppingStateJSON = #"{"id":"shopping_empty","chef":{"id":"chef_ui_test","username":"ui-test"},"items":[],"nextCursor":"ui-test","updatedAt":"2026-08-21T20:01:00.000Z"}"#
     private static let uncheckedOnlyShoppingStateJSON = #"{"id":"shopping_unchecked","chef":{"id":"chef_ui_test","username":"ui-test"},"items":[{"id":"item_lemons","name":"lemons","quantity":2,"unit":"each","checked":false,"checkedAt":null,"deletedAt":null,"categoryKey":"produce","iconKey":"citrus","sortIndex":0,"updatedAt":"2026-08-21T20:00:00.000Z"}],"nextCursor":"ui-test","updatedAt":"2026-08-21T20:01:00.000Z"}"#
     private static let checkedOnlyShoppingStateJSON = #"{"id":"shopping_checked","chef":{"id":"chef_ui_test","username":"ui-test"},"items":[{"id":"item_parmesan","name":"parmesan","quantity":0.5,"unit":"cup","checked":true,"checkedAt":"2026-08-21T20:01:00.000Z","deletedAt":null,"categoryKey":"dairy","iconKey":"milk","sortIndex":0,"updatedAt":"2026-08-21T20:01:00.000Z"}],"nextCursor":"ui-test","updatedAt":"2026-08-21T20:01:00.000Z"}"#

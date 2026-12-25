@@ -1398,7 +1398,6 @@ struct NativeMobileDesignContractTests {
             in: shoppingPath,
             contains: [
                 "@FocusState private var isItemFieldFocused",
-                "openSearch: @escaping () -> Void",
                 ".focused($isItemFieldFocused)",
                 "shoppingHeaderTools",
                 "Menu",

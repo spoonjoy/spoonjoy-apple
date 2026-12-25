@@ -328,10 +328,9 @@ final class FeelUITests: XCTestCase {
             Landing(name: "Cook mode", parent: kitchen, door: button("kitchen.recipe.cook")),
             Landing(name: "Account and settings", parent: kitchen, door: button("kitchen.account")),
             Landing(name: "Add a recipe", parent: kitchen, door: button("kitchen.addRecipe")),
-            // Add from recipe switches to the Search tab.
             Landing(name: "Add from recipe", parent: tap("dock.shopping"), door: { app in
                 app.buttons.matching(NSPredicate(format: "label == 'Add from recipe' OR identifier == 'book'")).firstMatch
-            }, arrival: .appears),
+            }),
         ]
     }
 
