@@ -28,7 +28,7 @@ jobs:
         && format('feel-feel-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
         || 'spoonjoy-macos-lane-c3' }}
       queue: max
-    timeout-minutes: 110
+    timeout-minutes: 145
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -43,11 +43,21 @@ jobs:
           xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
             -destination 'generic/platform=iOS Simulator' -only-testing:SpoonjoyShoppingUITests -derivedDataPath "$RUNNER_TEMP/feel-dd" \
             ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tail -20
-      - name: Create an iPad and go back from every pushed page
-        timeout-minutes: 70
+      - name: Go back from every pushed page, on an iPhone
+        timeout-minutes: 50
         run: |
           set -euo pipefail
-          .github/scripts/create-and-boot-simulator.sh "iPad Pro 13" "back" "$RUNNER_TEMP/ipad.udid"
+          .github/scripts/create-and-boot-simulator.sh "iPhone" "back-phone" "$RUNNER_TEMP/phone.udid"
+          udid="$(cat "$RUNNER_TEMP/phone.udid")"
+          python3 .github/scripts/wait-for-simulator-settle.py "$udid" --booted-at "$(cat "$RUNNER_TEMP/phone.udid.booted-at")"
+          scripts/check-motion.sh "$udid" "$RUNNER_TEMP/feel-dd" BackNavigationUITests/testEveryPushedPageGoesBackByButtonAndEdgeSwipe
+      - name: The same on an iPad
+        if: ${{ always() }}
+        timeout-minutes: 50
+        run: |
+          set -euo pipefail
+          xcrun simctl shutdown all || true
+          .github/scripts/create-and-boot-simulator.sh "iPad Pro 13" "back-ipad" "$RUNNER_TEMP/ipad.udid"
           udid="$(cat "$RUNNER_TEMP/ipad.udid")"
           python3 .github/scripts/wait-for-simulator-settle.py "$udid" --booted-at "$(cat "$RUNNER_TEMP/ipad.udid.booted-at")"
           scripts/check-motion.sh "$udid" "$RUNNER_TEMP/feel-dd" BackNavigationUITests/testEveryPushedPageGoesBackByButtonAndEdgeSwipe
