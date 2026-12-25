@@ -291,6 +291,10 @@ class OptionalChecksWaitTest < Minitest::Test
   def test_a_change_the_app_is_not_built_from_starts_no_optional_job
     refute app_changed?(".github/workflows/rerun-unplaced-mac-jobs.yml", "scripts/rerun-unplaced-mac-jobs.rb", "scripts/test/rerun_unplaced_mac_jobs_test.rb")
     refute app_changed?("docs/apple-distribution.md", "README.md", "Tests/SpoonjoyCoreTests/RecipeTests.swift", "changes/a-tale.md")
+    project = File.read(File.join(ROOT, "Spoonjoy.xcodeproj/project.pbxproj"))
+    Dir.children(File.join(ROOT, "Sources")).each do |target|
+      assert_equal project.include?(target), app_changed?("Sources/#{target}/Nodes/Node.swift"), "Sources/#{target}"
+    end
   end
 
   def test_a_change_to_the_app_or_to_an_optional_check_starts_them_all
