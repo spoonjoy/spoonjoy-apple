@@ -169,7 +169,7 @@ this lane.
 
 ## Exact-SHA TestFlight Release
 
-`.github/workflows/testflight.yml` is continuous delivery for internal TestFlight. When a `Native` push run on `main` completes successfully, the workflow publishes that exact commit. It runs only for push runs of `main` in this repository, never for pull requests or forks, and its definition always comes from trusted `main`. If `main` has moved on by the time the run starts, it skips that commit with a step-summary note, because the newer commit's own `Native` run publishes it. A manual dispatch remains available for rollbacks and build-number overrides: run it from its trusted `main` definition and provide the full lowercase 40-character `source_sha`.
+`.github/workflows/testflight.yml` is continuous delivery for internal TestFlight. When a `Native` push run on `main` completes successfully, the workflow publishes that exact commit. It runs only for push runs of `main` in this repository, never for pull requests or forks, and its definition always comes from trusted `main`. If `main` has moved on by the time the run starts, it skips that commit with a step-summary note, because the newer commit's own `Native` run publishes it. Once it has started, it publishes even if `main` moves on while it waits for a Mac; only a rerun steps aside, when a newer run has already finished. A manual dispatch remains available for rollbacks and build-number overrides: run it from its trusted `main` definition and provide the full lowercase 40-character `source_sha`.
 
 For an ordinary release, `source_sha` must equal the current `main` head. The
 verifier checks out that exact SHA and requires a successful `Native` push run

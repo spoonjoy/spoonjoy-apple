@@ -13,7 +13,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   SOURCE = "a" * 40
   MAIN = "b" * 40
 
-  Evidence = Struct.new(:ancestor) do
+  Evidence = Struct.new(:ancestor, :overtaken?) do
     def checked_out_sha
       VerifyTestFlightReleaseCandidateTest::SOURCE
     end
@@ -31,11 +31,11 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     TestFlightReleaseCandidateVerifier.new(
       source_sha: SOURCE, repository: "spoonjoy/spoonjoy-apple", allow_rollback: allow_rollback,
       rollback_reason: allow_rollback ? "test" : "", rollback_notes: "", output_dir: dir,
-      evidence: Evidence.new(ancestor), superseded_ok: superseded_ok, github_output: File.join(dir, "out")
+      evidence: Evidence.new(ancestor, true), superseded_ok: superseded_ok, github_output: File.join(dir, "out")
     ).verify
   end
 
-  def test_automatic_run_skips_when_main_has_moved_past_it
+  def test_a_rerun_skips_when_a_newer_run_has_overtaken_it
     Dir.mktmpdir do |dir|
       assert verify(dir, superseded_ok: true)["superseded"]
       assert_includes File.read(File.join(dir, "out")), "superseded=true"
@@ -113,6 +113,13 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       Dir.mktmpdir do |dir|
         out, status = run_step(dir, run, main: MAIN)
         assert status.success?, out
+        assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")), "main moved while it waited for a Mac (#616)")
+        refute JSON.parse(File.read(File.join(dir, "artifacts/apple", step["run"][%r{ci-[a-z-]+}], "release-candidate/testflight-release-candidate.json")))["rollback"]
+      end
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "overtaken"), "")
+        out, status = run_step(dir, run, main: MAIN)
+        assert status.success?, out
         assert_match(/^superseded=true$/, File.read(File.join(dir, "out")))
       end
       Dir.mktmpdir do |dir|
@@ -122,6 +129,25 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
         assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")))
       end
     end
+  end
+
+  def overtaken?(attempt, *runs)
+    runner = Object.new
+    runner.define_singleton_method(:capture) { |*| CommandRunner::Result.new(stdout: JSON.generate("workflow_runs" => runs), stderr: "", status: 0) }
+    before = ENV.to_h
+    ENV.update("GITHUB_RUN_ATTEMPT" => attempt.to_s, "GITHUB_RUN_NUMBER" => "10")
+    LiveCandidateEvidence.new(repository: "o/r", output_dir: Dir.tmpdir, runner: runner).overtaken?
+  ensure
+    ENV.replace(before)
+  end
+
+  def test_only_a_rerun_behind_a_newer_finished_run_is_overtaken
+    newer = { "run_number" => 11, "status" => "completed", "conclusion" => "cancelled" }
+    assert overtaken?(2, newer), "it may have uploaded before it was cancelled"
+    refute overtaken?(1, newer), "a first attempt started as main's newest, and runs go one at a time"
+    refute overtaken?(2, newer.merge("status" => "pending", "conclusion" => nil))
+    refute overtaken?(2, newer.merge("conclusion" => "skipped")), "Native failed, so it had nothing to publish"
+    refute overtaken?(2, newer.merge("run_number" => 9), newer.merge("run_number" => 10))
   end
 
   class FakeRunner

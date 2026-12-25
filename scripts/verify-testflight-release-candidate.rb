@@ -66,6 +66,17 @@ class LiveCandidateEvidence
     gh_json("repos/#{@repository}/actions/runs/#{run_id}/jobs", "-f", "per_page=100")
   end
 
+  # Whether this is a rerun of a TestFlight run that a newer one has already followed. Never true of a first attempt: runs
+  # go one at a time, and testflight.yml's release gate starts only main's newest commit.
+  def overtaken?
+    return false unless ENV["GITHUB_RUN_ATTEMPT"].to_i > 1
+
+    runs = gh_json("repos/#{@repository}/actions/workflows/testflight.yml/runs", "-f", "per_page=30").fetch("workflow_runs")
+    runs.any? do |run|
+      run["run_number"] > Integer(ENV.fetch("GITHUB_RUN_NUMBER")) && run["status"] == "completed" && run["conclusion"] != "skipped"
+    end
+  end
+
   def artifacts(run_id)
     gh_json("repos/#{@repository}/actions/runs/#{run_id}/artifacts", "-f", "per_page=100")
   end
@@ -116,6 +127,10 @@ class FixtureCandidateEvidence
 
   def jobs(_run_id)
     read_json("jobs.json")
+  end
+
+  def overtaken?
+    File.exist?(File.join(@fixture_dir, "overtaken"))
   end
 
   def artifacts(_run_id)
@@ -224,10 +239,11 @@ class TestFlightReleaseCandidateVerifier
     attestation
   end
 
-  # An automatic run whose commit main has already moved past is not a rollback: the newer commit's own run
-  # publishes it. Skip cleanly instead of failing. Manual dispatches still need allow_rollback.
+  # An automatic run publishes its commit even when main moved on while it waited for a Mac. Stepping aside for the newer
+  # commit published nothing for most of a day, because that one's run waited and stepped aside too (#616). Only a rerun
+  # that a newer run has overtaken is skipped, so an older build never follows a newer one.
   def superseded?(main_sha)
-    @superseded_ok && !@allow_rollback && @source_sha != main_sha
+    @superseded_ok && !@allow_rollback && @source_sha != main_sha && @evidence.overtaken?
   end
 
   def record_superseded(main_sha)
@@ -256,7 +272,8 @@ class TestFlightReleaseCandidateVerifier
   end
 
   def validate_release_mode(main_sha)
-    rollback = @source_sha != main_sha
+    automatic = @superseded_ok && !@allow_rollback
+    rollback = @source_sha != main_sha && !automatic
     unless rollback
       fail_with("rollback notes are only valid for an explicit rollback") unless @rollback_notes.empty?
       return false
@@ -454,7 +471,7 @@ if $PROGRAM_NAME == __FILE__
     )
     attestation = verifier.verify
     if attestation["superseded"]
-      puts "Skipping #{attestation.fetch("sourceSha")}: main has moved to #{attestation.fetch("mainSha")}, whose own run publishes it."
+      puts "Skipping #{attestation.fetch("sourceSha")}: this rerun comes after a newer TestFlight run."
       exit 0
     end
     puts "Verified TestFlight release candidate #{attestation.fetch("sourceSha")} from Native run #{attestation.fetch("nativeRunId")}."
