@@ -113,6 +113,38 @@ enum DuoHinge {
         XCTAssertEqual(outcome, "ok", "The posture driver could not do \"\(request)\".", file: file, line: line)
     }
 
+    /// Launch keys that have the app write the fold it reads (`LayoutAuditFoldProbe`) to a file in the driver's request
+    /// directory, for `assertOffTheFold`.
+    static func foldEnvironment() throws -> [String: String] {
+        ["SPOONJOY_LAYOUT_AUDIT_FOLD_PATH": try foldFile().path]
+    }
+
+    /// Fails when a control or a line of text on the screen runs into the fold the app reports (`FoldAudit`), naming
+    /// each, or when the app reports no fold: a screen is never cleared without one. The fold is where the system puts
+    /// it, read by the app, so a fold off the screen's middle is judged where it is.
+    static func assertOffTheFold(_ journey: JourneyApp, on screen: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let fold = try? readFold()
+        XCTAssertNotNil(fold, "\(screen): the app reports no fold on the open Duo.", file: file, line: line)
+        let measurement = try LayoutAuditCollector.measure(journey.app)
+        let straddlers = fold.map { FoldAudit.straddlers(measurement.elements, drawnText: measurement.drawnText, fold: $0, screen: measurement.screen) } ?? []
+        let named = straddlers.map { $0.identifier.isEmpty ? "\"\($0.label)\"" : "\($0.identifier) \"\($0.label)\"" }
+        let place = fold.map { "x \(Int($0.minX))-\(Int($0.maxX))" } ?? "no fold"
+        XCTAssertTrue(straddlers.isEmpty, "\(screen) puts \(straddlers.count) on the fold at \(place): \(named)", file: file, line: line)
+    }
+
+    private static func foldFile() throws -> URL {
+        try requestDirectory().appendingPathComponent("fold.json")
+    }
+
+    /// The fold the app last wrote, or nil when it wrote that there is none.
+    private static func readFold() throws -> SpreadDivision? {
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: foldFile()), options: [.fragmentsAllowed])
+        guard let values = object as? [String: Double], let minX = values["minX"], let width = values["width"] else {
+            return nil
+        }
+        return SpreadDivision(minX: minX, width: width)
+    }
+
     private static func requestDirectory() throws -> URL {
         guard let path = ProcessInfo.processInfo.environment[directoryVariable], !path.isEmpty else {
             throw DuoHingeError.missingDirectory

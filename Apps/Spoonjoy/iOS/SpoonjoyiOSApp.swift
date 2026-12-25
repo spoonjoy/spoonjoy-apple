@@ -38,6 +38,7 @@ struct SpoonjoyiOSApp: App {
             }
             .debugReduceMotion()
             .journeyQuietMode()
+            .layoutAuditFoldProbe()
         }
         .commands {
             SpoonjoyGoBackCommands()
