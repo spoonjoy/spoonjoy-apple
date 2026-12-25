@@ -69,7 +69,7 @@ struct NotificationAPNsSurfaceTests {
                     "APNsRegistrationSummary",
                     "AppleDeveloperProgram",
                     "OfflineStatusView",
-                    "confirmationDialog(",
+                    "checkNotificationPermission",
                     "requestNotificationPermission",
                     "requestDeviceRegistrationAction",
                     "KitchenTableTheme",
@@ -118,12 +118,12 @@ struct NotificationAPNsSurfaceTests {
             ],
             stringAllowedTokens: [
                 "Sources/SpoonjoyCore/Features/Notifications/NotificationAPNsSurfaceViewModel.swift": [
-                    "apple-developer-program-blocker-apns.json"
+                    "apple-developer-program-blocker-apns.json",
+                    "Notifications are off in System Settings",
+                    "Open System Settings"
                 ],
                 "Apps/Spoonjoy/Shared/Views/NotificationAPNsSettingsView.swift": [
                     "permissionDenied",
-                    "Notifications are off in System Settings",
-                    "Open System Settings",
                     "Turn On for This Device",
                     "settings-section-notification-apns-device"
                 ]
@@ -373,9 +373,12 @@ struct NotificationAPNsSurfaceTests {
         #expect(viewModel.apnsRegistration?.registrationState == .registered)
         #expect(viewModel.permissionDeniedBanner == NotificationAPNsPermissionBanner(
             title: "Notifications are off in System Settings",
-            message: "Turn on notifications for Spoonjoy in System Settings, then register this device again.",
+            message: "Spoonjoy can't send anything to this device until you allow its notifications there.",
             actionTitle: "Open System Settings"
         ))
+        #expect(viewModel.permissionDeniedBanner(checked: nil) == viewModel.permissionDeniedBanner)
+        #expect(viewModel.permissionDeniedBanner(checked: .authorized(lastCheckedAt: now)) == nil)
+        #expect(viewModel.permissionDeniedBanner(checked: .denied(lastCheckedAt: now)) == viewModel.permissionDeniedBanner)
         #expect(viewModel.deliveryBlockerState == .available)
         #expect(viewModel.productionBlocker == nil)
         #expect(viewModel.offlineIndicator.display == .stale(domain: .notificationPreferences))

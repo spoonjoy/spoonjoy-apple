@@ -17,6 +17,18 @@ final class NotificationAPNsDeviceBridge {
     private var pendingDeviceTokenContinuation: CheckedContinuation<String, Error>?
     private var pendingDeviceTokenTimeoutTask: Task<Void, Never>?
 
+    /// What the system says now, without asking the person anything.
+    func currentPermission() async -> APNsPermissionState {
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .notDetermined:
+            .notDetermined
+        case .denied:
+            .denied(lastCheckedAt: Date())
+        default:
+            .authorized(lastCheckedAt: Date())
+        }
+    }
+
     func requestPermission() async throws -> APNsPermissionState {
         let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
         let checkedAt = Date()
