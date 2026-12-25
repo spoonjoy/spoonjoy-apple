@@ -14,10 +14,14 @@ class AppCrashesReport
 
   def self.http_get(url)
     response = Net::HTTP.get_response(URI(url))
-    # The URL is signed, so an error names the answer and never the address.
     raise AppStoreListing::Error, "Apple's report file answered HTTP #{response.code}" unless response.is_a?(Net::HTTPSuccess)
 
     response.body
+  rescue AppStoreListing::Error
+    raise
+  rescue StandardError => e
+    # The address is signed, and some errors (a bad URI) repeat it, so only the kind of error is passed on.
+    raise AppStoreListing::Error, "Apple's report file could not be read (#{e.class})", cause: nil
   end
 
   # The rows of one file, each a hash by column name. Apple's files are UTF-8, tab-separated, with a header line.
@@ -52,8 +56,8 @@ class AppCrashesReport
     end
   end
 
-  # What the reports look like: names, days and columns. It leaves the numbers out, because this repository's logs are
-  # public.
+  # What the reports look like: names, days and columns. It leaves out every number, and how many rows there are, which
+  # hints at how many crashes: this repository's logs are public.
   def outline
     found = reports
     return ["Apple has no \"#{NAME}\" report for this app yet."] if found.empty?
@@ -65,9 +69,7 @@ class AppCrashesReport
       next lines if instances.empty?
 
       newest = rows(instances.first["id"])
-      lines << "  newest file: #{newest.size} rows"
-      lines << "  columns: #{newest.first.keys.join(' | ')}" unless newest.empty?
-      lines
+      lines << (newest.empty? ? "  the newest file is empty" : "  columns: #{newest.first.keys.join(' | ')}")
     end
   end
 end
