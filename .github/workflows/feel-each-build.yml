@@ -59,9 +59,9 @@ jobs:
     concurrency:
       group: spoonjoy-phones-each-build
     # Package.swift's commit of the kit, for the workflow and the scripts it runs.
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@e352be71f068c1ef2aec7d075433d2a7364e462a
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@304917a78512d76ba712a6397b6b7a2739c265ad
     with:
-      tooling-ref: e352be71f068c1ef2aec7d075433d2a7364e462a
+      tooling-ref: 304917a78512d76ba712a6397b6b7a2739c265ad
       app-ref: ${{ needs.build.outputs.sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj

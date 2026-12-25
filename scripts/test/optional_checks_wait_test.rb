@@ -182,10 +182,15 @@ class OptionalChecksWaitTest < Minitest::Test
   end
 
   # The phones take hours and TestFlight runs one at a time, so inside it they held up the next build, and a red phone
-  # would stop a publish job that never got a Mac from being retried.
+  # would stop a publish job that never got a Mac from being retried. One phone, a Duo folded shut, does come first: no
+  # iPhone build goes out until it passed on the commit being sent.
   def test_each_builds_phone_checks_run_after_testflight_on_one_mac
     phones = ->(name) { workflow(name).fetch("jobs").values.select { |job| job["uses"].to_s.include?("/feel-phones.yml@") } }
-    assert_empty phones.("testflight.yml")
+    first = phones.("testflight.yml")
+    assert_equal ['["iPhone Duo"]'], first.map { |job| job.fetch("with").fetch("phones") }
+    assert_equal "${{ needs.release-gate.outputs.source_sha }}", first[0].fetch("with").fetch("app-ref")
+    refute first[0].key?("concurrency"), "a build must not wait behind lane c's optional runs"
+    assert_includes workflow("testflight.yml").dig("jobs", "publish-internal", "needs"), "feel"
     job = phones.("feel-each-build.yml").fetch(0)
     assert_equal({ "group" => "spoonjoy-phones-each-build" }, job.fetch("concurrency"), "a newer build replaces one still waiting")
     assert_equal 1, job.fetch("with").fetch("at-once")
