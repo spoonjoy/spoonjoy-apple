@@ -179,6 +179,8 @@ jobs:
             out="$(grep -E "Test Case .*(passed|failed)|error: -" "$D/search-one.log" | cut -c1-260)"
             echo "== $1: ${out:-no answer}"; echo "- $1: ${out:-no answer}" >> "$GITHUB_STEP_SUMMARY"
             scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$a" || true
+            # Stopped at sign-in (#643), which says nothing about the search: asked again, up to four times.
+            if [[ "$out" == *"Paste action"* && ${2:-1} -lt 4 ]]; then try "$1" $((${2:-1} + 1)); return; fi
             [[ "$out" == *" passed ("* ]]
           }
           if try main && try main; then echo "- It doesn't happen here: stopped." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
