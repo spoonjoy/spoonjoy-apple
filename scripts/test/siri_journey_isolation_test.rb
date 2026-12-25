@@ -109,7 +109,7 @@ class SiriJourneyIsolationTest < Minitest::Test
   def test_the_siri_journey_has_a_target_and_a_job_of_its_own
     generator = File.read(File.join(ROOT, "scripts/generate-xcode-project.rb"))
     assert_includes generator, %(SIRI_JOURNEYS_SWIFT = swift_sources_under("Apps/Spoonjoy/Journeys/Siri"))
-    assert_includes generator, "- SIRI_JOURNEYS_SWIFT).freeze"
+    assert_match(/^JOURNEYS_SWIFT = .* - SIRI_JOURNEYS_SWIFT\b/, generator, "the main journeys target still holds the Siri journey")
     workflow = File.read(File.join(ROOT, ".github/workflows/journeys.yml"))
     assert_includes workflow, "-only-testing:SpoonjoySiriJourneys"
     assert_includes workflow, "python3 -I .github/scripts/pick-matching-xcode.py"

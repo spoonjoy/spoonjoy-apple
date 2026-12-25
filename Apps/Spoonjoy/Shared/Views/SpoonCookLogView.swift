@@ -332,6 +332,7 @@ struct SpoonCookLogView: View {
         .buttonStyle(.ouro(.solid, fullWidth: true))
         .disabled(actionInFlight)
         .accessibilityLabel("Log cook")
+        .accessibilityIdentifier("cookLog.save")
     }
 
     @ViewBuilder private var rows: some View {
