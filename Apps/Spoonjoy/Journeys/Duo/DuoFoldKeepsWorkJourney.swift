@@ -48,12 +48,12 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         // UI: opened, the editor is still up, on the step being written.
         try DuoHinge.set(.open)
         try capture("fold-editor-2-opened")
-        assertEditorKept(journey, step: typedStep, after: "opening the Duo")
+        journey.assertEditorKept(step: typedStep, after: "opening the Duo")
 
         // UI: shut again, the same.
         try DuoHinge.set(.closed)
         try capture("fold-editor-3-closed-again")
-        assertEditorKept(journey, step: typedStep, after: "shutting the Duo")
+        journey.assertEditorKept(step: typedStep, after: "shutting the Duo")
 
         // Live: the title typed before the first fold is what Save sends.
         journey.saveOpenRecipeEditor()
@@ -205,38 +205,20 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         let account = try JourneyAccounts.account(3)
         let token = try JourneyAccounts.runToken()
         let qa = try await JourneyQAClient.signIn(account)
-        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Scroll", steps: (1...12).map { number in
-            RecipeStepDraft(
-                stepNum: number,
-                stepTitle: "Layer \(number)",
-                description: "Butter a sheet of filo, lay it in the tin, scatter over a handful of the walnuts and press it flat before you start on the next one.",
-                duration: nil,
-                ingredients: [RecipeIngredientDraft(quantity: Double(number), unit: "tbsp", name: "butter for layer \(number)")],
-                outputStepNums: []
-            )
-        })
+        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Scroll", steps: JourneyRecipes.filoSteps)
         let journey = try await signedInOnTheClosedDuo(account)
 
         let recipeLink = try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)"))
         journey.openLink(recipeLink)
         let phoneStep = journey.element(JourneyID.recipeDetailStep(9))
-        XCTAssertTrue(comesIntoView(journey.element(JourneyID.recipeDetailCover)), "The recipe did not open at its photo. Screen: \(journey.screen)")
-        journey.swipeUpUntilHittable(phoneStep, swipesLeft: 14)
-        XCTAssertTrue(phoneStep.isHittable, "Step 9 did not scroll into view. Screen: \(journey.screen)")
-        // What is kept is the top of the screen, so the step goes there: lower down, a shorter screen leaves it out.
-        phoneStep.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 0.1,
-            thenDragTo: journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.5
-        )
+        journey.scrollRecipe(to: phoneStep)
         try capture("fold-scroll-1-closed")
 
         // UI: opened, the spread's method page shows that step.
         try DuoHinge.set(.open)
         try capture("fold-scroll-2-opened")
         XCTAssertTrue(
-            comesIntoView(journey.element(JourneyID.recipeSpreadStep(9))),
+            journey.comesIntoView(journey.element(JourneyID.recipeSpreadStep(9))),
             "After opening the Duo, step 9 is not in view. Screen: \(journey.screen)"
         )
 
@@ -244,7 +226,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         try DuoHinge.set(.closed)
         try capture("fold-scroll-3-closed-again")
         XCTAssertTrue(
-            comesIntoView(phoneStep),
+            journey.comesIntoView(phoneStep),
             "After shutting the Duo, step 9 is not in view. Screen: \(journey.screen)"
         )
         XCTAssertFalse(
@@ -256,15 +238,10 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         verifyAfterRelaunch(journey) {
             journey.openLink(recipeLink)
             XCTAssertTrue(
-                comesIntoView(journey.element(JourneyID.recipeDetailCover)),
+                journey.comesIntoView(journey.element(JourneyID.recipeDetailCover)),
                 "After a relaunch, the recipe does not open at its photo. Screen: \(journey.screen)"
             )
         }
-    }
-
-    /// The new layout is drawn before it is scrolled back to its place.
-    private func comesIntoView(_ element: XCUIElement) -> Bool {
-        element.wait(for: \.isHittable, toEqual: true, timeout: JourneyApp.networkTimeout)
     }
 
     /// Shuts the Duo and launches the app signed in. The Mac installs the session, as in DuoJourney: the sign-in
@@ -280,37 +257,6 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             "The installed session did not open the kitchen. Screen: \(journey.screen)"
         )
         return journey
-    }
-
-    /// The editor is still the page, its step holds the typed text, the caret is still in that step, and the step is
-    /// still in view.
-    private func assertEditorKept(
-        _ journey: JourneyApp,
-        step: String,
-        after move: String,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        XCTAssertTrue(
-            journey.element(JourneyID.editorSave).waitForExistence(timeout: JourneyApp.interactionTimeout),
-            "After \(move), the recipe editor is gone. Screen: \(journey.screen)",
-            file: file,
-            line: line
-        )
-        journey.assertFieldValue(JourneyID.editorStepDescription(1), equals: step, file: file, line: line)
-        let focused = journey.focusedField(JourneyID.editorStepDescription(1))
-        XCTAssertTrue(
-            focused.waitForExistence(timeout: JourneyApp.interactionTimeout),
-            "After \(move), the step being written lost the caret. Screen: \(journey.screen)",
-            file: file,
-            line: line
-        )
-        XCTAssertTrue(
-            focused.isHittable,
-            "After \(move), the step being written is no longer in view. Screen: \(journey.screen)",
-            file: file,
-            line: line
-        )
     }
 
     /// The Cooks sheet is still up (only the sheet has Done), its note holds the typed text and the caret is still in it.
