@@ -218,11 +218,11 @@ class OptionalChecksWaitTest < Minitest::Test
 
     called = workflow("launch-smoke.yml")
     assert_equal "string", triggers(called).fetch("workflow_call").fetch("inputs").fetch("ref").fetch("type")
-    called.fetch("jobs").each do |id, job|
-      steps = job.fetch("steps")
-      assert_equal "${{ inputs.ref }}", steps.first.fetch("with").fetch("ref"), "#{id} checks out the named commit"
-      assert_includes job.fetch("concurrency").fetch("group"), "inputs.ref != ''", "#{id} stays out of lane c for TestFlight"
-    end
+    assert_equal 1, called.fetch("jobs").size, "each job more is one more Mac GitHub may never place"
+    job = called.fetch("jobs").values.first
+    assert_equal "${{ inputs.ref }}", job.fetch("steps").first.fetch("with").fetch("ref"), "it checks out the named commit"
+    assert_match(/\A\$\{\{ github\.event_name == 'pull_request' && 'spoonjoy-macos-lane-c3'\s+\|\| format\(/,
+                 job.fetch("concurrency").fetch("group"), "it stays out of lane c for TestFlight")
   end
 
   # The record is what the App Store workflow sends from, so it needs both platforms' numbers and Launch smoke's answer.

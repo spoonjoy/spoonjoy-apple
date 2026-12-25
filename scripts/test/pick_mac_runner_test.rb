@@ -76,15 +76,15 @@ class PickMacRunnerTest < Minitest::Test
     PickMacRunner.trusted_event?(event, ref, repo: "o/r", payload: payload)
   end
 
-  def test_trusts_the_merge_queue_main_release_branches_and_aris_own_pull_requests
+  def test_trusts_the_merge_queue_main_and_aris_own_pull_requests
     assert trusted?("merge_group", "refs/heads/gh-readonly-queue/main/pr-1")
     assert trusted?("push", "refs/heads/main")
-    assert trusted?("push", "refs/heads/release/1.2.1")
     assert trusted?("pull_request")
     assert trusted?("pull_request", action: "opened")
   end
 
   def test_trusts_no_fork_other_person_or_other_event
+    refute trusted?("push", "refs/heads/release/1.2.1"), "only main ships"
     refute trusted?("pull_request", head: "stranger/r")
     refute trusted?("pull_request", head: nil), "the fork was deleted"
     refute trusted?("pull_request", author: "stranger")
