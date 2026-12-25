@@ -122,6 +122,24 @@ struct RecipeCatalogDetailTests {
         #expect(recipe.keepingCooks([]) == recipe)
     }
 
+    @Test("a cook deleted elsewhere is a missed deletion, and one waiting to be sent or already deleted isn't")
+    func missedCookDeletions() throws {
+        let recipe = try Self.recipeDetail()
+        let kept = try #require(recipe.recentSpoons.first)
+        let gone = Self.cook(like: kept, id: "spoon_gone", recipeID: recipe.id)
+        let waiting = NativeQueuedMutation.spoonCreate(
+            recipeID: recipe.id, clientMutationID: "cm_waiting", note: "Later.", nextTime: nil,
+            cookedAt: nil, photoURL: nil, useAsRecipeCover: false, createdAt: "2026-06-27T15:00:00.000Z"
+        )
+        let unsent = Self.cook(like: kept, id: try #require(waiting.optimisticSpoonID), recipeID: recipe.id)
+
+        let missed = recipe.replacingRecentSpoons([kept, gone, unsent])
+            .missedCookDeletions(serverCooks: [kept], queuedMutations: [waiting], at: "2026-06-28T15:00:00.000Z")
+
+        #expect(missed.map(\.optimisticSpoonID) == ["spoon_gone"])
+        #expect(missed.map(\.queueableKind) == [.spoonDelete])
+    }
+
     @Test("cooks without a cooked date sort by when they were logged, and ties keep one order")
     func keptCooksSortNewestFirst() throws {
         let recipe = try Self.recipeDetail()

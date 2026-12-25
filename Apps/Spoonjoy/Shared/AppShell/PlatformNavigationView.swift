@@ -86,7 +86,8 @@ struct PlatformNavigationView: View {
     /// Asks the live store to sync. The store owns the sync task, so this view going away cannot cancel it.
     /// Nil only for the hermetic fixture, which supplies its own coordinator.
     private let requestSync: (@MainActor @Sendable () async -> Void)?
-    private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> Void
+    private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void
+    private let recordSentCookChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
     private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> String?
     private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
@@ -131,7 +132,8 @@ struct PlatformNavigationView: View {
         retryHeldChanges: @escaping @Sendable () async -> Void = {},
         resolveRecipeEditConflict: @escaping @Sendable (String, NativeRecipeEditChoice) async throws -> Void = { _, _ in },
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
-        executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> Void,
+        executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void,
+        recordSentCookChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
         executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> String?,
         executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
@@ -176,6 +178,7 @@ struct PlatformNavigationView: View {
         self.resolveRecipeEditConflict = resolveRecipeEditConflict
         self.requestSync = requestSync
         self.executeRecipeEditorRequest = executeRecipeEditorRequest
+        self.recordSentCookChanges = recordSentCookChanges
         self.executeRecipeCreateRequest = executeRecipeCreateRequest
         self.executeSettingsActionRequest = executeSettingsActionRequest
         self.executeCaptureImportRequest = executeCaptureImportRequest
@@ -1464,6 +1467,15 @@ struct PlatformNavigationView: View {
             openRoute: openRoute,
             performRecipeAction: performRecipeAction,
             performSpoonCookLogAction: performSpoonCookLogAction,
+            serverCooksDidLoad: { cooks in
+                // `contentState` here is from before the load began, so a cook saved meanwhile isn't mistaken for a deleted one.
+                guard let saved = recipe(id: id) else { return }
+                try? await recordSentCookChanges(saved.missedCookDeletions(
+                    serverCooks: cooks,
+                    queuedMutations: contentState.queuedMutations,
+                    at: Date().ISO8601Format()
+                ))
+            },
             recordSpoonCookLogDraft: recordSpoonCookLogDraft(_:forRecipeID:),
             discardSpoonCookLogConflict: discardSpoonCookLogConflict(clientMutationID:),
             performShoppingAction: performShoppingAction,
@@ -2450,109 +2462,54 @@ struct PlatformNavigationView: View {
             queuedMutations: contentState.queuedMutations,
             queueMutation: queueMutation,
             queueMutations: queueMutations,
-            execute: executeRecipeEditorRequest
+            execute: { try await executeRecipeEditorRequest($0, nil) }
         )
     }
 
     private func performRecipeAction(_ plan: RecipeActionPlan) async throws {
-        if let queuedMutation = plan.queuedMutation {
-            try await queueMutation(queuedMutation)
-            return
-        }
-
-        if let offlineFallbackMutation = plan.offlineFallbackMutation,
-           hasQueuedMutation(withDependencyKey: offlineFallbackMutation.dependencyKey) {
-            _ = try await queueMutations([offlineFallbackMutation], true)
-            return
-        }
-
-        if let requestBuilder = plan.remoteRequestBuilder {
-            do {
-                try await executeRecipeEditorRequest(requestBuilder)
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = plan.offlineFallbackMutation {
-                    try await queueMutation(offlineFallbackMutation)
-                    return
-                }
-                throw error
-            }
-        }
+        _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
     }
 
     private func performCookbookAction(_ plan: CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation? {
-        if let queuedMutation = plan.queuedMutation {
-            try await queueMutation(queuedMutation)
-            return queuedMutation
-        }
+        try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
+    }
 
-        if let offlineFallbackMutation = plan.offlineFallbackMutation,
-           hasQueuedMutation(withDependencyKey: offlineFallbackMutation.dependencyKey) {
-            _ = try await queueMutations([offlineFallbackMutation], true)
-            return offlineFallbackMutation
+    /// Makes a change now, or saves it for later when it was planned offline, waits behind a queued change, or finds no
+    /// connection. Returns the change if it was saved for later.
+    private func perform(
+        _ request: APIRequestBuilder?,
+        queued: NativeQueuedMutation?,
+        offlineFallback: NativeQueuedMutation?
+    ) async throws -> NativeQueuedMutation? {
+        if let queued {
+            try await queueMutation(queued)
+            return queued
         }
-
-        if let requestBuilder = plan.remoteRequestBuilder {
-            do {
-                try await executeRecipeEditorRequest(requestBuilder)
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = plan.offlineFallbackMutation {
-                    try await queueMutation(offlineFallbackMutation)
-                    return offlineFallbackMutation
-                }
+        if let offlineFallback, hasQueuedMutation(withDependencyKey: offlineFallback.dependencyKey) {
+            _ = try await queueMutations([offlineFallback], true)
+            return offlineFallback
+        }
+        guard let request else {
+            return nil
+        }
+        do {
+            try await executeRecipeEditorRequest(request, offlineFallback)
+            return nil
+        } catch let error as APITransportError where error.isOffline {
+            guard let offlineFallback else {
                 throw error
             }
+            try await queueMutation(offlineFallback)
+            return offlineFallback
         }
-        return nil
     }
 
     private func performCoverAction(_ plan: RecipeCoverControlsMutationPlan) async throws {
-        if let queuedMutation = plan.queuedMutation {
-            try await queueMutation(queuedMutation)
-            return
-        }
-
-        if let offlineFallbackMutation = plan.offlineFallbackMutation,
-           hasQueuedMutation(withDependencyKey: offlineFallbackMutation.dependencyKey) {
-            _ = try await queueMutations([offlineFallbackMutation], true)
-            return
-        }
-
-        if let requestBuilder = plan.remoteRequestBuilder {
-            do {
-                try await executeRecipeEditorRequest(requestBuilder)
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = plan.offlineFallbackMutation {
-                    try await queueMutation(offlineFallbackMutation)
-                    return
-                }
-                throw error
-            }
-        }
+        _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
     }
 
     private func performSpoonCookLogAction(_ plan: SpoonCookLogMutationPlan) async throws {
-        if let queuedMutation = plan.queuedMutation {
-            try await queueMutation(queuedMutation)
-            return
-        }
-
-        if let offlineFallbackMutation = plan.offlineFallbackMutation,
-           hasQueuedMutation(withDependencyKey: offlineFallbackMutation.dependencyKey) {
-            _ = try await queueMutations([offlineFallbackMutation], true)
-            return
-        }
-
-        if let requestBuilder = plan.remoteRequestBuilder {
-            do {
-                try await executeRecipeEditorRequest(requestBuilder)
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = plan.offlineFallbackMutation {
-                    try await queueMutation(offlineFallbackMutation)
-                    return
-                }
-                throw error
-            }
-        }
+        _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
     }
 
     /// Runs a settings plan through `SettingsActionPlan.perform` (SpoonjoyCore), the path Ouro Reins drives too.

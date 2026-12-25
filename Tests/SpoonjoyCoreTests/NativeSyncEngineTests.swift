@@ -5053,6 +5053,7 @@ struct NativeSyncEngineTests {
         .applyingOptimisticRecipeMutation(to: [recipe], fallbackChef: chef, now: now)[0]
         let optimisticSpoon = try #require(spoonCreated.recentSpoons.first)
         #expect(optimisticSpoon.id == "spoon_local_cm_spoon_create_optimistic")
+        #expect(spoonCreated.updatedAt == recipe.updatedAt, "Logging a cook doesn't edit its recipe.")
         #expect(NativeQueuedMutation.spoonCreate(
             recipeID: "recipe_lemon",
             clientMutationID: "cm_spoon_id_optimistic",

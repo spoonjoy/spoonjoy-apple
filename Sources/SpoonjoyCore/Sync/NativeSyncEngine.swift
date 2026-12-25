@@ -1565,36 +1565,23 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
                 })
             }
         case .spoonCreate, .spoonCreatePhoto:
-            return applyingToRecipe(in: recipes, updatedAt: now) { recipe in
-                recipe.copy(
-                    updatedAt: now,
-                    recentSpoons: recipe.recentSpoons.upsertingRecentSpoon(
-                        optimisticCreatedSpoon(for: recipe, fallbackChef: fallbackChef, now: now)
-                    )
+            return applyingToCooks(in: recipes) { recipe in
+                recipe.recentSpoons.upsertingRecentSpoon(
+                    optimisticCreatedSpoon(for: recipe, fallbackChef: fallbackChef, now: now)
                 )
             }
         case .spoonUpdate:
             guard let spoonID = stringValue("spoonId") else {
                 return recipes
             }
-            return applyingToRecipe(in: recipes, updatedAt: now) { recipe in
-                return recipe.copy(
-                    updatedAt: now,
-                    recentSpoons: recipe.recentSpoons.updatingRecentSpoon(id: spoonID) { spoon in
-                        updatedSpoon(spoon, updatedAt: now)
-                    }
-                )
+            return applyingToCooks(in: recipes) { recipe in
+                recipe.recentSpoons.updatingRecentSpoon(id: spoonID) { updatedSpoon($0, updatedAt: now) }
             }
         case .spoonDelete:
             guard let spoonID = stringValue("spoonId") else {
                 return recipes
             }
-            return applyingToRecipe(in: recipes, updatedAt: now) { recipe in
-                return recipe.copy(
-                    updatedAt: now,
-                    recentSpoons: recipe.recentSpoons.markingRecentSpoonDeleted(id: spoonID, deletedAt: now)
-                )
-            }
+            return applyingToCooks(in: recipes) { $0.recentSpoons.markingRecentSpoonDeleted(id: spoonID, deletedAt: now) }
         case .coverSetNoCover, .coverSetActive:
             return clearingActiveRecipeCover(in: recipes, updatedAt: now)
         case .coverArchive:
@@ -2244,6 +2231,12 @@ extension NativeQueuedMutation {
         return recipes.map { recipe in
             recipe.id == recipeID ? update(recipe).copy(updatedAt: updatedAt) : recipe
         }
+    }
+
+    /// Changes a recipe's cooks, which doesn't edit the recipe, so its `updatedAt` stays. When a cook's photo becomes the
+    /// cover, sync brings the server's cover and date.
+    func applyingToCooks(in recipes: [Recipe], update: (Recipe) -> [RecipeDetailRecentSpoon]) -> [Recipe] {
+        recipes.map { $0.id == recipeID ? $0.replacingRecentSpoons(update($0)) : $0 }
     }
 
     func clearingActiveRecipeCover(in recipes: [Recipe], updatedAt: String) -> [Recipe] {
