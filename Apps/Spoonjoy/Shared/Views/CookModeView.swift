@@ -1423,11 +1423,11 @@ extension CookModeView {
         .accessibilityIdentifier(identifier)
     }
 
-    private func backStepButton(identifier: String) -> some View {
+    private func backStepButton(identifier: String, fullWidth: Bool = true) -> some View {
         Button(action: previous) {
             Label("Back step", systemImage: "chevron.backward.circle")
         }
-        .buttonStyle(.ouro(.plain, tone: .secondary, fullWidth: true))
+        .buttonStyle(.ouro(.plain, tone: .secondary, fullWidth: fullWidth))
         .disabled(!canGoBack)
         .accessibilityIdentifier(identifier)
     }
@@ -1742,15 +1742,15 @@ extension CookModeView {
     /// too large, so they never push the page past its edge or into the gutter.
     private var cookSpreadLeadingControls: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                backStepButton(identifier: "cookSpread.back")
+            HStack(spacing: 20) {
+                backStepButton(identifier: "cookSpread.back", fullWidth: false)
                     .fixedSize()
                 cookSpreadCloseButton
                     .fixedSize()
                 Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: 10) {
-                backStepButton(identifier: "cookSpread.back")
+                backStepButton(identifier: "cookSpread.back", fullWidth: false)
                 cookSpreadCloseButton
             }
         }
@@ -1766,7 +1766,7 @@ extension CookModeView {
         Button(action: close) {
             Label("Close", systemImage: "text.book.closed")
         }
-        .buttonStyle(.ouro(.plain, tone: .secondary, fullWidth: true))
+        .buttonStyle(.ouro(.plain, tone: .secondary))
         .accessibilityLabel("Return to recipe detail")
         .accessibilityIdentifier("cookSpread.close")
     }
