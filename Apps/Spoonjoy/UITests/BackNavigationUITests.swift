@@ -122,13 +122,14 @@ final class BackNavigationUITests: XCTestCase {
     /// edge of its own bar (#215: Close pushed the recipe, and a pull there did nothing).
     func testCookModeFromTheKitchenClosesBackToTheKitchen() {
         openApp()
-        for way in ["its close button", "a pull on its bar"] {
+        // Beside a sidebar, cook mode is a page and not a cover, so there is nothing to pull away.
+        for way in shell.usesSidebar ? ["its close button"] : ["its close button", "a pull on its bar"] {
             shell.go(to: .kitchen)
             let cook = shell.element("kitchen.recipe.cook")
             XCTAssertTrue(cook.waitForExistence(timeout: 30), "The Kitchen has no recipe to cook.")
             cook.tap()
             let close = shell.element("cook.close")
-            XCTAssertTrue(close.waitForHittable(timeout: 30), "Cook mode did not open.")
+            XCTAssertTrue(close.waitForExistence(timeout: 30) && shell.waitUntilStill(app.navigationBars.firstMatch), "Cook mode did not open.")
             if way == "its close button" {
                 close.tap()
             } else {
@@ -166,7 +167,11 @@ final class BackNavigationUITests: XCTestCase {
 }
 
 private extension XCUIElement {
+    /// Taps it, scrolling down first if it starts below the screen: a row that isn't drawn yet can't be found.
     func firstMatchTap() {
+        if !waitForExistence(timeout: 3) {
+            XCUIApplication().swipeUp(velocity: .slow)
+        }
         XCTAssertTrue(waitForExistence(timeout: 15), "\(self) is not on screen.")
         tap()
     }
