@@ -213,6 +213,8 @@ module RerunUnplacedMacJobs
 
       return puts("not rerun: main has a newer commit, or another TestFlight run is waiting") if run["display_title"].to_s.start_with?("TestFlight ") && !testflight_turn?(repo, run)
 
+      return puts("not rerun: a newer build has its own Feel run") if run["display_title"].to_s.start_with?("Feel of ") && newer_feel?(repo, run)
+
       rerun_elsewhere(repo, run_id, jobs)
     end
     return unless action == :requeue
@@ -247,6 +249,13 @@ module RerunUnplacedMacJobs
       other["id"] == run["id"] || other["status"] == "completed" || (other["event"] == "workflow_run" && other["display_title"] != newest)
     end
     others.empty? && run["display_title"] == newest
+  end
+
+  # Only the newest build waits for the phones' Mac lane (feel-each-build.yml). A run that found no build has no "Feel /" job.
+  def newer_feel?(repo, run)
+    JSON.parse(gh("api", "repos/#{repo}/actions/workflows/feel-each-build.yml/runs?per_page=30"))["workflow_runs"].any? do |other|
+      other["id"] > run["id"] && gh_jobs(repo, other["id"]).any? { |job| job["name"].start_with?("Feel /") }
+    end
   end
 
   # Cancels every pull request Native run with a stuck job, then waits for each to stop and reruns its failed jobs.

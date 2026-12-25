@@ -112,7 +112,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # Runs main against a fake gh: the run's jobs failed as given, and #511 is in the given state with the given comments.
   # Later reads of the pull request return the states in `later`, one per read, then keep the last.
   def run_main(jobs:, pr: {}, comments: [], env: { "QUEUE_TOKEN" => "app" }, later: [], messages: {}, run: QUEUE_RUN, head: "failedsha",
-               dequeue_fails: false, testflight_runs: [])
+               dequeue_fails: false, testflight_runs: [], feel_runs: {})
     calls = []
     pull = { "id" => "PR_511", "number" => 511, "state" => "OPEN", "isInMergeQueue" => false, "mergeQueueEntry" => nil,
              "comments" => { "nodes" => comments.map { |body| { "body" => body } } } }.merge(pr)
@@ -126,6 +126,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       when %r{repos/o/r/pulls } then JSON.generate([{ "head" => { "sha" => head } }])
       when %r{repos/o/r/commits/main\z} then JSON.generate("sha" => head)
       when %r{workflows/testflight.yml/runs} then JSON.generate("workflow_runs" => testflight_runs)
+      when %r{workflows/feel-each-build.yml/runs} then JSON.generate("workflow_runs" => [run, *feel_runs.keys.map { |id| { "id" => id } }])
+      when %r{runs/(\d+)/jobs} then JSON.generate([{ "jobs" => feel_runs.fetch(Regexp.last_match(1).to_i).map { |name| { "name" => name } } }])
       when /dequeuePullRequest/ then dequeue_fails ? raise("gh api graphql -f failed") : ""
       when /pullRequest\(number/
         JSON.generate("data" => { "repository" => { "pullRequest" => reads.size > 1 ? reads.shift : reads.first } })
@@ -236,11 +238,20 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_empty rerun.(job: dead("Publish internal TestFlight").merge("id" => 1), messages: { 1 => TIME_LIMIT }), "it may have uploaded"
   end
 
-  def test_retries_a_builds_feel_run_whatever_mains_newest_commit_is
+  def test_retries_a_builds_feel_run_until_a_newer_build_has_one
     phones = { "id" => 1, "name" => "Feel / Build Spoonjoy for the phones", "conclusion" => "cancelled", "runner_name" => "" }
     run = TESTFLIGHT_RUN.merge("display_title" => "Feel of TestFlight #{'a' * 40}")
     _, calls = run_main(jobs: [phones], run: run, head: "b" * 40, testflight_runs: [TESTFLIGHT_RUN.merge("id" => 8, "status" => "in_progress")])
     assert_includes calls, %w[run rerun 9 --failed --repo o/r]
+
+    find = "Find the published build"
+    reran = lambda do |feel_runs|
+      _, calls = run_main(jobs: [phones], run: run, feel_runs: feel_runs)
+      calls.any? { |call| call.first(2) == %w[run rerun] }
+    end
+    refute reran.(10 => [find, "Feel / Build Spoonjoy for the phones"]), "it would hold the Macs the newest build waits for"
+    assert reran.(10 => [find, "Feel"]), "a newer run that found no build"
+    assert reran.(8 => [find, "Feel / Build Spoonjoy for the phones"]), "an older build"
 
     nothing_published = [{ "id" => 1, "name" => "Find the published build", "conclusion" => "cancelled", "runner_name" => "GitHub Actions 1" },
                          { "id" => 2, "name" => "Feel", "conclusion" => "skipped", "runner_name" => "" }]
