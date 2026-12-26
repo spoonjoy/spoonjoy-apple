@@ -31,6 +31,7 @@ final class ParityJourneys: JourneyTestCase {
         try verifyAfterRelaunch(journey) {
             try capture.kitchen()
         }
+        try capture.recipes()
         try capture.recipe(kitchen)
         try capture.recipeChecked(kitchen)
         try capture.shopping()
