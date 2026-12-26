@@ -134,8 +134,8 @@ class ParitySheetTest < Minitest::Test
     assert_equal :platform, ParitySheet.classify(pair.call("sheet-add-to-list", "iphone", nil, "/n.png"))
     # The web's cook mode has Finish cooking (spoonjoy/spoonjoy-v2#1418), so nothing explains a missing web shot of it.
     assert_equal :missing, ParitySheet.classify(pair.call("cook-finish", "iphone", nil, "/n.png"))
-    # The app's capture could open the Recipes tab; it doesn't yet.
-    assert_equal :capture, ParitySheet.classify(pair.call("recipes", "iphone", "/w.png", nil))
+    # The app's capture opens the Recipes tab, so nothing explains a missing native Recipes page.
+    assert_equal :missing, ParitySheet.classify(pair.call("recipes", "iphone", "/w.png", nil))
     # The web shoots the recipe with a row checked, so a missing web side has no known reason.
     assert_equal :missing, ParitySheet.classify(pair.call("recipe-checked", "iphone", nil, "/n.png"))
     # Nothing explains a missing native recipe on the iPhone.
@@ -161,15 +161,17 @@ class ParitySheetTest < Minitest::Test
     end
   end
 
-  def test_a_missing_plan_shot_fails_and_an_unshot_recipes_tab_is_capture_debt
+  def test_a_missing_plan_or_recipes_shot_fails_except_on_the_mac
     pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
     assert_equal :missing, ParitySheet.classify(pair.call("plan", "iphone", "/w.png", nil))
     assert_equal :capture, ParitySheet.classify(pair.call("plan", "desktop", "/w.png", nil))
-    assert_equal :capture, ParitySheet.classify(pair.call("recipes", "ipad", "/w.png", nil))
+    assert_equal :missing, ParitySheet.classify(pair.call("recipes", "ipad", "/w.png", nil))
+    # The Mac's Recipes page waits with the rest of the Mac capture.
+    assert_equal :capture, ParitySheet.classify(pair.call("recipes", "desktop", "/w.png", nil))
     pairs = ParitySheet.pairs(web: { "plan-iphone-light" => "/w/p.png", "recipes-iphone-light" => "/w/r.png" }, native: {})
     failures = ParitySheet.strict_failures(pairs)
     assert(failures.any? { |failure| failure.start_with?("plan-iphone-light:") })
-    refute(failures.any? { |failure| failure.start_with?("recipes-iphone-light:") })
+    assert_includes failures, "recipes-iphone-light: no native shot, and no known reason (add the capture, or a GAPS entry)"
   end
 
   def test_the_apps_missing_tags_and_households_pages_are_product_gaps_that_name_their_issues
@@ -232,12 +234,12 @@ class ParitySheetTest < Minitest::Test
 
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
     pairs = ParitySheet.pairs(
-      web: { "kitchen-iphone-light" => "/w/k.png", "recipes-ipad-light" => "/w/r.png" },
-      native: { "recipes-ipad-light" => "/n/r.png", "cook-finish-iphone-light" => "/n/cf.png" }
+      web: { "kitchen-iphone-light" => "/w/k.png", "settings-ipad-light" => "/w/s.png" },
+      native: { "settings-ipad-light" => "/n/s.png", "cook-finish-iphone-light" => "/n/cf.png" }
     )
     failures = ParitySheet.strict_failures(pairs)
     assert_includes failures, "kitchen-iphone-light: no native shot, and no known reason (add the capture, or a GAPS entry)"
-    assert_includes failures, "recipes-ipad-light: has a native shot, but GAPS still lists it (ParityJourneys doesn't open the Recipes tab yet); remove the entry"
+    assert_includes failures, "settings-ipad-light: has a native shot, but GAPS still lists it (ParityJourneys doesn't open Settings yet); remove the entry"
     # Web cook mode has Finish cooking, so a web capture that doesn't shoot it fails.
     assert_includes failures, "cook-finish-iphone-light: no web shot, and no known reason (add the capture, or a GAPS entry)"
     # The web never has the Reminders picker, so its missing web shot is no failure.
@@ -276,7 +278,7 @@ class ParitySheetTest < Minitest::Test
   end
 
   def test_index_html_lists_every_pair_and_labels_each_gap
-    pairs = ParitySheet.pairs(web: { "kitchen-iphone-light" => "/w/k.png", "recipes-iphone-light" => "/w/r.png" }, native: { "kitchen-iphone-light" => "/n/k.png" })
+    pairs = ParitySheet.pairs(web: { "kitchen-iphone-light" => "/w/k.png", "settings-iphone-light" => "/w/s.png" }, native: { "kitchen-iphone-light" => "/n/k.png" })
     html = ParitySheet.index_html(pairs, title: "Baseline")
     assert_includes html, "<title>Baseline</title>"
     assert_includes html, %(src="kitchen-iphone-light.jpg")
@@ -284,7 +286,7 @@ class ParitySheetTest < Minitest::Test
     assert_includes html, "1 of #{ParitySheet.canonical_keys.size} pairs complete"
     assert_includes html, "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"
     assert_includes html, "native: not captured"
-    assert_includes html, "known capture gaps: native: ParityJourneys doesn&#39;t open the Recipes tab yet"
+    assert_includes html, "known capture gaps: native: ParityJourneys doesn&#39;t open Settings yet"
   end
   
   def test_shot_file_name_round_trips_through_the_index
