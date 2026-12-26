@@ -119,24 +119,81 @@ enum DuoHinge {
         ["SPOONJOY_LAYOUT_AUDIT_FOLD_PATH": try foldFile().path]
     }
 
-    /// Fails when a control or a line of text on the screen runs into the fold the app reports (`FoldAudit`), naming
-    /// each, or when the app reports no fold: a screen is never cleared without one. The fold is where the system puts
-    /// it, read by the app, so a fold off the screen's middle is judged where it is.
-    static func assertOffTheFold(_ journey: JourneyApp, on screen: String, file: StaticString = #filePath, line: UInt = #line) throws {
-        let fold = try? readFold()
-        XCTAssertNotNil(fold, "\(screen): the app reports no fold on the open Duo.", file: file, line: line)
+    /// The Darwin notification the app's `LayoutAuditFoldProbe` answers by writing the fold it reads now.
+    static let foldRequest = "app.spoonjoy.layout-audit.fold"
+
+    /// Fails unless the screen gives positive evidence and keeps it off the fold the app reports (`FoldAudit.check`):
+    /// the app answers with a fold on this screen, text recognition reads `evidence`'s phrases, and its controls are on
+    /// screen, with no control or line of text running into the fold. Each failure is named for what it is, so a screen
+    /// nothing could be read on is never taken for a clear one. The fold is where the system puts it, read by the app.
+    static func assertOffTheFold(
+        _ journey: JourneyApp,
+        on screen: String,
+        expecting evidence: FoldEvidence,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let answer = try requestFold()
         let measurement = try LayoutAuditCollector.measure(journey.app)
-        let straddlers = fold.map { FoldAudit.straddlers(measurement.elements, drawnText: measurement.drawnText, fold: $0, screen: measurement.screen) } ?? []
-        let named = straddlers.map { $0.identifier.isEmpty ? "\"\($0.label)\"" : "\($0.identifier) \"\($0.label)\"" }
-        let place = fold.map { "x \(Int($0.minX))-\(Int($0.maxX))" } ?? "no fold"
-        XCTAssertTrue(straddlers.isEmpty, "\(screen) puts \(straddlers.count) on the fold at \(place): \(named)", file: file, line: line)
+        let findings = FoldAudit.check(
+            measurement.elements,
+            drawnText: measurement.drawnText,
+            fold: answer.fold,
+            screen: measurement.screen,
+            expecting: evidence
+        )
+        let reasons = findings.map { describe($0, answered: answer.answered) }
+        XCTAssertTrue(reasons.isEmpty, "\(screen) fails its fold check: \(reasons.joined(separator: "; ")).", file: file, line: line)
+    }
+
+    /// Asks the running app for the fold it reads now, so the fold judged is this launch's and no file an earlier launch
+    /// left: the old answer is deleted first.
+    private static func requestFold() throws -> (answered: Bool, fold: SpreadDivision?) {
+        let path = try foldFile().path
+        try? FileManager.default.removeItem(atPath: path)
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(foldRequest as CFString),
+            nil,
+            nil,
+            true
+        )
+        let answered = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: path) },
+            object: nil
+        )
+        guard XCTWaiter().wait(for: [answered], timeout: 10) == .completed else {
+            return (false, nil)
+        }
+        return (true, try readFold())
+    }
+
+    private static func describe(_ finding: FoldFinding, answered: Bool) -> String {
+        switch finding {
+        case .noFold:
+            answered ? "the app reports no fold" : "the app didn't answer for its fold within 10 seconds"
+        case .foldOffScreen(let fold):
+            "the fold the app reports, x \(Int(fold.minX))-\(Int(fold.maxX)), lies off this screen"
+        case .unreadable:
+            "text recognition read no words, so text on the fold can't be judged"
+        case .textNotRead(let phrases):
+            "text it must show wasn't read: \(phrases)"
+        case .controlsMissing(let identifiers):
+            "controls it must show aren't on screen: \(identifiers)"
+        case .onTheFold(let crossing):
+            "\(crossing.count) on the fold: \(crossing.map(name))"
+        }
+    }
+
+    private static func name(_ reference: LayoutAuditReport.ElementReference) -> String {
+        reference.identifier.isEmpty ? "\"\(reference.label)\"" : "\(reference.identifier) \"\(reference.label)\""
     }
 
     private static func foldFile() throws -> URL {
         try requestDirectory().appendingPathComponent("fold.json")
     }
 
-    /// The fold the app last wrote, or nil when it wrote that there is none.
+    /// The fold the app wrote, or nil when it wrote that there is none.
     private static func readFold() throws -> SpreadDivision? {
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: foldFile()), options: [.fragmentsAllowed])
         guard let values = object as? [String: Double], let minX = values["minX"], let width = values["width"] else {

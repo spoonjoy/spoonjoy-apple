@@ -44,4 +44,64 @@ struct FoldAuditTests {
 
         #expect(FoldAudit.straddlers([clipped, hidden, offScreen, shown], drawnText: [], fold: fold, screen: screen).map(\.identifier) == ["shown"])
     }
+
+    // MARK: The check, which passes only on positive evidence
+
+    private let signIn = FoldEvidence(text: ["Keep the good recipes close."], controls: ["field", "button"])
+    private let welcome = [
+        LayoutAuditDrawnText(text: "Keep the good", frame: .init(x: 40, y: 90, width: 300, height: 40)),
+        LayoutAuditDrawnText(text: "recipes close.", frame: .init(x: 40, y: 140, width: 300, height: 40))
+    ]
+
+    private func check(
+        _ elements: [LayoutAuditElement],
+        _ drawnText: [LayoutAuditDrawnText],
+        fold: SpreadDivision? = SpreadDivision(minX: 600, width: 0)
+    ) -> [FoldFinding] {
+        FoldAudit.check(elements, drawnText: drawnText, fold: fold, screen: screen, expecting: signIn)
+    }
+
+    @Test("a screen with its text read and its controls shown, all clear of the fold, passes")
+    func clearWithEvidence() {
+        let field = control("field", .init(x: 700, y: 300, width: 400, height: 44))
+        let button = control("button", .init(x: 700, y: 360, width: 400, height: 44))
+
+        #expect(check([field, button], welcome) == [])
+    }
+
+    @Test("an empty measurement fails as unreadable with its controls missing, never as clear")
+    func emptyMeasurement() {
+        #expect(check([], []) == [.unreadable, .controlsMissing(["field", "button"])])
+    }
+
+    @Test("a partial measurement names the text not read and the control missing, apart from what crosses the fold")
+    func partialMeasurement() {
+        let field = control("field", .init(x: 500, y: 300, width: 400, height: 44))
+        let lines = [LayoutAuditDrawnText(text: "Kitchen sign-in", frame: .init(x: 40, y: 50, width: 160, height: 24))]
+
+        #expect(check([field], lines) == [
+            .textNotRead(["Keep the good recipes close."]),
+            .controlsMissing(["button"]),
+            .onTheFold([LayoutAuditReport.ElementReference(field)])
+        ])
+    }
+
+    @Test("a control scrolled out of its page counts as missing")
+    func scrolledAway() {
+        let field = control("field", .init(x: 700, y: 300, width: 400, height: 44))
+        let button = control("button", .init(x: 700, y: 1000, width: 400, height: 44), viewport: .init(x: 620, y: 0, width: 680, height: 900))
+
+        #expect(check([field, button], welcome) == [.controlsMissing(["button"])])
+    }
+
+    @Test("no fold, or one outside this screen, fails before anything is judged against it")
+    func foldNotThisScreens() {
+        let field = control("field", .init(x: 500, y: 300, width: 400, height: 44))
+        let button = control("button", .init(x: 700, y: 360, width: 400, height: 44))
+        let elsewhere = SpreadDivision(minX: 1400, width: 20)
+
+        #expect(check([field, button], welcome, fold: nil) == [.noFold])
+        #expect(check([field, button], welcome, fold: elsewhere) == [.foldOffScreen(elsewhere)])
+        #expect(check([field, button], welcome, fold: SpreadDivision(minX: 600, width: -1)) == [.foldOffScreen(SpreadDivision(minX: 600, width: -1))])
+    }
 }

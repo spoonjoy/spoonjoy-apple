@@ -28,7 +28,10 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try capture.signInScreen()
         // UI: held like a book, sign-in keeps its words, fields and buttons off the fold, as the web does
         // (spoonjoy-apple#654); they ran across it, centred on the screen.
-        try DuoHinge.assertOffTheFold(journey, on: "Sign-in")
+        try DuoHinge.assertOffTheFold(journey, on: "Sign-in", expecting: FoldEvidence(
+            text: [JourneyCopy.signInWelcome],
+            controls: [JourneyID.signInIdentifier, JourneyID.signInPassword, JourneyID.passwordSignIn]
+        ))
         // Signed in by the Mac, as in DuoJourney: the sign-in form's paste fails on the Duo simulator.
         try DuoHinge.installSession(try await JourneyQAClient.nativeSession(account))
         journey.relaunch()
