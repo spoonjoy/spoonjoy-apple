@@ -409,11 +409,11 @@ struct RecipeLead: View {
             // accessibility sizes the row won and both labels truncated.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    leadButtons
+                    leadButtons(inRow: true)
                 }
 
                 VStack(spacing: 10) {
-                    leadButtons
+                    leadButtons(inRow: false)
                 }
             }
             .frame(maxWidth: 420, alignment: .leading)
@@ -505,13 +505,16 @@ struct RecipeLead: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    @ViewBuilder private var leadButtons: some View {
+    /// In a row each button takes the width its words need, as on the web: stretched to share the row evenly, "Start
+    /// cooking" got half of it on an iPhone and broke over two lines. Stacked, each takes the full width.
+    @ViewBuilder private func leadButtons(inRow: Bool) -> some View {
         Button {
             startCooking(recipe.id)
         } label: {
             Label(counterCook == nil ? "Start cooking" : "Keep cooking", systemImage: "play.fill")
         }
         .buttonStyle(.ouro(.solid, fullWidth: true))
+        .fixedSize(horizontal: inRow, vertical: false)
         .accessibilityIdentifier("kitchen.recipe.cook")
 
         Button {
@@ -520,6 +523,7 @@ struct RecipeLead: View {
             Label("Recipe", systemImage: "book")
         }
         .buttonStyle(OnPhotoOutlineButtonStyle())
+        .fixedSize(horizontal: inRow, vertical: false)
         .accessibilityIdentifier("kitchen.recipe.open")
     }
 

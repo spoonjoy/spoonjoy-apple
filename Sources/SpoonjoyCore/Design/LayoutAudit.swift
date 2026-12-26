@@ -130,6 +130,61 @@ public enum LayoutAudit {
         return false
     }
 
+    /// How a control's label is drawn, read from the lines of text recognized inside its frame.
+    public enum LabelLines: Equatable, Sendable {
+        /// The label's words, and nothing else, on one line.
+        case oneLine
+        /// The label's words, and nothing else, over more than one line, one under another.
+        case wrapped
+        /// The text read inside the control is none, part of its label or other words, so how it is drawn is unknown.
+        case unread
+        /// The control runs off the screen or its scroll view's edge, so part of its label may not be drawn.
+        case notFullyOnScreen
+    }
+
+    /// Reads how `control`'s label is drawn. Only the boxes of text recognized inside its frame that hold a word of the
+    /// label count: a box holding nothing but a short mark, such as an icon read as "D", is dropped from the words and
+    /// from the geometry alike. Those boxes fall into rows, top to bottom, each box joining a row only when it shares a
+    /// line with every box already in it. Read row by row, left to right, they must give exactly the label's words
+    /// (ignoring case and punctuation) before the reading counts: one row is one line, more is wrapped, and anything
+    /// else is `unread`, so missing text never passes as one line. Large text sizes wrap labels by design, so this is
+    /// not part of `audit`: a journey asks for it at the default size, control by control.
+    public static func labelLines(
+        of control: LayoutAuditElement,
+        drawnText: [LayoutAuditDrawnText],
+        screen: LayoutAuditRect
+    ) -> LabelLines {
+        guard screen.contains(control.frame), control.viewport.map({ $0.contains(control.frame) }) ?? true else {
+            return .notFullyOnScreen
+        }
+        let label = labelWords(control.label)
+        let words = { (box: LayoutAuditDrawnText) in Self.labelWords(box.text).filter { $0.count > 2 || label.contains($0) } }
+        let boxes = drawnText
+            .filter { control.frame.contains(point: $0.frame.center) && !words($0).isEmpty }
+            .sorted { ($0.frame.center.y, $0.frame.x) < ($1.frame.center.y, $1.frame.x) }
+        var rows: [[LayoutAuditDrawnText]] = []
+        for box in boxes {
+            if let row = rows.last, row.allSatisfy({ sameRow($0, box) }) {
+                rows[rows.count - 1].append(box)
+            } else {
+                rows.append([box])
+            }
+        }
+        let drawn = rows.flatMap { row in row.sorted { $0.frame.x < $1.frame.x }.flatMap(words) }
+        guard !label.isEmpty, drawn == label else {
+            return .unread
+        }
+        return rows.count == 1 ? .oneLine : .wrapped
+    }
+
+    private static func sameRow(_ first: LayoutAuditDrawnText, _ second: LayoutAuditDrawnText) -> Bool {
+        abs(first.frame.center.y - second.frame.center.y) < min(first.frame.height, second.frame.height) / 2
+    }
+
+    private static func labelWords(_ text: String) -> [String] {
+        text.lowercased().split { !($0.isLetter || $0.isNumber) }.map(String.init)
+    }
+
     private static func geometryProblems(for text: LayoutAuditElement, crossesScreen: Bool) -> [LayoutAuditReport.TextProblem] {
         var kinds: [LayoutAuditReport.TextProblem.Kind] = []
         if crossesScreen {
