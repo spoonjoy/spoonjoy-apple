@@ -171,6 +171,34 @@ struct CookingNowTests {
         #expect(CookingNowBoard.isCurrent(row, now: row.lastTouchedAt.addingTimeInterval(CookingNowBoard.finishedInterval + 60)))
     }
 
+    /// A recipe both lists hold shows this device's row when this device wrote last, so its counts decide the card even
+    /// right after a fresh read of the server's list.
+    @Test("the shown row keeps a recipe while a step output is unchecked, with this device's write tied or newer")
+    func mergedRowWaitsForStepOutputs() throws {
+        let rice = Self.recipe("recipe_rice", title: "Rice bowl", cover: nil)
+        func local(updatedAt: String) throws -> [CookingNowEntry] {
+            let progress = try Self.progress(
+                recipeID: "recipe_rice", steps: ["s1", "s2", "s3"], active: 2, ingredients: ["i1", "i2"], checked: ["i1", "i2"],
+                outputs: ["o1", "o2"], checkedOutputs: ["o1"], updatedAt: updatedAt
+            )
+            return CookingNowBoard.localEntries(progress: ["recipe_rice": progress], recipes: [rice])
+        }
+        let touched = try #require(CookingNowBoard.date("2026-10-24T10:00:00Z"))
+        let later = touched.addingTimeInterval(CookingNowBoard.finishedInterval + 60)
+        // The server's row for the same write, read 31 minutes on: 3 of 4 checked, listed for three days.
+        let server = CookingNowEntry(
+            recipeID: "recipe_rice", title: "Rice bowl", stepIndex: 2, stepCount: 3, checkedCount: 3, totalCount: 4,
+            lastTouchedAt: touched, expiresAt: touched.addingTimeInterval(CookingNowBoard.staleInterval)
+        )
+        let tiedLocal = try local(updatedAt: "2026-10-24T10:00:00Z")
+        let tied = CookingNowBoard.merge(server: [server], serverFetchedAt: later, local: tiedLocal, now: later)
+        #expect(tied.map(\.recipeID) == ["recipe_rice"])
+        #expect(tied.first?.checkedCount == 3)
+        let newerLocal = try local(updatedAt: "2026-10-24T10:01:00Z")
+        let newer = CookingNowBoard.merge(server: [server], serverFetchedAt: later, local: newerLocal, now: later)
+        #expect(newer.map(\.recipeID) == ["recipe_rice"])
+    }
+
     @Test("a recipe the kitchen knows shows the kitchen's cover, never the server's stand-in")
     func kitchenCovers() {
         let photo = URL(string: "https://spoonjoy.app/c.jpg")
