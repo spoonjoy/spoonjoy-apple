@@ -42,6 +42,10 @@ struct SignedOutSetupView: View {
     @State private var chosenServer = SpoonjoyAppServer.chosen()
     @State private var showsServerPicker = false
     @FocusState private var focusedField: SignInField?
+#if os(iOS)
+    /// The fold, while a foldable held open like a book reports one, in this screen's space.
+    @State private var foldDivision: SpreadDivision?
+#endif
 
     init(
         authRepository: NativeAuthSessionRepository,
@@ -109,19 +113,41 @@ struct SignedOutSetupView: View {
         .frame(minWidth: 900, minHeight: 620)
 #else
         GeometryReader { geometry in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
-                    identityHeader
-                    credentialPanel
+            let layout = BookSpreadLayout.atFold(width: Double(geometry.size.width), height: Double(geometry.size.height), division: foldDivision)
+            if layout.isSpread {
+                // Held open like a book, the welcome takes the left page and everything to tap the right, as the web
+                // splits sign-in at the fold, so nothing sits on the hinge (spoonjoy-apple#654). Each page scrolls.
+                KitchenTableSpread(layout: layout) {
+                    ScrollView {
+                        identityHeader
+                            .frame(maxWidth: 430, alignment: .leading)
+                            .spreadPagePadding(.leading)
+                    }
+                    .scrollIndicators(.hidden)
+                } trailing: {
+                    ScrollView {
+                        credentialPanel
+                            .frame(maxWidth: 430, alignment: .leading)
+                            .spreadPagePadding(.trailing)
+                    }
+                    .scrollIndicators(.hidden)
                 }
-                .frame(maxWidth: 430, alignment: .leading)
-                .frame(minHeight: geometry.size.height, alignment: .top)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 24)
-                .frame(maxWidth: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 30) {
+                        identityHeader
+                        credentialPanel
+                    }
+                    .frame(maxWidth: 430, alignment: .leading)
+                    .frame(minHeight: geometry.size.height, alignment: .top)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
+        .readingHingeDivision($foldDivision)
 #endif
     }
 
