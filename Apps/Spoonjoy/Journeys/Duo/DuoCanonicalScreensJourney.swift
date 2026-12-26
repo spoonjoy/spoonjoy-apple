@@ -33,12 +33,18 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try DuoHinge.installSession(try await JourneyQAClient.nativeSession(account))
         journey.relaunch()
         try capture.emptyKitchen()
+        // UI: held like a book, an empty Kitchen keeps whose kitchen it is and its first-recipe invitation off the fold,
+        // as the web does (spoonjoy-apple#654); the invitation's line and Import ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "The empty Kitchen")
 
         let kitchen = try await ParityCapture.seed(account)
         // The kitchen QA now holds reaches the app on a cold start.
         try verifyAfterRelaunch(journey) {
             try capture.kitchen()
         }
+        // UI: held like a book, the Kitchen keeps its header, its dish on the counter and its shelves off the fold, as
+        // the web does (spoonjoy-apple#654); the counter card and its title ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "The Kitchen")
         try capture.recipe(kitchen)
         try capture.recipeChecked(kitchen)
         try capture.shopping()
