@@ -24,7 +24,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           quiet=0
           while :; do
             if runs="$(for s in queued in_progress pending; do gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$s&per_page=100" --jq '.workflow_runs[] | "\(.id) \(.status) \(.name)"' || exit 1; done)"; then
@@ -44,7 +44,7 @@ jobs:
           done
 
   iphone:
-    name: iPhone, #629 and #665
+    name: "iPhone, #629 and #665"
     needs: [quiet]
     runs-on: xcode-27
     timeout-minutes: 120
@@ -125,7 +125,7 @@ jobs:
           retention-days: 30
 
   duo:
-    name: Open iPhone Duo, #656
+    name: "Open iPhone Duo, #656"
     needs: [quiet, iphone]
     if: ${{ !cancelled() && needs.quiet.result == 'success' }}
     runs-on: xcode-27
