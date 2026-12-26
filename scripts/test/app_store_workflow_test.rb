@@ -32,6 +32,8 @@ class AppStoreWorkflowTest < Minitest::Test
         [[ -f "$GH_STATE/open" ]] && ours='{"number":7,"isCrossRepository":false}' || ours=""
         filter="${@: -1}"
         echo "[{\"number\":666,\"isCrossRepository\":true}${ours:+,$ours}]" | jq -r "$filter" ;;
+      "issue list") cat "$GH_STATE/issues" 2>/dev/null || true ;;
+      "issue create") echo "$4" >> "$GH_STATE/issues"; echo "$6" >> "$GH_STATE/bodies" ;;
       "pr create") touch "$GH_STATE/open"; echo "https://github.com/spoonjoy/spoonjoy-apple/pull/7" ;;
       "pr merge") [[ "$3" == 7 && "$4" == --auto ]] ;;
       "api /users/ouro-current[bot]") echo 42 ;;
@@ -118,6 +120,25 @@ class AppStoreWorkflowTest < Minitest::Test
   def calls(name)
     path = File.join(@state, "calls")
     File.exist?(path) ? File.readlines(path, chomp: true).grep(/\A#{name}/) : []
+  end
+
+  def report(ios: "", mac: "")
+    found = step("release", "Report a live build that crashes")
+    answers = { "${{ steps.candidate.outputs.ios_live_crashed }}" => ios, "${{ steps.candidate.outputs.mac_live_crashed }}" => mac }
+    assert_ran Open3.capture2e(@env.merge(found["env"].slice("IOS", "MAC").transform_values { |value| answers.fetch(value) }),
+                               "bash", "-c", found["run"], chdir: @repo)
+  end
+
+  def test_a_live_build_that_crashes_opens_one_issue
+    report
+    assert_empty calls("issue create")
+    2.times { report(ios: "1.2 (156)") }
+    report(ios: "1.2 (156)", mac: "1.1 (44)")
+    report(ios: "1.2.1 (170)")
+    assert_equal ["Spoonjoy for iPhone 1.2 (156) crashes on TestFlight, and it is live",
+                  "Spoonjoy for Mac 1.1 (44) crashes on TestFlight, and it is live",
+                  "Spoonjoy for iPhone 1.2.1 (170) crashes on TestFlight, and it is live"],
+                 File.readlines(File.join(@state, "issues"), chomp: true)
   end
 
   def test_it_opens_one_pull_request_and_leaves_it_alone_while_it_is_right
