@@ -1,0 +1,16 @@
+name: Does the clock stay readable (throwaway)
+on: { push: { branches: [probe/clock-readable] } }
+permissions: { actions: read, contents: read }
+jobs:
+  feel:
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      name: Spoonjoy
+      project: Spoonjoy.xcodeproj
+      scheme: Spoonjoy iOS
+      only-testing: SpoonjoyShoppingUITests/FeelUITests/testEveryScreenIsClearAndWhole
+      phones: '["iPhone Duo"]'
+      runner: xcode-27
+      build-arguments: |
+        -configuration
+        BootstrapDebug
