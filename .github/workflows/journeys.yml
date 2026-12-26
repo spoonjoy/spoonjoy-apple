@@ -176,7 +176,7 @@ jobs:
               -destination "$destination" -only-testing:SpoonjoyJourneys/CookbooksJourney -derivedDataPath "$D/DerivedData" \
               -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
               -maximum-test-execution-time-allowance 360 -collect-test-diagnostics never > "$D/search-one.log" 2>&1
-            out="$(grep -E "Test Case .*(passed|failed)|error: -" "$D/search-one.log" | cut -c1-260)"
+            out="$(grep -E "Test Case .*(passed|failed)|error: -" "$D/search-one.log" | cut -c1-600)"
             echo "== $1: ${out:-no answer}"; echo "- $1: ${out:-no answer}" >> "$GITHUB_STEP_SUMMARY"
             scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$a" || true
             # Stopped at sign-in (#643), which says nothing about the search: asked again, up to four times.
@@ -201,7 +201,7 @@ jobs:
           xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log show --last 60m --style compact --predicate 'process == "backboardd" AND ((eventMessage CONTAINS "chain did update" AND eventMessage CONTAINS "<keyboardFocus>;" AND eventMessage CONTAINS "selectionPath: primary") OR eventMessage CONTAINS "sequence starting with Unicode")' > "$RUNNER_TEMP/duo/keys.log" 2>/dev/null || true
           { echo "### Where iOS sent the keys"; echo '```'
             awk '/^2026/{t=$2; if(/chain did update/){k=t; w="SpringBoard"; on=1} else if(/Unicode/){print t, "typed, keys at", w} } on&&/sceneID%3Aapp.spoonjoy-/{w="app"} /^\]/{if(on){print k, "keys now at", w; on=0}}' "$RUNNER_TEMP/duo/keys.log" | uniq -f1 | tail -150
-            echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Print the posture driver log
         if: ${{ always() }}
         run: cat "$RUNNER_TEMP/duo/driver.log"
@@ -224,6 +224,17 @@ jobs:
           done
           for a in "$RUNNER_TEMP"/{ipad,duo}-secrets/accounts.json; do
             [[ ! -e "$a" ]] || scripts/journey-qa-accounts.sh scan --accounts "$a" "${files[@]}"
+          done
+      - name: What was on screen when a test failed
+        # Printed here because nothing may be downloaded where this is read. Only after the scan found no password.
+        if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          for b in ipad-window keyboard-hidden keyboard-shown; do
+            [[ -e "$RUNNER_TEMP/duo/$b.xcresult" ]] || continue
+            out="$RUNNER_TEMP/duo/said-$b"
+            xcrun xcresulttool export attachments --only-failures --path "$RUNNER_TEMP/duo/$b.xcresult" --output-path "$out" > /dev/null || continue
+            find "$out" -type f -name '*.txt' | while read -r f; do echo "== $b: $(basename "$f")"; cut -c1-300 "$f" | head -250; done
           done
       - name: Remove credentials
         if: ${{ always() }}
