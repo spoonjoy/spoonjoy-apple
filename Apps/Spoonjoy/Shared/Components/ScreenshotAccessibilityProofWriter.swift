@@ -1,5 +1,6 @@
 import Foundation
 import SpoonjoyCore
+import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
@@ -439,6 +440,109 @@ enum LayoutAuditScrollProbe {
         for subview in view.subviews {
             collect(in: subview, window: window, into: &metrics)
         }
+    }
+}
+#endif
+
+extension View {
+    /// Answers the open-Duo journeys' request for the fold this window reads (`LayoutAuditFoldProbe`); does nothing
+    /// outside debug builds on iOS.
+    @ViewBuilder func layoutAuditFoldProbe() -> some View {
+#if os(iOS) && DEBUG
+        modifier(LayoutAuditFoldProbe())
+#else
+        self
+#endif
+    }
+}
+
+#if os(iOS) && DEBUG
+/// Answers the open-Duo journeys' request for the fold this window reads (`FoldAudit`, `DuoHinge`): where the system says
+/// a vertical fold lies, in the screen points an accessibility snapshot reports, or that there is none. It reads the fold
+/// with the same reader the spreads use (`readingFold`) and keeps the latest reading. When a journey posts
+/// `requestNotification`, it writes that reading with the request's token, read from `askEnvironmentKey`'s file
+/// (`FoldAnswer.data`), so an answer always comes from the app running now, for the request asked. Active only in debug
+/// builds launched with both keys.
+struct LayoutAuditFoldProbe: ViewModifier {
+    static let environmentKey = "SPOONJOY_LAYOUT_AUDIT_FOLD_PATH"
+    static let askEnvironmentKey = "SPOONJOY_LAYOUT_AUDIT_FOLD_ASK_PATH"
+    /// The Darwin notification a journey posts to have the running app answer (`DuoHinge.foldRequest`).
+    static let requestNotification = "app.spoonjoy.layout-audit.fold"
+    @State private var reading = FoldReading()
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let paths = Self.paths {
+            content
+                .readingFold($reading)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onChange(of: Record(division: reading.division, origin: proxy.frame(in: .global).origin), initial: true) { _, record in
+                                LayoutAuditFoldAnswer.keep(record, answer: paths.answer, ask: paths.ask)
+                            }
+                    }
+                    .accessibilityHidden(true)
+                }
+        } else {
+            content
+        }
+    }
+
+    private static var paths: (answer: String, ask: String)? {
+        let environment = ProcessInfo.processInfo.environment
+        guard let answer = environment[environmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty,
+              let ask = environment[askEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines), !ask.isEmpty else {
+            return nil
+        }
+        return (answer, ask)
+    }
+
+    /// The fold in this view's space, and where this view sits in its window.
+    fileprivate struct Record: Equatable {
+        let division: SpreadDivision?
+        let origin: CGPoint
+
+        /// The fold in the screen points the snapshot reports: window coordinates, offset by the window's own origin.
+        @MainActor var screenFold: SpreadDivision? {
+            let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.frame.origin ?? .zero
+            return division.map { SpreadDivision(minX: $0.minX + Double(origin.x + window.x), width: $0.width) }
+        }
+    }
+}
+
+/// Keeps the probe's latest fold and writes it, with the request's token, whenever a journey asks.
+@MainActor
+private enum LayoutAuditFoldAnswer {
+    private static var latest: (record: LayoutAuditFoldProbe.Record, answer: String, ask: String)?
+    private static var listening = false
+
+    static func keep(_ record: LayoutAuditFoldProbe.Record, answer: String, ask: String) {
+        latest = (record, answer, ask)
+        guard !listening else {
+            return
+        }
+        listening = true
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            nil,
+            { _, _, _, _, _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { LayoutAuditFoldAnswer.answer() }
+                }
+            },
+            LayoutAuditFoldProbe.requestNotification as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    private static func answer() {
+        guard let latest,
+              let token = try? String(contentsOfFile: latest.ask, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else {
+            return
+        }
+        try? FoldAnswer.data(request: token, fold: latest.record.screenFold).write(to: URL(fileURLWithPath: latest.answer), options: [.atomic])
     }
 }
 #endif

@@ -19,13 +19,19 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try DuoHinge.set(.closed)
         XCUIDevice.shared.orientation = .portrait
         try DuoHinge.set(.open)
-        let journey = JourneyApp.launchFresh()
+        let journey = JourneyApp.launchFresh(environment: try DuoHinge.foldEnvironment())
         let capture = ParityCapture(journey: journey, device: "duo-open") { [self] name in
             try DuoHinge.shot(name)
             try DuoHinge.attachShot(name, to: self)
         }
 
         try capture.signInScreen()
+        // UI: held like a book, sign-in keeps its words, fields and buttons off the fold, as the web does
+        // (spoonjoy-apple#654); they ran across it, centred on the screen.
+        try DuoHinge.assertOffTheFold(journey, on: "Sign-in", expecting: FoldEvidence(
+            text: [JourneyCopy.signInWelcome],
+            controls: [JourneyID.signInIdentifier, JourneyID.signInPassword, JourneyID.passwordSignIn]
+        ))
         // Signed in by the Mac, as in DuoJourney: the sign-in form's paste fails on the Duo simulator.
         try DuoHinge.installSession(try await JourneyQAClient.nativeSession(account))
         journey.relaunch()

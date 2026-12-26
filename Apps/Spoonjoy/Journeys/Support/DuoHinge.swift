@@ -113,6 +113,104 @@ enum DuoHinge {
         XCTAssertEqual(outcome, "ok", "The posture driver could not do \"\(request)\".", file: file, line: line)
     }
 
+    /// Launch keys that have the app answer a request for the fold it reads (`LayoutAuditFoldProbe`) with a file in the
+    /// driver's request directory, for `assertOffTheFold`: where the request's token is, and where the answer goes.
+    static func foldEnvironment() throws -> [String: String] {
+        [
+            "SPOONJOY_LAYOUT_AUDIT_FOLD_PATH": try foldFile().path,
+            "SPOONJOY_LAYOUT_AUDIT_FOLD_ASK_PATH": try foldAskFile().path,
+        ]
+    }
+
+    /// The Darwin notification the app's `LayoutAuditFoldProbe` answers by writing the fold it reads now.
+    static let foldRequest = "app.spoonjoy.layout-audit.fold"
+
+    /// Fails unless the screen gives positive evidence and keeps it off the fold the app reports (`FoldAudit.check`):
+    /// the app answers with a fold on this screen, text recognition reads `evidence`'s phrases, and its controls are on
+    /// screen, with no control or line of text running into the fold. Each failure is named for what it is, so a screen
+    /// nothing could be read on is never taken for a clear one. The fold is where the system puts it, read by the app.
+    static func assertOffTheFold(
+        _ journey: JourneyApp,
+        on screen: String,
+        expecting evidence: FoldEvidence,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let answer = try requestFold()
+        let measurement = try LayoutAuditCollector.measure(journey.app)
+        let findings = FoldAudit.check(
+            measurement.elements,
+            drawnText: measurement.drawnText,
+            fold: answer.fold,
+            screen: measurement.screen,
+            expecting: evidence
+        )
+        let reasons = findings.map { describe($0, answered: answer.answered) }
+        XCTAssertTrue(reasons.isEmpty, "\(screen) fails its fold check: \(reasons.joined(separator: "; ")).", file: file, line: line)
+    }
+
+    /// Asks the running app for the fold it reads now, under a token of its own that the answer must repeat
+    /// (`FoldAnswer`), so the fold judged is this launch's and this request's: a file an earlier launch or request left
+    /// never counts. That earlier answer is deleted first; a deletion that fails for any reason but a missing file throws.
+    private static func requestFold() throws -> (answered: Bool, fold: SpreadDivision?) {
+        let answerFile = try foldFile()
+        let token = UUID().uuidString
+        do {
+            try FileManager.default.removeItem(at: answerFile)
+        } catch CocoaError.fileNoSuchFile {
+            // No earlier answer to clear.
+        }
+        try Data(token.utf8).write(to: try foldAskFile(), options: .atomic)
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(foldRequest as CFString),
+            nil,
+            nil,
+            true
+        )
+        let answered = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                FoldAnswer.read(try? Data(contentsOf: answerFile), request: token) != .notThisRequest
+            },
+            object: nil
+        )
+        guard XCTWaiter().wait(for: [answered], timeout: 10) == .completed,
+              case .answered(let fold) = FoldAnswer.read(try? Data(contentsOf: answerFile), request: token) else {
+            return (false, nil)
+        }
+        return (true, fold)
+    }
+
+    private static func describe(_ finding: FoldFinding, answered: Bool) -> String {
+        switch finding {
+        case .noFold:
+            answered ? "the app reports no fold" : "the app didn't answer for its fold within 10 seconds"
+        case .foldOffScreen(let fold):
+            "the fold the app reports, x \(Int(fold.minX))-\(Int(fold.maxX)), lies off this screen"
+        case .unreadable:
+            "text recognition read no words, so text on the fold can't be judged"
+        case .textNotRead(let phrases):
+            "text it must show wasn't read: \(phrases)"
+        case .controlsMissing(let identifiers):
+            "controls it must show aren't on screen: \(identifiers)"
+        case .onTheFold(let crossing):
+            "\(crossing.count) on the fold: \(crossing.map(name))"
+        }
+    }
+
+    private static func name(_ reference: LayoutAuditReport.ElementReference) -> String {
+        reference.identifier.isEmpty ? "\"\(reference.label)\"" : "\(reference.identifier) \"\(reference.label)\""
+    }
+
+    private static func foldFile() throws -> URL {
+        try requestDirectory().appendingPathComponent("fold.json")
+    }
+
+    /// The current request's token. The posture driver reads only `<n>.request` files, so this name stays clear of it.
+    private static func foldAskFile() throws -> URL {
+        try requestDirectory().appendingPathComponent("fold-ask.txt")
+    }
+
     private static func requestDirectory() throws -> URL {
         guard let path = ProcessInfo.processInfo.environment[directoryVariable], !path.isEmpty else {
             throw DuoHingeError.missingDirectory

@@ -154,6 +154,16 @@ public enum BookSpreadLayout: Equatable, Sendable {
         )
     }
 
+    /// Two pages only where a fold divides the screen, split at it, whatever the screen's width or size class; one page
+    /// without a fold. For a screen that reads as one page everywhere but on a foldable held open like a book, such as
+    /// sign-in: a phone, an iPad or a closed Duo keep their layout, and a fold that leaves a page too narrow keeps one.
+    public static func atFold(width: Double, height: Double, division: SpreadDivision?) -> BookSpreadLayout {
+        guard let division else {
+            return .singlePage
+        }
+        return resolve(width: width, height: height, isRegularWidth: true, division: division)
+    }
+
     /// The margins for one page of a spread.
     public static func pageInsets(for side: SpreadPageSide) -> SpreadPageInsets {
         switch side {

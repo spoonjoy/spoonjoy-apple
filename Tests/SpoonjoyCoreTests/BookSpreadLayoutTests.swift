@@ -4,6 +4,20 @@ import Testing
 
 @Suite("Book spread layout")
 struct BookSpreadLayoutTests {
+    @Test("a screen split only at a fold opens two pages at the fold, wherever it lies, and one page without a fold")
+    func atFoldSplitsOnlyAtAFold() throws {
+        // No fold: one page, on the iPad held sideways as on a phone.
+        #expect(BookSpreadLayout.atFold(width: 1376, height: 1032, division: nil) == .singlePage)
+        // A fold off the middle of the open Duo: the pages meet it on each side.
+        let layout = BookSpreadLayout.atFold(width: 951, height: 669, division: SpreadDivision(minX: 400, width: 12))
+        #expect(try #require(layout.leadingPage) == SpreadColumn(minX: 0, width: 400))
+        #expect(try #require(layout.gutter) == SpreadColumn(minX: 400, width: 12))
+        #expect(try #require(layout.trailingPage) == SpreadColumn(minX: 412, width: 539))
+        #expect(layout.source == .hardwareDivision)
+        // A fold that leaves a page narrower than a page may be keeps one page.
+        #expect(BookSpreadLayout.atFold(width: 951, height: 669, division: SpreadDivision(minX: 300, width: 0)) == .singlePage)
+    }
+
     @Test("compact width always reads as one page")
     func compactWidthIsOnePage() {
         let layout = BookSpreadLayout.resolve(width: 1133, height: 744, isRegularWidth: false)
