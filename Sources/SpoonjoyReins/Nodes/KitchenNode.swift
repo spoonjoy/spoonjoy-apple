@@ -5,17 +5,15 @@ extension SpoonjoyReinsShell {
     var kitchenNode: ReinsNode {
         let layout = kitchenLayout
         let ids = content.recipes.map(\.id)
-        var lead: ReinsValue = .null
-        if case .recipe(let id, let title) = content.kitchen.leadObject { lead = ["id": .string(id), "title": .string(title)] }
         let recipeInput = ReinsSchema.object(properties: ["id": .oneOf(ids)], required: ["id"])
         return ReinsNode("kitchen", state: [
-            "lead": lead,
             "recipes": .array(content.recipes.map { ["id": .string($0.id), "title": .string($0.title), "steps": .number(Double($0.steps.count))] }),
             "counts": ["recipes": .number(Double(content.kitchen.counts.recipes)), "shoppingItems": .number(Double(content.kitchen.counts.shoppingItems))],
             // `KitchenView`: a kitchen with no recipes and no cookbooks leads with its hero instead.
             "emptyHero": content.recipes.isEmpty && content.cookbooks.isEmpty ? ["title": "Add a recipe", "choices": ["Add a recipe", "Import"]] : .null,
             "hero": heroState(layout),
-            "cookingNow": .array(layout.cookingNow.map(Self.cookingNowRow)),
+            // Less the recipe the hero leads with, so an empty list doesn't mean nothing is cooking.
+            "alsoOnTheStove": .array(layout.cookingNow.map(Self.cookingNowRow)),
         ], actions: (ids.isEmpty ? [] : [
             ReinsAction("openRecipe", "Open a recipe", input: RecipeID.self) { [unowned self] in self.openRecipe($0.id) }.narrowed(recipeInput),
             ReinsAction("startCooking", "Start cooking a recipe", input: RecipeID.self) { [unowned self] in self.startCooking($0.id) }.narrowed(recipeInput),
