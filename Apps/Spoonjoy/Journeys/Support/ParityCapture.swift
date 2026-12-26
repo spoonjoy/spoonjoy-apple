@@ -15,6 +15,9 @@ struct ParityCapture {
     static let soupTitle = "Roasted Tomato Soup"
     static let cookbookTitle = "Weeknight Dinners"
     static let shoppingItem = "jasmine rice"
+    /// The Search page's own line naming the query. On an iPhone it is the only place the query shows: the field sits
+    /// in the tab bar.
+    static let searchResultsLine = "Results for lemon"
     /// The appearance change redraws the whole window; a shot taken at once can catch it half drawn.
     private static let schemeSettle: TimeInterval = 1.5
 
@@ -269,6 +272,20 @@ struct ParityCapture {
         XCTAssertFalse(
             journey.app.keyboards.firstMatch.exists,
             "Search opened with a query raised the keyboard over its results. Screen: \(journey.screen)"
+        )
+        // The line naming the query lies clear of every control and reads whole. The system's scope bar floated over it
+        // on every device without making room (Parity capture on main 45749984), and the layout audit compares no text
+        // with controls, so those shots passed.
+        let measured = try LayoutAuditCollector.measure(journey.app)
+        let queryLines = measured.elements.filter { $0.role == .text && $0.label == Self.searchResultsLine }.map(\.frame)
+        let crossing = measured.elements.filter { element in
+            element.role == .interactive && queryLines.contains { element.frame.intersection($0) != nil }
+        }
+        XCTAssertFalse(queryLines.isEmpty, "Search for lemon has no \"\(Self.searchResultsLine)\" line. Screen: \(journey.screen)")
+        XCTAssertEqual(crossing.map { "\($0.type) \"\($0.label)\"" }, [], "Controls lie over \"\(Self.searchResultsLine)\" on Search.")
+        XCTAssertTrue(
+            measured.drawnText.contains { $0.text.contains(Self.searchResultsLine) },
+            "\"\(Self.searchResultsLine)\" can't be read on Search. Read: \(measured.drawnText.map(\.text))"
         )
     }
 
