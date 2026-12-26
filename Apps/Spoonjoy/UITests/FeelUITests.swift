@@ -67,7 +67,7 @@ final class FeelUITests: XCTestCase {
 
     /// Where a walk of the whole app starts: the kitchen, each tab in the dock, Chefs, and Account and settings.
     static var everyEntry: [FeelEntry] {
-        [FeelEntry("Kitchen") { _ in }]
+        [FeelEntry.launch]
             + ["Recipes", "Cookbooks", "Shopping", "Search"].map { title in
                 FeelEntry(title) { app in
                     let button = ShellNavigationDriver(app: app).tab(title)
