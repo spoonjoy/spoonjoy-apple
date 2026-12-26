@@ -440,6 +440,11 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
         records.first { $0.metadata.domain == domain }
     }
 
+    /// This cache once the server no longer sends notifications to this device.
+    public func withoutDeviceNotifications() throws -> NativeDurableCacheSnapshot {
+        try copy(records: records.filter { $0.metadata.domain != .apnsStatus })
+    }
+
     public func copy(
         schemaVersion: Int? = nil,
         records: [NativeCacheRecord]? = nil,

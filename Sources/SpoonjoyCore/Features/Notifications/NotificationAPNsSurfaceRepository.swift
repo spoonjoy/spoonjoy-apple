@@ -245,7 +245,8 @@ public struct SnapshotNotificationAPNsSurfaceRepository: NotificationAPNsSurface
             deliveryCapability: deliveryCapability,
             source: .cache(
                 serverRevision: sourceRecord?.metadata.serverRevision,
-                lastValidatedAt: sourceRecord?.metadata.lastValidatedAt ?? fallbackValidatedAt
+                // The device's record only changes with the device; the preferences are checked on every sync.
+                lastValidatedAt: [apnsRecord, notificationRecord].compactMap { $0?.metadata.lastValidatedAt }.max() ?? fallbackValidatedAt
             )
         )
     }

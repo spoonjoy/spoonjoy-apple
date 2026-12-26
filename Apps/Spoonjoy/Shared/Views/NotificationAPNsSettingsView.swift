@@ -2,13 +2,12 @@ import OuroHX
 import SpoonjoyCore
 import SwiftUI
 
-private let notificationAPNsPermissionDeniedTitle = "Notifications are off in System Settings"
-private let notificationAPNsPermissionDeniedActionTitle = "Open System Settings"
 private let notificationAPNsDeviceFocusID = "settings-section-notification-apns-device"
 
 struct NotificationAPNsSettingsView: View {
     let viewModel: NotificationAPNsSurfaceViewModel
     var performNotificationAPNsAction: @MainActor @Sendable (NotificationAPNsActionPlan) async throws -> Void
+    var checkNotificationPermission: @MainActor @Sendable () async -> APNsPermissionState
     var requestNotificationPermission: @MainActor @Sendable () async throws -> APNsPermissionState
     var requestDeviceRegistrationAction: @MainActor @Sendable (String) async throws -> NotificationAPNsAction
     var openNotificationSettings: @MainActor @Sendable () -> Void
@@ -21,39 +20,20 @@ struct NotificationAPNsSettingsView: View {
     @OuroKeptState private var notificationDraftID: String? = nil
     @OuroKeptState private var notificationActionMessage: String? = nil
     @OuroKeptState private var notificationActionError: String? = nil
-    @OuroKeptState private var pendingNotificationConfirmation: PendingNotificationAPNsConfirmation? = nil
+    /// What the system said about notifications when this last asked, which is each time the app comes to the front.
+    @State private var checkedPermission: APNsPermissionState?
+    @State private var isTurningOn = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         notificationSections
-        .confirmationDialog(
-            pendingNotificationConfirmation?.title ?? "Confirm notification action",
-            isPresented: Binding(
-                get: { pendingNotificationConfirmation != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        pendingNotificationConfirmation = nil
-                    }
-                }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let pendingNotificationConfirmation {
-                Button(pendingNotificationConfirmation.confirmButtonTitle, role: .destructive) {
-                    let pending = pendingNotificationConfirmation
-                    self.pendingNotificationConfirmation = nil
-                    planNotificationAPNsAction(pending.action)
-                }
-            }
-            Button("Cancel", role: .cancel) {
-                pendingNotificationConfirmation = nil
-            }
-        } message: {
-            if let message = pendingNotificationConfirmation?.message {
-                Text(message)
-            }
-        }
         .task(id: notificationIdentity(viewModel.notificationDraft)) {
             hydrateNotificationDraft(viewModel.notificationDraft)
+        }
+        .task(id: scenePhase) {
+            if scenePhase == .active {
+                checkedPermission = await checkNotificationPermission()
+            }
         }
     }
 
@@ -101,7 +81,8 @@ struct NotificationAPNsSettingsView: View {
     private var deviceNotificationsSection: some View {
         KitchenTableSection(title: "This Device", subtitle: "Permission and delivery on this device") {
             OuroCard {
-                if let banner = viewModel.permissionDeniedBanner {
+                let banner = viewModel.permissionDeniedBanner(checked: checkedPermission)
+                if let banner {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(banner.title, systemImage: "bell.slash")
                             .font(KitchenTableTheme.bodyNote.weight(.semibold))
@@ -118,48 +99,40 @@ struct NotificationAPNsSettingsView: View {
                         .buttonStyle(.plain)
                     }
                     .accessibilityIdentifier("permissionDenied")
-                } else if viewModel.apnsRegistration == nil {
-                    Button {
-                        requestNotificationPermissionAction()
-                    } label: {
-                        notificationRowLabel("Request Permission", systemImage: "bell.badge", prominence: .secondary)
-                    }
-                    .buttonStyle(.plain)
                 }
 
-                if let registration = viewModel.apnsRegistration {
-                    Label(deviceSetupReadyMessage, systemImage: "bell.badge")
-                        .font(KitchenTableTheme.bodyNote.weight(.semibold))
-                        .foregroundStyle(KitchenTableTheme.herb)
+                // Not asked yet on this device, such as after moving to a new one: Turn On has to ask first.
+                if checkedPermission != .notDetermined, let registration = viewModel.apnsRegistration {
+                    if banner == nil {
+                        Label(deviceSetupReadyMessage, systemImage: "bell.badge")
+                            .font(KitchenTableTheme.bodyNote.weight(.semibold))
+                            .foregroundStyle(KitchenTableTheme.herb)
+                    }
                     NotificationDiagnosticsDisclosure(
                         registration: registration,
                         blocker: nil,
                         artifactFileName: nil
                     )
                     Button(role: .destructive) {
-                        pendingNotificationConfirmation = PendingNotificationAPNsConfirmation(
-                            title: "Stop notifications here?",
-                            message: "Spoonjoy will stop sending notifications to this device. If you are offline, the change will wait to sync.",
-                            confirmButtonTitle: "Stop on This Device",
-                            action: .revokeDevice(
-                                deviceID: registration.deviceID,
-                                clientMutationID: "cm_apns_revoke_\(UUID().uuidString)"
-                            )
-                        )
+                        planNotificationAPNsAction(.revokeDevice(
+                            deviceID: registration.deviceID,
+                            clientMutationID: "cm_apns_revoke_\(UUID().uuidString)"
+                        ))
                     } label: {
                         notificationRowLabel("Stop on This Device", systemImage: "trash", prominence: .destructive)
                     }
                     .buttonStyle(.plain)
-                } else {
+                } else if banner == nil {
                     Text("This device is not set up for Spoonjoy notifications yet.")
                         .font(KitchenTableTheme.bodyNote)
                         .foregroundStyle(KitchenTableTheme.ink2)
                     Button {
-                        requestDeviceRegistration()
+                        turnOnForThisDevice()
                     } label: {
                         notificationRowLabel("Turn On for This Device", systemImage: "iphone.radiowaves.left.and.right", prominence: .primary)
                     }
                     .buttonStyle(.plain)
+                    .disabled(isTurningOn)
                 }
             }
             .settingsCardText()
@@ -248,47 +221,33 @@ struct NotificationAPNsSettingsView: View {
         }
     }
 
-    private func requestNotificationPermissionAction() {
+    /// Asks the system for permission, then registers this device. Registering alone would show nothing: a device can be
+    /// registered while its notifications are off.
+    private func turnOnForThisDevice() {
+        isTurningOn = true
         Task { @MainActor in
+            defer { isTurningOn = false }
             do {
-                guard viewModel.connectivity == .online else {
-                    let plan = try viewModel.actionPlanner.plan(.requestPermission)
-                    notificationActionMessage = plan.userFacingMessage ?? plan.onlineOnlyReason?.message
-                    notificationActionError = nil
-                    try await performNotificationAPNsAction(plan)
-                    return
-                }
-
-                let permissionState = try await requestNotificationPermission()
-                switch permissionState {
-                case .authorized:
-                    notificationActionMessage = "Notifications are allowed for this device."
-                case .denied:
-                    notificationActionMessage = notificationAPNsPermissionDeniedTitle
-                case .notDetermined:
-                    notificationActionMessage = "Notification permission has not been decided yet."
-                }
+                notificationActionMessage = nil
                 notificationActionError = nil
-            } catch {
-                notificationActionError = notificationActionErrorMessage(for: error, fallback: "Notification permission could not be checked.")
-            }
-        }
-    }
-
-    private func requestDeviceRegistration() {
-        Task { @MainActor in
-            do {
                 guard viewModel.connectivity == .online else {
-                    let plan = try viewModel.actionPlanner.planDeviceTokenAcquisition()
-                    notificationActionMessage = plan.userFacingMessage ?? plan.onlineOnlyReason?.message
-                    notificationActionError = nil
-                    try await performNotificationAPNsAction(plan)
+                    notificationActionError = try viewModel.actionPlanner.planDeviceTokenAcquisition().userFacingMessage
                     return
                 }
 
-                let action = try await requestDeviceRegistrationAction("cm_apns_register_\(UUID().uuidString)")
-                await performNotificationAPNsAction(action)
+                let permission = try await requestNotificationPermission()
+                checkedPermission = permission
+                // Turned down: the banner that replaces this button says where to allow them.
+                guard case .authorized = permission else {
+                    return
+                }
+                await performNotificationAPNsAction(try await requestDeviceRegistrationAction("cm_apns_register_\(UUID().uuidString)"))
             } catch {
+                // The Mac may answer a refusal with an error, and then the banner is the answer.
+                checkedPermission = await checkNotificationPermission()
+                if case .denied? = checkedPermission {
+                    return
+                }
                 notificationActionError = notificationActionErrorMessage(for: error, fallback: "Device notifications could not be updated.")
             }
         }
@@ -560,12 +519,4 @@ private enum NotificationRowProminence {
             KitchenTableTheme.tomato.opacity(0.42)
         }
     }
-}
-
-private struct PendingNotificationAPNsConfirmation: Identifiable {
-    let id = UUID()
-    let title: String
-    let message: String
-    let confirmButtonTitle: String
-    let action: NotificationAPNsAction
 }

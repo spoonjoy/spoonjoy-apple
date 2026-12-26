@@ -382,6 +382,15 @@ extension NativeSyncStore {
         }.queue
     }
 
+    /// Drops changes still waiting to turn notifications on for this device, in one step.
+    public func removeDeviceRegistrations(accountID: String?, environment: NativeCacheEnvironment?) throws {
+        try updateQueue(accountID: accountID, environment: environment) { snapshot in
+            NativeQueueUpdate(queue: try NativeMutationQueue(
+                mutations: snapshot.queue.mutations.filter { $0.queueableKind != .apnsDeviceRegister }
+            ))
+        }
+    }
+
     /// Removes the named mutations from the queue for this scope in one step.
     @discardableResult
     public func removeMutations(
@@ -2121,7 +2130,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         return value
     }
 
-    private func stringValue(_ key: String) -> String? {
+    func stringValue(_ key: String) -> String? {
         guard case .string(let value)? = values[key] else {
             return nil
         }

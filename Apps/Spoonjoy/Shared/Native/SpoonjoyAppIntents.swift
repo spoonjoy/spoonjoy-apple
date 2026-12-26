@@ -2521,6 +2521,7 @@ private struct SpoonjoyIntentStateWriter {
         guard let authVault else {
             throw NativeIntentActionError.authRequired
         }
+        await stopDeviceNotifications()
         try await purgePrivateEntityIndexesForCurrentScope()
         switch operation {
         case .logout, .signOutLocally:
@@ -2533,6 +2534,29 @@ private struct SpoonjoyIntentStateWriter {
             }
             try await authVault.clearSession()
             try await authVault.clearClientID()
+        }
+    }
+
+    /// The server keeps sending to a device after it signs out, so stop it first, as signing out in Settings does.
+    /// Signing out goes ahead even if this fails.
+    private func stopDeviceNotifications() async {
+        guard let syncSnapshot = try? await syncStore.loadSnapshot(),
+              let scope = try? await trustedIntentScope(from: syncSnapshot),
+              case .apnsStatus(let deviceID, .registered)? = loadScopedCacheSnapshot(scope: scope)?.record(for: .apnsStatus)?.payload else {
+            return
+        }
+        do {
+            _ = try await executeSettingsRequest(
+                PrivateAccountRequests.revokeAPNSDevice(deviceID: deviceID, clientMutationID: "cm_apns_stop_\(UUID().uuidString)"),
+                responseHandling: .refreshOnly
+            )
+            try await syncStore.removeDeviceRegistrations(accountID: scope.accountID, environment: scope.environment)
+            // Read again: the app may have saved something while the server answered.
+            if let snapshot = loadScopedCacheSnapshot(scope: scope) {
+                try cacheStore.save(snapshot.withoutDeviceNotifications())
+            }
+        } catch {
+            // The server keeps sending, so signing back in still shows them as on, with a way to stop.
         }
     }
 

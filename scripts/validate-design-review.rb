@@ -112,7 +112,7 @@ EXPECTED_ROUTE_EVIDENCE = {
     "declaredLayoutGuards" => ["text-fit", "no-tiny-clusters"]
   },
   "settings" => {
-    "voiceOverLabels" => ["Settings", "Profile", "Security", "This Device", "Push Delivery", "Notification Sync", "Turn On for This Device", "Open System Settings", "Session", "Sign In"],
+    "voiceOverLabels" => ["Settings", "Profile", "Security", "This Device", "Notification Sync", "Turn On for This Device", "Open System Settings", "Session", "Sign In"],
     "keyboardNavigationTargets" => ["profile form fields", "security token controls", "APNs device controls", "notification sync status", "session handoff controls"],
     "dynamicTypeTextStyles" => ["KitchenTableTheme.bodyNote", "KitchenTableTheme.uiLabel"],
     "contrastPairs" => ["charcoal on bone", "brass label on bone"],
@@ -178,7 +178,7 @@ def validate_settings_proof!(manifest_path, proof_relative_path, visual_focus)
   sections = proof["visibleSections"]
   fail_check("#{proof_path} visibleSections must be an array") unless sections.is_a?(Array)
   required_sections = if visual_focus == "notifications"
-                        ["This Device", "Push Delivery", "Notification Sync", "Agent Access"]
+                        ["This Device", "Notification Sync", "Agent Access"]
                       elsif visual_focus == "signed-out"
                         ["Session", "Environment", "Offline"]
                       else
@@ -516,7 +516,7 @@ when "settings"
                         fail_check("#{path} settingsNotificationAPNsSurface must be true for settings/APNs captures") unless manifest["settingsNotificationAPNsSurface"] == true
                         fail_check("#{path} settingsAPNsPermissionState must be present for APNs captures") unless manifest["settingsAPNsPermissionState"].is_a?(String) && !manifest["settingsAPNsPermissionState"].empty?
                         fail_check("#{path} settingsAPNsRegistrationState must be present for APNs captures") unless manifest["settingsAPNsRegistrationState"].is_a?(String) && !manifest["settingsAPNsRegistrationState"].empty?
-                        ["This Device", "Push Delivery", "Notification Sync", "Agent Access"]
+                        ["This Device", "Notification Sync", "Agent Access"]
                       elsif visual_focus == "signed-out"
                         fail_check("#{path} settingsSignedInSurface must be false for signed-out settings captures") unless manifest["settingsSignedInSurface"] == false
                         fail_check("#{path} settingsSignedOutSurface must be true for signed-out settings captures") unless manifest["settingsSignedOutSurface"] == true
