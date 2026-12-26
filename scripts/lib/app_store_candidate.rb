@@ -11,8 +11,8 @@ require_relative "changelog"
 #    this clone, so the action sends the one before it. This is what is left of the TestFlight crash gate: iOS 1.2
 #    crashed on launch in App Review and on real phones while every simulator check was green (#355), and TestFlight
 #    had counted those crashes. The gate's 12-hour wait is gone, because it held every fix back half a day to cover a
-#    crash that Launch smoke now catches before the build is recorded, and phased release with its automatic pause
-#    (phased_release_watch.rb) limits what gets past both. A build nobody has opened yet passes, as it did before.
+#    crash that Launch smoke now catches before the build is recorded. A build nobody has opened yet passes, as it did
+#    before.
 # 2. What's New for that build: the tales in changes/ that were added or changed between the commit of the build
 #    live now and the commit of the build being sent, so an old tale never repeats, even before the workflow has
 #    retired it (changelog.rb retire). A whatsNew written in the listing since the live build wins, as it always has.
