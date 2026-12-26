@@ -106,12 +106,11 @@ class AppStoreListingTest < Minitest::Test
     steps = AppStoreListing.plan(listing: listing, snapshot: empty_snapshot, screenshots: shots,
                                  secrets: { "demoAccountName" => "johnnyappleseed", "demoAccountPassword" => "s3cret" })
     actions = steps.map { |s| s["action"] }
-    assert_equal %w[patch_app patch_categories patch_age_rating patch_app_info_localization create_version create_phased_release
+    assert_equal %w[patch_app patch_categories patch_age_rating patch_app_info_localization create_version
                     attach_build create_version_localization create_review_detail set_free_price set_availability sync_screenshots], actions
     refute(actions.any? { |a| a.include?("submi") })
     create = steps.find { |s| s["action"] == "create_version" }
     refute create["attributes"].key?("phasedRelease"), "phasedRelease is its own App Store Connect object, not a version attribute"
-    assert_equal "$version", steps.find { |s| s["action"] == "create_phased_release" }["versionId"]
     version_localization = steps.find { |s| s["action"] == "create_version_localization" }
     assert_equal listing["localizations"]["en-US"]["whatsNew"], version_localization["attributes"]["whatsNew"]
     review = steps.find { |s| s["action"] == "create_review_detail" }
@@ -205,6 +204,13 @@ class AppStoreListingTest < Minitest::Test
     { "version" => version, "build" => { "id" => "macbuild2", "version" => "2" } }
   end
 
+  def test_a_listing_that_asks_for_phased_release_gets_one
+    phased = JSON.parse(JSON.generate(listing))
+    phased["version"]["phasedRelease"] = true
+    steps = AppStoreListing.plan(listing: phased, snapshot: empty_snapshot, screenshots: shots, secrets: {})
+    assert_equal ["$version"], steps.select { |s| s["action"] == "create_phased_release" }.map { |s| s["versionId"] }
+  end
+
   def mac_shots
     { "mac" => [{ "path" => "/x/01-kitchen.png", "checksum" => "m1", "size" => 1 }] }
   end
@@ -213,18 +219,17 @@ class AppStoreListingTest < Minitest::Test
     steps = AppStoreListing.plan(listing: mac_listing, snapshot: mac_snapshot, screenshots: mac_shots,
                                  secrets: { "demoAccountName" => "johnnyappleseed", "demoAccountPassword" => "s3cret" })
     actions = steps.map { |s| s["action"] }
-    assert_equal %w[create_version create_phased_release attach_build create_version_localization create_review_detail sync_screenshots],
-                 actions
+    assert_equal %w[create_version attach_build create_version_localization create_review_detail sync_screenshots], actions
     assert_empty actions & APP_LEVEL_ACTIONS
     create = steps.first
     assert_equal ["Create macOS version #{VERSION}", "MAC_OS"], [create["summary"], create["platform"]]
-    assert_equal "macbuild2", steps[2]["buildId"]
-    localization = steps[3]["attributes"]
+    assert_equal "macbuild2", steps[1]["buildId"]
+    localization = steps[2]["attributes"]
     assert_equal mac_listing["localizations"]["en-US"]["description"], localization["description"]
     assert_equal "https://spoonjoy.app/support", localization["supportUrl"]
     assembled = Changelog.whats_new(Changelog.load!(CHANGES_DIR), "mac")
     assembled.empty? ? refute(localization.key?("whatsNew")) : assert_equal(assembled, localization["whatsNew"])
-    assert_equal listing["mac"]["review"]["notes"], steps[4]["attributes"]["notes"]
+    assert_equal listing["mac"]["review"]["notes"], steps[3]["attributes"]["notes"]
     assert_equal "APP_DESKTOP", steps.last["displayType"]
   end
 
@@ -237,7 +242,7 @@ class AppStoreListingTest < Minitest::Test
     }
     steps = AppStoreListing.plan(listing: mac, snapshot: mac_snapshot(version: version), screenshots: mac_shots,
                                  secrets: { "demoAccountPassword" => "s3cret" })
-    assert_equal %w[patch_version create_phased_release attach_build patch_version_localization create_review_detail sync_screenshots],
+    assert_equal %w[patch_version attach_build patch_version_localization create_review_detail sync_screenshots],
                  steps.map { |s| s["action"] }
     assert_equal({ "versionString" => VERSION, "copyright" => "2026 Ari Mendelow", "releaseType" => "AFTER_APPROVAL" }, steps.first["attributes"])
 
@@ -425,10 +430,10 @@ class AppStoreListingTest < Minitest::Test
     end
   end
 
-  def test_listing_ships_its_version_with_whats_new_and_a_phased_automatic_release
+  def test_listing_ships_its_version_with_whats_new_to_everyone_once_approved
     [listing, mac_listing].each do |platform_listing|
       version = platform_listing["version"]
-      assert_equal [VERSION, "AFTER_APPROVAL", true], version.values_at("versionString", "releaseType", "phasedRelease")
+      assert_equal [VERSION, "AFTER_APPROVAL", false], version.values_at("versionString", "releaseType", "phasedRelease")
       # Empty until the version's first fragment lands; the stager then assembles it from changes/.
       whats_new = platform_listing["localizations"]["en-US"]["whatsNew"].to_s
       assert_operator whats_new.length, :<=, AppStoreListing::LIMITS.fetch("whatsNew")
