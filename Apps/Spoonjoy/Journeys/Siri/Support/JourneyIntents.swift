@@ -26,8 +26,9 @@ struct JourneyIntents {
 
     /// Waits until App Intents knows the app. The system registers an installed app's intents on its own time, and
     /// until then every call fails with metadata error 400, "app.spoonjoy is not present" (run 43120179185, issue
-    /// #301). Only that error waits, for at most `seconds`; any other error fails the journey at once.
-    func waitUntilRegistered(seconds: Int = 60, waited: Int = 0) async throws {
+    /// #301). A simulator still busy after its first boot took longer than a minute (run 49643753146), so this allows
+    /// four. Only that error waits, for at most `seconds`; any other error fails the journey at once.
+    func waitUntilRegistered(seconds: Int = 240, waited: Int = 0) async throws {
         do {
             _ = try await definitions.entities["SpoonjoyRecipeEntity"].entities(matching: "")
         } catch let error as NSError where error.domain == "AppIntentsServicesMetadataErrorDomain" && error.code == 400 {
