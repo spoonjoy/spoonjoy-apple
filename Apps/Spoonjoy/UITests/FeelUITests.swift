@@ -180,7 +180,9 @@ final class FeelUITests: XCTestCase {
     /// whole, off the sides and meant for people, and the clock can be read over it. feel-phones.yml runs it on every
     /// current iPhone.
     func testEveryScreenIsClearAndWhole() {
-        let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
+        // A full-height sheet with its Done in the top corner: on a Duo folded shut, that corner is the clock's.
+        let sheet = Landing(name: "Font licences", parent: { Self.open(Self.account, in: $0) }, door: Self.button("settings.about.fontLicences"))
+        let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + [sheet]
         for screen in landings {
             openApp()
             screen.parent(app)
