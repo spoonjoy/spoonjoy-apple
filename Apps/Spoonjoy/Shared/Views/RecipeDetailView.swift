@@ -1220,8 +1220,9 @@ struct RecipeDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 18)
             } else {
+                let currentStepID = pageCook.pageCurrentStepID
                 ForEach(viewModel.stepSections) { section in
-                    recipeStepSection(section, isLast: section.id == viewModel.stepSections.last?.id)
+                    recipeStepSection(section, isLast: section.id == viewModel.stepSections.last?.id, isCurrent: section.id == currentStepID)
                         .ouroScrollMark(section.id)
                 }
             }
@@ -1237,11 +1238,11 @@ struct RecipeDetailView: View {
         CheckedIngredientOrder.ordered(ingredients, checkedIDs: checkedRecipeIngredientIDs)
     }
 
-    private func recipeStepSection(_ section: RecipeDetailStepSection, isLast: Bool) -> some View {
+    private func recipeStepSection(_ section: RecipeDetailStepSection, isLast: Bool, isCurrent: Bool) -> some View {
         VStack(alignment: .leading, spacing: KitchenTableTheme.stepBlockSpacing) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    stepEyebrow(section)
+                    stepEyebrow(section, isCurrent: isCurrent)
                     if let title = section.title, !title.isEmpty {
                         Text(title)
                             .font(KitchenTableTheme.stepTitle)
@@ -1250,8 +1251,16 @@ struct RecipeDetailView: View {
                     }
                 }
 
-                if let durationLabel = section.durationLabel {
-                    RecipeStepDurationCue(durationLabel: durationLabel)
+                // Web sets "You are here" beside the step's time (`StepCard.tsx`); the step's name keeps its own line here.
+                if section.durationLabel != nil || isCurrent {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 10) {
+                            stepCues(section, isCurrent: isCurrent)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            stepCues(section, isCurrent: isCurrent)
+                        }
+                    }
                 }
             }
 
@@ -1311,12 +1320,28 @@ struct RecipeDetailView: View {
         .accessibilityIdentifier("recipeDetail.step.\(section.stepNumber)")
     }
 
-    private func stepEyebrow(_ section: RecipeDetailStepSection) -> some View {
-        // Web's recipe page sets "STEP 1" in `--sj-ink-soft` (brass only for a current step). Native's recipe page has
-        // no current step, so it is always ink-soft.
+    private func stepEyebrow(_ section: RecipeDetailStepSection, isCurrent: Bool) -> some View {
+        // Web's recipe page sets "STEP 1" in `--sj-ink-soft`, and in brass on the step the cook is on (`StepCard.tsx`).
         Text("Step \(section.stepNumber)")
-            .kitchenEyebrow(KitchenTableTheme.ink2)
+            .kitchenEyebrow(isCurrent ? KitchenTableTheme.brass : KitchenTableTheme.ink2)
             .accessibilityLabel("Step \(section.stepNumber)")
+    }
+
+    @ViewBuilder private func stepCues(_ section: RecipeDetailStepSection, isCurrent: Bool) -> some View {
+        if let durationLabel = section.durationLabel {
+            RecipeStepDurationCue(durationLabel: durationLabel)
+        }
+        if isCurrent {
+            youAreHere
+        }
+    }
+
+    /// Web's "You are here" (`StepCard.tsx`): the step the cook is on, once they have started
+    /// (`CookModeProgress.pageCurrentStepID`).
+    private var youAreHere: some View {
+        Text("You are here")
+            .kitchenEyebrow(KitchenTableTheme.brass)
+            .accessibilityIdentifier("recipeDetail.youAreHere")
     }
 
     private var cookbookSave: some View {
@@ -1960,8 +1985,9 @@ extension RecipeDetailView {
                     .foregroundStyle(KitchenTableTheme.ink2)
                     .padding(.vertical, 18)
             } else {
+                let currentStepID = pageCook.pageCurrentStepID
                 ForEach(viewModel.stepSections) { section in
-                    spreadMethodStep(section, index: index)
+                    spreadMethodStep(section, index: index, isCurrent: section.id == currentStepID)
                         .ouroScrollMark(section.id)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.spreadContentSpace)).minY } action: {
                             spreadOffsets[Self.spreadMethodAnchor(section.id)] = $0
@@ -1984,7 +2010,7 @@ extension RecipeDetailView {
         return minutes > 0 ? "\(steps) · about \(minutes) min" : steps
     }
 
-    private func spreadMethodStep(_ section: RecipeDetailStepSection, index: RecipeSpreadIngredientIndex) -> some View {
+    private func spreadMethodStep(_ section: RecipeDetailStepSection, index: RecipeSpreadIngredientIndex, isCurrent: Bool) -> some View {
         let isSelected = spreadSelection.isSelected(stepID: section.id)
         let gathers = index.group(forStepID: section.id) != nil
         return Button {
@@ -1997,6 +2023,9 @@ extension RecipeDetailView {
                     .frame(minWidth: 30, alignment: .trailing)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 8) {
+                    if isCurrent {
+                        youAreHere
+                    }
                     if let title = section.title, !title.isEmpty {
                         // The step's name in Fraunces, as the recipe page and web set it.
                         Text(title)
@@ -2028,14 +2057,17 @@ extension RecipeDetailView {
         .buttonStyle(.plain)
         .animation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.2), value: isSelected)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(spreadStepAccessibilityLabel(section))
+        .accessibilityLabel(spreadStepAccessibilityLabel(section, isCurrent: isCurrent))
         .accessibilityHint(gathers ? "Highlights this step's ingredients." : "Selects this step.")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("recipeSpread.step.\(section.stepNumber)")
     }
 
-    private func spreadStepAccessibilityLabel(_ section: RecipeDetailStepSection) -> String {
+    private func spreadStepAccessibilityLabel(_ section: RecipeDetailStepSection, isCurrent: Bool) -> String {
         var parts = ["Step \(section.stepNumber)"]
+        if isCurrent {
+            parts.append("you are here")
+        }
         if let title = section.title, !title.isEmpty {
             parts.append(title)
         }

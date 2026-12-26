@@ -220,14 +220,15 @@ struct KitchenComponentParityTests {
         return (0...(lines.count - expected.count)).contains { Array(lines[$0..<($0 + expected.count)]) == expected }
     }
 
-    @Test("step names dress as on web: ink in cook mode, ink-soft STEP eyebrow, Fraunces names in the spread's Method")
+    @Test("step names dress as on web: ink in cook mode, ink-soft STEP eyebrow (brass on the cook's step), Fraunces names in the spread's Method")
     func stepNamesMatchWeb() throws {
-        // Web: `RecipeCookView.tsx` sets the step name in `--sj-ink`, `StepCard.tsx` the "STEP 1" eyebrow in `--sj-ink-soft`.
+        // Web: `RecipeCookView.tsx` sets the step name in `--sj-ink`, `StepCard.tsx` the "STEP 1" eyebrow in `--sj-ink-soft`,
+        // or in brass on the step the cook is on.
         let heading = try Self.member("private func stepHeading(", in: "\(Self.views)/CookModeView.swift")
         #expect(heading.contains(".foregroundStyle(KitchenTableTheme.ink)"))
         #expect(!heading.contains("KitchenTableTheme.brass"))
         let eyebrow = try Self.member("private func stepEyebrow(", in: "\(Self.views)/RecipeDetailView.swift")
-        #expect(eyebrow.contains(".kitchenEyebrow(KitchenTableTheme.ink2)"))
+        #expect(eyebrow.contains(".kitchenEyebrow(isCurrent ? KitchenTableTheme.brass : KitchenTableTheme.ink2)"))
         let spreadStep = try Self.member("private func spreadMethodStep(", in: "\(Self.views)/RecipeDetailView.swift")
         #expect(spreadStep.contains("KitchenTableTheme.stepTitle"))
         #expect(!spreadStep.contains("KitchenTableTheme.objectTitle"))
