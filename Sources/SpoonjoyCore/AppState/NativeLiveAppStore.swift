@@ -3254,7 +3254,11 @@ public final class NativeLiveAppStore: ObservableObject {
             let snapshot = try scopedAppSnapshot(appStateStore)
             let existing = snapshot.cookProgress(for: recipeID) ?? startingCookProgress(recipeID: recipeID)
             var next = existing
-            if let existing {
+            // Finish cooking came while this exchange was under way: what it read belongs to the finished cook, and the next
+            // exchange clears it.
+            let pendingEnd = snapshot.cookEndsByRecipeID[recipeID]
+            let endedMeanwhile = pendingEnd != nil && pendingEnd != heardEnd
+            if let existing, !endedMeanwhile {
                 let merged = CookSyncProgress.merge(base: sent, local: existing.syncProgress, remote: result.progress)
                     .normalized(to: existing.syncBounds)
                 if !merged.isSame(as: existing.syncProgress) {

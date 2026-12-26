@@ -13,7 +13,7 @@ enum CookModeSessionError: Error, Equatable {
 /// Shows the open cook session outside the app. On iOS this is the session Live Activity.
 @MainActor
 protocol CookSessionActivityObserving: AnyObject {
-    /// The step, checklist or timers changed. `finished` is true once the last step is marked done.
+    /// The step, checklist or timers changed. `finished` is true from Finish cooking until the cook carries on.
     func cookSessionChanged(_ snapshot: CookSessionSnapshot, deepLink: URL, finished: Bool)
     /// Cook mode closed.
     func cookSessionEnded()
