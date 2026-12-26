@@ -156,6 +156,21 @@ jobs:
         run: |
           set -euo pipefail
           on_remote() { git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; }
+          # The open pull request, and never one from a fork that uses the same branch name.
+          number="$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
+          # GitHub refuses any change to a branch whose pull request is in the merge queue. That pull request is left to
+          # merge, and a later run takes out what it doesn't.
+          # shellcheck disable=SC2016 # GraphQL's own variables, not the shell's.
+          queued() {
+            [[ -n "$number" && "$(gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F number="$number" \
+              -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { isInMergeQueue } } }' \
+              --jq .data.repository.pullRequest.isInMergeQueue)" == true ]]
+          }
+          leave_queued() {
+            echo "Pull request #$number is in the merge queue, so it was left alone. A later run takes out any other live tales." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          if queued; then leave_queued; fi
           if [[ -z "$(git status --porcelain -- changes)" ]]; then
             # Nothing is left to retire, so a branch from an earlier run is merged or out of date. Deleting it closes
             # a pull request that is still open.
@@ -163,8 +178,6 @@ jobs:
             exit 0
           fi
           git add -A changes
-          # The open pull request, and never one from a fork that uses the same branch name.
-          number="$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
           retired="$(git diff --cached --name-only)"
           # One that already takes out these same tales is not pushed again, so it keeps its place in the merge queue.
           if [[ -n "$number" ]] && git fetch -q origin "$BRANCH" && [[ "$(git diff --name-only HEAD...FETCH_HEAD)" == "$retired" ]]; then
@@ -175,7 +188,8 @@ jobs:
             git config user.email "$id+${APP_SLUG}[bot]@users.noreply.github.com"
             git switch -q -C "$BRANCH"
             git commit -q -m "$TITLE"
-            git push -q --force origin "$BRANCH"
+            # It may have joined the queue since the check above. Any other refusal still fails the run.
+            git push -q --force origin "$BRANCH" || { if queued; then leave_queued; fi; exit 1; }
           fi
           if [[ -z "$number" ]]; then
             number="$(gh pr create --base main --head "$BRANCH" --title "$TITLE" --label no-user-facing-change \
