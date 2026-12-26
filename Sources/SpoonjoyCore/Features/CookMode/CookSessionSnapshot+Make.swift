@@ -63,11 +63,8 @@ extension CookSessionSnapshot {
         return bounded
     }
 
-    /// The cook has marked the last step done, so the Live Activity can stay a little while and then go.
+    /// The cook has pressed Finish cooking, so the Live Activity can stay a little while and then go.
     public static func isFinished(recipe: Recipe, progress: CookModeProgress) -> Bool {
-        guard let last = recipe.steps.last else {
-            return false
-        }
-        return progress.completedStepIDs.contains(last.id)
+        !recipe.steps.isEmpty && progress.isFinished
     }
 }

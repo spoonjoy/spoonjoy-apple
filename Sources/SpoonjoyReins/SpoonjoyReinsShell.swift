@@ -63,6 +63,13 @@ public final class SpoonjoyReinsShell {
         move { $0.startCooking(id) }
         store.cookModeOpened(recipeID: id)
         cook.opened(id)
+        // `startOverWhenFinished()`.
+        if let recipe = content.recipes.first(where: { $0.id == id }) {
+            let progress = cookProgress(for: recipe)
+            if progress.isFinished {
+                store.recordCookProgress(progress.startingOver(at: timestamp()))
+            }
+        }
     }
 
     func closeCook(_ id: String) {

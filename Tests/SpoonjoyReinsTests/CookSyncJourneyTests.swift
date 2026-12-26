@@ -131,4 +131,38 @@ struct CookSyncJourneyTests {
             #expect(!checked(app.screen, Self.lemon))
         }
     }
+
+    /// Finish cooking takes the recipe off the stove here, turning back a step instead carries on with the cook, and
+    /// cooking it again starts at the first step with nothing checked.
+    @Test func testFinishedCookStartsOverNextTimeJourney() async throws {
+        try await headless {
+            let app = try await HeadlessApp.launch(Self.kitchen)
+            try await app.journey.do("startCooking", ["id": .string(Self.recipe)], until: { $0.focus == "cook" })
+            try await app.journey.do("checkIngredient", ["id": .string(Self.lemon), "checked": true], until: { checked($0, Self.lemon) })
+            try await app.journey.do("swipe", ["direction": "next"], until: { $0.state["step"] == "Step 2 of 2" })
+
+            // Marking the last step done ends nothing. Finishing keeps the page and the checks until cook mode closes.
+            try await app.journey.do("markStepDone")
+            #expect(app.shell.content.cookProgress(for: Self.recipe)?.isFinished == false)
+            try await app.journey.do("finishCooking", until: { $0.actionNames.contains("keepCooking") })
+            #expect(app.shell.content.cookProgress(for: Self.recipe)?.isFinished == true)
+            try await app.journey.do("swipe", ["direction": "previous"], until: { $0.state["step"] == "Step 1 of 2" })
+            #expect(checked(app.screen, Self.lemon), "turning back after Finish cooking lost the cook's checks")
+            #expect(app.shell.content.cookProgress(for: Self.recipe)?.isFinished == false)
+
+            // Reaching the last step again ends nothing, and Keep cooking takes back a Finish pressed by mistake.
+            try await app.journey.do("swipe", ["direction": "next"], until: { $0.state["step"] == "Step 2 of 2" && $0.actionNames.contains("finishCooking") })
+            try await app.journey.do("finishCooking", until: { $0.actionNames.contains("keepCooking") })
+            try await app.journey.do("keepCooking", until: { $0.actionNames.contains("finishCooking") })
+            try await app.journey.do("finishCooking", until: { $0.actionNames.contains("keepCooking") })
+            try await app.journey.do("goBack", until: { $0.focus == "kitchen" })
+            #expect(app.screen.state["hero"]?["cooking"] == nil, "the finished cook is still on the counter")
+            #expect(app.screen.state["cookingNow"] == .array([]))
+
+            // The next cook is a new one, and it outlives a relaunch.
+            try await app.relaunch()
+            try await app.journey.do("startCooking", ["id": .string(Self.recipe)], until: { $0.focus == "cook" && $0.state["step"] == "Step 1 of 2" })
+            #expect(!checked(app.screen, Self.lemon), "the next cook opened with the finished one's checks")
+        }
+    }
 }

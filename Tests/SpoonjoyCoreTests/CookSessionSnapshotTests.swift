@@ -47,16 +47,20 @@ struct CookSessionSnapshotTests {
         #expect(snap.timers == Self.board.ordered)
     }
 
-    @Test func sessionFinishesWhenTheLastStepIsMarkedDone() throws {
+    @Test func sessionFinishesWithFinishCooking() throws {
         let recipe = Self.recipe(steps: Self.steps)
         let start = CookModeProgress.starting(recipe: recipe, startedAt: "t")
         #expect(!CookSessionSnapshot.isFinished(recipe: recipe, progress: start))
         let middleDone = try start.markingStepCompleted("s2", updatedAt: "t")
         #expect(!CookSessionSnapshot.isFinished(recipe: recipe, progress: middleDone))
-        let lastDone = try start.markingStepCompleted("s3", updatedAt: "t")
-        #expect(CookSessionSnapshot.isFinished(recipe: recipe, progress: lastDone))
+        let lastDone = try start.selectingStep(id: "s3", updatedAt: "t").markingStepCompleted("s3", updatedAt: "t")
+        #expect(!CookSessionSnapshot.isFinished(recipe: recipe, progress: lastDone))
+        let finished = lastDone.finishing(at: "t")
+        #expect(CookSessionSnapshot.isFinished(recipe: recipe, progress: finished))
+        let turnedBack = try finished.selectingStep(id: "s2", updatedAt: "t")
+        #expect(!CookSessionSnapshot.isFinished(recipe: recipe, progress: turnedBack))
         let empty = Self.recipe(steps: [])
-        #expect(!CookSessionSnapshot.isFinished(recipe: empty, progress: CookModeProgress.starting(recipe: empty, startedAt: "t")))
+        #expect(!CookSessionSnapshot.isFinished(recipe: empty, progress: CookModeProgress.starting(recipe: empty, startedAt: "t").finishing(at: "t")))
     }
 
     @Test func timerEntryCarriesItsLengthAndPausedTime() throws {

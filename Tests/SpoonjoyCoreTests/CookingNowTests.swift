@@ -217,6 +217,35 @@ struct CookingNowTests {
         #expect(kept.first?.timers == [ownTimer])
     }
 
+    @Test("a cook finished here leaves the list at once, and comes back when another device cooks it again")
+    func finishedCookLeaves() throws {
+        func progress(active: Int, completed: [String] = [], updatedAt: String = "2026-10-24T10:00:00Z", startedAt: String = "2026-10-24T09:00:00Z") throws -> CookModeProgress {
+            try Self.progress(recipeID: "pasta", steps: ["s1", "s2"], active: active, ingredients: [], checked: [], completed: completed, updatedAt: updatedAt, startedAt: startedAt)
+        }
+        let finished = try progress(active: 1).finishing(at: "2026-10-24T10:00:00Z")
+        #expect(CookingNowBoard.localEntries(progress: ["pasta": finished], recipes: [Self.recipe("pasta", title: "Pasta", cover: nil)]).isEmpty)
+
+        let finishedAt = try #require(CookingNowBoard.date("2026-10-24T10:00:00Z"))
+        #expect(CookingNowBoard.endedCooks(progress: [
+            "finished": finished,
+            "next": finished.startingOver(at: "2026-10-24T10:00:00Z"),
+            "cooking": try progress(active: 1),
+            // A scale picked before cooking says nothing about a cook on another device.
+            "scaled": try progress(active: 0),
+            "undated": try progress(active: 1).finishing(at: ""),
+            // The last step marked done is not Finish cooking.
+            "marked": try progress(active: 1, completed: ["s2"]),
+        ]) == ["finished": finishedAt, "next": finishedAt])
+
+        // The server's row from before the finish goes; one touched well after it is a new cook.
+        let row = Self.entry("pasta", stepIndex: 1, stepCount: 2, touched: -600)
+        func shown(endedAt: TimeInterval) -> [String] {
+            CookingNowBoard.merge(server: [row], serverFetchedAt: Self.now, local: [], ended: ["pasta": Self.now.addingTimeInterval(endedAt)], now: Self.now).map(\.recipeID)
+        }
+        #expect(shown(endedAt: -500) == [])
+        #expect(shown(endedAt: -900) == ["pasta"])
+    }
+
     @Test("the offline copy belongs to one account")
     func cache() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cooking-now-\(UUID().uuidString)", isDirectory: true)

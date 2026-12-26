@@ -68,6 +68,11 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
             Set(checkedStepOutputIDs) == Set(other.checkedStepOutputIDs)
     }
 
+    /// Whether anything is checked or a step was turned. Cooking now lists no cook without either, whatever its scale.
+    public var holdsACook: Bool {
+        activeStepIndex > 0 || !checkedIngredientIDs.isEmpty || !checkedStepOutputIDs.isEmpty
+    }
+
     /// Where this step is in the recipe as loaded: found by its id, or by its index when it has no id or the recipe's
     /// step ids are not known. Nil when the recipe does not have that step (a step id from another version of the
     /// recipe, or an index past its last step).
@@ -244,17 +249,33 @@ public struct CookServerSnapshot: Codable, Equatable, Sendable {
     public let attemptID: String
     public let revision: Int
     public let progress: CookSyncProgress
+    /// When any device last wrote it, by the server's clock. Nil in state saved before this was kept.
+    public let updatedAt: String?
 
-    public init(attemptID: String, revision: Int, progress: CookSyncProgress) {
+    public init(attemptID: String, revision: Int, progress: CookSyncProgress, updatedAt: String? = nil) {
         self.attemptID = attemptID
         self.revision = revision
         self.progress = progress
+        self.updatedAt = updatedAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case attemptID = "attemptId"
         case revision
         case progress
+        case updatedAt
+    }
+
+    /// Whether everything here belongs to the cook that ended on this device at `endedAt`: it is the state this device
+    /// last saw, or nobody has written since. A later write, or one with no time, may be a live cook on another device.
+    func isFromCook(endedAt: String, known: CookServerSnapshot?) -> Bool {
+        if let known, known.attemptID == attemptID, known.revision == revision {
+            return true
+        }
+        guard let written = CookingNowBoard.date(updatedAt), let ended = CookingNowBoard.date(endedAt) else {
+            return false
+        }
+        return written <= ended
     }
 }
 
@@ -324,10 +345,15 @@ public struct CookSessionReconciler: Sendable {
         self.mutationID = mutationID
     }
 
+    /// `endedAt` is when a cook of this recipe ended on this device, while the server has not heard: `local` is then the
+    /// cleared progress, or the next cook's. It replaces whatever the ended cook left on the server, another device's
+    /// checks included. When another device wrote after the end, its cook is live: nothing of it is cleared, and only
+    /// what this device's next cook added joins it.
     public func reconcile(
         recipeID: String,
         local: CookSyncProgress,
         known: CookServerSnapshot?,
+        endedAt: String? = nil,
         pull: Bool,
         bounds: CookSyncBounds
     ) async -> CookSyncReconciliation {
@@ -350,7 +376,7 @@ public struct CookSessionReconciler: Sendable {
         for _ in 0..<Self.maxRounds {
             if remote == nil {
                 // Nothing on the server yet: only start a session once there is progress to keep.
-                if local.isSame(as: .initial) {
+                if local.isSame(as: .initial) || (endedAt != nil && !local.holdsACook) {
                     return CookSyncReconciliation(progress: local, server: nil, outcome: .synced)
                 }
                 switch await client.start(recipeID: recipeID) {
@@ -362,9 +388,24 @@ public struct CookSessionReconciler: Sendable {
             }
 
             let current = remote!
-            let base = known?.attemptID == current.attemptID ? known!.progress : CookSyncProgress.initial
+            let replacesServer = endedAt.map { current.isFromCook(endedAt: $0, known: known) } ?? false
+            let base: CookSyncProgress
+            if replacesServer {
+                base = current.progress
+            } else if endedAt == nil, let known, known.attemptID == current.attemptID {
+                base = known.progress
+            } else {
+                // The scale a finished cook left behind is not a change to a cook on another device.
+                base = CookSyncProgress(
+                    activeStepIndex: 0,
+                    scaleFactor: endedAt != nil && current.progress.holdsACook ? local.scaleFactor : 1,
+                    checkedIngredientIDs: [],
+                    checkedStepOutputIDs: []
+                )
+            }
             let fitted = CookSyncProgress.merge(base: base, local: local, remote: current.progress).normalized(to: bounds)
-            let merged = fitsThisRecipeOnly
+            // The ended cook's checks go even when this device's copy of the recipe no longer has them.
+            let merged = fitsThisRecipeOnly || replacesServer
                 ? fitted
                 : CookSyncProgress.merge(base: base, local: local.restoringUnknown(from: base, bounds: bounds), remote: current.progress)
                     .normalized(to: bounds, keeping: current.progress)

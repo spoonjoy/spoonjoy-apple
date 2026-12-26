@@ -153,13 +153,13 @@ public enum CookingNowBoard {
     }
 
     /// This device's cook progress as rows, for recipes the kitchen knows. Progress that never left the first step
-    /// with nothing checked or done is not cooking yet.
+    /// with nothing checked or done is not cooking yet, and a finished cook is over.
     public static func localEntries(progress: [String: CookModeProgress], recipes: [Recipe]) -> [CookingNowEntry] {
         let recipesByID = Dictionary(recipes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return progress.values.compactMap { progress -> CookingNowEntry? in
             guard let recipe = recipesByID[progress.recipeID],
                   let touchedAt = date(progress.updatedAt) ?? date(progress.startedAt),
-                  progress.hasStarted else {
+                  progress.hasStarted, !progress.isFinished else {
                 return nil
             }
             return CookingNowEntry(
@@ -176,6 +176,16 @@ public enum CookingNowBoard {
         }
     }
 
+    /// When each cook that ended on this device ended: finished here, or replaced by a new cook nobody has touched yet.
+    public static func endedCooks(progress: [String: CookModeProgress]) -> [String: Date] {
+        progress.compactMapValues { progress in
+            if let finishedAt = progress.finishedAt {
+                return date(finishedAt)
+            }
+            return !progress.hasStarted && progress.updatedAt == progress.startedAt ? date(progress.startedAt) : nil
+        }
+    }
+
     /// The rows with the kitchen's own cover for each recipe the kitchen knows: a recipe whose only cover is a stand-in
     /// shows the initial plate, as it does everywhere else, even when the server's list names the stand-in.
     public static func showingKitchenCovers(_ entries: [CookingNowEntry], recipes: [Recipe]) -> [CookingNowEntry] {
@@ -187,13 +197,18 @@ public enum CookingNowBoard {
 
     /// The rows to show, newest first. For a recipe both lists hold, the one touched last wins and keeps any timers the
     /// server reported. A row only this device has is kept unless a server list read after it was touched left it out,
-    /// which means the server cleared it (Clear progress, a logged cook, or another device's rules).
+    /// which means the server cleared it (Clear progress, a logged cook, or another device's rules). A server row last
+    /// touched before the cook ended here is the ended cook, read before the server heard.
     public static func merge(
         server: [CookingNowEntry],
         serverFetchedAt: Date?,
         local: [CookingNowEntry],
+        ended: [String: Date] = [:],
         now: Date
     ) -> [CookingNowEntry] {
+        let server = server.filter { row in
+            ended[row.recipeID].map { row.lastTouchedAt > $0.addingTimeInterval(pushAllowance) } ?? true
+        }
         var byRecipe = Dictionary(server.map { ($0.recipeID, $0) }, uniquingKeysWith: { first, second in
             first.lastTouchedAt >= second.lastTouchedAt ? first : second
         })

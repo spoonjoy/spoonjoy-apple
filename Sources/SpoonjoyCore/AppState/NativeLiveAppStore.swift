@@ -3197,7 +3197,8 @@ public final class NativeLiveAppStore: ObservableObject {
         if let snapshot = try? scopedAppSnapshot(appStateStore) {
             for (recipeID, progress) in snapshot.cookProgressByRecipeID
             where !cookSyncOffRecipeIDs.contains(recipeID) &&
-                !progress.syncProgress.isSame(as: snapshot.cookSessionServerByRecipeID[recipeID]?.progress ?? .initial) {
+                (snapshot.cookEndsByRecipeID[recipeID] != nil ||
+                    !progress.syncProgress.isSame(as: snapshot.cookSessionServerByRecipeID[recipeID]?.progress ?? .initial)) {
                 recipeIDs.insert(recipeID)
             }
         }
@@ -3210,10 +3211,12 @@ public final class NativeLiveAppStore: ObservableObject {
                 continue
             }
             let sent = progress.syncProgress
+            let endedAt = snapshot.cookEndsByRecipeID[recipeID]
             let result = await reconciler.reconcile(
                 recipeID: recipeID,
                 local: sent,
                 known: snapshot.cookSessionServerByRecipeID[recipeID],
+                endedAt: endedAt,
                 pull: pulls.contains(recipeID),
                 bounds: progress.syncBounds
             )
@@ -3221,7 +3224,7 @@ public final class NativeLiveAppStore: ObservableObject {
             switch result.outcome {
             case .synced:
                 cookPullRecipeIDs.remove(recipeID)
-                applyCookSyncResult(result, sent: sent, recipeID: recipeID, appStateStore: appStateStore)
+                applyCookSyncResult(result, sent: sent, heardEnd: endedAt, recipeID: recipeID, appStateStore: appStateStore)
             case .off:
                 cookPullRecipeIDs.remove(recipeID)
                 cookSyncOffRecipeIDs.insert(recipeID)
@@ -3242,6 +3245,7 @@ public final class NativeLiveAppStore: ObservableObject {
     private func applyCookSyncResult(
         _ result: CookSyncReconciliation,
         sent: CookSyncProgress,
+        heardEnd: String?,
         recipeID: String,
         appStateStore: NativeAppStateStore
     ) {
@@ -3265,6 +3269,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     .updatingCookSync(
                         progress: keepsRecord ? next : nil,
                         server: result.server,
+                        heardEnd: heardEnd,
                         recipeID: recipeID,
                         savedAt: savedAt
                     )
