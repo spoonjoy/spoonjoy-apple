@@ -104,6 +104,48 @@ struct NativeQueueParkingTests {
         }
     }
 
+    @Test("edits an older build filed under a self-hosted server's own name are sent in the order they were made, once a sync files the kitchen under its address", arguments: [NativeCacheEnvironment.local, .production])
+    func editsFiledUnderTheServersOwnNameAreSent(serverEnvironment: NativeCacheEnvironment) async throws {
+        try await Self.withDirectory { directory in
+            let address = NativeCacheEnvironment.preview(host: "kitchen.example")
+            // Siri's times carry fractions of a second and the app's don't. The list is cleared between Siri's two edits.
+            let siri = [
+                Self.edit("cm_siri_milk", createdAt: "2026-10-09T08:00:00.500Z"),
+                Self.edit("cm_siri_bread", createdAt: "2026-10-09T08:00:03.250Z")
+            ]
+            let inApp = [
+                Self.edit("cm_app_eggs", createdAt: "2026-10-09T08:00:01Z"),
+                NativeQueuedMutation.shoppingClearAll(clientMutationID: "cm_app_clear", createdAt: "2026-10-09T08:00:02Z")
+            ]
+            let someoneElses = NativeParkedMutationQueue(accountID: "chef_second", environment: serverEnvironment, queue: try NativeMutationQueue(mutations: [Self.edit("cm_second")]))
+            let old = NativeSyncSnapshot(
+                accountID: "chef_ari",
+                environment: serverEnvironment,
+                checkpoint: nil,
+                queue: try NativeMutationQueue(mutations: siri),
+                parkedQueues: [someoneElses, NativeParkedMutationQueue(accountID: "chef_ari", environment: address, queue: try NativeMutationQueue(mutations: inApp))]
+            )
+            let file = try FileBackedNativeSyncStore(fileURL: directory.appendingPathComponent("sync.json"), fallback: old)
+            let memory = InMemoryNativeSyncStore(accountID: old.accountID, environment: old.environment, checkpoint: nil, queue: old.queue)
+            let scope = NativeSyncExecutionScope(expectedAccountID: "chef_ari", environment: address)
+
+            let fileTransport = AccountSyncTransport(accountID: "chef_ari", environment: serverEnvironment)
+            _ = try await NativeSyncEngine(store: file, transport: fileTransport, clock: { Self.now })
+                .bootstrapAndDrain(configuration: Self.configuration, trigger: .launch, scope: scope)
+            #expect(await fileTransport.sentClientMutationIDs() == ["cm_siri_milk", "cm_app_eggs", "cm_app_clear", "cm_siri_bread"])
+            let synced = try await file.loadSnapshot()
+            #expect(synced.environment == address)
+            #expect(synced.queue.mutations.isEmpty)
+            #expect(synced.parkedQueues == [someoneElses])
+
+            let memoryTransport = AccountSyncTransport(accountID: "chef_ari", environment: serverEnvironment)
+            _ = try await NativeSyncEngine(store: memory, transport: memoryTransport, clock: { Self.now })
+                .bootstrapAndDrain(configuration: Self.configuration, trigger: .launch, scope: scope)
+            #expect(await memoryTransport.sentClientMutationIDs() == ["cm_siri_milk", "cm_siri_bread"])
+            #expect(await memory.loadSnapshot().parkedQueues.isEmpty)
+        }
+    }
+
     @Test("switching accounts keeps the first account's edits, unsent, until that account signs in again")
     func switchingAccountsParksEditsUntilTheAccountReturns() async throws {
         try await Self.withDirectory { directory in
@@ -183,6 +225,17 @@ struct NativeQueueParkingTests {
         #expect(NativeMutationQueueParking.parking(try NativeMutationQueue(mutations: [one]), accountID: nil, environment: nil, in: []).isEmpty)
     }
 
+    @Test("joining two queues loses no edit when one's time can't be read: it goes first")
+    func interleavingKeepsAnEditWithAnUnreadableTime() throws {
+        let timed = Self.edit("cm_timed")
+        let unreadable = Self.edit("cm_unreadable", createdAt: "yesterday")
+        let joined = NativeMutationQueueParking.interleaved(
+            try NativeMutationQueue(mutations: [timed]),
+            try NativeMutationQueue(mutations: [unreadable])
+        )
+        #expect(joined.mutations == [unreadable, timed])
+    }
+
     @Test("an edit with neither an account nor an environment, made while the store serves an account, is kept for nobody")
     func editWithNoScopeIsNotParked() async throws {
         let active = Self.edit("cm_active")
@@ -216,8 +269,8 @@ struct NativeQueueParkingTests {
         #expect(try JSONDecoder().decode(NativeSyncSnapshot.self, from: JSONEncoder().encode(parked)) == parked)
     }
 
-    private static func edit(_ clientMutationID: String, name: String = "milk") -> NativeQueuedMutation {
-        .shoppingAddItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: clientMutationID, createdAt: "2026-10-09T08:00:00.000Z")
+    private static func edit(_ clientMutationID: String, name: String = "milk", createdAt: String = "2026-10-09T08:00:00.000Z") -> NativeQueuedMutation {
+        .shoppingAddItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: clientMutationID, createdAt: createdAt)
     }
 
     private static func withDirectory(_ body: (URL) async throws -> Void) async throws {
@@ -230,17 +283,19 @@ struct NativeQueueParkingTests {
 /// Answers the bootstrap as `accountID` and accepts every edit.
 private actor AccountSyncTransport: NativeSyncTransport {
     private let accountID: String
+    private let environment: NativeCacheEnvironment
     private var sent: [String] = []
 
-    init(accountID: String) {
+    init(accountID: String, environment: NativeCacheEnvironment = .production) {
         self.accountID = accountID
+        self.environment = environment
     }
 
     func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
         .syncData(NativeSyncData(
             freshness: NativeSyncFreshness(
                 accountID: accountID,
-                environment: .production,
+                environment: environment,
                 schemaVersion: 1,
                 sourceEndpoint: "/api/v1/me/sync",
                 generatedAt: "2026-10-09T08:00:00.000Z",

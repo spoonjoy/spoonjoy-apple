@@ -467,7 +467,8 @@ jobs:
     if: ${{ !inputs.siri_only }}
     # The native half of the web/native parity sheet (scripts/parity-sheet.rb): SpoonjoyParityJourneys shoots every
     # canonical screen in light and dark, on an account of its own, on an iPhone and on an iPad. The Duo journeys job
-    # shoots the open Duo. Not a required check. Dispatched with ax5, it runs alone at the largest accessibility text
+    # shoots the open Duo. Not a required check. The iPad then runs
+    # SpoonjoyWindowJourneys. Dispatched with ax5, it runs alone at the largest accessibility text
     # size, for the "nothing truncates at AX5" check, and uploads only the light shots, named parity-<key>-light-ax5.png.
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
@@ -477,8 +478,8 @@ jobs:
         && format('journeys-parity-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
         || 'spoonjoy-macos-lane-c3' }}
       queue: max
-    # Room for one retry after an infrastructure failure: a rebooted simulator and a second capture.
-    timeout-minutes: 100
+    # Room for one retry after an infrastructure failure: a rebooted simulator and a second capture, and for the iPad's window test.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -526,7 +527,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/parity"
           log="$RUNNER_TEMP/parity/build.log"
           xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyParityJourneys -scmProvider system \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyParityJourneys \
+            -only-testing:SpoonjoyWindowJourneys -scmProvider system \
             -derivedDataPath "$RUNNER_TEMP/parity/DerivedData" CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES 2>&1 | tee "$log"
           ruby scripts/fail-on-warning.rb --log "$log"
       - name: Wait for the simulator to settle
@@ -602,6 +604,21 @@ jobs:
             -default-test-execution-time-allowance 1200 -maximum-test-execution-time-allowance 1320 \
             -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/parity/ParityJourneys-attempt2.xcresult"
+      - name: Resize the app's window on the iPad
+        # After the capture, whose shots need the whole screen.
+        if: ${{ matrix.device == 'ipad' && !inputs.ax5 }}
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/parity-secrets/accounts.json"
+          export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
+          xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyWindowJourneys \
+            -derivedDataPath "$RUNNER_TEMP/parity/DerivedData" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 660 \
+            -collect-test-diagnostics never \
+            -resultBundlePath "$RUNNER_TEMP/parity/WindowWidth.xcresult" 2>&1 | tee "$RUNNER_TEMP/parity/test-window.log"
       - name: Print app crash reports
         if: ${{ failure() || steps.attempt1.outputs.class == 'launch' }}
         run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
@@ -618,7 +635,9 @@ jobs:
             "$RUNNER_TEMP/parity/test.log" \
             "$RUNNER_TEMP/parity/ParityJourneys.xcresult" \
             "$RUNNER_TEMP/parity/test-attempt2.log" \
-            "$RUNNER_TEMP/parity/ParityJourneys-attempt2.xcresult"
+            "$RUNNER_TEMP/parity/ParityJourneys-attempt2.xcresult" \
+            "$RUNNER_TEMP/parity/test-window.log" \
+            "$RUNNER_TEMP/parity/WindowWidth.xcresult"
       - name: Rotate the retry QA account password
         id: rotate-attempt2
         if: ${{ always() }}
@@ -632,7 +651,9 @@ jobs:
             "$RUNNER_TEMP/parity/test.log" \
             "$RUNNER_TEMP/parity/ParityJourneys.xcresult" \
             "$RUNNER_TEMP/parity/test-attempt2.log" \
-            "$RUNNER_TEMP/parity/ParityJourneys-attempt2.xcresult"
+            "$RUNNER_TEMP/parity/ParityJourneys-attempt2.xcresult" \
+            "$RUNNER_TEMP/parity/test-window.log" \
+            "$RUNNER_TEMP/parity/WindowWidth.xcresult"
       - name: Remove credentials
         if: ${{ always() }}
         run: rm -rf "$RUNNER_TEMP/parity-secrets"
@@ -657,6 +678,8 @@ jobs:
             ${{ runner.temp }}/parity/test.log
             ${{ runner.temp }}/parity/ParityJourneys-attempt2.xcresult
             ${{ runner.temp }}/parity/test-attempt2.log
+            ${{ runner.temp }}/parity/WindowWidth.xcresult
+            ${{ runner.temp }}/parity/test-window.log
             ${{ runner.temp }}/parity/build.log
           if-no-files-found: warn
           retention-days: 30

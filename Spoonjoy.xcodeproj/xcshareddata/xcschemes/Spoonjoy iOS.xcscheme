@@ -51,7 +51,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "58FD4885CDEA58BC6C0389651CE22EDA"
+               BlueprintIdentifier = "8E947ECF5B65562C95D81E0246DBD9D7"
                BuildableName = "SpoonjoyJourneys.xctest"
                BlueprintName = "SpoonjoyJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -61,7 +61,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B5887AEB0241297EF59A315EF81091B2"
+               BlueprintIdentifier = "F5FD84C4E12E0CEA0E621C72DABD4ED7"
                BuildableName = "SpoonjoyWideJourneys.xctest"
                BlueprintName = "SpoonjoyWideJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -71,7 +71,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "2CB2D035D6D81DC611C6C2279D6E5069"
+               BlueprintIdentifier = "88329C9FBE23D05E6240483972E21A5A"
                BuildableName = "SpoonjoyDuoJourneys.xctest"
                BlueprintName = "SpoonjoyDuoJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -81,7 +81,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "42834CE891104E6BB59F9E7136097571"
+               BlueprintIdentifier = "AF61CF423906954DD171F1CBD0B0016F"
                BuildableName = "SpoonjoyParityJourneys.xctest"
                BlueprintName = "SpoonjoyParityJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -91,7 +91,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "E2125E9ACB731FD67477320F4C02B41A"
+               BlueprintIdentifier = "F6A343D8CC8AA2D3C956DAE2A2FDD017"
                BuildableName = "SpoonjoySiriJourneys.xctest"
                BlueprintName = "SpoonjoySiriJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -101,7 +101,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "E86ACC7CD5DFCB5D33246858227225D3"
+               BlueprintIdentifier = "59DA94E4704E82388E4D4889F6DE21C2"
                BuildableName = "SpoonjoySelfHostedJourneys.xctest"
                BlueprintName = "SpoonjoySelfHostedJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -111,9 +111,19 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "4CFE1D6718EEC493BCC0AE45FB332995"
+               BlueprintIdentifier = "E3D262E7A4D4D7EAF82107588BA0E2B6"
                BuildableName = "SpoonjoyTwoPhonesJourneys.xctest"
                BlueprintName = "SpoonjoyTwoPhonesJourneys"
+               ReferencedContainer = "container:Spoonjoy.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "C1CB66A8B1DAEE2E7CA7882B0D618AE7"
+               BuildableName = "SpoonjoyWindowJourneys.xctest"
+               BlueprintName = "SpoonjoyWindowJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
             </BuildableReference>
          </TestableReference>

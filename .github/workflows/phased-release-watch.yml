@@ -42,3 +42,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PHASED_RELEASE_AUTO_PAUSE: ${{ vars.PHASED_RELEASE_AUTO_PAUSE }}
         run: ruby scripts/phased-release-watch.rb
+      # Started by hand only: says which days and columns Apple's App Store crash report has, so the watch can use it (#366).
+      - name: Outline Apple's App Crashes report
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: ruby scripts/app-crashes-report.rb

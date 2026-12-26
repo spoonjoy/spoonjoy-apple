@@ -14,6 +14,15 @@ public struct NativeSyncData: Decodable, Equatable, Sendable {
     public let entries: [NativeSyncEntry]
     public let nextCursor: PaginationCursor?
     public let hasMore: Bool
+    /// What the server called itself, when the app filed the page under the server's address instead (`scoped(to:)`).
+    var serverEnvironment: NativeCacheEnvironment?
+
+    private enum CodingKeys: String, CodingKey {
+        case freshness
+        case entries
+        case nextCursor
+        case hasMore
+    }
 }
 
 public struct NativeSyncFreshness: Decodable, Equatable, Sendable {
@@ -35,11 +44,11 @@ public struct NativeSyncFreshness: Decodable, Equatable, Sendable {
 }
 
 extension NativeSyncData {
+    /// The page filed under the server the app talks to. The app keys a preview or a server the cook chose by its
+    /// address, while the server only knows its own kind: `preview`, or `local` or `production` for a self-hosted one
+    /// (#536). A page left under the server's own word is stored where the kitchen never looks, so it shows empty.
     func scoped(to environment: NativeCacheEnvironment?) -> NativeSyncData {
-        guard let environment,
-              freshness.environment == .preview,
-              environment.isPreview,
-              freshness.environment != environment else {
+        guard let environment, case .previewHost = environment else {
             return self
         }
         return NativeSyncData(
@@ -53,7 +62,8 @@ extension NativeSyncData {
             ),
             entries: entries,
             nextCursor: nextCursor,
-            hasMore: hasMore
+            hasMore: hasMore,
+            serverEnvironment: freshness.environment
         )
     }
 }
@@ -515,6 +525,12 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
             queue = NativeMutationQueueParking.merged([queue, unbound])
             parkedQueues = NativeMutationQueueParking.replacingUnboundQueue(environment: environment, with: NativeMutationQueue(), in: parkedQueues)
         }
+        // Builds before #536 filed this account's Siri and Shortcuts edits under the server's own word for itself.
+        if let serverEnvironment = syncData.serverEnvironment {
+            let misfiled = NativeMutationQueueParking.taking(accountID: accountID, environment: serverEnvironment, from: parkedQueues)
+            queue = NativeMutationQueueParking.interleaved(misfiled.queue, queue)
+            parkedQueues = misfiled.parked
+        }
 
         var upserted: [String] = []
         var removed: [String] = []
@@ -765,6 +781,12 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         if !unbound.mutations.isEmpty {
             queue = try resolved(NativeMutationQueueParking.merged([queue, unbound]))
             parkedQueues = NativeMutationQueueParking.replacingUnboundQueue(environment: environment, with: NativeMutationQueue(), in: parkedQueues)
+        }
+        // Builds before #536 filed this account's Siri and Shortcuts edits under the server's own word for itself.
+        if let serverEnvironment = syncData.serverEnvironment {
+            let misfiled = NativeMutationQueueParking.taking(accountID: accountID, environment: serverEnvironment, from: parkedQueues)
+            queue = try resolved(NativeMutationQueueParking.interleaved(misfiled.queue, queue))
+            parkedQueues = misfiled.parked
         }
 
         var upserted: [String] = []
@@ -5688,7 +5710,7 @@ private extension ShoppingListItem {
     }
 }
 
-private enum NativeSyncClockFormatting {
+enum NativeSyncClockFormatting {
     static func isoString(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

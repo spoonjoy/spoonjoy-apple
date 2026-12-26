@@ -84,8 +84,8 @@ module PickMacRunner
   end
 
   def gh_json(path)
-    out, status = Open3.capture2("gh", "api", "--paginate", "--slurp", path)
-    raise "gh api #{path} failed" unless status.success?
+    out, err, status = Open3.capture3("gh", "api", "--paginate", "--slurp", path)
+    raise "gh api #{path} failed: #{err.strip}" unless status.success?
 
     JSON.parse(out)
   end
@@ -99,6 +99,11 @@ module PickMacRunner
       jobs = gh_json("repos/#{repo}/actions/runs/#{run.fetch('id')}/jobs?filter=latest&per_page=100")
              .flat_map { |page| page.fetch("jobs") }
       jobs.count { |job| ACTIVE_JOB_STATUSES.include?(job["status"]) && Array(job["labels"]).include?(LABEL) }
+    rescue RuntimeError => e
+      # GitHub lists a run some seconds before it can list its jobs. Its jobs, if any, are only seconds old: count none.
+      raise unless e.message.include?("(HTTP 404)")
+
+      0
     end
   end
 

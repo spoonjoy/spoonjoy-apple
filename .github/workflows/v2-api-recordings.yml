@@ -26,16 +26,27 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
+      # One checkout, as GitHub's raw file server answers 503 too often for a download per file.
+      - name: Check out spoonjoy-v2's recordings and contracts
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: spoonjoy/spoonjoy-v2
+          ref: main
+          path: spoonjoy-v2
+          sparse-checkout: |
+            test/fixtures/native-api-recordings
+            test/fixtures/native-contracts
+          persist-credentials: false
       - name: Compare with spoonjoy-v2 main
-        run: ruby scripts/check-v2-api-recordings.rb
+        run: ruby scripts/check-v2-api-recordings.rb --source spoonjoy-v2/test/fixtures/native-api-recordings
       - name: Compare the kitchen counter contract with spoonjoy-v2 main
         # docs/source/spoonjoy-v2-kitchen-counter.json; runs whatever the step before found, so it reports on its own.
         if: ${{ !cancelled() }}
-        run: ruby scripts/check-v2-kitchen-counter.rb
+        run: ruby scripts/check-v2-kitchen-counter.rb --source spoonjoy-v2/test/fixtures/native-contracts/kitchen-counter.json
       - name: Compare the ingredient aisle contract with spoonjoy-v2 main
         if: ${{ !cancelled() }}
-        run: ruby scripts/check-v2-ingredient-aisles.rb
+        run: ruby scripts/check-v2-ingredient-aisles.rb --source spoonjoy-v2/test/fixtures/native-contracts/ingredient-aisles.json
       - name: Compare the cook auto-timer contract with spoonjoy-v2 main
         # Runs whatever the steps before found, so each copy reports on its own.
         if: ${{ !cancelled() }}
-        run: ruby scripts/check-v2-cook-auto-timer.rb
+        run: ruby scripts/check-v2-cook-auto-timer.rb --source spoonjoy-v2/test/fixtures/native-contracts/cook-auto-timer.json

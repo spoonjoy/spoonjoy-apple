@@ -17,8 +17,6 @@ struct NativeCacheFreshnessTests {
         #expect(NativeCacheEnvironment.preview(host: " Branch-Preview.Spoonjoy.App ") == .previewHost("branch-preview.spoonjoy.app"))
         #expect(NativeCacheEnvironment.preview.rawValue == "preview")
         #expect(NativeCacheEnvironment.preview(host: " Branch-Preview.Spoonjoy.App ").rawValue == "preview:branch-preview.spoonjoy.app")
-        #expect(NativeCacheEnvironment.preview(host: "branch-preview.spoonjoy.app").isPreview)
-        #expect(!NativeCacheEnvironment.production.isPreview)
 
         let encoded = try JSONEncoder().encode(NativeCacheEnvironment.preview(host: "Branch-Preview.Spoonjoy.App"))
         #expect(try JSONDecoder().decode(NativeCacheEnvironment.self, from: encoded) == .previewHost("branch-preview.spoonjoy.app"))

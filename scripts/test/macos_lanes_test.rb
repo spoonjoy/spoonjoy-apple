@@ -6,6 +6,7 @@
 # a time (see the note at the top of native.yml), so it leaves those slots to the required checks, which wait in no
 # lane. These tests fail an optional macOS job with no lane, as a new Siri journey job was on 2026-11-11, including in
 # every reusable workflow that a workflow_run workflow calls, and a required one that waits for anything but a runner.
+# The phone checks of each published build (feel-each-build.yml) have a lane of their own; optional_checks_wait_test.rb checks it.
 require "minitest/autorun"
 require "yaml"
 
@@ -106,8 +107,9 @@ class MacosLanesTest < Minitest::Test
   # A step may ask only how earlier steps went, or what the caller asked for.
   STEP_CONDITION = /(always|failure|cancelled)\(\)|steps\.[\w-]+\.outcome|steps\.attempt1\.outputs\.class|inputs\.ax5/
 
-  def test_after_testflight_jobs_always_do_their_work
-    called_workflows("after-testflight.yml").each do |name|
+  # The two-phone walk runs on main by its own schedule, under the same rules.
+  def test_mains_optional_jobs_always_do_their_work
+    [*called_workflows("after-testflight.yml"), "two-phones.yml"].each do |name|
       macos_jobs(name).each do |id, job|
         job.fetch("steps").each do |step|
           rest = step["if"].to_s.gsub(STEP_CONDITION, "").gsub(/'[^']*'/, "")
@@ -133,10 +135,11 @@ class MacosLanesTest < Minitest::Test
   # A run that wrote secrets must never leave them on the runner. Cleanup only deletes files under $RUNNER_TEMP.
   CREDENTIAL_CLEANUP = "Remove credentials"
 
-  def test_after_testflight_credential_cleanup_always_runs_and_only_deletes
+  def test_credential_cleanup_on_main_always_runs_and_only_deletes
     cleanups = 0
-    all_workflows.select { |name| triggers(workflow(name)).include?("workflow_run") }.each do |caller|
-      called_workflows(caller).each do |name|
+    called = all_workflows.select { |name| triggers(workflow(name)).include?("workflow_run") }.map { |caller| called_workflows(caller) }
+    [*called, ["two-phones.yml"]].each do |names|
+      names.each do |name|
         macos_jobs(name).each do |id, job|
           job.fetch("steps").select { |step| step["name"] == CREDENTIAL_CLEANUP }.each do |step|
             cleanups += 1
@@ -149,7 +152,7 @@ class MacosLanesTest < Minitest::Test
         end
       end
     end
-    assert_operator cleanups, :>, 0, "some After TestFlight job removes credentials"
+    assert_operator cleanups, :>, 0, "some job on main removes credentials"
   end
 
   # GitHub often never places an arm64 macOS job for this org (#333), so only a job that needs Xcode 27 asks for one.

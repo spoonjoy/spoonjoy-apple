@@ -188,6 +188,16 @@ class ChangelogTest < Minitest::Test
     end
   end
 
+  # Each automatic Ouro UI update adds a tale with the same words, and 1.3.3 told it twice (#631).
+  def test_tales_with_the_same_words_are_told_once
+    Dir.mktmpdir do |dir|
+      fragment(dir, "ouro-ui.md", "testflight: one", "The shared parts are newer.")
+      fragment(dir, "ouro-ui-2.md", "testflight: two", "The shared parts are newer.")
+      fragment(dir, "soup.md", "testflight: soup", "The soup is hot.")
+      assert_equal "The shared parts are newer.\n\nThe soup is hot.", Changelog.whats_new(Changelog.load!(dir), "ios")
+    end
+  end
+
   def shipped_folder(files)
     folder = Dir.mktmpdir("shipped-")
     files.each { |name, (meta, body)| fragment(folder, name, meta, body) }

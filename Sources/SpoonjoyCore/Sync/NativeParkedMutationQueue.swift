@@ -78,6 +78,16 @@ enum NativeMutationQueueParking {
         return replacing(accountID: nil, environment: environment, with: queue, in: others)
     }
 
+    /// Takes the edits parked for exactly this account and environment out of `parked`.
+    static func taking(
+        accountID: String?,
+        environment: NativeCacheEnvironment?,
+        from parked: [NativeParkedMutationQueue]
+    ) -> (queue: NativeMutationQueue, parked: [NativeParkedMutationQueue]) {
+        let taken = parked.filter { $0.accountID == accountID && $0.environment == environment }
+        return (merged(taken.map(\.queue)), parked.filter { !($0.accountID == accountID && $0.environment == environment) })
+    }
+
     /// A queue saved into a scope the store just entered: the edits brought back for that scope, then the saved queue.
     /// An edit in both keeps the saved copy.
     static func saving(_ queue: NativeMutationQueue, after restored: NativeMutationQueue) -> NativeMutationQueue {
@@ -89,6 +99,19 @@ enum NativeMutationQueueParking {
     static func merged(_ queues: [NativeMutationQueue]) -> NativeMutationQueue {
         var seen = Set<String>()
         return NativeMutationQueue(validatedMutations: queues.flatMap(\.mutations).filter { seen.insert($0.clientMutationID).inserted })
+    }
+
+    /// Joins two queues the cook filled side by side, oldest edit first, so clearing the list never takes away what was
+    /// added after it. Each queue keeps its own order. An edit whose time can't be read goes ahead of the other queue's.
+    static func interleaved(_ first: NativeMutationQueue, _ second: NativeMutationQueue) -> NativeMutationQueue {
+        let madeAt = { (edit: NativeQueuedMutation) in NativeSyncClockFormatting.date(from: edit.createdAt) ?? .distantPast }
+        var left = ArraySlice(first.mutations)
+        var right = ArraySlice(second.mutations)
+        var ordered: [NativeQueuedMutation] = []
+        while let leftEdit = left.first, let rightEdit = right.first {
+            ordered.append(madeAt(rightEdit) < madeAt(leftEdit) ? right.removeFirst() : left.removeFirst())
+        }
+        return merged([NativeMutationQueue(validatedMutations: ordered + left + right)])
     }
 
     private static func replacing(

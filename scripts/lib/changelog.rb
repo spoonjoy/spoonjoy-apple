@@ -161,12 +161,12 @@ module Changelog
   end
 
   # The App Store What's New for a platform: the prologue, every tale by order then name, then the epilogue,
-  # stopping before the first one that would pass the App Store's limit.
+  # stopping before the first one that would pass the App Store's limit. Tales with the same words are told once.
   def self.whats_new(fragments, platform)
     mine = fragments.select { |f| f.for?(platform) }
     parts = mine.select { |f| f.kind == "prologue" } + sorted(mine.select { |f| f.kind == "tale" }) +
             mine.select { |f| f.kind == "epilogue" }
-    bodies = parts.map(&:body)
+    bodies = parts.map(&:body).uniq
     fit = (0..bodies.length).reverse_each.find { |count| bodies.first(count).join("\n\n").length <= WHATS_NEW_LIMIT }
     # A first part too long on its own is cut after its last whole word.
     fit.zero? && bodies.any? ? bodies.first[0, WHATS_NEW_LIMIT].sub(/\s+\S*\z/, "") : bodies.first(fit).join("\n\n")
