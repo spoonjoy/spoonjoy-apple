@@ -21,7 +21,8 @@ class AppStoreWorkflowTest < Minitest::Test
   WORKFLOW = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/app-store.yml")), aliases: true)
   BRANCH = "changelog/retire-live-tales"
 
-  # Fails once for the command named in $GH_STATE/fail. A pull request is open while $GH_STATE/open exists.
+  # Fails once for the command named in $GH_STATE/fail. A pull request is open while $GH_STATE/open exists. It is
+  # in the merge queue while $GH_STATE/queued exists, and joins it just after the next look while $GH_STATE/joins does.
   GH = <<~'BASH'
     #!/bin/bash
     set -euo pipefail
@@ -37,6 +38,11 @@ class AppStoreWorkflowTest < Minitest::Test
       "pr create") touch "$GH_STATE/open"; echo "https://github.com/spoonjoy/spoonjoy-apple/pull/7" ;;
       "pr merge") [[ "$3" == 7 && "$4" == --auto ]] ;;
       "api /users/ouro-current[bot]") echo 42 ;;
+      "api graphql")
+        [[ " $* " == *" owner=spoonjoy "*" name=spoonjoy-apple "*" number=7 "* ]]
+        [[ -f "$GH_STATE/queued" ]] && queued=true || queued=false
+        if [[ -f "$GH_STATE/joins" ]]; then mv "$GH_STATE/joins" "$GH_STATE/queued"; fi
+        echo "{\"data\":{\"repository\":{\"pullRequest\":{\"isInMergeQueue\":$queued}}}}" | jq -r "${@: -1}" ;;
       *) echo "unexpected gh $*" >&2; exit 1 ;;
     esac
   BASH
@@ -53,7 +59,7 @@ class AppStoreWorkflowTest < Minitest::Test
     [@repo, @state, bin].each { |dir| FileUtils.mkdir_p(dir) }
     File.write(File.join(bin, "gh"), GH, perm: 0o755)
     @env = { "PATH" => "#{bin}:#{File.dirname(RbConfig.ruby)}:#{ENV.fetch('PATH')}", "GH_STATE" => @state, "GH_TOKEN" => "x",
-             "APP_SLUG" => "ouro-current", "GITHUB_STEP_SUMMARY" => File.join(@tmp, "summary") }
+             "GITHUB_REPOSITORY" => "spoonjoy/spoonjoy-apple", "APP_SLUG" => "ouro-current", "GITHUB_STEP_SUMMARY" => File.join(@tmp, "summary") }
              .merge(WORKFLOW.dig("jobs", "retire", "env"))
     git("init", "-q", "-b", "main")
     git("config", "user.email", "test@example.com")
@@ -154,6 +160,60 @@ class AppStoreWorkflowTest < Minitest::Test
     assert_equal first, branch_sha, "pushing again would lose its place in the merge queue"
     assert_equal 1, calls("pr create").length
     assert_equal 2, calls("pr merge 7").length
+  end
+
+  # A second live tale on main, and an origin that refuses every change to the retirement's branch, as GitHub does while
+  # its pull request is in the merge queue.
+  def another_tale_goes_live_and_the_branch_is_locked
+    git("switch", "-q", "main")
+    write_tale("second", "Another live tale.")
+    live = commit("another")
+    git("push", "-q", "origin", "main")
+    @lock = File.join(@tmp, "origin.git/hooks/update")
+    FileUtils.mkdir_p(File.dirname(@lock))
+    File.write(@lock, "#!/bin/bash\n[[ \"$1\" != refs/heads/#{BRANCH} ]]\n", perm: 0o755)
+    live
+  end
+
+  # "joins" is a pull request that enters the queue between the check and the push.
+  %w[queued joins].each do |state|
+    define_method("test_a_pull_request_in_the_merge_queue_is_left_alone_and_a_later_run_takes_out_the_rest_#{state}") do
+      assert_ran run_retire
+      first = branch_sha
+      live = another_tale_goes_live_and_the_branch_is_locked
+      FileUtils.touch(File.join(@state, state))
+      result = run_retire(ios: live, mac: live)
+      assert_ran result
+      assert_match(/#7 is in the merge queue, so it was left alone/, result.first)
+      assert_equal first, branch_sha
+
+      # The queue merges it, and GitHub deletes its branch.
+      FileUtils.rm([@lock, File.join(@state, "queued"), File.join(@state, "open")])
+      git("switch", "-q", "main")
+      git("cherry-pick", first)
+      git("push", "-q", "origin", "main", ":#{BRANCH}")
+      assert_ran run_retire(ios: live, mac: live)
+      assert_equal "changes/second.md\nchanges/waiting.md", git("diff", "--name-only", "main", branch_sha)
+      assert_equal 2, calls("pr create").length
+    end
+  end
+
+  def test_a_queued_branch_is_not_deleted_when_nothing_is_left_to_retire
+    assert_ran run_retire
+    first = branch_sha
+    another_tale_goes_live_and_the_branch_is_locked
+    write_tale("live", "A tale told again.")
+    commit("tell it again")
+    git("push", "-q", "origin", "main")
+    FileUtils.touch(File.join(@state, "queued"))
+    assert_ran run_retire
+    assert_equal first, branch_sha
+  end
+
+  def test_a_push_refused_for_another_reason_still_fails
+    assert_ran run_retire
+    live = another_tale_goes_live_and_the_branch_is_locked
+    refute run_retire(ios: live, mac: live).last.success?
   end
 
   def test_an_open_pull_request_follows_a_tale_edited_on_main
