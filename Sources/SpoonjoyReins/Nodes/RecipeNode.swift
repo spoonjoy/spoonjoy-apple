@@ -89,6 +89,9 @@ extension SpoonjoyReinsShell {
             })
         })
         state["clearProgress"] = .bool(progress.hasProgress)
+        // The step RecipeDetailView marks "You are here" (its number), as the web's recipe page marks the step the cook is
+        // on. The page marks none.
+        state["currentStep"] = .null
         // The page's running timers (`RecipePageTimerTray`), soonest first, each with a Cancel.
         state["timers"] = .array(timers.compactMap { timer -> ReinsValue? in
             guard let step = cook.step(of: timer, in: recipe) else {

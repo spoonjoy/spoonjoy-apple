@@ -101,6 +101,31 @@ struct RecipePageCookChecksJourneyTests {
         }
     }
 
+    /// As on the web, the page marks the step the cook is on, "You are here", once they have started: a check, or a
+    /// turn past the first step in cook mode. Before that, and after Clear progress, it marks none.
+    @Test func testThePageMarksTheStepTheCookIsOnOnceTheyStartJourney() async throws {
+        try await headless {
+            let app = try await HeadlessApp.launch(Self.kitchen)
+            try await openRecipe(app, checking: [])
+            #expect(app.screen.state["currentStep"] == .null, "the page marked a step before the cook started")
+            try await app.journey.do("toggleIngredient", ["id": .string(Self.lemon)], until: { pageChecked($0, Self.lemon) })
+            #expect(app.screen.state["currentStep"] == .number(1), "a check on the page left its step unmarked")
+            try await app.journey.do("clearProgress", until: { $0.state["clearProgress"] == false })
+            #expect(app.screen.state["currentStep"] == .null, "the page still marked a step after Clear progress")
+        }
+    }
+
+    @Test func testThePageMarksTheStepCookModeTurnedToJourney() async throws {
+        try await headless {
+            let app = try await HeadlessApp.launch(Self.kitchen)
+            try await openRecipe(app, checking: [])
+            try await startCooking(app)
+            try await app.journey.do("nextStep", until: { $0.state["step"] == "Step 2 of 2" })
+            try await app.journey.do("goBack", until: { $0.focus == "recipe" })
+            #expect(app.screen.state["currentStep"] == .number(2), "the page didn't mark the step cook mode turned to")
+        }
+    }
+
     @Test func testThePageShowsCookModesChecksJourney() async throws {
         try await headless {
             let app = try await HeadlessApp.launch(Self.kitchen)
