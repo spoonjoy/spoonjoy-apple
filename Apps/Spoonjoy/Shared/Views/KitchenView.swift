@@ -48,10 +48,16 @@ struct KitchenView: View {
             }
     }
 
-    /// As web's kitchen: whose kitchen it is first, then the dish on the counter, then the recipes and the shelf.
+    /// As web's kitchen: whose kitchen it is first, then the dish on the counter, then the recipes and the shelf. Held
+    /// open like a book it splits as web's does, so nothing sits on the hinge (spoonjoy-apple#654): whose kitchen and
+    /// its cookbook shelf on the left page, the counter and the recipes on the right.
     private var content: some View {
-        KitchenTablePage(maxContentWidth: pageMaxContentWidth, bottomReserve: pageBottomReserve) {
+        KitchenTableFoldPage(maxContentWidth: pageMaxContentWidth, bottomReserve: pageBottomReserve) { isSpread in
             KitchenMasthead(kitchen: kitchen, chef: chef)
+            if isSpread && !cookbooks.isEmpty {
+                CookbookShelf(cookbooks: cookbooks, recipes: recipes, openCookbook: openCookbook)
+            }
+        } trailing: { isSpread in
             if recipes.isEmpty && cookbooks.isEmpty {
                 KitchenEmptyHero(createRecipe: createRecipe, importRecipe: importRecipe)
             } else {
@@ -63,7 +69,7 @@ struct KitchenView: View {
                         startCooking: startCooking
                     )
                 }
-                kitchenSections
+                kitchenSections(isSpread: isSpread)
             }
         }
 #if os(iOS)
@@ -72,10 +78,11 @@ struct KitchenView: View {
 #endif
     }
 
-    @ViewBuilder private var kitchenSections: some View {
-        if usesWideKitchenSpread {
+    /// On a split page the right page is a column of its own, and the shelf is on the left.
+    @ViewBuilder private func kitchenSections(isSpread: Bool) -> some View {
+        if usesWideKitchenSpread && !isSpread {
             VStack(alignment: .leading, spacing: KitchenTableTheme.pageSpacing + 8) {
-                cookingNowSection
+                cookingNowSection(isWide: true)
                 HStack(alignment: .top, spacing: 28) {
                     recipeIndex
                         .frame(maxWidth: 640, alignment: .topLeading)
@@ -86,7 +93,7 @@ struct KitchenView: View {
                 }
             }
         } else {
-            kitchenIndexStack
+            kitchenIndexStack(showsShelf: !isSpread)
         }
     }
 
@@ -104,13 +111,13 @@ struct KitchenView: View {
         layout.leadRecipe
     }
 
-    @ViewBuilder private var kitchenIndexStack: some View {
+    @ViewBuilder private func kitchenIndexStack(showsShelf: Bool) -> some View {
         VStack(alignment: .leading, spacing: KitchenTableTheme.pageSpacing) {
-            cookingNowSection
+            cookingNowSection(isWide: false)
 
             recipeIndex
 
-            if !cookbooks.isEmpty {
+            if showsShelf && !cookbooks.isEmpty {
                 CookbookShelf(cookbooks: cookbooks, recipes: recipes, openCookbook: openCookbook)
             }
         }
@@ -118,10 +125,10 @@ struct KitchenView: View {
 
     /// The recipes on the stove, on this device and others, less the one the hero already leads with: the page never
     /// names the same cook twice.
-    @ViewBuilder private var cookingNowSection: some View {
+    @ViewBuilder private func cookingNowSection(isWide: Bool) -> some View {
         let entries = layout.cookingNow
         if !entries.isEmpty {
-            CookingNowSection(entries: entries, isWide: usesWideKitchenSpread, resume: startCooking)
+            CookingNowSection(entries: entries, isWide: isWide, resume: startCooking)
         }
     }
 

@@ -69,24 +69,48 @@ struct KitchenTableSpread<Leading: View, Trailing: View>: View {
 /// the hinge, and each page scrolls on its own. Phones, iPads and a closed Duo keep the one column, `leading` above
 /// `trailing`.
 struct KitchenTableFoldPage<Leading: View, Trailing: View>: View {
-    var maxContentWidth: CGFloat = 720
-    @ViewBuilder let leading: () -> Leading
-    @ViewBuilder let trailing: () -> Trailing
+    private let maxContentWidth: CGFloat
+    private let bottomReserve: CGFloat
+    private let leading: (Bool) -> Leading
+    private let trailing: (Bool) -> Trailing
     @State private var division: SpreadDivision?
+
+    /// Each side is told whether the page is split, so a page can move a section to the other side, or narrow one, on
+    /// the spread and leave the one column as it is.
+    init(
+        maxContentWidth: CGFloat = 720,
+        bottomReserve: CGFloat = KitchenTableTheme.compactDockReserve,
+        @ViewBuilder leading: @escaping (_ isSpread: Bool) -> Leading,
+        @ViewBuilder trailing: @escaping (_ isSpread: Bool) -> Trailing
+    ) {
+        self.maxContentWidth = maxContentWidth
+        self.bottomReserve = bottomReserve
+        self.leading = leading
+        self.trailing = trailing
+    }
+
+    init(
+        maxContentWidth: CGFloat = 720,
+        bottomReserve: CGFloat = KitchenTableTheme.compactDockReserve,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.init(maxContentWidth: maxContentWidth, bottomReserve: bottomReserve, leading: { _ in leading() }, trailing: { _ in trailing() })
+    }
 
     var body: some View {
         GeometryReader { proxy in
             let layout = BookSpreadLayout.atFold(width: Double(proxy.size.width), height: Double(proxy.size.height), division: division)
             if layout.isSpread {
                 KitchenTableSpread(layout: layout) {
-                    page(.leading, content: leading)
+                    page(.leading) { leading(true) }
                 } trailing: {
-                    page(.trailing, content: trailing)
+                    page(.trailing) { trailing(true) }
                 }
             } else {
-                KitchenTablePage(maxContentWidth: maxContentWidth) {
-                    leading()
-                    trailing()
+                KitchenTablePage(maxContentWidth: maxContentWidth, bottomReserve: bottomReserve) {
+                    leading(false)
+                    trailing(false)
                 }
             }
         }
@@ -98,7 +122,7 @@ struct KitchenTableFoldPage<Leading: View, Trailing: View>: View {
             VStack(alignment: .leading, spacing: KitchenTableTheme.pageSpacing) {
                 content()
             }
-            .spreadPagePadding(side, top: 20, bottom: KitchenTableTheme.compactDockReserve)
+            .spreadPagePadding(side, top: 20, bottom: bottomReserve)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(KitchenTableTheme.page.ignoresSafeArea())
