@@ -4,6 +4,8 @@ import SpoonjoyCore
 enum JourneyCopy {
     /// The confirmation dialog button that signs out.
     static let signOutConfirm = "Sign Out"
+    /// The sign-in screen's welcome (`SignedOutSetupView`), which the Duo's fold check must read.
+    static let signInWelcome = "Keep the good recipes close."
     /// The sign-in status after a rejected password (`SignedOutSetupView.passwordSignInFailureMessage`).
     static let wrongPasswordStatus = "Could not sign in. Check your username, password, and connection."
     /// The end of the server sheet's problem when an address answers but is not Spoonjoy (`SpoonjoyServerCheckError`).

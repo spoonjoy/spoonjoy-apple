@@ -15,15 +15,7 @@ public enum FoldAudit {
         screen: LayoutAuditRect
     ) -> [LayoutAuditReport.ElementReference] {
         let controls = elements.compactMap { element -> LayoutAuditReport.ElementReference? in
-            let visibleArea: LayoutAuditRect? = if let viewport = element.viewport {
-                viewport.intersection(screen)
-            } else {
-                screen
-            }
-            guard element.role == .interactive,
-                  let visibleArea,
-                  let visible = element.frame.intersection(visibleArea),
-                  runsInto(fold, visible) else {
+            guard element.role == .interactive, let visible = visibleFrame(element, on: screen), runsInto(fold, visible) else {
                 return nil
             }
             return LayoutAuditReport.ElementReference(element)
@@ -34,7 +26,99 @@ public enum FoldAudit {
         return controls + lines
     }
 
+    /// Everything that keeps a screen from passing its fold check, or none. A screen passes only on positive evidence:
+    /// a fold on it, words read from it, and the text and controls it must show. Each kind of failure is its own finding,
+    /// so a screen nothing could be read on is told apart from one with something on the fold.
+    public static func check(
+        _ elements: [LayoutAuditElement],
+        drawnText: [LayoutAuditDrawnText],
+        fold: SpreadDivision?,
+        screen: LayoutAuditRect,
+        expecting evidence: FoldEvidence
+    ) -> [FoldFinding] {
+        var findings: [FoldFinding] = []
+        var foldOnScreen: SpreadDivision?
+        if let fold {
+            if fold.width >= 0, fold.minX >= screen.x, fold.maxX <= screen.maxX {
+                foldOnScreen = fold
+            } else {
+                findings.append(.foldOffScreen(fold))
+            }
+        } else {
+            findings.append(.noFold)
+        }
+        let read = Set(drawnText.flatMap { words($0.text) })
+        if read.isEmpty {
+            findings.append(.unreadable)
+        } else {
+            let unread = evidence.text.filter { !Set(words($0)).isSubset(of: read) }
+            if !unread.isEmpty {
+                findings.append(.textNotRead(unread))
+            }
+        }
+        let shown = Set(elements.filter { $0.role == .interactive && visibleFrame($0, on: screen) != nil }.map(\.identifier))
+        let missing = evidence.controls.filter { !shown.contains($0) }
+        if !missing.isEmpty {
+            findings.append(.controlsMissing(missing))
+        }
+        if let foldOnScreen {
+            let crossing = straddlers(elements, drawnText: drawnText, fold: foldOnScreen, screen: screen)
+            if !crossing.isEmpty {
+                findings.append(.onTheFold(crossing))
+            }
+        }
+        return findings
+    }
+
+    /// The part of an element a person can see: inside the screen, and inside its scroll view's frame when it has one.
+    private static func visibleFrame(_ element: LayoutAuditElement, on screen: LayoutAuditRect) -> LayoutAuditRect? {
+        let visibleArea: LayoutAuditRect? = if let viewport = element.viewport {
+            viewport.intersection(screen)
+        } else {
+            screen
+        }
+        guard let visibleArea else {
+            return nil
+        }
+        return element.frame.intersection(visibleArea)
+    }
+
     private static func runsInto(_ fold: SpreadDivision, _ frame: LayoutAuditRect) -> Bool {
         frame.x < fold.maxX - LayoutAudit.tolerance && frame.maxX > fold.minX + LayoutAudit.tolerance
     }
+
+    /// A text's words, in lower case, without punctuation, so a phrase is found wherever its lines break.
+    private static func words(_ text: String) -> [String] {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+}
+
+/// What a screen must show before its fold check counts: text read from its screenshot and controls on screen.
+public struct FoldEvidence: Equatable, Sendable {
+    /// Phrases that must be read. One counts as read when each of its words is among the words read, wherever its lines
+    /// break.
+    public let text: [String]
+    /// Accessibility identifiers of controls that must show on screen, inside their scroll views.
+    public let controls: [String]
+
+    public init(text: [String], controls: [String]) {
+        self.text = text
+        self.controls = controls
+    }
+}
+
+/// One reason a screen fails its fold check (`FoldAudit.check`).
+public enum FoldFinding: Equatable, Sendable {
+    /// The app reported no fold.
+    case noFold
+    /// The fold the app reported lies outside the screen measured, so it isn't this screen's.
+    case foldOffScreen(SpreadDivision)
+    /// Text recognition read no words, so text on the fold can't be judged.
+    case unreadable
+    /// Words were read, but not these phrases.
+    case textNotRead([String])
+    /// These controls aren't on screen.
+    case controlsMissing([String])
+    /// These run into the fold.
+    case onTheFold([LayoutAuditReport.ElementReference])
 }

@@ -460,10 +460,12 @@ extension View {
 /// Writes where the system says a vertical fold lies, in the screen points an accessibility snapshot reports, for the
 /// open-Duo journeys' fold check (`FoldAudit`): `{"minX": …, "width": …}`, or `null` while there is none. Active only
 /// in debug builds launched with `SPOONJOY_LAYOUT_AUDIT_FOLD_PATH`. It reads the fold with the same reader the spreads
-/// use (`readingFold`) and writes again each time the reading or the window's place changes, so the file holds the
-/// posture the screen is in.
+/// use (`readingFold`) and writes again each time the reading or the window's place changes, and again when the journey
+/// asks (`requestNotification`), so the fold a journey reads comes from the app running now.
 struct LayoutAuditFoldProbe: ViewModifier {
     static let environmentKey = "SPOONJOY_LAYOUT_AUDIT_FOLD_PATH"
+    /// The Darwin notification a journey posts to have the running app write its fold now (`DuoHinge.foldRequest`).
+    static let requestNotification = "app.spoonjoy.layout-audit.fold"
     @State private var reading = FoldReading()
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -474,7 +476,7 @@ struct LayoutAuditFoldProbe: ViewModifier {
                     GeometryReader { proxy in
                         Color.clear
                             .onChange(of: Record(division: reading.division, origin: proxy.frame(in: .global).origin), initial: true) { _, record in
-                                record.write(to: path)
+                                LayoutAuditFoldAnswer.keep(record, path: path)
                             }
                     }
                     .accessibilityHidden(true)
@@ -493,7 +495,7 @@ struct LayoutAuditFoldProbe: ViewModifier {
     }
 
     /// The fold in this view's space, and where this view sits in its window.
-    private struct Record: Equatable {
+    fileprivate struct Record: Equatable {
         let division: SpreadDivision?
         let origin: CGPoint
 
@@ -511,6 +513,41 @@ struct LayoutAuditFoldProbe: ViewModifier {
             }
             try? data.write(to: URL(fileURLWithPath: path), options: [.atomic])
         }
+    }
+}
+
+/// Keeps the probe's latest fold and writes it whenever a journey asks, so an answer always comes from this launch.
+@MainActor
+private enum LayoutAuditFoldAnswer {
+    private static var latest: (record: LayoutAuditFoldProbe.Record, path: String)?
+    private static var listening = false
+
+    static func keep(_ record: LayoutAuditFoldProbe.Record, path: String) {
+        latest = (record, path)
+        record.write(to: path)
+        guard !listening else {
+            return
+        }
+        listening = true
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            nil,
+            { _, _, _, _, _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { LayoutAuditFoldAnswer.answer() }
+                }
+            },
+            LayoutAuditFoldProbe.requestNotification as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    private static func answer() {
+        guard let latest else {
+            return
+        }
+        latest.record.write(to: latest.path)
     }
 }
 #endif
