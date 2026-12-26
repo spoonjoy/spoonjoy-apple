@@ -154,6 +154,23 @@ struct CookingNowTests {
         #expect(CookingNowBoard.date("") == nil)
     }
 
+    /// spoonjoy-v2's Cooking now counts a recipe's ingredients and the earlier steps' outputs its steps use
+    /// (app/lib/cooking-now.server.ts), so a recipe with every ingredient checked and a step's output still unchecked
+    /// stays listed past 30 minutes there.
+    @Test("this device's row counts the step outputs a recipe uses along with its ingredients, as the web does")
+    func localEntriesCountStepOutputs() throws {
+        let rice = Self.recipe("recipe_rice", title: "Rice bowl", cover: nil)
+        let progress = try Self.progress(
+            recipeID: "recipe_rice", steps: ["s1", "s2", "s3"], active: 2, ingredients: ["i1", "i2"], checked: ["i1", "i2"],
+            outputs: ["o1", "o2"], checkedOutputs: ["o1"], updatedAt: "2026-10-24T10:00:00Z"
+        )
+        let row = try #require(CookingNowBoard.localEntries(progress: ["recipe_rice": progress], recipes: [rice]).first)
+        #expect(row.checkedCount == 3)
+        #expect(row.totalCount == 4)
+        #expect(!row.isEverythingChecked)
+        #expect(CookingNowBoard.isCurrent(row, now: row.lastTouchedAt.addingTimeInterval(CookingNowBoard.finishedInterval + 60)))
+    }
+
     @Test("a recipe the kitchen knows shows the kitchen's cover, never the server's stand-in")
     func kitchenCovers() {
         let photo = URL(string: "https://spoonjoy.app/c.jpg")
