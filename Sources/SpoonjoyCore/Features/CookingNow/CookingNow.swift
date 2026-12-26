@@ -153,7 +153,8 @@ public enum CookingNowBoard {
     }
 
     /// This device's cook progress as rows, for recipes the kitchen knows. Progress that never left the first step
-    /// with nothing checked or done is not cooking yet, and a finished cook is over.
+    /// with nothing checked or done is not cooking yet, and a finished cook is over. A row counts the step outputs the
+    /// recipe uses along with its ingredients, as the server does, so everything is checked only when both are.
     public static func localEntries(progress: [String: CookModeProgress], recipes: [Recipe]) -> [CookingNowEntry] {
         let recipesByID = Dictionary(recipes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return progress.values.compactMap { progress -> CookingNowEntry? in
@@ -169,8 +170,8 @@ public enum CookingNowBoard {
                 activeStepID: progress.currentStepID,
                 stepIndex: progress.activeStepIndex,
                 stepCount: progress.stepIDs.count,
-                checkedCount: progress.checkedIngredientIDs.count,
-                totalCount: progress.ingredientIDs.count,
+                checkedCount: progress.checkedIngredientIDs.count + progress.checkedStepOutputUseIDs.count,
+                totalCount: progress.ingredientIDs.count + progress.stepOutputUseIDs.count,
                 lastTouchedAt: touchedAt
             )
         }
