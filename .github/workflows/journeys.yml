@@ -1,6 +1,8 @@
-name: Journeys
+name: Three fixes on screen (throwaway probe)
 
 on:
+  push:
+    branches: [probe/three-fixes-on-screen]
   # Pull requests run this from Native, after every required check passes (see native.yml); main runs it from
   # after-testflight.yml, once TestFlight has had the runners.
   workflow_call:
@@ -35,7 +37,7 @@ jobs:
     # network, launch or assertion (scripts/lib/live_journey_failure.rb); network and launch are infrastructure and
     # get one more attempt, on fresh accounts and a rebooted simulator. An assertion failure is never retried.
     name: Live journeys
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: ${{ false }}
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
@@ -211,7 +213,8 @@ jobs:
 
   duo-journeys:
     name: Duo journeys
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: ${{ !cancelled() }}
+    needs: [parity]
     # The iPhone Duo journey moves the simulator's hinge through Device Hub, so it runs on its own Duo simulator with
     # the posture driver beside it. Its screenshots of both Duo displays are the visual proof for the Duo.
     runs-on: xcode-27
@@ -252,7 +255,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/duo"
           log="$RUNNER_TEMP/duo/build.log"
           xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys/DuoCanonicalScreensJourney \
             -derivedDataPath "$RUNNER_TEMP/duo/DerivedData" CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES 2>&1 | tee "$log"
           ruby scripts/fail-on-warning.rb --log "$log"
       - name: Wait for the simulator to settle
@@ -281,7 +284,7 @@ jobs:
           export TEST_RUNNER_SPOONJOY_DUO_POSTURE_DIR="$RUNNER_TEMP/duo/posture"
           export TEST_RUNNER_SPOONJOY_DUO_SCREENS_DIR="$RUNNER_TEMP/duo/screens"
           xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys/DuoCanonicalScreensJourney \
             -derivedDataPath "$RUNNER_TEMP/duo/DerivedData" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 1800 -maximum-test-execution-time-allowance 2100 \
@@ -339,7 +342,7 @@ jobs:
 
   siri-journeys:
     name: Siri journey
-    if: ${{ !inputs.ax5 }}
+    if: ${{ false }}
     # SpoonjoySiriJourneys runs the app's App Intents (start cooking a recipe found by name, next, back, read, the step
     # timer, add to the shopping list) through AppIntentsTesting against a QA account, then checks the screen, the QA
     # mirror and a relaunch. AppIntentsTesting loads only on a runtime of its Xcode's own SDK version, so this job picks
@@ -482,6 +485,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         device: [iphone, ipad]
     steps:
@@ -716,7 +720,7 @@ jobs:
     # them (scripts/parity-sheet.rb --find-web-run), and fails
     # when a side is missing with no known reason or a known gap has closed (GAPS in scripts/lib/parity_sheet.rb), so a
     # capture that stops shooting a screen, or a closed gap that reopens, is caught. Not a required check.
-    if: ${{ !inputs.ax5 && !inputs.siri_only && !cancelled() }}
+    if: ${{ false }}
     needs: [parity, duo-journeys]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -745,7 +749,7 @@ jobs:
 
   shopping-ui-tests:
     name: Shopping UI tests
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: ${{ false }}
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
