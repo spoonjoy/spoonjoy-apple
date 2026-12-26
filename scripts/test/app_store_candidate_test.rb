@@ -149,8 +149,24 @@ class AppStoreCandidateTest < Minitest::Test
     assert_equal ["testflight/ios/10"], tags.grep(/ios/)
   end
 
-  # The real script, with only App Store Connect made up: the workflow reads these two lines.
+  # The real script, with only App Store Connect made up: the workflow reads these three lines.
   def test_the_script_writes_what_the_workflow_reads
+    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=\n", run_script(crashes: 0).last
+  end
+
+  # Build 174's answers, recorded in November: it crashed at launch like 1.2, and TestFlight counted it.
+  def test_the_script_names_a_live_build_that_testflight_saw_crash
+    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=1.0 (10)\n", run_script(crashes: 3).last
+  end
+
+  def test_a_failed_crash_read_of_the_live_build_holds_nothing_back
+    text, out = run_script(crashes: nil)
+    assert_match(/^::warning::IOS: could not read the live build's crashes: .*HTTP 500/, text)
+    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=\n", out
+  end
+
+  # crashes: what TestFlight counts on the live build 10; nil when App Store Connect can't say. Other builds have none.
+  def run_script(crashes:)
     FileUtils.cp_r(File.expand_path("../../scripts", __dir__), @dir)
     listing = JSON.parse(File.read(File.join(@dir, AppStoreCandidate::LISTING))).merge("bundleId" => "app.example")
     File.write(File.join(@dir, AppStoreCandidate::LISTING), JSON.generate(listing))
@@ -161,10 +177,20 @@ class AppStoreCandidateTest < Minitest::Test
         def initialize(**) = nil
         def get(path, _query = {})
           return { "data" => [{ "id" => "1" }] } if path == "/v1/apps"
+          if path == "/v1/builds"
+            build = _query.fetch("filter[version]")
+            return { "data" => [{ "id" => build, "attributes" => { "version" => build } }] }
+          end
+          return { "data" => { "attributes" => { "version" => path.split("/").last } } } if path.match?(%r{\\A/v1/builds/\\d+\\z})
+          if path == "/v1/builds/10/metrics/betaBuildUsages"
+            raise AppStoreListing::Error, "GET \#{path} answered HTTP 500" if #{crashes.nil?}
+            return { "data" => [{ "dataPoints" => [{ "values" => { "crashCount" => #{crashes.to_i} } }] }] }
+          end
           return { "data" => [] } unless path.end_with?("/appStoreVersions")
           { "data" => [{ "attributes" => { "versionString" => "1.0" } }],
             "included" => [{ "type" => "builds", "attributes" => { "version" => "10" } }] }
         end
+        def get_all(*) = []
       end
     RUBY
     out = File.join(@dir, "out")
@@ -172,7 +198,7 @@ class AppStoreCandidateTest < Minitest::Test
                                    RbConfig.ruby, "-r", fake, File.join(@dir, "scripts/app-store-candidate.rb"),
                                    "--platform", "IOS", "--output", File.join(@dir, "listing.out"), "--github-output", out)
     assert status.success?, text
-    assert_equal "send=true\nlive_sha=#{@live}\n", File.read(out)
+    [text, File.read(out)]
   end
 
   # The workflow retires the tales that are live (changelog.rb retire), so the plan says which commit is live.
