@@ -314,6 +314,7 @@ struct CookModeView: View {
                 }
             }
             .kitchenTransition(.opacity)
+            .ouroKeepsState(layout: [showsCoverGlance, tabletop.isSplit])
         }
         .readingFold($foldReading)
         .onChange(of: foldReading.applyingForcedHinge.posture, initial: true) { old, new in
@@ -805,6 +806,7 @@ struct CookModeView: View {
             .padding(canvas.interpolate(20, 40))
             .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
         }
+        .ouroKeepsScroll("cook.step.\(step.id)")
         .scrollBounceBehavior(.basedOnSize)
         // At large text sizes a step runs below the fold; the indicator, flashed on arrival, says there is more.
         .scrollIndicators(.visible)
@@ -1013,6 +1015,7 @@ struct CookModeView: View {
                             .padding(.vertical, 4)
                     }
                     .toggleStyle(.cookIngredient)
+                    .ouroScrollMark(row.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
@@ -1029,6 +1032,7 @@ struct CookModeView: View {
                     }
                     .toggleStyle(.cookIngredient)
                     .accessibilityIdentifier(isCurrent ? "cookMode.ingredient" : "")
+                    .ouroScrollMark(row.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
@@ -1419,11 +1423,11 @@ extension CookModeView {
         .accessibilityIdentifier(identifier)
     }
 
-    private func backStepButton(identifier: String) -> some View {
+    private func backStepButton(identifier: String, fullWidth: Bool = true) -> some View {
         Button(action: previous) {
             Label("Back step", systemImage: "chevron.backward.circle")
         }
-        .buttonStyle(.ouro(.plain, tone: .secondary, fullWidth: true))
+        .buttonStyle(.ouro(.plain, tone: .secondary, fullWidth: fullWidth))
         .disabled(!canGoBack)
         .accessibilityIdentifier(identifier)
     }
@@ -1441,6 +1445,7 @@ extension CookModeView {
                 ScrollView {
                     tabletopStepPage
                 }
+                .ouroKeepsScroll("cook.text.\(currentStep?.id ?? "")")
             }
             .frame(height: topHeight)
             .contentShape(Rectangle())
@@ -1468,6 +1473,7 @@ extension CookModeView {
                     .padding(.top, 8)
                     .padding(.bottom, 16)
                 }
+                .ouroKeepsScroll("cook.step.\(currentStep?.id ?? "")")
                 // The dock: the half on the counter wants the few large controls the dock carries. At accessibility
                 // sizes its three buttons would cut their labels short, so the controls stack above the checklist.
                 if !dynamicTypeSize.isAccessibilitySize {
@@ -1533,6 +1539,7 @@ extension CookModeView {
                     cookSpreadGatherPage(canvas)
                         .spreadPagePadding(.leading, bottom: 24)
                 }
+                .ouroKeepsScroll("cook.step.\(currentStep?.id ?? "")")
                 cookSpreadLeadingControls
                     .spreadPagePadding(.leading, top: 12, bottom: 16)
             }
@@ -1546,6 +1553,7 @@ extension CookModeView {
                         .spreadPagePadding(.trailing, bottom: 24)
                         .coordinateSpace(.named(Self.spreadStepSpace))
                 }
+                .ouroKeepsScroll("cook.text.\(currentStep?.id ?? "")")
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { spreadStepRoom = $0 }
                 .background(KitchenTableTheme.page)
                 .modifier(PageCurlSweep(
@@ -1734,15 +1742,15 @@ extension CookModeView {
     /// too large, so they never push the page past its edge or into the gutter.
     private var cookSpreadLeadingControls: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                backStepButton(identifier: "cookSpread.back")
+            HStack(spacing: 20) {
+                backStepButton(identifier: "cookSpread.back", fullWidth: false)
                     .fixedSize()
                 cookSpreadCloseButton
                     .fixedSize()
                 Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: 10) {
-                backStepButton(identifier: "cookSpread.back")
+                backStepButton(identifier: "cookSpread.back", fullWidth: false)
                 cookSpreadCloseButton
             }
         }
@@ -1758,7 +1766,7 @@ extension CookModeView {
         Button(action: close) {
             Label("Close", systemImage: "text.book.closed")
         }
-        .buttonStyle(.ouro(.plain, tone: .secondary, fullWidth: true))
+        .buttonStyle(.ouro(.plain, tone: .secondary))
         .accessibilityLabel("Return to recipe detail")
         .accessibilityIdentifier("cookSpread.close")
     }
