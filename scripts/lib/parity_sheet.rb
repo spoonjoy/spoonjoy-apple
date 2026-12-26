@@ -46,7 +46,6 @@ module ParitySheet
     ["native", "second-window", "iphone"] => [:platform, "An iPhone shows one window"],
     ["native", "second-window", "ipad-landscape"] => [:capture, "Shot upright only"],
     ["native", "second-window", "duo-open"] => [:capture, "Duo windows are in DuoJourney (11-two-windows)"],
-    ["native", "recipes"] => [:capture, "ParityJourneys doesn't open the Recipes tab yet"],
     ["native", "tags"] => [:product, "The app has no tags, categories or tools yet (spoonjoy/spoonjoy-apple#591)"],
     ["native", "households"] => [:product, "The app has no households yet (spoonjoy/spoonjoy-apple#538)"],
     ["native", "recipe-edit"] => [:capture, "ParityJourneys doesn't open the recipe editor yet"],
