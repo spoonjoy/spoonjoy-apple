@@ -192,6 +192,15 @@ struct ParityCapture {
         try shootBothSchemes("kitchen")
     }
 
+    /// My Recipes, as the web capture's /recipes: both seeded recipes in the index. The index builds every row up front,
+    /// so the rice has a row even where it sits below the first screen.
+    func recipes() throws {
+        journey.openLink(try link("recipes"))
+        wait(journey.element(JourneyID.recipesRow, labelContaining: Self.soupTitle), "My Recipes does not list \(Self.soupTitle).")
+        wait(journey.element(JourneyID.recipesRow, labelContaining: Self.recipeTitle), "My Recipes does not list \(Self.recipeTitle).")
+        try shootBothSchemes("recipes")
+    }
+
     func recipe(_ kitchen: Kitchen) throws {
         journey.openLink(try link("recipes/\(kitchen.recipeID)"))
         wait(journey.element(JourneyID.recipeDetailTitle, labelContaining: Self.recipeTitle), "The recipe page did not open.")
