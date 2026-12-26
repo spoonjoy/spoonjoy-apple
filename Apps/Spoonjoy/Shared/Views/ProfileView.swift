@@ -61,9 +61,12 @@ struct ProfileView: View {
             if let hiddenMessage {
                 ModerationHiddenView(message: hiddenMessage, unblockChef: moderation.ledger.blockedChefs.first { $0.id == viewModel.header.id })
             } else {
-                KitchenTablePage {
+                // Held open like a book, the chef takes the left page and their kitchen the right, as on the web, so
+                // nothing sits on the hinge (spoonjoy-apple#654).
+                KitchenTableFoldPage {
                     ProfileHero(viewModel: viewModel, openRoute: openRoute, moderationChef: moderationChef, moderationPrompt: $moderationPrompt)
                     statusBanner
+                } trailing: {
                     if isEmptyKitchen {
                         OuroEmptyState(
                             "Nothing on the shelf yet",
