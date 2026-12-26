@@ -184,6 +184,8 @@ enum JourneyID {
     static let cookSpreadNext = "cookSpread.next"
     /// The last step's Finish cooking.
     static let cookFinish = "cook.finish"
+    /// Done, which replaces Finish cooking once the last step is marked done.
+    static let cookFinishDone = "cook.finish.done"
     /// The recipe stood half-open: the method above the fold and the step's ingredients below it.
     static let recipeTabletopMethod = "recipeTabletop.method"
     static let recipeTabletopIngredients = "recipeTabletop.ingredients"
