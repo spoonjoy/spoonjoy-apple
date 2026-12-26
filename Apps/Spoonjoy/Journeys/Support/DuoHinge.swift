@@ -113,10 +113,13 @@ enum DuoHinge {
         XCTAssertEqual(outcome, "ok", "The posture driver could not do \"\(request)\".", file: file, line: line)
     }
 
-    /// Launch keys that have the app write the fold it reads (`LayoutAuditFoldProbe`) to a file in the driver's request
-    /// directory, for `assertOffTheFold`.
+    /// Launch keys that have the app answer a request for the fold it reads (`LayoutAuditFoldProbe`) with a file in the
+    /// driver's request directory, for `assertOffTheFold`: where the request's token is, and where the answer goes.
     static func foldEnvironment() throws -> [String: String] {
-        ["SPOONJOY_LAYOUT_AUDIT_FOLD_PATH": try foldFile().path]
+        [
+            "SPOONJOY_LAYOUT_AUDIT_FOLD_PATH": try foldFile().path,
+            "SPOONJOY_LAYOUT_AUDIT_FOLD_ASK_PATH": try foldAskFile().path,
+        ]
     }
 
     /// The Darwin notification the app's `LayoutAuditFoldProbe` answers by writing the fold it reads now.
@@ -146,11 +149,18 @@ enum DuoHinge {
         XCTAssertTrue(reasons.isEmpty, "\(screen) fails its fold check: \(reasons.joined(separator: "; ")).", file: file, line: line)
     }
 
-    /// Asks the running app for the fold it reads now, so the fold judged is this launch's and no file an earlier launch
-    /// left: the old answer is deleted first.
+    /// Asks the running app for the fold it reads now, under a token of its own that the answer must repeat
+    /// (`FoldAnswer`), so the fold judged is this launch's and this request's: a file an earlier launch or request left
+    /// never counts. That earlier answer is deleted first; a deletion that fails for any reason but a missing file throws.
     private static func requestFold() throws -> (answered: Bool, fold: SpreadDivision?) {
-        let path = try foldFile().path
-        try? FileManager.default.removeItem(atPath: path)
+        let answerFile = try foldFile()
+        let token = UUID().uuidString
+        do {
+            try FileManager.default.removeItem(at: answerFile)
+        } catch CocoaError.fileNoSuchFile {
+            // No earlier answer to clear.
+        }
+        try Data(token.utf8).write(to: try foldAskFile(), options: .atomic)
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName(foldRequest as CFString),
@@ -159,13 +169,16 @@ enum DuoHinge {
             true
         )
         let answered = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: path) },
+            predicate: NSPredicate { _, _ in
+                FoldAnswer.read(try? Data(contentsOf: answerFile), request: token) != .notThisRequest
+            },
             object: nil
         )
-        guard XCTWaiter().wait(for: [answered], timeout: 10) == .completed else {
+        guard XCTWaiter().wait(for: [answered], timeout: 10) == .completed,
+              case .answered(let fold) = FoldAnswer.read(try? Data(contentsOf: answerFile), request: token) else {
             return (false, nil)
         }
-        return (true, try readFold())
+        return (true, fold)
     }
 
     private static func describe(_ finding: FoldFinding, answered: Bool) -> String {
@@ -193,13 +206,9 @@ enum DuoHinge {
         try requestDirectory().appendingPathComponent("fold.json")
     }
 
-    /// The fold the app wrote, or nil when it wrote that there is none.
-    private static func readFold() throws -> SpreadDivision? {
-        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: foldFile()), options: [.fragmentsAllowed])
-        guard let values = object as? [String: Double], let minX = values["minX"], let width = values["width"] else {
-            return nil
-        }
-        return SpreadDivision(minX: minX, width: width)
+    /// The current request's token. The posture driver reads only `<n>.request` files, so this name stays clear of it.
+    private static func foldAskFile() throws -> URL {
+        try requestDirectory().appendingPathComponent("fold-ask.txt")
     }
 
     private static func requestDirectory() throws -> URL {

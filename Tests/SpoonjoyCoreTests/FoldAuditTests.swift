@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SpoonjoyCore
 
@@ -103,5 +104,31 @@ struct FoldAuditTests {
         #expect(check([field, button], welcome, fold: nil) == [.noFold])
         #expect(check([field, button], welcome, fold: elsewhere) == [.foldOffScreen(elsewhere)])
         #expect(check([field, button], welcome, fold: SpreadDivision(minX: 600, width: -1)) == [.foldOffScreen(SpreadDivision(minX: 600, width: -1))])
+    }
+
+    // MARK: The app's answer, which counts only for the request it answers
+
+    @Test("an answer to this request reads back as the app wrote it, a fold or none")
+    func answerToThisRequest() {
+        let fold = SpreadDivision(minX: 1426, width: 0)
+
+        #expect(FoldAnswer.read(FoldAnswer.data(request: "now", fold: fold), request: "now") == .answered(fold))
+        #expect(FoldAnswer.read(FoldAnswer.data(request: "now", fold: nil), request: "now") == .answered(nil))
+    }
+
+    @Test("a stale answer never counts: one left for an earlier request, or in the format an earlier build wrote")
+    func staleAnswer() {
+        let earlier = FoldAnswer.data(request: "earlier", fold: SpreadDivision(minX: 600, width: 0))
+        let tokenless = Data(#"{"minX":600,"width":0}"#.utf8)
+
+        #expect(FoldAnswer.read(earlier, request: "now") == .notThisRequest)
+        #expect(FoldAnswer.read(tokenless, request: "now") == .notThisRequest)
+    }
+
+    @Test("no file, or one that isn't an answer, answers nothing")
+    func noAnswer() {
+        #expect(FoldAnswer.read(nil, request: "now") == .notThisRequest)
+        #expect(FoldAnswer.read(Data("half-writ".utf8), request: "now") == .notThisRequest)
+        #expect(FoldAnswer.read(Data("null".utf8), request: "now") == .notThisRequest)
     }
 }
