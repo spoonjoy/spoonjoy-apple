@@ -107,6 +107,39 @@ public struct FoldEvidence: Equatable, Sendable {
     }
 }
 
+/// The running app's answer to a journey's request for its fold (`LayoutAuditFoldProbe`, `DuoHinge`). Each request
+/// carries a token of its own, and an answer counts only when it repeats that token, so a file an earlier launch or an
+/// earlier request left is never read as this one's.
+public enum FoldAnswer: Equatable, Sendable {
+    /// The app answered this request: its fold, or nil when it reads none.
+    case answered(SpreadDivision?)
+    /// Nothing answers this request: no file, a file that can't be read, or one written for another request.
+    case notThisRequest
+
+    /// The answer in `data` to the request with `token`.
+    public static func read(_ data: Data?, request token: String) -> FoldAnswer {
+        guard let data,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["request"] as? String == token else {
+            return .notThisRequest
+        }
+        guard let fold = object["fold"] as? [String: Double], let minX = fold["minX"], let width = fold["width"] else {
+            return .answered(nil)
+        }
+        return .answered(SpreadDivision(minX: minX, width: width))
+    }
+
+    /// What the app writes for the request with `token`: the token and the fold it reads, or null.
+    public static func data(request token: String, fold: SpreadDivision?) -> Data {
+        var object: [String: Any] = ["request": token, "fold": NSNull()]
+        if let fold {
+            object["fold"] = ["minX": fold.minX, "width": fold.width]
+        }
+        // Strings, numbers and null always serialize.
+        return try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+}
+
 /// One reason a screen fails its fold check (`FoldAudit.check`).
 public enum FoldFinding: Equatable, Sendable {
     /// The app reported no fold.
