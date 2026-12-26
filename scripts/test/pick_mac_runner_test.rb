@@ -101,37 +101,34 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "hosted", pick(trusted: false)
   end
 
-  def test_picks_hosted_when_the_mac_is_busy_stale_low_on_disk_or_unknown
-    assert_equal "hosted", pick(active: 1)
-    assert_equal "hosted", pick(active: nil)
+  def test_picks_hosted_when_the_heartbeat_is_stale_missing_or_garbage
     assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 301} ready 40")
-    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} busy 40")
-    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} low-disk 12")
-    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} offline 40")
     assert_equal "hosted", pick(heartbeat: nil)
     assert_equal "hosted", pick(heartbeat: "garbage")
   end
 
   # #578's merge-queue run on 2026-12-23 went back to the hosted runners that never place it, because #580's App bundle
-  # had started here 5 minutes before.
-  def test_the_merge_queue_waits_behind_one_job_on_the_local_mac_and_nothing_else_does
-    busy = "v1 #{NOW - 10} busy 40 60"
-    assert_equal "local", pick(merge_queue: true, heartbeat: busy, active: 1)
-    assert_equal "local", pick(merge_queue: true, active: 1), "the job ahead started after the heartbeat"
-    assert_equal "local", pick(merge_queue: true, heartbeat: busy, active: 0), "the job ahead just finished"
-    assert_equal "hosted", pick(merge_queue: true, heartbeat: busy, active: 2)
-    assert_equal "hosted", pick(heartbeat: busy, active: 1)
-    assert_equal "hosted", pick(heartbeat: busy, active: 0)
-    assert_equal "hosted", pick(active: 1)
+  # had started here 5 minutes before. In the day to 2026-12-25 15:50Z, 8 pull request and main builds did the same.
+  def test_a_run_waits_behind_one_job_on_the_local_mac_and_the_merge_queue_behind_two
+    { false => 1, true => 2 }.each do |merge_queue, most|
+      { "busy" => "v1 #{NOW - 10} busy 40 60", "ready: the job ahead started after the heartbeat" => "v1 #{NOW - 10} ready 40 5" }.each do |name, heartbeat|
+        assert_equal "local", pick(merge_queue: merge_queue, heartbeat: heartbeat, active: 0), name
+        assert_equal "local", pick(merge_queue: merge_queue, heartbeat: heartbeat, active: most), name
+        assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: heartbeat, active: most + 1), name
+      end
+    end
   end
 
-  def test_the_merge_queue_still_skips_a_mac_that_is_full_loaded_offline_or_silent
-    assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 19 5", active: 1)
-    assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40 61", active: 1), "a build here would crawl"
-    assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40", active: 1), "the load is unknown"
-    %w[low-disk offline unknown].each { |state| assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} #{state} 40 5"), state }
-    assert_equal "hosted", pick(merge_queue: true, heartbeat: "v1 #{NOW - 301} busy 40 5", active: 1)
-    assert_equal "hosted", pick(merge_queue: true, active: nil)
+  def test_no_run_uses_a_mac_that_is_full_loaded_offline_or_silent
+    [false, true].each do |merge_queue|
+      assert_equal "local", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 20 60", active: 1)
+      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 19 5", active: 1)
+      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 40 61", active: 1), "a build here would crawl"
+      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 40", active: 1), "the load is unknown"
+      %w[low-disk offline unknown].each { |state| assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} #{state} 40 5"), state }
+      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 301} busy 40 5", active: 1)
+      assert_equal "hosted", pick(merge_queue: merge_queue, active: nil)
+    end
   end
 
   # On 2026-12-24 a load of 31 sent #599's merge-queue App bundle to a hosted runner that GitHub never gave it.
@@ -141,6 +138,7 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "hosted", pick(merge_queue: true, heartbeat: loaded.(41))
     assert_equal "hosted", pick(merge_queue: true, heartbeat: loaded.(31, free: 19))
     assert_equal "hosted", pick(heartbeat: loaded.(31)), "a pull request or a push"
+    assert_equal "local", pick(heartbeat: "v1 #{NOW - 10} ready 40 30"), "a pull request or a push"
   end
 
   def test_main_lets_only_the_merge_queue_use_a_little_loaded_mac
@@ -161,11 +159,11 @@ class PickMacRunnerTest < Minitest::Test
     end
   end
 
-  def test_main_lets_only_the_merge_queue_wait
+  def test_main_lets_only_the_merge_queue_wait_behind_two
     { "merge_group" => "local", "push" => "hosted" }.each do |event, expected|
       env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
               "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} busy 40 5" }
-      PickMacRunner.stub(:active_local_jobs, 1) do
+      PickMacRunner.stub(:active_local_jobs, 2) do
         PickMacRunner.stub(:attempt_started, nil) { assert_equal expected, PickMacRunner.main(env, out: StringIO.new), event }
       end
     end
@@ -179,7 +177,7 @@ class PickMacRunnerTest < Minitest::Test
         case "${@: -1}" in
           *status=queued*) echo '[{"workflow_runs":[{"id":1},{"id":2}]}]' ;;
           *status=*) echo '[{"workflow_runs":[]}]' ;;
-          *runs/1/*) echo '[{"jobs":[{"status":"queued","labels":["spoonjoy-local-mac"]}]}]' ;;
+          *runs/1/*) echo '[{"jobs":[{"status":"queued","labels":["spoonjoy-local-mac"]},{"status":"in_progress","labels":["spoonjoy-local-mac"]}]}]' ;;
           *) echo '{"status":"404"}'; echo "gh: $REPLY_2" >&2; exit 1 ;;
         esac
       SH
@@ -191,7 +189,7 @@ class PickMacRunnerTest < Minitest::Test
       ensure
         ENV.update("PATH" => path, "REPLY_2" => nil)
       end
-      assert_equal 1, count.("Not Found (HTTP 404)")
+      assert_equal 2, count.("Not Found (HTTP 404)")
       assert_raises(RuntimeError) { count.("Server Error (HTTP 502)") }
     end
   end
