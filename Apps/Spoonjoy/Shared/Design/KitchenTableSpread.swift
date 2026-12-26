@@ -64,6 +64,47 @@ struct KitchenTableSpread<Leading: View, Trailing: View>: View {
     }
 }
 
+/// A page that reads as one column, except on a foldable held open like a book: there `leading` takes the left page
+/// and `trailing` the right, split where the system says the fold is (`BookSpreadLayout.atFold`), so nothing sits on
+/// the hinge, and each page scrolls on its own. Phones, iPads and a closed Duo keep the one column, `leading` above
+/// `trailing`.
+struct KitchenTableFoldPage<Leading: View, Trailing: View>: View {
+    var maxContentWidth: CGFloat = 720
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+    @State private var division: SpreadDivision?
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = BookSpreadLayout.atFold(width: Double(proxy.size.width), height: Double(proxy.size.height), division: division)
+            if layout.isSpread {
+                KitchenTableSpread(layout: layout) {
+                    page(.leading, content: leading)
+                } trailing: {
+                    page(.trailing, content: trailing)
+                }
+            } else {
+                KitchenTablePage(maxContentWidth: maxContentWidth) {
+                    leading()
+                    trailing()
+                }
+            }
+        }
+        .readingHingeDivision($division)
+    }
+
+    private func page<Content: View>(_ side: SpreadPageSide, @ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: KitchenTableTheme.pageSpacing) {
+                content()
+            }
+            .spreadPagePadding(side, top: 20, bottom: KitchenTableTheme.compactDockReserve)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(KitchenTableTheme.page.ignoresSafeArea())
+    }
+}
+
 extension View {
     /// Pads one page of a spread: a wider margin on the gutter side keeps text and tap targets off the fold.
     func spreadPagePadding(_ side: SpreadPageSide, top: CGFloat = 24, bottom: CGFloat = 40) -> some View {

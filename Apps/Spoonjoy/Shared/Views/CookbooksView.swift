@@ -684,8 +684,11 @@ private struct CookbookDetailView: View {
     private static let recipeSearchAnchor = "cookbook.search.anchor"
 
     private var cookbookPage: some View {
-        KitchenTablePage(maxContentWidth: 860) {
+        // Held open like a book, the cover takes the left page and the contents the right, as on the web, so nothing
+        // sits on the hinge (spoonjoy-apple#654).
+        KitchenTableFoldPage(maxContentWidth: 860) {
             cookbookDetailSpread
+        } trailing: {
             statusBanner
             recipes
             ownerTools
