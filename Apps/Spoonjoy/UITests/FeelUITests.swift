@@ -195,6 +195,8 @@ final class FeelUITests: XCTestCase {
             let feel = OuroFeel(app)
             XCTContext.runActivity(named: screen.name) { _ in
                 feel.expect(feel.look())
+                // Last, since it scrolls the screen.
+                feel.expect(feel.clockStaysReadable())
             }
             app.terminate()
         }
