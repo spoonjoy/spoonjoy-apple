@@ -67,7 +67,7 @@ final class FeelUITests: XCTestCase {
 
     /// Where a walk of the whole app starts: the kitchen, each tab in the dock, Chefs, and Account and settings.
     static var everyEntry: [FeelEntry] {
-        [FeelEntry("Kitchen") { _ in }]
+        [FeelEntry.launch]
             + ["Recipes", "Cookbooks", "Shopping", "Search"].map { title in
                 FeelEntry(title) { app in
                     let button = ShellNavigationDriver(app: app).tab(title)
@@ -177,7 +177,8 @@ final class FeelUITests: XCTestCase {
     }
 
     /// Every screen a cook lands on keeps its content clear of the clock, the dock and the floating buttons, and its words
-    /// whole, off the sides and meant for people. feel-phones.yml runs it on every current iPhone.
+    /// whole, off the sides and meant for people, and the clock can be read over it. feel-phones.yml runs it on every
+    /// current iPhone.
     func testEveryScreenIsClearAndWhole() {
         let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
         for screen in landings {
@@ -195,6 +196,8 @@ final class FeelUITests: XCTestCase {
             let feel = OuroFeel(app)
             XCTContext.runActivity(named: screen.name) { _ in
                 feel.expect(feel.look())
+                // Last, since it scrolls. One swipe each way: three took this walk to 33 of the 40 minutes it may run.
+                feel.expect(feel.clockStaysReadable(swipes: 1))
             }
             app.terminate()
         }
