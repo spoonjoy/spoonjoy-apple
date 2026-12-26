@@ -48,6 +48,9 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         // (spoonjoy-apple#654); the cover and the contents' rows ran across it.
         try DuoHinge.assertOffTheFold(journey, on: "A cookbook")
         try capture.chef(kitchen)
+        // UI: held like a book, a chef's page keeps its header and its shelves off the fold, as the web does
+        // (spoonjoy-apple#654); the handle and Edit Profile ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "A chef's page")
         try capture.search()
         try capture.addToListSheet(kitchen)
         // A relaunch closes the Reminders sheet; cook mode comes last, as it puts the recipe under Cooking now.
