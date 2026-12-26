@@ -44,6 +44,9 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try capture.shopping()
         try capture.cookbooks()
         try capture.cookbook(kitchen)
+        // UI: held like a book, a cookbook keeps its cover and its contents off the fold, as the web does
+        // (spoonjoy-apple#654); the cover and the contents' rows ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "A cookbook")
         try capture.chef(kitchen)
         try capture.search()
         try capture.addToListSheet(kitchen)
