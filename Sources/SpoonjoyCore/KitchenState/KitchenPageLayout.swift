@@ -21,7 +21,9 @@ public struct KitchenPageLayout: Equatable, Sendable {
     ) {
         // The kitchen's own order; the app's recipe list elsewhere keeps its own.
         let recipes = KitchenRecipeOrder.sorted(recipes)
-        let counterCook = KitchenCounterCook.resolve(recipeIDs: recipes.map(\.id), progress: cookProgress)
+        // A cook another device ended is off the server's list, so it leaves the counter too.
+        let cooking = Set(entries.map(\.recipeID))
+        let counterCook = KitchenCounterCook.resolve(recipeIDs: recipes.map(\.id).filter(cooking.contains), progress: cookProgress)
         let leadRecipe = counterCook.flatMap { cook in recipes.first { $0.id == cook.recipeID } } ?? recipes.first
         self.counterCook = counterCook
         self.leadRecipe = leadRecipe
@@ -57,10 +59,11 @@ extension CookingNowBoard {
         server: [CookingNowEntry],
         serverFetchedAt: Date?,
         local: [CookingNowEntry],
+        ended: [String: Date] = [:],
         recipes: [Recipe],
         now: Date
     ) -> [CookingNowEntry] {
-        showingKitchenCovers(merge(server: server, serverFetchedAt: serverFetchedAt, local: local, now: now), recipes: recipes)
+        showingKitchenCovers(merge(server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended, now: now), recipes: recipes)
     }
 
     /// The tab bar switcher's leading row: the newest recipe on the stove, one tap from its step.

@@ -454,6 +454,15 @@ extension SpoonjoyReinsShell {
             guard let step = model.activeStep else { return }
             self.cook.update(recipe) { (try? $0.progress.markingStepCompleted(step.id, updatedAt: self.timestamp())) ?? $0.progress }
         })
+        if model.progress.isFinished {
+            actions.append(ReinsAction("keepCooking", "Carry on with the cook you finished, from the More menu") { [unowned self] in
+                self.cook.update(recipe) { $0.progress.keepingCooking(updatedAt: self.timestamp()) }
+            })
+        } else if isLastStep {
+            actions.append(ReinsAction("finishCooking", "Finish cooking, which ends this cook on every device") { [unowned self] in
+                self.cook.update(recipe) { $0.progress.finishing(at: self.timestamp()) }
+            })
+        }
         actions.append(ReinsAction("setScale", "Scale the recipe from the More menu", input: CookScale.self) { [unowned self] in
             let factor = $0.factor
             self.cook.update(recipe) { $0.progress.settingScaleFactor(factor, updatedAt: self.timestamp()) }
@@ -503,7 +512,7 @@ extension SpoonjoyReinsShell {
             "timer": model.systemTimer.map { .string($0.durationLabel) } ?? .null,
             "ring": ring,
             "runningTimers": .number(Double(cook.runningStepIDs(recipe).count)),
-            "more": ["Scale", "Units", "Add to list"],
+            "more": .array((model.progress.isFinished ? ["Keep cooking"] : []) + ["Scale", "Units", "Add to list"]),
             "scale": .number(model.progress.scaleFactor),
             "units": unitsState,
             "mic": ["label": .string(CookVoiceNoticeText.micLabel(for: voiceState, preparing: cook.voice?.isPreparing ?? false)), "listening": .bool(voiceState.isMicLive)],

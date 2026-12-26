@@ -41,6 +41,7 @@ extension SpoonjoyReinsShell {
             server: [],
             serverFetchedAt: nil,
             local: CookingNowBoard.localEntries(progress: content.cookProgressByRecipeID, recipes: content.recipes),
+            ended: CookingNowBoard.endedCooks(progress: content.cookProgressByRecipeID),
             recipes: content.recipes,
             now: fixtures.now()
         )

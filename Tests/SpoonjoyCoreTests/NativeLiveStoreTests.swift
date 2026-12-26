@@ -8266,6 +8266,66 @@ extension NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("finishing a cook clears it on the server, and a second device's copy starts over")
+    func finishedCookEndsOnTheOtherDevice() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let server = FakeCookServer()
+            let id = Self.cookRecipe.id
+            @MainActor func device(_ name: String) async throws -> NativeLiveAppStore {
+                let folder = directory.appendingPathComponent(name)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                return try Self.cookStore(
+                    directory: folder,
+                    server: server,
+                    appStateStore: NativeAppStateStore(fileURL: folder.appendingPathComponent("app.json")),
+                    vault: try await Self.signedInVault(accountID: "chef_ari")
+                )
+            }
+            let phone = try await device("phone")
+            let tablet = try await device("tablet")
+            await phone.bootstrap()
+            await tablet.bootstrap()
+
+            // A check on the phone, turned to the last step, shows on the tablet.
+            try Self.checkingIngredient("ing_a", in: phone)
+            let checked = try #require(phone.bootstrapState.contentState.cookProgress(for: id))
+            let lastStep = try #require(checked.stepIDs.last)
+            phone.recordCookProgress(try checked.selectingStep(id: lastStep, updatedAt: Self.isoString(Self.now)))
+            await phone.cookPushTask?.value
+            tablet.cookModeOpened(recipeID: id)
+            await tablet.waitForSync()
+            #expect(tablet.bootstrapState.contentState.cookProgress(for: id)?.checkedIngredientIDs == ["ing_a"])
+
+            // Finish cooking on the phone.
+            let cooking = try #require(phone.bootstrapState.contentState.cookProgress(for: id))
+            phone.recordCookProgress(cooking.finishing(at: Self.isoString(Self.now)))
+            await phone.cookPushTask?.value
+            let ended = try #require(await server.progress(recipeID: id))
+            #expect(ended.activeStepIndex == 0)
+            #expect(ended.checkedIngredientIDs.isEmpty)
+            #expect(phone.bootstrapState.contentState.cookProgress(for: id)?.isFinished == true)
+
+            // The tablet follows it back to the first step and does not send its old progress.
+            let revision = await server.revision(recipeID: id)
+            tablet.cookModeOpened(recipeID: id)
+            await tablet.waitForSync()
+            let there = try #require(tablet.bootstrapState.contentState.cookProgress(for: id))
+            #expect(!there.hasStarted)
+            #expect(await server.revision(recipeID: id) == revision)
+
+            // The tablet starts the next cook. The phone still shows the finished one, then follows without ending it.
+            try Self.checkingIngredient("ing_b", in: tablet)
+            await tablet.cookPushTask?.value
+            phone.cookModeOpened(recipeID: id)
+            await phone.waitForSync()
+            let live = try #require(phone.bootstrapState.contentState.cookProgress(for: id))
+            #expect(!live.isFinished)
+            #expect(live.checkedIngredientIDs == ["ing_b"])
+            #expect(await server.progress(recipeID: id)?.checkedIngredientIDs == ["ing_b"])
+        }
+    }
+
+    @MainActor
     @Test("with cook-session-sync switched off by the server, cook progress never leaves the device")
     func cookSessionSyncKillSwitch() async throws {
         try await withTemporaryLiveStoreDirectory { directory in

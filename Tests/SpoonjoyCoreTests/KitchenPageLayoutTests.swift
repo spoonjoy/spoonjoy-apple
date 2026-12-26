@@ -25,6 +25,11 @@ struct KitchenPageLayoutTests {
         #expect(layout.leadRecipe?.id == "soup")
         #expect(layout.cookingNow.map(\.recipeID) == ["bread"])
         #expect(layout.indexedRecipes.map(\.id) == ["pasta", "bread"])
+
+        // Another device finished the soup: the server's list dropped it, so it leaves the counter here too.
+        let ended = KitchenPageLayout(recipes: [pasta, soup, bread], cookProgress: { progress[$0] }, cookingNow: [entries[1]])
+        #expect(ended.counterCook?.recipeID == "bread")
+        #expect(ended.cookingNow.isEmpty)
     }
 
     @Test("with nothing cooking the kitchen's first recipe leads, and a row another device put on the stove for it stays off Cooking now")

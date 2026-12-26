@@ -21,7 +21,7 @@ public struct KitchenCounterCook: Equatable, Sendable {
     /// The hero's kicker when nothing is being cooked.
     public static let idleLabel = "On the counter"
 
-    /// A cook resumes while it has steps and some are not done. Ties on `updatedAt` keep the earlier recipe.
+    /// A cook resumes once it has started and until it is finished. Ties on `updatedAt` keep the earlier recipe.
     public static func resolve(
         recipeIDs: [String],
         progress: (String) -> CookModeProgress?
@@ -30,6 +30,7 @@ public struct KitchenCounterCook: Equatable, Sendable {
         for recipeID in recipeIDs {
             guard let cook = progress(recipeID),
                   !cook.stepIDs.isEmpty,
+                  cook.hasStarted, !cook.isFinished,
                   cook.completedStepIDs.count < cook.stepIDs.count else {
                 continue
             }

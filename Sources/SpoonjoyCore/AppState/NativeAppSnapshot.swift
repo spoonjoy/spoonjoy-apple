@@ -13,6 +13,9 @@ public struct NativeAppSnapshot: Codable, Equatable {
     public let spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]
     /// The server's cook session as last seen, per recipe: the base for replaying this device's changes.
     public let cookSessionServerByRecipeID: [String: CookServerSnapshot]
+    /// When a cook of each recipe ended on this device, until the server has heard: what it holds from before then is the
+    /// ended cook's.
+    public let cookEndsByRecipeID: [String: String]
     public let shoppingList: ShoppingListState?
     public let captureDraft: CaptureDraft?
     public let pendingCaptureImport: NativeQueuedMutation?
@@ -29,6 +32,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
         cookProgressByRecipeID: [String: CookModeProgress],
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState] = [:],
         cookSessionServerByRecipeID: [String: CookServerSnapshot] = [:],
+        cookEndsByRecipeID: [String: String] = [:],
         shoppingList: ShoppingListState?,
         captureDraft: CaptureDraft?,
         pendingCaptureImport: NativeQueuedMutation? = nil,
@@ -44,6 +48,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
         self.cookProgressByRecipeID = cookProgressByRecipeID
         self.spoonCookLogDraftsByRecipeID = spoonCookLogDraftsByRecipeID
         self.cookSessionServerByRecipeID = cookSessionServerByRecipeID
+        self.cookEndsByRecipeID = cookEndsByRecipeID
         self.shoppingList = shoppingList
         self.captureDraft = captureDraft
         self.pendingCaptureImport = pendingCaptureImport
@@ -110,17 +115,31 @@ public struct NativeAppSnapshot: Codable, Equatable {
         copy(hasCompletedFirstRun: true, savedAt: savedAt)
     }
 
+    /// Saves a change made on this device. Finish cooking leaves an end for the server to hear; carrying on with the same
+    /// cook takes it back, and starting the next cook does not.
     public func updatingCookProgress(_ progress: CookModeProgress, savedAt: String) -> NativeAppSnapshot {
+        let recipeID = progress.recipeID
+        let previous = cookProgressByRecipeID[recipeID]
+        var nextEnds = cookEndsByRecipeID
+        if let finishedAt = progress.finishedAt {
+            if previous?.finishedAt != finishedAt {
+                nextEnds[recipeID] = finishedAt
+            }
+        } else if previous?.isFinished == true, previous?.startedAt == progress.startedAt, progress.hasStarted {
+            nextEnds[recipeID] = nil
+        }
         var nextProgress = cookProgressByRecipeID
-        nextProgress[progress.recipeID] = progress
+        nextProgress[recipeID] = progress
 
-        return copy(cookProgressByRecipeID: nextProgress, savedAt: savedAt)
+        return copy(cookProgressByRecipeID: nextProgress, cookEndsByRecipeID: nextEnds, savedAt: savedAt)
     }
 
     /// Saves the progress after an exchange with the server, with the server state to replay against next time.
+    /// `heardEnd` is the end the server heard in it; one from a later Finish stays.
     public func updatingCookSync(
         progress: CookModeProgress?,
         server: CookServerSnapshot?,
+        heardEnd: String? = nil,
         recipeID: String,
         savedAt: String
     ) -> NativeAppSnapshot {
@@ -130,10 +149,15 @@ public struct NativeAppSnapshot: Codable, Equatable {
         }
         var nextServer = cookSessionServerByRecipeID
         nextServer[recipeID] = server
+        var nextEnds = cookEndsByRecipeID
+        if nextEnds[recipeID] == heardEnd {
+            nextEnds[recipeID] = nil
+        }
 
         return copy(
             cookProgressByRecipeID: nextProgress,
             cookSessionServerByRecipeID: nextServer,
+            cookEndsByRecipeID: nextEnds,
             savedAt: savedAt
         )
     }
@@ -245,6 +269,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
         cookProgressByRecipeID: [String: CookModeProgress]? = nil,
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]? = nil,
         cookSessionServerByRecipeID: [String: CookServerSnapshot]? = nil,
+        cookEndsByRecipeID: [String: String]? = nil,
         shoppingList: ShoppingListState?? = nil,
         captureDraft: CaptureDraft?? = nil,
         pendingCaptureImport: NativeQueuedMutation?? = nil,
@@ -261,6 +286,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
             cookProgressByRecipeID: cookProgressByRecipeID ?? self.cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID ?? self.spoonCookLogDraftsByRecipeID,
             cookSessionServerByRecipeID: cookSessionServerByRecipeID ?? self.cookSessionServerByRecipeID,
+            cookEndsByRecipeID: cookEndsByRecipeID ?? self.cookEndsByRecipeID,
             shoppingList: shoppingList ?? self.shoppingList,
             captureDraft: captureDraft ?? self.captureDraft,
             pendingCaptureImport: pendingCaptureImport ?? self.pendingCaptureImport,
@@ -281,6 +307,7 @@ extension NativeAppSnapshot {
         case cookProgressByRecipeID
         case spoonCookLogDraftsByRecipeID
         case cookSessionServerByRecipeID
+        case cookEndsByRecipeID
         case shoppingList
         case captureDraft
         case pendingCaptureImport
@@ -300,6 +327,7 @@ extension NativeAppSnapshot {
             cookProgressByRecipeID: try container.decode([String: CookModeProgress].self, forKey: .cookProgressByRecipeID),
             spoonCookLogDraftsByRecipeID: try container.decodeIfPresent([String: SpoonCookLogDraftState].self, forKey: .spoonCookLogDraftsByRecipeID) ?? [:],
             cookSessionServerByRecipeID: try container.decodeIfPresent([String: CookServerSnapshot].self, forKey: .cookSessionServerByRecipeID) ?? [:],
+            cookEndsByRecipeID: try container.decodeIfPresent([String: String].self, forKey: .cookEndsByRecipeID) ?? [:],
             shoppingList: try container.decodeIfPresent(ShoppingListState.self, forKey: .shoppingList),
             captureDraft: try container.decodeIfPresent(CaptureDraft.self, forKey: .captureDraft),
             pendingCaptureImport: try container.decodeIfPresent(NativeQueuedMutation.self, forKey: .pendingCaptureImport),

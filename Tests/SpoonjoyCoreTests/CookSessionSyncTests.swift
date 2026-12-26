@@ -654,6 +654,161 @@ struct CookSessionSyncTests {
         #expect(byID.activeStepIndex == 0)
     }
 
+    @Test("a finished cook goes to the server as cleared, and turning back a step carries on with it")
+    func finishedCookClearsTheServer() throws {
+        let recipe = NativeLiveStoreCookFixtures.recipe
+        let cooking = try CookModeProgress.starting(recipe: recipe, startedAt: "t0")
+            .togglingIngredient(id: "ing_a", checked: true, updatedAt: "t1")
+            .settingScaleFactor(2, updatedAt: "t1")
+            .selectingStep(id: "step_2", updatedAt: "t2")
+        // Marking the last step done, which older versions used for Finish cooking, ends nothing.
+        let marked = try cooking.markingStepCompleted("step_2", updatedAt: "t3")
+        #expect(!marked.isFinished)
+        #expect(marked.syncProgress == cooking.syncProgress)
+
+        let finished = cooking.finishing(at: "t3")
+        #expect(finished.isFinished)
+        #expect(finished.completedStepIDs == ["step_2"])
+        // The server hears the first step and no checks; the scale stays as it was.
+        #expect(cooking.syncProgress.changes(to: finished.syncProgress) == CookSyncChanges(
+            activeStepIndex: 0, activeStepID: "step_1", checkedIngredientIDs: []
+        ))
+        // It survives being saved and read against a recipe whose steps have changed since.
+        #expect(try CookModeProgress.restore(from: finished.snapshot()) == finished)
+        #expect(try CookModeProgress.restore(from: finished.snapshot(), recipe: recipe).isFinished)
+
+        // Until the next cook the checks stay, so turning back, or Keep cooking, brings the cook back whole. Reaching the
+        // last step again finishes nothing.
+        let resumed = try finished.selectingStep(id: "step_1", updatedAt: "t4")
+        #expect(!resumed.isFinished)
+        #expect(resumed.syncProgress.checkedIngredientIDs == ["ing_a"])
+        #expect(try !resumed.selectingStep(id: "step_2", updatedAt: "t5").isFinished)
+        #expect(try finished.selectingStep(id: "step_2", updatedAt: "t4").isFinished)
+        #expect(finished.keepingCooking(updatedAt: "t4").syncProgress == cooking.syncProgress)
+
+        // The recipe page reads a finished cook as a new one at the same scale.
+        let next = CookModeProgress.current(for: recipe, saved: finished, startedAt: "t5")
+        #expect(next == finished.startingOver(at: "t5"))
+        #expect(next.scaleFactor == 2)
+        #expect(!next.hasStarted)
+        #expect(CookModeProgress.current(for: recipe, saved: cooking, startedAt: "t5") == cooking)
+    }
+
+    @Test("a cook another device finished starts over here, and so does a finished one another device cooks again")
+    func remoteFinishStartsOver() throws {
+        let recipe = NativeLiveStoreCookFixtures.recipe
+        let cooking = try CookModeProgress.starting(recipe: recipe, startedAt: "t0")
+            .togglingIngredient(id: "ing_a", checked: true, updatedAt: "t1")
+            .markingStepCompleted("step_1", updatedAt: "t1")
+            .selectingStep(id: "step_2", updatedAt: "t2")
+        let over = cooking.applyingSyncProgress(Self.progress(step: 0), updatedAt: "t3")
+        #expect(over == cooking.startingOver(at: "t3"))
+        #expect(!over.hasStarted)
+
+        // Another device's cook replaces a finished one, and its last step is not a finish.
+        let again = cooking.finishing(at: "t3").applyingSyncProgress(Self.progress(step: 1), updatedAt: "t4")
+        #expect(again.activeStepIndex == 1)
+        #expect(again.startedAt == "t4")
+        #expect(again.completedStepIDs.isEmpty)
+        #expect(!again.isFinished)
+
+        // A scale picked elsewhere keeps the steps done on a cook that has checked nothing yet.
+        let done = try CookModeProgress.starting(recipe: recipe, startedAt: "t0").markingStepCompleted("step_1", updatedAt: "t1")
+        #expect(done.applyingSyncProgress(Self.progress(step: 0, scale: 2), updatedAt: "t2").completedStepIDs == ["step_1"])
+    }
+
+    // MARK: Finish cooking and other devices
+
+    private static let ended = "2026-12-25T18:00:00Z"
+    private static let before = "2026-12-25T17:59:00.000Z"
+    private static let after = "2026-12-25T18:30:00.000Z"
+
+    private static func written(_ updatedAt: String?, revision: Int, _ progress: CookSyncProgress) -> CookServerSnapshot {
+        CookServerSnapshot(attemptID: "attempt-1", revision: revision, progress: progress, updatedAt: updatedAt)
+    }
+
+    private static func reconcileEnd(
+        _ client: ScriptedCookSessionClient,
+        local: CookSyncProgress = .initial,
+        known: CookServerSnapshot?
+    ) async -> CookSyncReconciliation {
+        await CookSessionReconciler(client: client, mutationID: { "mutation" })
+            .reconcile(recipeID: "r1", local: local, known: known, endedAt: ended, pull: false, bounds: bounds)
+    }
+
+    @Test("a finish clears checks another device made before it, and ids this recipe no longer has")
+    func finishClearsWhatCameBefore() async {
+        let known = Self.written(Self.before, revision: 1, Self.progress(step: 2, ingredients: ["a"]))
+        let remote = Self.written(Self.before, revision: 2, Self.progress(step: 2, ingredients: ["a", "b", "gone"]))
+        let cleared = Self.written(Self.after, revision: 3, .initial)
+        let client = ScriptedCookSessionClient(patch: [.conflict(remote), .state(cleared)])
+        let result = await Self.reconcileEnd(client, known: known)
+        #expect(result.server == cleared)
+        #expect(!result.progress.holdsACook)
+        #expect(result.outcome == .synced)
+        #expect(await client.patches.last?.changes.checkedIngredientIDs == [])
+        #expect(await client.patches.last?.changes.activeStepIndex == 0)
+    }
+
+    @Test("a finish never clears a cook another device started after it, or one with no time")
+    func finishLeavesALaterCook() async {
+        let known = Self.written(Self.before, revision: 1, Self.progress(step: 2, scale: 2, ingredients: ["a"]))
+        for updatedAt in [Self.after, nil] {
+            let live = Self.written(updatedAt, revision: 5, Self.progress(step: 1, ingredients: ["a", "b"]))
+            let client = ScriptedCookSessionClient(patch: [.conflict(live)])
+            let result = await Self.reconcileEnd(client, local: Self.progress(scale: 2), known: known)
+            #expect(result == CookSyncReconciliation(progress: live.progress, server: live, outcome: .synced))
+            #expect(await client.patches.count == 1)
+        }
+    }
+
+    @Test("a cook begun here after an unsent finish replaces the finished one, and joins a later one")
+    func nextCookAfterAnUnsentFinish() async {
+        let known = Self.written(Self.before, revision: 1, Self.progress(step: 2, ingredients: ["a"]))
+        let next = Self.progress(ingredients: ["c"])
+        let alone = ScriptedCookSessionClient(patch: [.state(Self.written(Self.after, revision: 2, next))])
+        let replaced = await Self.reconcileEnd(alone, local: next, known: known)
+        #expect(replaced.progress.isSame(as: next))
+        #expect(await alone.patches.first?.changes.checkedIngredientIDs == ["c"])
+
+        let live = Self.written(Self.after, revision: 5, Self.progress(step: 1, ingredients: ["b"]))
+        let both = Self.progress(step: 1, ingredients: ["b", "c"])
+        let shared = ScriptedCookSessionClient(patch: [.conflict(live), .state(Self.written(Self.after, revision: 6, both))])
+        let joined = await Self.reconcileEnd(shared, local: next, known: known)
+        #expect(joined.progress.isSame(as: both))
+    }
+
+    @Test("a cook that began and ended offline starts nothing on the server")
+    func finishedOfflineStartsNothing() async {
+        let client = ScriptedCookSessionClient(read: [.state(nil)])
+        let result = await Self.reconcileEnd(client, local: Self.progress(scale: 2), known: nil)
+        #expect(result == CookSyncReconciliation(progress: Self.progress(scale: 2), server: nil, outcome: .synced))
+        #expect(await client.calls == ["read"])
+    }
+
+    @Test("a finish waits for the server to hear it, and carrying on takes it back")
+    func finishWaitsForTheServer() throws {
+        let cooking = try CookModeProgress(recipeID: "r1", stepIDs: ["s1", "s2"], startedAt: "t0").selectingStep(id: "s2", updatedAt: "t1")
+        let base = NativeAppSnapshot.bootstrap(shoppingList: nil, savedAt: "t0").updatingCookProgress(cooking, savedAt: "t1")
+        #expect(base.cookEndsByRecipeID.isEmpty)
+        let finished = base.updatingCookProgress(cooking.finishing(at: "t2"), savedAt: "t2")
+        #expect(finished.cookEndsByRecipeID == ["r1": "t2"])
+        #expect(try JSONDecoder().decode(NativeAppSnapshot.self, from: JSONEncoder().encode(finished)) == finished)
+
+        #expect(finished.updatingCookProgress(cooking.keepingCooking(updatedAt: "t3"), savedAt: "t3").cookEndsByRecipeID.isEmpty)
+        let next = finished.updatingCookProgress(cooking.startingOver(at: "t3"), savedAt: "t3")
+        #expect(next.cookEndsByRecipeID == ["r1": "t2"])
+
+        func heard(_ end: String?) -> [String: String] {
+            finished.updatingCookSync(progress: nil, server: nil, heardEnd: end, recipeID: "r1", savedAt: "t4").cookEndsByRecipeID
+        }
+        #expect(heard("t2").isEmpty)
+        #expect(heard("t1") == ["r1": "t2"])
+        // Once heard, another change to the finished cook does not send it again.
+        let told = finished.updatingCookSync(progress: nil, server: nil, heardEnd: "t2", recipeID: "r1", savedAt: "t4")
+        #expect(told.updatingCookProgress(cooking.finishing(at: "t2").settingScaleFactor(2, updatedAt: "t5"), savedAt: "t5").cookEndsByRecipeID.isEmpty)
+    }
+
     @Test("app snapshots remember the server state and still open without it")
     func snapshotPersistence() throws {
         let progress = CookModeProgress(recipeID: "r1", stepIDs: ["s1"], startedAt: "t0")

@@ -263,6 +263,7 @@ struct CookModeView: View {
         .kitchenHaptic(.timerStarted, trigger: runningTimerCount) { before, after in after > before }
         .kitchenHaptic(.cookFinished, trigger: isFinished) { _, finished in finished }
         .onAppear(perform: normalizeProgressForCurrentRecipe)
+        .onAppear(perform: startOverWhenFinished)
         .onAppear(perform: openAtRecipePageScale)
         .onChange(of: isTouchingPager) { _, touching in
             if !touching {
@@ -533,6 +534,15 @@ struct CookModeView: View {
     /// Scale, Units and the shopping action live here, off the cooking surface.
     private var cookMoreMenu: some View {
         Menu {
+            if isFinished {
+                Button {
+                    updateProgress(progress.keepingCooking(updatedAt: timestamp()))
+                } label: {
+                    Label("Keep cooking", systemImage: "arrow.uturn.backward")
+                }
+                .accessibilityIdentifier("cook.keepCooking")
+            }
+
             Picker(selection: scaleBinding) {
                 ForEach(scaleChoices, id: \.self) { factor in
                     Text("\(factor.formatted(.number.precision(.fractionLength(0...2))))×").tag(factor)
@@ -1036,7 +1046,8 @@ struct CookModeView: View {
         }
     }
 
-    /// The last page ends the cook: Finish marks the last step done, and Done goes back to the recipe.
+    /// The last page ends the cook: Finish marks the last step done, which ends the cook on every device, and Done goes
+    /// back to the recipe. Turning back a step, or Keep cooking in More, carries on with it instead.
     @ViewBuilder private var finishControl: some View {
         if isFinished {
             Button(action: close) {
@@ -1046,11 +1057,11 @@ struct CookModeView: View {
             .accessibilityHint("Returns to where you started cooking.")
             .accessibilityIdentifier("cook.finish.done")
         } else {
-            Button(action: markCurrentStepComplete) {
+            Button(action: finishCooking) {
                 Label("Finish cooking", systemImage: "checkmark.circle")
             }
             .buttonStyle(.ouro(.solid, fullWidth: true))
-            .accessibilityHint("Marks the last step done.")
+            .accessibilityHint("Marks the last step done and ends this cook on all your devices.")
             .accessibilityIdentifier("cook.finish")
         }
     }
@@ -1088,6 +1099,10 @@ struct CookModeView: View {
         updateProgress(
             (try? progress.markingStepCompleted(currentStep.id, updatedAt: timestamp())) ?? progress
         )
+    }
+
+    private func finishCooking() {
+        updateProgress(progress.finishing(at: timestamp()))
     }
 
     private func advance() {
@@ -1199,6 +1214,13 @@ struct CookModeView: View {
         }
 
         updateProgress(normalizedProgress)
+    }
+
+    /// Opening a finished cook starts the next one: the finished one is over, here and on the cook's other devices.
+    private func startOverWhenFinished() {
+        if progress.isFinished {
+            updateProgress(progress.startingOver(at: timestamp()))
+        }
     }
 
     private func openAtRecipePageScale() {

@@ -16,6 +16,9 @@ public struct CookModeProgress: Codable, Equatable {
     /// this cook, whatever became of the timer. It stays on this device, apart from the timers themselves and from the
     /// progress the server keeps.
     public let autoStartedStepIDs: [String]
+    /// When the cook pressed Finish cooking; nil while they are cooking. It stays on this device: the server hears a
+    /// finished cook as cleared progress.
+    public let finishedAt: String?
 
     public init(recipeID: String, stepIDs: [String], startedAt: String) {
         self.init(
@@ -84,6 +87,7 @@ public struct CookModeProgress: Codable, Equatable {
         case startedAt
         case updatedAt
         case autoStartedStepIDs
+        case finishedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,7 +107,8 @@ public struct CookModeProgress: Codable, Equatable {
             checkedStepOutputUseIDs: try container.decodeIfPresent([String].self, forKey: .checkedStepOutputUseIDs) ?? [],
             startedAt: try container.decodeIfPresent(String.self, forKey: .startedAt) ?? "",
             updatedAt: try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? "",
-            autoStartedStepIDs: try container.decodeIfPresent([String].self, forKey: .autoStartedStepIDs) ?? []
+            autoStartedStepIDs: try container.decodeIfPresent([String].self, forKey: .autoStartedStepIDs) ?? [],
+            finishedAt: try container.decodeIfPresent(String.self, forKey: .finishedAt)
         )
     }
 
@@ -121,6 +126,7 @@ public struct CookModeProgress: Codable, Equatable {
         try container.encode(startedAt, forKey: .startedAt)
         try container.encode(updatedAt, forKey: .updatedAt)
         try container.encode(autoStartedStepIDs, forKey: .autoStartedStepIDs)
+        try container.encodeIfPresent(finishedAt, forKey: .finishedAt)
     }
 
     public var currentStepID: String? {
@@ -156,12 +162,14 @@ public struct CookModeProgress: Codable, Equatable {
         copy(activeStepIndex: min(activeStepIndex + 1, max(stepIDs.count - 1, 0)))
     }
 
+    /// Turns to a step. A finished cook that turns to another step carries on, with its checks.
     public func selectingStep(id stepID: String, updatedAt: String) throws -> CookModeProgress {
         guard let nextIndex = stepIDs.firstIndex(of: stepID) else {
             throw KitchenStateError.missingCookModeStep(stepID)
         }
 
-        return copy(activeStepIndex: nextIndex, updatedAt: updatedAt)
+        let turned = copy(activeStepIndex: nextIndex, updatedAt: updatedAt)
+        return nextIndex == activeStepIndex ? turned : turned.keepingCooking(updatedAt: updatedAt)
     }
 
     public func settingScaleFactor(_ scaleFactor: Double, updatedAt: String) -> CookModeProgress {
@@ -200,7 +208,7 @@ public struct CookModeProgress: Codable, Equatable {
 
     /// The cook's progress as the recipe now stands, which the recipe page and cook mode share: saved progress keeps its
     /// checks, step, scale, cook and what its checks started, read against the recipe's own steps and ingredients as cook
-    /// mode does when it opens; with nothing saved, a new cook.
+    /// mode does when it opens; with nothing saved, or once the saved cook is finished, a new cook.
     public static func current(for recipe: Recipe, saved: CookModeProgress?, startedAt: String) -> CookModeProgress {
         guard let saved else {
             return .starting(recipe: recipe, startedAt: startedAt)
@@ -208,7 +216,43 @@ public struct CookModeProgress: Codable, Equatable {
         guard !recipe.steps.isEmpty, let restored = try? restore(from: saved.snapshot(), recipe: recipe) else {
             return saved
         }
-        return restored
+        return restored.isFinished ? restored.startingOver(at: startedAt) : restored
+    }
+
+    /// The cook pressed Finish cooking. A step marked done never finishes a cook by itself, whichever step it is.
+    public var isFinished: Bool {
+        finishedAt != nil
+    }
+
+    /// Finish cooking: the last step is done and the cook is over, on this device and, once it syncs, on every other.
+    public func finishing(at finishedAt: String) -> CookModeProgress {
+        copy(
+            completedStepIDs: completedStepIDs + stepIDs.suffix(1),
+            updatedAt: finishedAt,
+            finishedAt: .some(finishedAt)
+        )
+    }
+
+    /// Finish cooking was a mistake: the cook carries on where it was, with its checks.
+    public func keepingCooking(updatedAt: String) -> CookModeProgress {
+        copy(updatedAt: updatedAt, finishedAt: .some(nil))
+    }
+
+    /// A new cook of the same recipe at the same scale: the first step, with nothing checked, done or started.
+    public func startingOver(at startedAt: String) -> CookModeProgress {
+        CookModeProgress(
+            recipeID: recipeID,
+            stepIDs: stepIDs,
+            activeStepIndex: 0,
+            completedStepIDs: [],
+            ingredientIDs: ingredientIDs,
+            stepOutputUseIDs: stepOutputUseIDs,
+            scaleFactor: scaleFactor,
+            checkedIngredientIDs: [],
+            checkedStepOutputUseIDs: [],
+            startedAt: startedAt,
+            updatedAt: startedAt
+        )
     }
 
     /// This cook with the recipe page's scale and checks: a check or a scale on the page is the cook's own, as in cook
@@ -233,9 +277,14 @@ public struct CookModeProgress: Codable, Equatable {
         copy(autoStartedStepIDs: autoStartedStepIDs + stepIDs)
     }
 
-    /// The part of this progress the server keeps. Completed steps stay on the device.
+    /// The part of this progress the server keeps. Completed steps stay on the device. A finished cook goes as the first
+    /// step with nothing checked, which takes the recipe off Cooking now on the web, the cook's other devices and for
+    /// agents.
     public var syncProgress: CookSyncProgress {
-        CookSyncProgress(
+        guard !isFinished else {
+            return startingOver(at: startedAt).syncProgress
+        }
+        return CookSyncProgress(
             activeStepIndex: activeStepIndex,
             activeStepID: currentStepID,
             scaleFactor: scaleFactor,
@@ -255,14 +304,18 @@ public struct CookModeProgress: Codable, Equatable {
 
     /// This progress with the server's step, scale and checked ids. Completed steps are kept as they are. The step is
     /// found by its id in this recipe when it has one here, since the server's index is in the recipe as it holds it.
+    /// A new cook starts here when this one was finished, or when the server's goes back to the first step with nothing
+    /// checked: another device finished it, and what was done in that cook says nothing about the next.
     public func applyingSyncProgress(_ progress: CookSyncProgress, updatedAt: String) -> CookModeProgress {
-        copy(
+        let cook = isFinished ? startingOver(at: updatedAt) : self
+        let applied = cook.copy(
             activeStepIndex: progress.activeStepID.flatMap { stepIDs.firstIndex(of: $0) } ?? progress.activeStepIndex,
             scaleFactor: progress.scaleFactor,
             checkedIngredientIDs: progress.checkedIngredientIDs,
             checkedStepOutputUseIDs: progress.checkedStepOutputIDs,
             updatedAt: updatedAt
         )
+        return cook.syncProgress.holdsACook && !applied.syncProgress.holdsACook ? applied.startingOver(at: updatedAt) : applied
     }
 
     public func snapshot() throws -> Data {
@@ -286,7 +339,8 @@ public struct CookModeProgress: Codable, Equatable {
             checkedStepOutputUseIDs: decoded.checkedStepOutputUseIDs,
             startedAt: decoded.startedAt,
             updatedAt: decoded.updatedAt,
-            autoStartedStepIDs: decoded.autoStartedStepIDs
+            autoStartedStepIDs: decoded.autoStartedStepIDs,
+            finishedAt: decoded.finishedAt
         )
     }
 
@@ -307,7 +361,8 @@ public struct CookModeProgress: Codable, Equatable {
             checkedStepOutputUseIDs: decoded.checkedStepOutputUseIDs,
             startedAt: decoded.startedAt,
             updatedAt: decoded.updatedAt,
-            autoStartedStepIDs: decoded.autoStartedStepIDs
+            autoStartedStepIDs: decoded.autoStartedStepIDs,
+            finishedAt: decoded.finishedAt
         )
     }
 
@@ -323,7 +378,8 @@ public struct CookModeProgress: Codable, Equatable {
         checkedStepOutputUseIDs: [String],
         startedAt: String,
         updatedAt: String,
-        autoStartedStepIDs: [String] = []
+        autoStartedStepIDs: [String] = [],
+        finishedAt: String? = nil
     ) {
         let uniqueStepIDs = Self.uniquing(stepIDs)
         let uniqueIngredientIDs = Self.uniquing(ingredientIDs)
@@ -346,6 +402,7 @@ public struct CookModeProgress: Codable, Equatable {
         self.startedAt = startedAt
         self.updatedAt = updatedAt
         self.autoStartedStepIDs = Self.uniquing(autoStartedStepIDs).filter { uniqueStepIDs.contains($0) }
+        self.finishedAt = finishedAt
     }
 
     private func copy(
@@ -355,7 +412,8 @@ public struct CookModeProgress: Codable, Equatable {
         checkedIngredientIDs: [String]? = nil,
         checkedStepOutputUseIDs: [String]? = nil,
         updatedAt: String? = nil,
-        autoStartedStepIDs: [String]? = nil
+        autoStartedStepIDs: [String]? = nil,
+        finishedAt: String?? = nil
     ) -> CookModeProgress {
         CookModeProgress(
             recipeID: recipeID,
@@ -369,7 +427,8 @@ public struct CookModeProgress: Codable, Equatable {
             checkedStepOutputUseIDs: checkedStepOutputUseIDs ?? self.checkedStepOutputUseIDs,
             startedAt: startedAt,
             updatedAt: updatedAt ?? self.updatedAt,
-            autoStartedStepIDs: autoStartedStepIDs ?? self.autoStartedStepIDs
+            autoStartedStepIDs: autoStartedStepIDs ?? self.autoStartedStepIDs,
+            finishedAt: finishedAt ?? self.finishedAt
         )
     }
 

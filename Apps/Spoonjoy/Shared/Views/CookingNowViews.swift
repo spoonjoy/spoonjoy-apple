@@ -19,6 +19,7 @@ final class CookingNowCenter {
     @ObservationIgnored private var serverFetchedAt: Date?
     @ObservationIgnored private var scope: String?
     @ObservationIgnored private var local: [CookingNowEntry] = []
+    @ObservationIgnored private var ended: [String: Date] = [:]
     @ObservationIgnored private var recipes: [Recipe] = []
     @ObservationIgnored private var configuration: APIClientConfiguration?
     @ObservationIgnored private var isFetching = false
@@ -45,6 +46,7 @@ final class CookingNowCenter {
         configuration = contentState.configuration.bearerToken == nil ? nil : contentState.configuration
         recipes = contentState.recipes
         local = CookingNowBoard.localEntries(progress: contentState.cookProgressByRecipeID, recipes: recipes)
+        ended = CookingNowBoard.endedCooks(progress: contentState.cookProgressByRecipeID)
         publish()
         // The Kitchen asks for the list when it appears, which can be before the saved sign-in is read; the list is
         // read again once the account and its token are known.
@@ -84,7 +86,7 @@ final class CookingNowCenter {
     }
 
     private func publish() {
-        let merged = CookingNowBoard.board(server: server, serverFetchedAt: serverFetchedAt, local: local, recipes: recipes, now: Date())
+        let merged = CookingNowBoard.board(server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended, recipes: recipes, now: Date())
         if merged != entries {
             entries = merged
         }
