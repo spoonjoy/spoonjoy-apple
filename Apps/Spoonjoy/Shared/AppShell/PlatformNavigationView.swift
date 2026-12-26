@@ -505,11 +505,14 @@ struct PlatformNavigationView: View {
             baseRouteNavigationStack(spotlightPayload: spotlightPayload, hidesNavigationBar: hidesNavigationBar, pushes: pushes)
                 .searchable(text: searchText, prompt: "Search Spoonjoy")
                 .searchFocused($isSearchFieldFocused)
+#if !os(iOS)
+                // On iOS the Search page carries its scopes in a bar of its own (SearchView.scopePicker).
                 .searchScopes(searchScope) {
                     ForEach(availableSearchScopes, id: \.rawValue) { scope in
                         Text(label(for: scope)).tag(scope)
                     }
                 }
+#endif
                 .onSubmit(of: .search) {
                     Task {
                         await performSearch(search)
@@ -739,13 +742,10 @@ struct PlatformNavigationView: View {
             // Only the Search tab owns the search field. Attached to the TabView, iOS also drew a
             // "Search Spoonjoy" field in the navigation bar of every other tab (it showed on a pull-down
             // of the shopping list, where it does not belong).
+            // The scopes are the Search page's own picker (SearchView.scopePicker): the system's scope bar floated over
+            // the page and hid "Results for …".
             stack
                 .searchable(text: searchText, prompt: "Search Spoonjoy")
-                .searchScopes(searchScope) {
-                    ForEach(availableSearchScopes, id: \.rawValue) { scope in
-                        Text(SearchSurfaceNativeChrome.title(for: scope)).tag(scope)
-                    }
-                }
                 .onSubmit(of: .search) {
                     Task {
                         await performSearch(search)

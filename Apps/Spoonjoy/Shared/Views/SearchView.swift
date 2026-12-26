@@ -89,6 +89,11 @@ struct SearchView: View {
                 }
             }
         }
+#if os(iOS)
+        .safeAreaBar(edge: .top) {
+            scopePicker
+        }
+#endif
         .tint(KitchenTableTheme.herb)
         .navigationTitle("Search")
         .modifier(SearchFieldChrome(
@@ -170,6 +175,24 @@ struct SearchView: View {
         viewModel.searchableScopes
     }
 
+#if os(iOS)
+    /// On iOS the scopes take a bar of their own at the top of the page, as the Recipes tab's Mine, Saved and Everyone
+    /// do, so the page starts beneath them. The system's scope bar floated over the page without making room, and hid
+    /// "Results for …", the only place an iPhone shows the query.
+    private var scopePicker: some View {
+        Picker("Search in", selection: searchScopeBinding) {
+            ForEach(searchableScopeOrder, id: \.rawValue) { scope in
+                Text(SearchSurfaceNativeChrome.title(for: scope)).tag(scope)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("search.scopes")
+        .padding(.horizontal, KitchenTableTheme.pagePadding)
+        .padding(.bottom, 8)
+        .frame(maxWidth: 720)
+    }
+#endif
+
     private var screenshotAccessibilityRuntimeContext: ScreenshotAccessibilityRuntimeContext {
         ScreenshotAccessibilityRuntimeContext(
             dynamicTypeSize: String(describing: dynamicTypeSize),
@@ -250,7 +273,8 @@ private enum SearchSurfaceContract {
 }
 
 /// On iPhone the shell's search tab owns the search field, applied to the TabView; everywhere else this page
-/// owns it, pinned in the navigation bar on iOS.
+/// owns it, pinned in the navigation bar on iOS. On iOS the scopes are the page's own picker (`scopePicker`); the Mac
+/// keeps the system's scope bar.
 private struct SearchFieldChrome: ViewModifier {
     let ownsSearchField: Bool
     @Binding var text: String
@@ -263,15 +287,16 @@ private struct SearchFieldChrome: ViewModifier {
             content
 #if os(iOS)
                 .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Spoonjoy")
+                .searchFocused(isFocused)
 #else
                 .searchable(text: $text, prompt: "Search Spoonjoy")
-#endif
                 .searchFocused(isFocused)
                 .searchScopes($scope) {
                     ForEach(scopes, id: \.rawValue) { scope in
                         Text(SearchSurfaceNativeChrome.title(for: scope)).tag(scope)
                     }
                 }
+#endif
         } else {
             content
         }

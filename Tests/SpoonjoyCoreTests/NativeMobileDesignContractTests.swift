@@ -2002,7 +2002,12 @@ struct NativeMobileDesignContractTests {
                 ".searchFocused(isFocused)",
                 "isSearchFieldFocused = true",
                 "SPOONJOY_SCREENSHOT_DISABLE_SEARCH_FOCUS",
+                // The Mac keeps the system's scope bar; on iOS it floated over the page without making room and hid
+                // "Results for …", so the scopes are a segmented picker in a bar of the page's own, as on the Recipes tab.
                 ".searchScopes($scope)",
+                ".safeAreaBar(edge: .top)",
+                "Picker(\"Search in\", selection: searchScopeBinding)",
+                ".pickerStyle(.segmented)",
                 "scope: searchScopeBinding",
                 "SearchSurfaceNativeChrome",
                 "onSubmit(of: .search)",
