@@ -44,7 +44,6 @@ module ParitySheet
     ["native", "second-window", "iphone"] => [:platform, "An iPhone shows one window"],
     ["native", "second-window", "ipad-landscape"] => [:capture, "Shot upright only"],
     ["native", "second-window", "duo-open"] => [:capture, "Duo windows are in DuoJourney (11-two-windows)"],
-    ["native", "recipes"] => [:capture, "ParityJourneys doesn't open the Recipes tab yet"],
     ["native", "plan"] => [:product, "The app has no meal planner yet (spoonjoy/spoonjoy-apple#534)"],
     ["web", "sheet-add-to-list"] => [:platform, "The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"],
     ["native", "desktop"] => [:capture, "Mac capture comes with the Mac store frames (Task 10)"]

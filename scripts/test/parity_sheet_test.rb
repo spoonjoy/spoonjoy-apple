@@ -124,8 +124,8 @@ class ParitySheetTest < Minitest::Test
     assert_equal :platform, ParitySheet.classify(pair.call("sheet-add-to-list", "iphone", nil, "/n.png"))
     # The web's cook mode has no Finish cooking to shoot yet: a product gap, which no capture closes.
     assert_equal :product, ParitySheet.classify(pair.call("cook-finish", "iphone", nil, "/n.png"))
-    # The app's capture could open the Recipes tab; it doesn't yet.
-    assert_equal :capture, ParitySheet.classify(pair.call("recipes", "iphone", "/w.png", nil))
+    # The app's capture opens the Recipes tab, so nothing explains a missing native Recipes page.
+    assert_equal :missing, ParitySheet.classify(pair.call("recipes", "iphone", "/w.png", nil))
     # The web shoots the recipe with a row checked, so a missing web side has no known reason.
     assert_equal :missing, ParitySheet.classify(pair.call("recipe-checked", "iphone", nil, "/n.png"))
     # Nothing explains a missing native recipe on the iPhone.
@@ -148,16 +148,19 @@ class ParitySheetTest < Minitest::Test
     assert_includes ParitySheet.index_html(pairs, title: "t"), "product gaps: web: Web cook mode has no Finish cooking yet"
   end
 
-  def test_the_apps_missing_plan_tab_is_a_product_gap_and_its_unshot_recipes_tab_capture_debt
+  def test_the_apps_missing_plan_tab_is_a_product_gap_and_its_recipes_tab_is_shot
     pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
     assert_equal :product, ParitySheet.classify(pair.call("plan", "iphone", "/w.png", nil))
     # The Mac app has no planner either, so the product gap outranks the Mac's capture debt.
     assert_equal :product, ParitySheet.classify(pair.call("plan", "desktop", "/w.png", nil))
     assert_equal "native: The app has no meal planner yet (spoonjoy/spoonjoy-apple#534)", ParitySheet.gap_label("native", "plan", "ipad")
-    assert_equal :capture, ParitySheet.classify(pair.call("recipes", "ipad", "/w.png", nil))
+    assert_equal :missing, ParitySheet.classify(pair.call("recipes", "ipad", "/w.png", nil))
+    # The Mac's Recipes page waits with the rest of the Mac capture.
+    assert_equal :capture, ParitySheet.classify(pair.call("recipes", "desktop", "/w.png", nil))
     pairs = ParitySheet.pairs(web: { "plan-iphone-light" => "/w/p.png", "recipes-iphone-light" => "/w/r.png" }, native: {})
     failures = ParitySheet.strict_failures(pairs)
-    refute(failures.any? { |failure| failure.start_with?("plan-iphone-light:", "recipes-iphone-light:") })
+    refute(failures.any? { |failure| failure.start_with?("plan-iphone-light:") })
+    assert_includes failures, "recipes-iphone-light: no native shot, and no known reason (add the capture, or a GAPS entry)"
   end
 
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
