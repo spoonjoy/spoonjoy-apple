@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the Ouro Feel checks (Apps/Spoonjoy/UITests/FeelUITests.swift) over the screenshot fixture kitchen on a booted
 # simulator: the way back from every screen (from Chefs, and from every tab, Chefs and Account), every screen landing
-# still (no jump once at rest, nothing drawn twice, and a push or a sheet travelling in), and on an iPad the sidebar
-# closing once you pick a section.
+# still (no jump once at rest, nothing drawn twice, and a push or a sheet travelling in), no screen sliding a way it
+# doesn't scroll, each running under the tab bar, and on an iPad the sidebar closing once you pick a section.
 # Reports land in FEEL_REPORT_DIR (default .build/feel-reports) as text and JSON.
 #
 #   scripts/check-feel.sh <simulator udid> <derived data path> [test name | --seed-only]

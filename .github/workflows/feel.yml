@@ -28,7 +28,7 @@ jobs:
         && format('feel-feel-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
         || 'spoonjoy-macos-lane-c3' }}
       queue: max
-    timeout-minutes: 215
+    timeout-minutes: 260
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -77,7 +77,14 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/rows
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testARecipesIngredientsKeepOneRhythm
-      - name: The same on an iPhone SE
+      - name: No screen slides a way it doesn't scroll, and each runs under the tab bar
+        if: ${{ always() && steps.sim.outcome == 'success' }}
+        timeout-minutes: 45
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/canvas
+        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenHoldsItsCanvas
+      - name: Every screen clears the clock and the tab bar on an iPhone SE too
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 45
         env:
