@@ -8265,26 +8265,60 @@ extension NativeLiveStoreTests {
         }
     }
 
+    /// One of the cook's devices, with its own saved state, signed in and launched.
+    @MainActor
+    private static func cookDevice(_ name: String, in directory: URL, server: FakeCookServer) async throws -> NativeLiveAppStore {
+        let folder = directory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = try cookStore(
+            directory: folder,
+            server: server,
+            appStateStore: NativeAppStateStore(fileURL: folder.appendingPathComponent("app.json")),
+            vault: try await signedInVault(accountID: "chef_ari")
+        )
+        await store.bootstrap()
+        return store
+    }
+
+    @MainActor
+    @Test("Finish cooking during an exchange still ends the cook, whatever that exchange brings back")
+    func finishDuringAnExchange() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let server = FakeCookServer()
+            let id = Self.cookRecipe.id
+            let phone = try await Self.cookDevice("phone", in: directory, server: server)
+            let tablet = try await Self.cookDevice("tablet", in: directory, server: server)
+            try Self.checkingIngredient("ing_a", in: phone)
+            await phone.cookPushTask?.value
+            tablet.cookModeOpened(recipeID: id)
+            await tablet.waitForSync()
+            try Self.checkingIngredient("ing_b", in: tablet)
+            await tablet.cookPushTask?.value
+
+            // The phone is reading the tablet's check when Finish cooking is pressed.
+            await server.holdNextRead()
+            phone.cookModeOpened(recipeID: id)
+            await server.waitUntilReadIsHeld()
+            let cooking = try #require(phone.bootstrapState.contentState.cookProgress(for: id))
+            phone.recordCookProgress(cooking.finishing(at: Self.isoString(Self.now)))
+            await server.releaseRead()
+            await phone.waitForSync()
+            await phone.cookPushTask?.value
+            await phone.waitForSync()
+
+            #expect(phone.bootstrapState.contentState.cookProgress(for: id)?.isFinished == true)
+            #expect(await server.progress(recipeID: id)?.checkedIngredientIDs == [])
+        }
+    }
+
     @MainActor
     @Test("finishing a cook clears it on the server, and a second device's copy starts over")
     func finishedCookEndsOnTheOtherDevice() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
             let server = FakeCookServer()
             let id = Self.cookRecipe.id
-            @MainActor func device(_ name: String) async throws -> NativeLiveAppStore {
-                let folder = directory.appendingPathComponent(name)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                return try Self.cookStore(
-                    directory: folder,
-                    server: server,
-                    appStateStore: NativeAppStateStore(fileURL: folder.appendingPathComponent("app.json")),
-                    vault: try await Self.signedInVault(accountID: "chef_ari")
-                )
-            }
-            let phone = try await device("phone")
-            let tablet = try await device("tablet")
-            await phone.bootstrap()
-            await tablet.bootstrap()
+            let phone = try await Self.cookDevice("phone", in: directory, server: server)
+            let tablet = try await Self.cookDevice("tablet", in: directory, server: server)
 
             // A check on the phone, turned to the last step, shows on the tablet.
             try Self.checkingIngredient("ing_a", in: phone)

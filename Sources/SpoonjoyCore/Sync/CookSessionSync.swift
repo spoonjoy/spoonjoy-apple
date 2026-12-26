@@ -267,10 +267,17 @@ public struct CookServerSnapshot: Codable, Equatable, Sendable {
     }
 
     /// Whether everything here belongs to the cook that ended on this device at `endedAt`: it is the state this device
-    /// last saw, or nobody has written since. A later write, or one with no time, may be a live cook on another device.
+    /// last saw, or nobody has written since. A later write, one with no time, or another session may be a live cook on
+    /// another device. `endedAt` is this device's clock and the write's time is the server's, so a clock that is minutes
+    /// off can misjudge a write that close to the end.
     func isFromCook(endedAt: String, known: CookServerSnapshot?) -> Bool {
-        if let known, known.attemptID == attemptID, known.revision == revision {
-            return true
+        if let known {
+            guard known.attemptID == attemptID else {
+                return false
+            }
+            if known.revision == revision {
+                return true
+            }
         }
         guard let written = CookingNowBoard.date(updatedAt), let ended = CookingNowBoard.date(endedAt) else {
             return false
@@ -405,10 +412,20 @@ public struct CookSessionReconciler: Sendable {
             }
             let fitted = CookSyncProgress.merge(base: base, local: local, remote: current.progress).normalized(to: bounds)
             // The ended cook's checks go even when this device's copy of the recipe no longer has them.
-            let merged = fitsThisRecipeOnly || replacesServer
+            var merged = fitsThisRecipeOnly || replacesServer
                 ? fitted
                 : CookSyncProgress.merge(base: base, local: local.restoringUnknown(from: base, bounds: bounds), remote: current.progress)
                     .normalized(to: bounds, keeping: current.progress)
+            if replacesServer, merged.activeStepIndex == 0 {
+                // The first step goes by its index alone: the server refuses an id its copy of the recipe no longer has,
+                // and every recipe has a first step.
+                merged = CookSyncProgress(
+                    activeStepIndex: 0,
+                    scaleFactor: merged.scaleFactor,
+                    checkedIngredientIDs: merged.checkedIngredientIDs,
+                    checkedStepOutputIDs: merged.checkedStepOutputIDs
+                )
+            }
             // A refused change that kept nothing extra would be refused again as it is.
             let canRetryFitted = !fitsThisRecipeOnly && !merged.isSame(as: fitted)
             if merged.isSame(as: current.progress) {
@@ -435,6 +452,9 @@ public struct CookSessionReconciler: Sendable {
                 remote = nil
             case .rejected where canRetryFitted:
                 fitsThisRecipeOnly = true
+            case .rejected where replacesServer:
+                // Taking the server's progress would bring the finished cook back, so the end waits instead.
+                return failure(result, local: local, known: known)
             case .rejected:
                 return await adoptServerProgress(recipeID: recipeID, local: local, known: known, bounds: bounds)
             default:

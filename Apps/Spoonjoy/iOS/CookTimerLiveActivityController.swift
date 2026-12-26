@@ -17,8 +17,11 @@ final class CookSessionLiveActivityController: CookSessionActivityObserving {
     private let logger = Logger(subsystem: "app.spoonjoy", category: "CookSessionLiveActivity")
     private var activity: Activity<SpoonjoyCookSessionAttributes>?
     private var lastSnapshot: CookSessionSnapshot?
-    /// The recipe whose last step was marked done. Its activity is already on the way out, so later changes leave it.
+    /// The recipe whose cook was finished. Its activity is already on the way out, so later changes leave it, until the
+    /// cook carries on instead.
     private var finishedRecipeID: String?
+    /// That activity, which goes at once when the cook carries on, so the new one is alone.
+    private var finishedActivityID: String?
 
     init() {
         SpoonjoyCookSessionBridge.handler = { command in
@@ -35,13 +38,23 @@ final class CookSessionLiveActivityController: CookSessionActivityObserving {
 
     func cookSessionChanged(_ snapshot: CookSessionSnapshot, deepLink: URL, finished: Bool) {
         if finishedRecipeID == snapshot.recipeID {
-            return
+            guard !finished else {
+                return
+            }
+            finishedRecipeID = nil
+            if let finishedActivityID {
+                self.finishedActivityID = nil
+                Task {
+                    await Self.end(ids: [finishedActivityID])
+                }
+            }
         }
         if let activity, activity.attributes.recipeID != snapshot.recipeID {
             end(activity, snapshot: nil, dismissal: .immediate)
         }
         if finished {
             finishedRecipeID = snapshot.recipeID
+            finishedActivityID = activity?.id
             if let activity {
                 end(activity, snapshot: snapshot, dismissal: .after(.now.addingTimeInterval(Self.finishedDismissalDelay)))
             }
@@ -63,6 +76,7 @@ final class CookSessionLiveActivityController: CookSessionActivityObserving {
 
     func cookSessionEnded() {
         finishedRecipeID = nil
+        finishedActivityID = nil
         if let activity {
             end(activity, snapshot: nil, dismissal: .immediate)
         }

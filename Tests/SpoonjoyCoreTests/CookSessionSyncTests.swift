@@ -762,6 +762,26 @@ struct CookSessionSyncTests {
         }
     }
 
+    @Test("a finish leaves another session alone, however old its last write")
+    func finishLeavesAnotherSession() async {
+        let known = Self.written(Self.before, revision: 1, Self.progress(step: 2, ingredients: ["a"]))
+        let other = CookServerSnapshot(attemptID: "attempt-2", revision: 1, progress: Self.progress(step: 1, ingredients: ["b"]), updatedAt: Self.before)
+        let client = ScriptedCookSessionClient(patch: [.conflict(other)])
+        let result = await Self.reconcileEnd(client, known: known)
+        #expect(result == CookSyncReconciliation(progress: other.progress, server: other, outcome: .synced))
+    }
+
+    @Test("a finish names no step the server's recipe may have lost, and waits when it is refused")
+    func finishFitsAnEditedRecipe() async {
+        let known = Self.written(Self.before, revision: 1, Self.step(2, "serve", ingredients: ["a"]))
+        let client = ScriptedCookSessionClient(patch: [.rejected])
+        let result = await Self.reconcileEnd(client, local: Self.step(0, "zest"), known: known)
+        #expect(await client.patches.first?.changes == CookSyncChanges(activeStepIndex: 0, checkedIngredientIDs: []))
+        // Reading the server's progress back would undo the finish.
+        #expect(await client.calls == ["patch"])
+        #expect(result == CookSyncReconciliation(progress: Self.step(0, "zest"), server: known, outcome: .off))
+    }
+
     @Test("a cook begun here after an unsent finish replaces the finished one, and joins a later one")
     func nextCookAfterAnUnsentFinish() async {
         let known = Self.written(Self.before, revision: 1, Self.progress(step: 2, ingredients: ["a"]))
