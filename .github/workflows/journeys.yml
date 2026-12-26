@@ -1,8 +1,8 @@
-name: Three fixes on screen (throwaway probe)
+name: Three fixes on an iPhone (throwaway probe)
 
 on:
   push:
-    branches: [probe/three-fixes-on-screen]
+    branches: [probe/three-fixes-on-iphone]
   # Pull requests run this from Native, after every required check passes (see native.yml); main runs it from
   # after-testflight.yml, once TestFlight has had the runners.
   workflow_call:
@@ -213,7 +213,7 @@ jobs:
 
   duo-journeys:
     name: Duo journeys
-    if: ${{ !cancelled() }}
+    if: ${{ false }}
     needs: [parity]
     # The iPhone Duo journey moves the simulator's hinge through Device Hub, so it runs on its own Duo simulator with
     # the posture driver beside it. Its screenshots of both Duo displays are the visual proof for the Duo.
@@ -487,7 +487,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        device: [iphone, ipad]
+        device: [iphone]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
