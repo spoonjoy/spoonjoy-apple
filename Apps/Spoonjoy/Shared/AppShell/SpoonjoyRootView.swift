@@ -313,7 +313,7 @@ struct SpoonjoyRootView: View {
                     // Each draws nothing unless a timer of its recipe's is running.
                     if liveStore.bootstrapState.isFindingAccount {
                         ForEach(guest.recipes, id: \.id) {
-                            RecipePageTimerTray(recipe: $0, owner: liveStore.bootstrapState.timerOwner)
+                            RecipePageTimerTray(recipe: $0) { liveStore.bootstrapState.timerOwner }
                         }
                     }
                 }
