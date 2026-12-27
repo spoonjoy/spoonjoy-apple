@@ -47,7 +47,7 @@ jobs:
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
         with:
           ruby-version: '3.3'
-      # Publish only from green: the source commit's own Native push run must have passed every required check.
+      # Publish only from green: every required check must have passed on the source commit.
       - name: Require a green source commit
         id: green
         env:

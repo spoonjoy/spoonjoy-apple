@@ -177,7 +177,7 @@ whose head is that exact SHA. All protected jobs must be present and successful,
 skips, in the merge queue's run of the same SHA: `Swift
 tests`, `Native scenario verifier`, `App bundle`, `Contracts` and `Reins journeys`
 (`scripts/lib/green_commit.rb` holds the list; an explicit rollback to a commit from before `Reins
-journeys` existed may lack that one job, but never skip or fail it). A fifth job,
+journeys` existed may lack that one job, but never fail it). A fifth job,
 `TestFlight release note`, runs only after those checks and uploads
 `testflight-release-notes-<source_sha>`. The note JSON embeds its source SHA,
 Native run ID and attempt, generation time, and What to Test from the changelog
@@ -235,11 +235,11 @@ release-note checks still apply; unrelated commits and unreasoned rollbacks are
 rejected.
 
 For a last known-good commit whose Native run predates SHA-keyed note artifacts,
-also provide non-empty `rollback_notes`. The trusted verifier still requires the
-four successful protected Native jobs, then materializes and uploads a fresh
+also provide non-empty `rollback_notes`. The trusted verifier still requires every
+protected job to have passed, as above, then materializes and uploads a fresh
 `testflight-release-notes-<source_sha>` artifact before Apple credentials are
 prepared. A rollback to a commit from before `Reins journeys` existed (#212,
-2026-11-06) passes without that job, but never with it skipped or failed. `rollback_notes` is rejected for ordinary current-main releases and
+2026-11-06) passes without that job, but never with it failed, or skipped without the merge queue's pass. `rollback_notes` is rejected for ordinary current-main releases and
 cannot bypass a missing, failed, or superseded Native run.
 
 ```bash
@@ -280,7 +280,7 @@ publish summary. It fails the job if any of these validations fail:
 
 There are no release branches. A fix for a version App Review rejected merges to `main` with "Fixes #<the `app-review` issue>", and the first build that contains it is sent ([App Review](#app-review)). `release/<version>` branches existed to rebuild a version in review without the unreleased work on `main`; now every green build of `main` is released, so `main` holds no unreleased work to keep out. Native runs on pushes to `main` only, and TestFlight, "Stage App Store listing" and Store scenes take no branch.
 
-Publish only from green: before "Stage App Store listing" sees an App Store Connect secret, `scripts/require-green-commit.rb` requires main's head to have a green Native push run with every required check passed, and the job then checks out exactly that commit. A red, unfinished or never-built commit stops the run, dry runs included: wait for Native to finish on that commit, then dispatch.
+Publish only from green: before "Stage App Store listing" sees an App Store Connect secret, `scripts/require-green-commit.rb` requires main's head to have a green Native push run with every required check passed, there or in the merge queue's run of the same commit, and the job then checks out exactly that commit. A red, unfinished or never-built commit stops the run, dry runs included: wait for Native to finish on that commit, then dispatch.
 
 ### One project version, shared listing rules
 
