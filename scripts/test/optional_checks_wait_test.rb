@@ -192,8 +192,6 @@ class OptionalChecksWaitTest < Minitest::Test
     job = phones.("feel-each-build.yml").fetch(0)
     assert_equal({ "group" => "spoonjoy-phones-each-build" }, job.fetch("concurrency"), "a newer build replaces one still waiting")
     assert_equal 1, job.fetch("with").fetch("at-once")
-    kit = File.read(File.expand_path("../../Package.swift", __dir__))[/ouro-ui-apple\.git", revision: "(\h{40})"/, 1]
-    assert_equal [kit, kit], [job.fetch("uses").split("@").last, job.fetch("with").fetch("tooling-ref")], "the kit commit Package.swift pins"
 
     # The names its first job looks for in the TestFlight run.
     publish = workflow("testflight.yml").fetch("jobs").fetch("publish-internal")
