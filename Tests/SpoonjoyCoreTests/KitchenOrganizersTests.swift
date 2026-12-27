@@ -298,7 +298,7 @@ struct RecipeOrganizeSendTests {
         #expect(try await Self.send(Self.mutation(added: [name]), to: server) == .conflict(kind: .validation, serverRevision: nil, message: "That name isn't allowed."))
     }
 
-    @Test("a saved change that lost what it changes is held, and the changes behind it still go")
+    @Test("a saved change this build can't read is held, and the changes behind it still go")
     func damagedChange() async throws {
         let damaged = try Self.unreadable(Self.mutation(added: [Fixture.weeknight]))
         let server = OrganizerServer(states: [Fixture.kitchen])
