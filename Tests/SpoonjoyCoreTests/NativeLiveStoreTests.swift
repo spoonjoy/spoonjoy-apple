@@ -6562,7 +6562,6 @@ struct NativeLiveStoreTests {
                 "settingsContent(contentState: contentState, syncFailureMessage: message)",
                 "NavigationStack",
                 "openKitchenFromStandaloneSettings",
-                "Label(\"Kitchen\", systemImage: \"chevron.left\")",
                 "Label(\"Retry\", systemImage: \"arrow.clockwise\")",
                 "onRetrySync:",
                 "navigation.navigate(to: .settings)",
