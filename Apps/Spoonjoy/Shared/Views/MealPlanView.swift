@@ -51,10 +51,8 @@ struct MealPlanView: View {
 
     @State private var today = MealPlanDay.current
     @State private var readFailure: ReadFailure?
-    /// What the shopping button said when it was tapped, until its change has been sent or has to wait.
-    @State private var adding: String?
-    /// What the last trip to the shopping list came to, until something else is planned.
-    @State private var shopResult: String?
+    /// The last trip to the shopping list: being sent, or what it came to until something else is planned.
+    @State private var shopTrip: MealPlanShopTrip?
     @State private var changeFailure: String?
     @State private var removing: MealPlanWeek.Meal?
     @OuroKeptState private var showsDaysGoneBy = false
@@ -66,6 +64,7 @@ struct MealPlanView: View {
 
     var body: some View {
         let week = contentState.mealPlanWeek(showing: showing, today: today)
+        let shopOutcome = shopTrip?.outcome(on: week.days)
         KitchenTablePage(maxContentWidth: isWide ? 1040 : 720, topPadding: usesCompactNavigation ? 4 : 20) {
             if !usesCompactNavigation || dynamicTypeSize.isAccessibilitySize {
                 KitchenTableHeader(title: "Plan", hidesTitleInCompactNavigation: true) { EmptyView() }
@@ -75,6 +74,9 @@ struct MealPlanView: View {
                 refusals(week)
                 if let changeFailure {
                     problem(changeFailure)
+                }
+                if case .failed(let message) = shopOutcome {
+                    problem(message)
                 }
                 if !week.isRead {
                     readState(week)
@@ -87,7 +89,9 @@ struct MealPlanView: View {
         .accessibilityIdentifier("plan.root")
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task(id: week.days) {
-            (shopResult, changeFailure) = (nil, nil)
+            changeFailure = nil
+            // One that ended while the cook was on another week still says so when they come back.
+            if let trip = shopTrip, trip.week != week.days, trip.outcome != nil { shopTrip = nil }
             await read(week.days)
         }
         .task(id: week.days) {
@@ -102,7 +106,13 @@ struct MealPlanView: View {
         }
         .onChange(of: week.shopping) { _, shopping in
             // The result stands for as long as it is the last thing that happened.
-            if case .offer = shopping { shopResult = nil }
+            if case .offer = shopping, case .sent = shopTrip?.outcome { shopTrip = nil }
+        }
+        .onChange(of: shopOutcome) { _, outcome in
+            switch outcome {
+            case .sent(let message), .failed(let message): announce(message)
+            case nil: break
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { today = .current }
@@ -208,14 +218,15 @@ struct MealPlanView: View {
     // MARK: Shopping
 
     @ViewBuilder private func shopping(_ week: MealPlanWeek) -> some View {
+        let adding = shopTrip?.adding(on: week.days)
         if let label = week.shopping.buttonLabel(adding: adding) {
             OuroButton(label, systemImage: "cart", fullWidth: !isWide, loading: adding != nil) {
-                if case .offer(let days, _) = week.shopping {
-                    shop(for: days, gone: week.goneRecipes(in: days), label)
+                if adding == nil, case .offer(let days, _) = week.shopping {
+                    shop(for: days, in: week, label)
                 }
             }
             .accessibilityIdentifier("plan.shop")
-        } else if let line = shopResult ?? week.shopping.label {
+        } else if let line = shopResult(week) ?? week.shopping.label {
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 12))
@@ -236,26 +247,35 @@ struct MealPlanView: View {
         }
     }
 
-    private func shop(for days: MealPlanDays, gone: [String], _ label: String) {
-        guard adding == nil else {
-            return
+    private func shopResult(_ week: MealPlanWeek) -> String? {
+        guard case .sent(let message) = shopTrip?.outcome(on: week.days) else {
+            return nil
         }
-        adding = label
+        return message
+    }
+
+    private func shop(for days: MealPlanDays, in week: MealPlanWeek, _ label: String) {
+        let trip = MealPlanShopTrip(id: MealPlanActions.newID("shop"), week: week.days, label: label)
+        shopTrip = trip
         changeFailure = nil
         Task {
-            defer { adding = nil }
-            let id = MealPlanActions.newID("shop")
+            var outcome: MealPlanShopTrip.Outcome?
             do {
                 let result = try await actions.queue(
-                    [.planShop(for: days, clientMutationID: id, createdAt: Date.now.ISO8601Format())], true
+                    [.planShop(for: days, clientMutationID: trip.id, createdAt: Date.now.ISO8601Format())], true
                 )
-                if let answer = result.planShopAnswers[id] {
-                    let message = answer.message(gone: gone)
-                    shopResult = message
-                    announce(message)
-                }
+                outcome = result.planShopAnswers[trip.id].map { .sent($0.message(gone: week.goneRecipes(in: days))) }
             } catch {
-                fail("Couldn't add these meals to your list. Try again.")
+                outcome = .failed("Couldn't add these meals to your list. Try again.")
+            }
+            // The cook may have shopped for another week since.
+            guard shopTrip?.id == trip.id else {
+                return
+            }
+            if outcome == nil {
+                shopTrip = nil
+            } else {
+                shopTrip?.outcome = outcome
             }
         }
     }
@@ -447,6 +467,7 @@ struct MealPlanView: View {
 
     private func remove(_ meal: MealPlanWeek.Meal) {
         changeFailure = nil
+        if case .failed = shopTrip?.outcome { shopTrip = nil }
         Task {
             do {
                 try await actions.remove(meal.id, MealPlanActions.newID("remove"))
