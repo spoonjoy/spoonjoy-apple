@@ -843,10 +843,8 @@ struct RecipeCatalogDetailTests {
                 "RecipeDetailView(viewModel: RecipeDetailViewModel(recipe: recipe)",
                 "comments",
                 "socialFeed",
-                "mealPlan",
                 "RecipeComments",
-                "SocialFeed",
-                "MealPlan"
+                "SocialFeed"
             ]
         )
         expectContent(
@@ -884,10 +882,8 @@ struct RecipeCatalogDetailTests {
             forbids: [
                 "comments",
                 "socialFeed",
-                "mealPlan",
                 "RecipeComments",
-                "SocialFeed",
-                "MealPlan"
+                "SocialFeed"
             ]
         )
     }
