@@ -1,8 +1,8 @@
 name: v2 API recordings
 
-# Fails when docs/source/spoonjoy-v2-api-recordings no longer matches the responses spoonjoy-v2 records on its
-# main branch, or docs/source/spoonjoy-v2-ingredient-aisles.json or docs/source/spoonjoy-v2-cook-auto-timer.json no
-# longer matches its contract there. The daily run catches a v2 change even when no spoonjoy-apple pull request is open.
+# Fails when a copy of spoonjoy-v2's API recordings or contracts in docs/source differs from the spoonjoy-v2 commit it was
+# taken from, named in docs/source/spoonjoy-v2-commit.txt. It never compares with spoonjoy-v2's main, so nothing merged
+# there can fail a check here (#722): v2-news.yml looks for something newer and opens an issue.
 # This is a separate workflow because TestFlight publishes from the Native workflow's success on main.
 
 on:
@@ -10,8 +10,6 @@ on:
   push:
     branches:
       - main
-  schedule:
-    - cron: "17 13 * * *"
   workflow_dispatch:
 
 permissions:
@@ -26,27 +24,19 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
+      - name: Read which spoonjoy-v2 commit the copies are from
+        id: v2
+        run: echo "commit=$(cat docs/source/spoonjoy-v2-commit.txt)" >> "$GITHUB_OUTPUT"
       # One checkout, as GitHub's raw file server answers 503 too often for a download per file.
       - name: Check out spoonjoy-v2's recordings and contracts
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: spoonjoy/spoonjoy-v2
-          ref: main
+          ref: ${{ steps.v2.outputs.commit }}
           path: spoonjoy-v2
           sparse-checkout: |
             test/fixtures/native-api-recordings
             test/fixtures/native-contracts
           persist-credentials: false
-      - name: Compare with spoonjoy-v2 main
-        run: ruby scripts/check-v2-api-recordings.rb --source spoonjoy-v2/test/fixtures/native-api-recordings
-      - name: Compare the kitchen counter contract with spoonjoy-v2 main
-        # docs/source/spoonjoy-v2-kitchen-counter.json; runs whatever the step before found, so it reports on its own.
-        if: ${{ !cancelled() }}
-        run: ruby scripts/check-v2-kitchen-counter.rb --source spoonjoy-v2/test/fixtures/native-contracts/kitchen-counter.json
-      - name: Compare the ingredient aisle contract with spoonjoy-v2 main
-        if: ${{ !cancelled() }}
-        run: ruby scripts/check-v2-ingredient-aisles.rb --source spoonjoy-v2/test/fixtures/native-contracts/ingredient-aisles.json
-      - name: Compare the cook auto-timer contract with spoonjoy-v2 main
-        # Runs whatever the steps before found, so each copy reports on its own.
-        if: ${{ !cancelled() }}
-        run: ruby scripts/check-v2-cook-auto-timer.rb --source spoonjoy-v2/test/fixtures/native-contracts/cook-auto-timer.json
+      - name: Compare every copy with that commit
+        run: ruby scripts/v2-copies.rb check --source spoonjoy-v2

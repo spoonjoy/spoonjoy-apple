@@ -6,8 +6,8 @@ import Testing
 ///
 /// spoonjoy-v2 records these responses in `test/contracts/native-api-recordings.test.ts`, which drives
 /// v2's own route handlers with the request bodies this app sends. The copies in
-/// `docs/source/spoonjoy-v2-api-recordings` must match v2's main branch; `scripts/check-v2-api-recordings.rb`
-/// checks that in CI, and `ruby scripts/check-v2-api-recordings.rb --update` refreshes them.
+/// `docs/source/spoonjoy-v2-api-recordings` must match the v2 commit in `docs/source/spoonjoy-v2-commit.txt`.
+/// CI checks that, and `ruby scripts/v2-copies.rb update` refreshes both.
 @Suite("spoonjoy-v2 API recordings")
 struct V2APIRecordingContractTests {
     struct IndexEntry: Decodable, Equatable, Sendable {

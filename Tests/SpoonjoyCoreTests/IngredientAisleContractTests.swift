@@ -6,8 +6,8 @@ import Testing
 ///
 /// spoonjoy-v2 publishes its aisle rules and what they answer for each case in
 /// `test/fixtures/native-contracts/ingredient-aisles.json` (its `test/contracts/ingredient-aisles.test.ts`). The copy in
-/// `docs/source/spoonjoy-v2-ingredient-aisles.json` must match v2's main branch; `scripts/check-v2-ingredient-aisles.rb`
-/// checks that in CI, and `ruby scripts/check-v2-ingredient-aisles.rb --update` refreshes it.
+/// `docs/source/spoonjoy-v2-ingredient-aisles.json` must match the v2 commit in `docs/source/spoonjoy-v2-commit.txt`.
+/// CI checks that, and `ruby scripts/v2-copies.rb update` refreshes both.
 @Suite("spoonjoy-v2 ingredient aisles")
 struct IngredientAisleContractTests {
     struct Contract: Decodable {
