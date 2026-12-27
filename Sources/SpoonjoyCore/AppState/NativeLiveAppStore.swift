@@ -2616,7 +2616,8 @@ public final class NativeLiveAppStore: ObservableObject {
     /// A meal planned before the plan was ever read is sent only after trying to read it. If the answer is then lost,
     /// the server's copy can be told from meals that were already there.
     private func readMealPlanBeforeFirstAdd() async {
-        guard let snapshot = try? await dependencies.syncStore.loadSnapshot(),
+        guard dependencies.mealPlanTransport != nil,
+              let snapshot = try? await dependencies.syncStore.loadSnapshot(),
               snapshot.queue.mutations.contains(where: { $0.queueableKind == .planAddEntry }),
               MealPlanSync.savedPlan(in: snapshot)?.cursor == nil else {
             return
