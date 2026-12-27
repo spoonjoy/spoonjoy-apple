@@ -87,7 +87,7 @@ struct RecipeLayoutTests {
     static let chef = ChefSummary(id: "chef_me", username: "me")
     static let friend = ChefSummary(id: "chef_friend", username: "friend")
 
-    /// The web's cook-view test recipe: a cup of rice in each of two steps, the second using the first.
+    /// The web's cook-view test recipe: a cup of rice in each of two steps.
     static let rice = recipe(steps: [
         RecipeStep(id: "s1", stepNum: 1, stepTitle: "Cook", description: "Cook it.", duration: nil, ingredients: [
             RecipeIngredient(id: "i1", name: "rice", quantity: 1, unit: "cup"),
@@ -175,7 +175,7 @@ struct RecipeLayoutTests {
     // MARK: Mise en place
 
     @Test func listsEverythingToGetOutLineForLineAsTheWebDoes() throws {
-        #expect(Self.web.recipes.count == 6)
+        #expect(Self.web.recipes.count == 7)
         for recipe in Self.web.recipes {
             #expect(recipe.lists.count == 20)
             for list in recipe.lists {
@@ -199,6 +199,7 @@ struct RecipeLayoutTests {
         #expect(try lines(3, 1, "original") == ["salt, to taste", "pepper, to taste", "parmesan cheese, to taste", "50 g parmesan cheese", "olive oil, as needed"])
         #expect(try lines(3, 2, "us")[3] == "3 ½ oz parmesan cheese")
         #expect(try lines(4, 1, "original") == ["1 tsp salt", "salt, to taste"])
+        #expect(try lines(6, 0.5, "original").first == "⅝ cup flour")
     }
 
     // MARK: What each combination shows
