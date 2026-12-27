@@ -112,10 +112,9 @@ enum JourneyID {
     static let organizeTagField = "organize.tag.field"
     static let organizeCategoryField = "organize.category.field"
     static let organizeSave = "organize.save"
-    /// My Recipes' Filter button and its sheet: each name's row, its Leave out button, and the button that shows the list.
+    /// My Recipes' Filter button and its sheet: each name's row, and the button that shows the list.
     static let recipesFilter = "recipes.filter"
     static let filterHas = "filter.has"
-    static let filterLeaveOut = "filter.leaveOut"
     static let filterShow = "filter.show"
 
     /// "Log" in the detail page's actions menu, which opens the Cooks sheet; the sheet's "I cooked this" button and

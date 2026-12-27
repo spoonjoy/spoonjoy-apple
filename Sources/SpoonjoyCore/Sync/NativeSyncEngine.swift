@@ -4693,8 +4693,8 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
     }
 
     /// Files a recipe under what the cook picked. The change is a list of adds and removes, and the server takes whole
-    /// lists of names, so it is worked out from what the server has now: a rename, a merge or another change made
-    /// elsewhere meanwhile stands. If the recipe's list changes between the read and the write, it is read once more.
+    /// lists of names, so it is worked out from what the server has now: a rename or another change made elsewhere
+    /// meanwhile stands. If the recipe's list changes between the read and the write, it is read once more.
     private func sendRecipeOrganize(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
         guard let recipeID = mutation.recipeID, let change = mutation.organizerChange else {
             throw NativeQueuedMutationRequestError.missingField(NativeQueuedMutation.organizerChangeKey)
