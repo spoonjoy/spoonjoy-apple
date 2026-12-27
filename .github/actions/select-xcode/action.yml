@@ -9,7 +9,7 @@ runs:
         set -euo pipefail
         if [[ "${RUNNER_ENVIRONMENT:-github-hosted}" == "self-hosted" ]]; then
           # The local Mac (spoonjoy-local-mac) is shared with other work: never switch its system Xcode with sudo.
-          # This job alone uses the Mac's /Applications/Xcode.app; the version check below still holds it to 27.1+.
+          # Only this job's environment points at the Mac's /Applications/Xcode.app; the version check below still holds it to 27.1+.
           export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
         else

@@ -2,7 +2,7 @@
 
 # Picks where Native's Mac jobs run: Ari's Mac (the self-hosted runner labelled spoonjoy-local-mac) when it is up
 # and not too busy, otherwise a hosted xcode-27 runner. GitHub's runs-on can't say "whichever is free", so the "Mac
-# runner" job decides and they read its output. App bundle waits behind one run there, and a merge-queue run's behind
+# runner" job decides for App bundle, and the "Swift runner" job for the rest. App bundle waits behind one run there, and a merge-queue run's behind
 # two, so that a pull request's waiting build seldom sends the queue's to the hosted runners. In the day to 2026-12-25
 # 15:50Z no build here took over 10 minutes, and 8 sent to hosted runners because this Mac was busy were never placed.
 #
@@ -12,7 +12,7 @@
 #
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
 # <5-minute load>", written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted
-# runners. The job also counts this repository's unfinished runs with a job on the local label. Anything unexpected picks hosted.
+# runners. The job also counts this repository's other unfinished runs with a job on the local label. Anything unexpected picks hosted.
 #
 # Run: ruby scripts/pick-mac-runner.rb (in the workflow; tests in scripts/test/pick_mac_runner_test.rb)
 require "json"
@@ -96,12 +96,12 @@ module PickMacRunner
     JSON.parse(out)
   end
 
-  # This repository's unfinished runs with an unfinished job that asked for the local label.
-  def active_local_runs(repo)
+  # This repository's unfinished runs, but for this one, with an unfinished job that asked for the local label.
+  def active_local_runs(repo, own_run = nil)
     runs = %w[queued in_progress waiting pending requested].flat_map do |status|
       gh_json("repos/#{repo}/actions/runs?status=#{status}&per_page=100").flat_map { |page| page.fetch("workflow_runs") }
     end
-    runs.uniq { |run| run.fetch("id") }.count do |run|
+    runs.uniq { |run| run.fetch("id") }.reject { |run| run.fetch("id").to_s == own_run }.count do |run|
       jobs = gh_json("repos/#{repo}/actions/runs/#{run.fetch('id')}/jobs?filter=latest&per_page=100")
              .flat_map { |page| page.fetch("jobs") }
       jobs.any? { |job| ACTIVE_JOB_STATUSES.include?(job["status"]) && Array(job["labels"]).include?(LABEL) }
@@ -122,16 +122,18 @@ module PickMacRunner
     nil
   end
 
-  def main(env = ENV, out: $stdout)
+  # `swift` picks for the three Swift jobs instead of App bundle: a merge-queue run with no run ahead of it there.
+  def main(env = ENV, out: $stdout, swift: false)
     event = env.fetch("GITHUB_EVENT_NAME", "")
     ref = env.fetch("GITHUB_REF", "")
     active = nil
     run_started = nil
     payload = env["GITHUB_EVENT_PATH"] ? JSON.parse(File.read(env["GITHUB_EVENT_PATH"])) : {}
     trusted = trusted_event?(event, ref, repo: env["GITHUB_REPOSITORY"], payload: payload)
+    trusted &&= event == "merge_group" if swift
     if trusted
       begin
-        active = active_local_runs(env.fetch("GITHUB_REPOSITORY"))
+        active = active_local_runs(env.fetch("GITHUB_REPOSITORY"), env["GITHUB_RUN_ID"])
       rescue StandardError => e
         out.puts "Couldn't count runs on the local Mac (#{e.message}); picking hosted."
       end
@@ -139,15 +141,15 @@ module PickMacRunner
     end
     runner, reason = choose(trusted: trusted, heartbeat: env["SPOONJOY_LOCAL_MAC"], now: Time.now.to_i,
                             active_local_runs: active, run_started: run_started, merge_queue: event == "merge_group")
-    out.puts "App bundle runs on #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}: #{reason}."
-    swift = event == "merge_group" && runner == "local" && active.zero? ? "local" : "hosted"
-    out.puts "The Swift jobs run on #{swift == 'local' ? 'the local Mac too' : 'hosted runners'}."
-    File.open(env["GITHUB_OUTPUT"], "a") { |file| file.puts "mac=#{runner}", "swift=#{swift}" } if env["GITHUB_OUTPUT"]
+    runner, reason = "hosted", "#{active} run(s) ahead of it on the local Mac" if swift && runner == "local" && active.positive?
+    jobs = swift ? "Swift jobs" : "App bundle"
+    out.puts "#{jobs}: #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}, #{reason}."
+    File.open(env["GITHUB_OUTPUT"], "a") { |file| file.puts "mac=#{runner}" } if env["GITHUB_OUTPUT"]
     if env["GITHUB_STEP_SUMMARY"]
-      File.open(env["GITHUB_STEP_SUMMARY"], "a") { |file| file.puts "App bundle: **#{runner}**, #{reason}. Swift jobs: **#{swift}**." }
+      File.open(env["GITHUB_STEP_SUMMARY"], "a") { |file| file.puts "#{jobs}: **#{runner}**, #{reason}." }
     end
     runner
   end
 end
 
-PickMacRunner.main if $PROGRAM_NAME == __FILE__
+PickMacRunner.main(swift: ARGV == ["swift"]) if $PROGRAM_NAME == __FILE__
