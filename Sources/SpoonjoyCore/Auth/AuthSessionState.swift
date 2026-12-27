@@ -15,6 +15,20 @@ public enum AuthSessionState: Equatable, Sendable {
     case refreshRequired(refreshToken: String)
 }
 
+/// Who a session belongs to, as far as this device knows. It stays the same when the tokens are replaced.
+public struct SignedInPerson: Equatable, Sendable {
+    let accountID: String?
+    let signInID: String?
+
+    /// The same account, or the same sign-in when a sync hasn't named both accounts yet.
+    func isSame(as other: SignedInPerson) -> Bool {
+        if let accountID, let otherAccountID = other.accountID {
+            return accountID == otherAccountID
+        }
+        return signInID == other.signInID
+    }
+}
+
 public struct AuthSession: Equatable, Codable, Sendable {
     private static let bearerTokenType = "Bearer"
     private static let requiredScopes: Set<String> = Set(NativeAuthSession.requiredSessionScopes)
@@ -33,6 +47,10 @@ public struct AuthSession: Equatable, Codable, Sendable {
     /// everyone using the app shares, it tells one person from the next on the same device. Nil for a session stored
     /// before the app kept it.
     public let signInID: String?
+
+    var person: SignedInPerson {
+        SignedInPerson(accountID: accountID, signInID: signInID)
+    }
 
     /// Whose saved work this is: the account, or this sign-in until a sync has named the account.
     public var savedWorkOwner: String {

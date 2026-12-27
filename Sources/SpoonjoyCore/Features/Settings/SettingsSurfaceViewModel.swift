@@ -596,11 +596,12 @@ public struct SettingsSurfaceViewModel: Sendable {
         accountNotLoaded: Bool = false,
         sessionEnded: Bool = false,
         unclaimedChanges: NativeUnclaimedChanges = .none,
-        unnamedSession: AuthSession? = nil
+        unnamedSession: AuthSession? = nil,
+        hasDrafts: Bool = false
     ) {
         self.data = data
         unclaimedChangesNotes = unclaimedChanges.notes
-        signOutConfirmation = SettingsAccountStatus.signOutConfirmation + Self.unsentChangesNote(count: queuedMutations.count, unnamedSession: unnamedSession)
+        signOutConfirmation = SettingsAccountStatus.signOutConfirmation + Self.unsentChangesNote(count: queuedMutations.count, hasDrafts: hasDrafts, unnamedSession: unnamedSession)
         let hasAccount = data.account != nil
         accountStatus = if sessionEnded {
             .sessionEnded
@@ -715,14 +716,21 @@ public struct SettingsSurfaceViewModel: Sendable {
         )
     }
 
-    static func unsentChangesNote(count: Int, unnamedSession: AuthSession?) -> String {
-        guard count > 0, let unnamedSession else {
+    static func unsentChangesNote(count: Int, hasDrafts: Bool = false, unnamedSession: AuthSession?) -> String {
+        guard let unnamedSession else {
             return ""
         }
-        let unsent = " \(count) \(count == 1 ? "change hasn't" : "changes haven't") been sent yet."
-        return unsent + (AuthSession.canSignInAgain(asOwner: unnamedSession.unnamedQueueOwner)
-            ? " Sign in the same way again to send \(count == 1 ? "it" : "them")."
-            : " Once you sign out, Spoonjoy can't send \(count == 1 ? "it" : "them").")
+        let canReturn = AuthSession.canSignInAgain(asOwner: unnamedSession.unnamedQueueOwner)
+        var note = ""
+        if count > 0 {
+            note = " \(count) \(count == 1 ? "change hasn't" : "changes haven't") been sent yet." + (canReturn
+                ? " Sign in the same way again to send \(count == 1 ? "it" : "them")."
+                : " Once you sign out, Spoonjoy can't send \(count == 1 ? "it" : "them").")
+        }
+        if hasDrafts, !canReturn {
+            note += " Once you sign out, you can't open your drafts again."
+        }
+        return note
     }
 
     private static func accountMutations(_ mutations: [NativeQueuedMutation]) -> [NativeQueuedMutation] {

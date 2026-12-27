@@ -346,12 +346,24 @@ public struct NativeQueueUpdate: Sendable {
     public let queue: NativeMutationQueue
     public let upsertingCachedRecords: [NativeSyncCachedRecord]
     public let deletingCachedRecordKeys: Set<String>
+    /// The sign-in whose edits `queue` has taken over. The same save empties its own entry.
+    let takingOverFrom: String?
 
     public init(
         queue: NativeMutationQueue,
         upsertingCachedRecords: [NativeSyncCachedRecord] = [],
         deletingCachedRecordKeys: Set<String> = []
     ) {
+        self.init(queue: queue, upsertingCachedRecords: upsertingCachedRecords, deletingCachedRecordKeys: deletingCachedRecordKeys, takingOverFrom: nil)
+    }
+
+    init(
+        queue: NativeMutationQueue,
+        upsertingCachedRecords: [NativeSyncCachedRecord] = [],
+        deletingCachedRecordKeys: Set<String> = [],
+        takingOverFrom: String?
+    ) {
+        self.takingOverFrom = takingOverFrom
         self.queue = queue
         self.upsertingCachedRecords = upsertingCachedRecords
         self.deletingCachedRecordKeys = deletingCachedRecordKeys
@@ -612,6 +624,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
             enterScope(accountID: accountID, environment: environment)
         }
         let update = try transform(snapshot(queue: queue))
+        parkedQueues = NativeMutationQueueParking.emptying(update.takingOverFrom, environment: environment, in: parkedQueues)
         commit(update.queue, upsertingCachedRecords: update.upsertingCachedRecords, deletingCachedRecordKeys: update.deletingCachedRecordKeys)
         return NativeQueueUpdate(
             queue: queue,
@@ -866,6 +879,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             queue = try resolved(queue)
         }
         let update = try transform(snapshot())
+        parkedQueues = NativeMutationQueueParking.emptying(update.takingOverFrom, environment: environment, in: parkedQueues)
         try commit(update.queue, upsertingCachedRecords: update.upsertingCachedRecords, deletingCachedRecordKeys: update.deletingCachedRecordKeys)
         return NativeQueueUpdate(
             queue: queue,

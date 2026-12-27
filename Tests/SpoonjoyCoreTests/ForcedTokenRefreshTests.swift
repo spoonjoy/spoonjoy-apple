@@ -155,6 +155,25 @@ struct ForcedTokenRefreshTests {
         }
     }
 
+    @Test("a request refused for one person never gets the session of someone who signed in since", arguments: [false, true])
+    func anotherPersonsSessionIsNotHandedBack(signsInDuringTheRefresh: Bool) async throws {
+        let vault = InMemoryTokenVault()
+        let ari = try Self.session()
+        let bo = try AuthSession(
+            clientID: "cm_client_id", accessToken: "sj_bo", refreshToken: "refresh_bo", tokenType: "Bearer",
+            expiresAt: Self.now.addingTimeInterval(900), scope: NativeAuthSession.defaultScope, signInID: "password-bo"
+        )
+        try await vault.saveSession(signsInDuringTheRefresh ? ari : bo)
+        let coordinator = RefreshCoordinator(vault: vault) { _, _ in
+            try await vault.saveSession(bo)
+            throw Self.refusal(reason: nil)
+        }
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await coordinator.sessionAfterRejecting(accessToken: ari.accessToken, of: ari.person, at: Self.now)
+        }
+        #expect(try await vault.loadSession() == bo)
+    }
+
     @Test("the native repository forces the refresh with its own clock")
     func repositoryForcesTheRefresh() async throws {
         let vault = InMemoryTokenVault()

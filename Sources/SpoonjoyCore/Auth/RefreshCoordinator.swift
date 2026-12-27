@@ -133,8 +133,14 @@ public actor RefreshCoordinator {
     /// revoked that token before its stored expiry, so it is refreshed even when it still looks valid. When the
     /// stored token already differs, another caller has replaced it, and that session is used without a second
     /// refresh; callers that hit 401 together share one refresh.
-    public func sessionAfterRejecting(accessToken rejectedAccessToken: String?, at date: Date) async throws -> AuthSession {
-        try await validSession(at: date, rejectedAccessToken: rejectedAccessToken, rotationRetriesLeft: 1)
+    ///
+    /// `person` is who the refused request was made for. When someone else has signed in since, there is no session for it.
+    public func sessionAfterRejecting(
+        accessToken rejectedAccessToken: String?,
+        of person: SignedInPerson? = nil,
+        at date: Date
+    ) async throws -> AuthSession {
+        try await validSession(at: date, rejectedAccessToken: rejectedAccessToken, of: person, rotationRetriesLeft: 1)
     }
 
     /// A refresh that loses a rotation race hands back the newer stored session, which may itself need a
@@ -142,9 +148,11 @@ public actor RefreshCoordinator {
     private func validSession(
         at date: Date,
         rejectedAccessToken: String?,
+        of person: SignedInPerson? = nil,
         rotationRetriesLeft: Int
     ) async throws -> AuthSession {
-        guard let session = try await storedSession() else {
+        let isTheirs = { (session: AuthSession) in person?.isSame(as: session.person) ?? true }
+        guard let session = try await storedSession(), isTheirs(session) else {
             throw TokenRefreshError.missingSession
         }
 
@@ -157,6 +165,10 @@ public actor RefreshCoordinator {
         }
 
         let refreshed = try await refreshedSession(from: session, at: date)
+        // The refresh can hand back a session stored meanwhile, by whoever signed in.
+        guard isTheirs(refreshed) else {
+            throw TokenRefreshError.missingSession
+        }
         if case .authenticated = refreshed.state(at: date) {
             return refreshed
         }
@@ -166,6 +178,7 @@ public actor RefreshCoordinator {
         return try await validSession(
             at: date,
             rejectedAccessToken: rejectedAccessToken,
+            of: person,
             rotationRetriesLeft: rotationRetriesLeft - 1
         )
     }

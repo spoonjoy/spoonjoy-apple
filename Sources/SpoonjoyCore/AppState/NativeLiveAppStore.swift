@@ -478,7 +478,8 @@ public struct NativeShellContentState {
             accountNotLoaded: true,
             sessionEnded: sessionEnded,
             unclaimedChanges: unclaimedChanges,
-            unnamedSession: authSessionState.session.flatMap { $0.accountID == nil ? $0 : nil }
+            unnamedSession: authSessionState.session.flatMap { $0.accountID == nil ? $0 : nil },
+            hasDrafts: captureDraft != nil || !spoonCookLogDraftsByRecipeID.isEmpty
         )
     }
 
@@ -1898,12 +1899,21 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public var syncTriggerCoordinator: NativeSyncTriggerCoordinator {
-        dependencies.syncTriggerCoordinator.scoped(
+        syncCoordinator(for: currentContentState.authSessionState)
+    }
+
+    /// A sync's token and the owner of the changes it sends come from the same session, so they are always one person's.
+    private func syncCoordinator(for authSessionState: NativeAuthSessionState) -> NativeSyncTriggerCoordinator {
+        var configuration = configuration
+        if case .authenticated(let session) = authSessionState {
+            configuration = APIClientConfiguration(baseURL: configuration.baseURL, session: session)
+        }
+        return dependencies.syncTriggerCoordinator.scoped(
             configuration: configuration,
             scope: NativeSyncExecutionScope(
-                expectedAccountID: trustedAccountID(for: currentContentState.authSessionState),
+                expectedAccountID: trustedAccountID(for: authSessionState),
                 environment: cacheEnvironment,
-                unnamedOwner: currentContentState.authSessionState.session?.unnamedQueueOwner
+                unnamedOwner: authSessionState.session?.unnamedQueueOwner
             )
         )
     }
@@ -2301,7 +2311,6 @@ public final class NativeLiveAppStore: ObservableObject {
     public func switchEnvironment(_ environment: NativeCacheEnvironment) async {
         shoppingMutationCoordinator.resetScope()
         cacheEnvironment = environment
-        configuration = APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: configuration.bearerToken)
         let authSessionState = currentContentState.authSessionState
         apply(.restoringCache(emptyContent(authSessionState: authSessionState, display: .stale(domain: .accountBootstrap))))
 
@@ -2658,10 +2667,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Sends a change made online. `change` is the same change as the queue would hold it.
     public func executeRecipeEditorRequest(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
         let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         let refresher = NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
@@ -2705,10 +2711,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// be uploaded to it.
     public func executeRecipeCreateRequest(_ request: APIRequestBuilder) async throws -> String? {
         let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         let refresher = NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
@@ -2725,10 +2728,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     private func send(_ request: APIRequestBuilder) async throws {
         let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         let refresher = NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
@@ -2739,10 +2739,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
         let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         let refresher = NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
@@ -2758,10 +2755,7 @@ public final class NativeLiveAppStore: ObservableObject {
         responseHandling: SettingsActionResponseHandling
     ) async throws -> SettingsActionOutcome? {
         let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         let refresher = NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
@@ -2810,7 +2804,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 configuration: configuration,
                 decode: AccountDeletionResult.self
             )
-            try await signOutLocallyAfterAccountDeletion()
+            try await signOutLocallyAfterAccountDeletion(of: session)
             return .deletedAccount(envelope.data)
         case .captureChefBlocks:
             let envelope = try await transport.send(
@@ -2824,10 +2818,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     public func executeCaptureImportRequest(_ request: APIRequestBuilder) async throws -> RecipeImportResponse {
         let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         let refresher = NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
@@ -3073,12 +3064,12 @@ public final class NativeLiveAppStore: ObservableObject {
     /// has nothing left to do. Wipe what this device kept for the account (the queue of changes waiting to sync,
     /// which can never be sent now, the durable cache and the app-state snapshot), then sign out locally, which
     /// also clears the system search index.
-    private func signOutLocallyAfterAccountDeletion() async throws {
+    private func signOutLocallyAfterAccountDeletion(of session: AuthSession) async throws {
         sessionExpired = false
         // Drop whatever a sync already running finishes, so it cannot write the deleted account back after the wipe.
         authGeneration += 1
         queueVersion += 1
-        await wipeLocalAccountStores(of: currentContentState.authSessionState)
+        await wipeLocalAccountStores(of: .authenticated(session))
         try await performSettingsSessionOperation(.signOutLocally)
     }
 
@@ -3204,11 +3195,8 @@ public final class NativeLiveAppStore: ObservableObject {
         return discarded
     }
 
-    /// The account and environment that new queue entries belong to. Before the server confirms the account (a fresh
-    /// sign-in has no account id until its first sync), there is no account: the store keeps those edits apart, without
-    /// touching the stored account's queue, and they join the account that sync confirms. Signed out, there is no
-    /// session at all, so edits get no scope and never join whichever account signs in next.
     /// Whose queue a change made now goes into: the account's, or this sign-in's until a sync has named the account.
+    /// Signed out, there is no session at all, so edits get no scope and never join whichever account signs in next.
     private func currentQueueScope() -> (accountID: String?, environment: NativeCacheEnvironment?) {
         guard let session = currentContentState.authSessionState.session else {
             return (nil, nil)
@@ -3369,8 +3357,15 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
         let reconciler = CookSessionReconciler(client: dependencies.cookSessionClient(
-            APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: session.accessToken)
+            APIClientConfiguration(baseURL: configuration.baseURL, session: session)
         ))
+        // Someone else may sign in while the server answers. Progress is read, sent and saved for one person only.
+        let isStillTheirs = { [self] in
+            currentContentState.authSessionState.session.map { $0.person.isSame(as: session.person) } ?? false
+        }
+        guard isStillTheirs() else {
+            return
+        }
         let pulls = cookPullRecipeIDs
         var recipeIDs = pulls
         if let snapshot = try? scopedAppSnapshot(appStateStore) {
@@ -3399,6 +3394,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 pull: pulls.contains(recipeID),
                 bounds: progress.syncBounds
             )
+            guard isStillTheirs() else {
+                return
+            }
 
             switch result.outcome {
             case .synced:
@@ -3870,6 +3868,10 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         let record = try loadOrCreateCacheSnapshot(authSessionState: authSessionState)
+        // A change made while the first sync was finishing is still under the sign-in's name.
+        if let session = authSessionState.session, let accountID = session.accountID {
+            try? await dependencies.syncStore.giveEdits(of: session.unnamedQueueOwner, to: accountID, environment: cacheEnvironment)
+        }
         let syncSnapshot = try await scopedSyncSnapshot(authSessionState: authSessionState)
         let unclaimedChanges = try await dependencies.syncStore.loadSnapshot()
             .unclaimedChanges(besides: authSessionState.session, environment: cacheEnvironment)
@@ -3994,6 +3996,7 @@ public final class NativeLiveAppStore: ObservableObject {
         trigger: NativeSyncTriggerEvent
     ) async throws {
         do {
+        let syncTriggerCoordinator = syncCoordinator(for: .authenticated(session))
         let report = try await syncTriggerCoordinator.handle(trigger)
         for request in report.shoppingEntityPurgeRequests {
             await purgeShoppingEntityIdentifiers(
@@ -4185,7 +4188,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let result = try await settingsSurfaceFetch(
             accountID,
             cacheEnvironment,
-            configuration,
+            authSessionState.session.map { APIClientConfiguration(baseURL: configuration.baseURL, session: $0) } ?? configuration,
             NativeDurableCache(records: currentSnapshot.records),
             grantedScopes(for: authSessionState)
         )
@@ -4430,11 +4433,8 @@ public final class NativeLiveAppStore: ObservableObject {
             return .authenticated(session)
         }
 
-        let boundSession = try await dependencies.authSessionRepository.bindAccountID(accountID)
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: boundSession.accessToken
-        )
+        let boundSession = try await dependencies.authSessionRepository.bindAccountID(accountID, to: session)
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: boundSession)
         return .authenticated(boundSession)
     }
 
@@ -4443,10 +4443,7 @@ public final class NativeLiveAppStore: ObservableObject {
         case .signedOut:
             configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
         case .authenticated(let session), .refreshRequired(let session):
-            configuration = APIClientConfiguration(
-                baseURL: dependencies.configuration.baseURL,
-                bearerToken: session.accessToken
-            )
+            configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         }
     }
 
@@ -4460,10 +4457,7 @@ public final class NativeLiveAppStore: ObservableObject {
         case .authenticated, .refreshRequired:
             let session = try await dependencies.authSessionRepository.validSession()
             sessionExpired = false
-            configuration = APIClientConfiguration(
-                baseURL: dependencies.configuration.baseURL,
-                bearerToken: session.accessToken
-            )
+            configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
             return .authenticated(session)
         }
     }
@@ -4670,8 +4664,8 @@ public struct NativeAuthSessionAPIRefresher: APIAuthenticationRefresher {
         after _: APIError,
         configuration: APIClientConfiguration
     ) async throws -> APIClientConfiguration {
-        let session = try await authSessionRepository.sessionAfterRejecting(accessToken: configuration.bearerToken)
-        return APIClientConfiguration(baseURL: baseURL, bearerToken: session.accessToken)
+        let session = try await authSessionRepository.sessionAfterRejecting(accessToken: configuration.bearerToken, of: configuration.person)
+        return APIClientConfiguration(baseURL: baseURL, session: session)
     }
 }
 

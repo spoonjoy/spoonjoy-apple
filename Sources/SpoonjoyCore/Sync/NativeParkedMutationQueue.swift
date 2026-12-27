@@ -80,6 +80,11 @@ enum NativeMutationQueueParking {
         return replacing(accountID: owner, environment: environment, with: queue, in: parked)
     }
 
+    /// Drops the entry of a sign-in whose edits an account has just taken over.
+    static func emptying(_ owner: String?, environment: NativeCacheEnvironment?, in parked: [NativeParkedMutationQueue]) -> [NativeParkedMutationQueue] {
+        owner.map { replacing(accountID: $0, environment: environment, with: NativeMutationQueue(), in: parked) } ?? parked
+    }
+
     /// Takes the edits parked for exactly this account and environment out of `parked`.
     static func taking(
         accountID: String?,
@@ -190,18 +195,14 @@ public struct NativeUnclaimedChanges: Equatable, Sendable {
 }
 
 extension NativeSyncStore {
-    /// Gives an account the edits filed under the sign-in a sync has just named it for. They are saved for the account
-    /// first, so an app closed in between leaves a second copy, never none; the server takes an edit only once.
+    /// Gives an account the edits filed under the sign-in a sync has named it for, in one save, oldest first.
     func giveEdits(of owner: String, to accountID: String, environment: NativeCacheEnvironment?) throws {
-        let edits = try loadSnapshot().queue(accountID: owner, environment: environment)
-        guard !edits.mutations.isEmpty else {
+        guard try !loadSnapshot().queue(accountID: owner, environment: environment).mutations.isEmpty else {
             return
         }
         try updateQueue(accountID: accountID, environment: environment) { snapshot in
-            NativeQueueUpdate(queue: NativeMutationQueueParking.merged([snapshot.queue, edits]))
-        }
-        try updateQueue(accountID: owner, environment: environment) { _ in
-            NativeQueueUpdate(queue: NativeMutationQueue())
+            let edits = snapshot.queue(accountID: owner, environment: environment)
+            return NativeQueueUpdate(queue: NativeMutationQueueParking.interleaved(snapshot.queue, edits), takingOverFrom: owner)
         }
     }
 }

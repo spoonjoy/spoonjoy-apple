@@ -56,6 +56,116 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent.count == 3)
     }
 
+    @Test("when someone else signs in while the server refuses a request, that request is not sent again as them", arguments: [true, false], [true, false])
+    func refusedRequestStaysItsMakers(named: Bool, aChange: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: !named)
+        await phone.server.fail(with: URLError(.badServerResponse))
+        _ = try await phone.app.queueMutations([Self.milk(), try Self.diaryImport()])
+        await phone.app.bootstrap()
+
+        await phone.server.answer(for: "chef_ari")
+        await phone.server.refuse(aChange: aChange) { [weak phone] in
+            _ = try await phone?.changeHands(to: "chef_bo")
+        }
+        await phone.app.bootstrap()
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(await phone.server.sent.isEmpty)
+        try await phone.signOut()
+
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent == ["chef_ari: cm_milk", "chef_ari: cm_import"])
+    }
+
+    @Test("a sync that names the account after someone else has signed in doesn't give them its name")
+    func lateNameIsNotTheNextPersons() async throws {
+        let phone = try await Self.phoneWithWaitingChanges()
+        defer { phone.erase() }
+        await phone.server.answer(for: "chef_ari")
+        let repository = phone.app.authSessionRepository
+        let ari = try #require(try await phone.vault.loadSession())
+        try await phone.changeHands(to: "chef_bo").value
+        await #expect(throws: TokenRefreshError.missingSession) {
+            _ = try await repository.bindAccountID("chef_ari", to: ari)
+        }
+        #expect(try await phone.vault.loadSession()?.accountID != "chef_ari")
+    }
+
+    @Test("cook progress that comes back after someone else signed in is not put in their kitchen")
+    func cookProgressStaysItsCooks() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        let cookServer = FakeCookServer()
+        phone.cookServers = ["chef_ari": cookServer]
+        try phone.launch()
+        // Both cook the same recipe. Bo is still on its first step.
+        try await phone.signIn(as: "chef_bo", thenOffline: true)
+        phone.app.recordCookProgress(CookModeProgress(recipeID: "soup", stepIDs: ["step_1", "step_2"], startedAt: Self.madeAt))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCookProgress(CookModeProgress(recipeID: "soup", stepIDs: ["step_1", "step_2"], startedAt: Self.madeAt))
+        await phone.app.requestCookSync().value
+        await cookServer.seed(recipeID: "soup", progress: CookSyncProgress(activeStepIndex: 1, scaleFactor: 1, checkedIngredientIDs: [], checkedStepOutputIDs: []), revision: 4)
+
+        await cookServer.holdNextRead()
+        phone.app.cookModeOpened(recipeID: "soup")
+        await cookServer.waitUntilReadIsHeld()
+        try await phone.changeHands(to: "chef_bo").value
+        async let kitchen: Void = phone.app.bootstrap()
+        while phone.content.trustedAccountID != "chef_bo" {
+            await Task.yield()
+        }
+        await cookServer.releaseRead()
+        await kitchen
+        await phone.app.waitForSync()
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        #expect(phone.content.cookProgressByRecipeID["soup"]?.activeStepIndex == 0)
+    }
+
+    @Test("a change made while the first sync finishes is in sight at once, even if the connection goes again")
+    func changeDuringTheFirstSync() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordCaptureDraft(CaptureDraft(id: "page", source: .text, rawText: "Soup", imageAssetIdentifier: nil, createdAt: Self.madeAt))
+        phone.duringFirstSync = {
+            await phone.server.fail(with: URLError(.badServerResponse))
+            _ = try? await phone.app.queueMutations([Self.milk()])
+        }
+        await phone.reconnect(as: "chef_ari")
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(phone.content.queuedMutations.map(\.clientMutationID) == ["cm_milk"])
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.queuedMutations.map(\.clientMutationID) == ["cm_milk"])
+        await phone.reconnect(as: "chef_ari")
+        #expect(await phone.server.sent == ["chef_ari: cm_milk"])
+    }
+
+    @Test("changes handed over go out in the order they were made")
+    func handOverKeepsTheOrderThingsWereDone() async throws {
+        let store = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+        let added = { (id: String, minute: Int) in
+            NativeQueuedMutation.shoppingAddItem(name: id, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: id, createdAt: "2026-10-09T08:0\(minute):00.000Z")
+        }
+        try await store.appendMutations([added("second", 2)], accountID: "unbound:password-ari", environment: .production)
+        try await store.appendMutations([added("first", 1), added("third", 3)], accountID: "chef_ari", environment: .production)
+        try await store.giveEdits(of: "unbound:password-ari", to: "chef_ari", environment: .production)
+        #expect(await store.loadSnapshot().queue.mutations.map(\.clientMutationID) == ["first", "second", "third"])
+    }
+
+    @Test("a sync the screen starts by itself sends the waiting changes as their maker too")
+    func screensOwnSync() async throws {
+        let phone = try await Self.phoneWithWaitingChanges()
+        defer { phone.erase() }
+        await phone.server.answer(for: "chef_ari")
+        try await phone.app.syncTriggerCoordinator.handle(.foreground)
+        #expect(await phone.server.sent == ["chef_ari: cm_milk", "chef_ari: cm_import"])
+    }
+
     @Test("the person who made a change still sees it waiting after a relaunch, and nobody else's kitchen")
     func waitingChangesStayInSight() async throws {
         let phone = try await Self.phoneWithWaitingChanges()
@@ -113,17 +223,24 @@ struct ChangesBeforeFirstSyncTests {
         #expect(try String(contentsOf: phone.syncFile, encoding: .utf8).contains("Gran's secret soup"))
     }
 
-    @Test("an app closed before its sync could hand the changes over sends them at the next one, once")
-    func handOverIsNotLost() async throws {
-        let store = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+    @Test("handing changes over is one save, and a change handed over twice is there once")
+    func handOverIsOneStep() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-hand-over-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("native-sync-store.json")
+        let store = try FileBackedNativeSyncStore(fileURL: file)
         try await store.appendMutations([Self.milk()], accountID: "unbound:password-ari", environment: .production)
-        // The first of the two saves happened, then the app was closed.
-        try await store.appendMutations([Self.milk()], accountID: "chef_ari", environment: .production)
         try await store.giveEdits(of: "unbound:password-ari", to: "chef_ari", environment: .production)
+        // Whenever the app is closed, the file has the change once, under one name.
+        let saved = try await FileBackedNativeSyncStore(fileURL: file).loadSnapshot()
+        #expect(saved.accountID == "chef_ari")
+        #expect(saved.queue.mutations.map(\.clientMutationID) == ["cm_milk"])
+        #expect(saved.parkedQueues.isEmpty)
+        // Handed over twice, it is still there once.
+        try await store.appendMutations([Self.milk()], accountID: "unbound:password-ari", environment: .production)
         try await store.giveEdits(of: "unbound:password-ari", to: "chef_ari", environment: .production)
-        let snapshot = await store.loadSnapshot()
-        #expect(snapshot.queue.mutations.map(\.clientMutationID) == ["cm_milk"])
-        #expect(snapshot.parkedQueues.isEmpty)
+        #expect(try await store.loadSnapshot().queue.mutations.map(\.clientMutationID) == ["cm_milk"])
     }
 
     @Test("when a sign-in is ended everywhere before any sync, its changes leave this device and nobody else's do")
@@ -158,6 +275,8 @@ struct ChangesBeforeFirstSyncTests {
         let session = try AuthSession(clientID: "client", accessToken: "a", refreshToken: "r", tokenType: "Bearer", expiresAt: .distantFuture, scope: NativeAuthSession.defaultScope, signInID: signInID)
         #expect(SettingsSurfaceViewModel.unsentChangesNote(count: 1, unnamedSession: session) == " \(said)")
         #expect(SettingsSurfaceViewModel.unsentChangesNote(count: 0, unnamedSession: session).isEmpty)
+        let drafts = SettingsSurfaceViewModel.unsentChangesNote(count: 1, hasDrafts: true, unnamedSession: session)
+        #expect(drafts == " \(said)" + (signInID == "5B7C" ? " Once you sign out, you can't open your drafts again." : ""))
         #expect(SettingsSurfaceViewModel.unsentChangesNote(count: 1, unnamedSession: nil).isEmpty)
     }
 }

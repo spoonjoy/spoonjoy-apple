@@ -137,7 +137,7 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
                 using: authenticationRefresher,
                 after: error,
                 apiError: apiError,
-                configuration: APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: sent.token)
+                configuration: configuration.carrying(sent.token)
             )
             guard let bearerToken = refreshedConfiguration.bearerToken else {
                 throw error

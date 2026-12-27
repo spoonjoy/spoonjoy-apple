@@ -15,8 +15,51 @@ struct DraftsBeforeFirstSyncTests {
         /// Every change taken, and the account it was taken as.
         private(set) var sent: [String] = []
 
-        func record(_ mutation: NativeQueuedMutation) {
-            sent.append("\(account): \(mutation.clientMutationID)")
+        /// What happens while the server refuses the next request's token, before the app asks for a new one.
+        private var duringRefusal: (@Sendable () async throws -> Void)?
+
+        func record(_ mutation: NativeQueuedMutation, token: String?) {
+            sent.append("\(Self.account(of: token)): \(mutation.clientMutationID)")
+        }
+
+        /// Whether it waits for a change to be sent, or takes the sync's first read.
+        private var refusesAChange = false
+
+        func refuse(aChange: Bool, while action: @escaping @Sendable () async throws -> Void) {
+            refusesAChange = aChange
+            duringRefusal = action
+        }
+
+        func takeRefusal(ofAChange: Bool) -> (@Sendable () async throws -> Void)? {
+            guard ofAChange == refusesAChange else {
+                return nil
+            }
+            defer { duringRefusal = nil }
+            return duringRefusal
+        }
+
+        /// Tokens the server takes no more, because their owner signed out.
+        private var endedTokens = Set<String?>()
+
+        func end(token: String?) {
+            endedTokens.insert(token)
+        }
+
+        func refuses(_ token: String?) -> Bool {
+            endedTokens.contains(token)
+        }
+
+        private var signIns = 0
+
+        /// The tokens of whoever signs in now. They name the account, as the server alone can tell.
+        func tokens() -> OAuthTokenResponse {
+            let account = account.trimmingCharacters(in: .whitespaces)
+            signIns += 1
+            return OAuthTokenResponse(accessToken: "sj_\(signIns)_\(account)", refreshToken: "refresh_\(signIns)_\(account)", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
+        }
+
+        static func account(of token: String?) -> String {
+            token?.split(separator: "_", maxSplits: 2).last.map(String.init) ?? "nobody"
         }
 
         func answer(for account: String) {
@@ -24,17 +67,22 @@ struct DraftsBeforeFirstSyncTests {
             failure = nil
         }
 
+        /// Whether a sync has got through since the connection last went.
+        private(set) var hasAnswered = false
+
         func fail(with error: any Error) {
             failure = error
+            hasAnswered = false
         }
 
-        func sync() throws -> NativeSyncBootstrapResult {
+        func sync(token: String?) throws -> NativeSyncBootstrapResult {
             if let failure {
                 throw failure
             }
+            hasAnswered = true
             return .syncData(NativeSyncData(
                 freshness: NativeSyncFreshness(
-                    accountID: account,
+                    accountID: Self.account(of: token),
                     environment: .production,
                     schemaVersion: 1,
                     sourceEndpoint: "/api/v1/me/sync",
@@ -50,13 +98,27 @@ struct DraftsBeforeFirstSyncTests {
 
     private struct Transport: NativeSyncTransport {
         let server: Server
+        let refresher: NativeAuthSessionAPIRefresher
 
-        func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
-            try await server.sync()
+        func bootstrap(request _: APIRequest, configuration: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+            try await server.sync(token: tokenTaken(from: configuration, ofAChange: false))
         }
 
-        func send(_ mutation: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
-            await server.record(mutation)
+        /// The token the request ends up with: a refused one is replaced once, as `URLSessionAPITransport` does.
+        private func tokenTaken(from configuration: APIClientConfiguration, ofAChange: Bool) async throws -> String? {
+            if let duringRefusal = await server.takeRefusal(ofAChange: ofAChange) {
+                await server.end(token: configuration.bearerToken)
+                try await duringRefusal()
+            }
+            guard await server.refuses(configuration.bearerToken) else {
+                return configuration.bearerToken
+            }
+            let refusal = APIError(requestID: "req", code: "invalid_token", message: "Refused", status: 401)
+            return try await refresher.refreshedConfiguration(after: refusal, configuration: configuration).bearerToken
+        }
+
+        func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+            await server.record(mutation, token: try await tokenTaken(from: configuration, ofAChange: true))
             return .success(serverRevision: .updatedAt(mutation.createdAt))
         }
     }
@@ -67,9 +129,11 @@ struct DraftsBeforeFirstSyncTests {
         let directory: URL
         let vault = InMemoryTokenVault()
         let server = Server()
+        /// The server's cook progress, for each account it takes any from.
+        var cookServers: [String: FakeCookServer] = [:]
         private(set) var app: NativeLiveAppStore!
         /// What the person does while the first sync is still finishing, as Spotlight drops the drafts it knew before it.
-        var duringFirstSync: (@MainActor () -> Void)?
+        var duringFirstSync: (@MainActor () async -> Void)?
 
         var appStateFile: URL { directory.appendingPathComponent("native-app-state.json") }
         var syncFile: URL { directory.appendingPathComponent(NativeProcessSyncStore.syncStoreFileName) }
@@ -85,8 +149,10 @@ struct DraftsBeforeFirstSyncTests {
         func launch() throws {
             let clock: @Sendable () -> Date = { DraftsBeforeFirstSyncTests.now }
             let syncStore = try FileBackedNativeSyncStore(fileURL: syncFile)
-            let engine = NativeSyncEngine(store: syncStore, transport: Transport(server: server), clock: clock)
             let configuration = APIClientConfiguration.spoonjoyProduction
+            let refresher = NativeAuthSessionAPIRefresher(authSessionRepository: repository(), baseURL: configuration.baseURL)
+            let engine = NativeSyncEngine(store: syncStore, transport: Transport(server: server, refresher: refresher), clock: clock)
+            let cookServers = cookServers
             let appStateStore = NativeAppStateStore(fileURL: appStateFile)
             app = NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
                 authSessionRepository: repository(),
@@ -98,25 +164,27 @@ struct DraftsBeforeFirstSyncTests {
                 configuration: configuration,
                 cacheEnvironment: .production,
                 captureDraftEntityIndexPurge: { [weak self] _ in await self?.actDuringFirstSync() },
-                cookSessionClient: { _ in OffCookSessionClient() },
+                cookSessionClient: { cookServers[Server.account(of: $0.bearerToken)]?.client(token: $0.bearerToken) ?? OffCookSessionClient() },
                 now: clock
             ))
         }
 
-        private func actDuringFirstSync() {
-            duringFirstSync?()
+        private func actDuringFirstSync() async {
+            guard let action = duringFirstSync, await server.hasAnswered else {
+                return
+            }
             duringFirstSync = nil
+            await action()
         }
 
-        private nonisolated static let tokens = OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
-
         private func repository() -> NativeAuthSessionRepository {
-            NativeAuthSessionRepository(
+            let server = server
+            return NativeAuthSessionRepository(
                 vault: vault,
                 clientName: "Spoonjoy Apple Tests",
                 registerClient: { _, _ in "client_live" },
-                exchangeCode: { _, _, _, _ in Self.tokens },
-                exchangePasswordCredential: { _ in Self.tokens },
+                exchangeCode: { _, _, _, _ in await server.tokens() },
+                exchangePasswordCredential: { _ in await server.tokens() },
                 refresh: { _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
                 revoke: { _, _ in },
                 now: { DraftsBeforeFirstSyncTests.now }
@@ -135,9 +203,25 @@ struct DraftsBeforeFirstSyncTests {
                 let callback = try #require(URL(string: "\(NativeAuthSession.redirectURI.absoluteString)?code=code&state=state"))
                 _ = try await repository().handleOAuthCallback(callback, expectedState: state, codeVerifier: "verifier")
             } else {
-                _ = try await repository().handlePasswordSignInCredential(NativePasswordSignInCredential(emailOrUsername: account, password: "pw"))
+                try await enterPassword(of: account)
             }
             await app.bootstrap()
+        }
+
+        private func enterPassword(of account: String) async throws {
+            _ = try await repository().handlePasswordSignInCredential(NativePasswordSignInCredential(emailOrUsername: account, password: "pw"))
+        }
+
+        /// Someone else takes over in another window while a request of this one is still out. Signing out waits for that
+        /// request's sync to end, so the task is handed back to be waited for afterwards.
+        func changeHands(to account: String) async throws -> Task<Void, any Error> {
+            let signingOut = Task { try await signOut() }
+            while try await vault.loadSession() != nil {
+                await Task.yield()
+            }
+            await server.answer(for: account)
+            try await enterPassword(of: account)
+            return signingOut
         }
 
         /// The connection returns, and the next sync succeeds.
