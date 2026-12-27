@@ -205,7 +205,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
         var waiting: [SpoonCookLogDraftState] = []
         for log in waitingCookLogs {
             if drafts[log.recipeID] == nil {
-                drafts[log.recipeID] = log.broughtBack()
+                drafts[log.recipeID] = log
             } else {
                 waiting.append(log)
             }
@@ -345,7 +345,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
     /// Whether anything in here was made on this device and may be nowhere else.
     var holdsWork: Bool {
         captureDraft != nil || pendingCaptureImport != nil || !cookProgressByRecipeID.isEmpty || !cookEndsByRecipeID.isEmpty
-            || !spoonCookLogDraftsByRecipeID.isEmpty || !pendingMutations.mutations.isEmpty
+            || !spoonCookLogDraftsByRecipeID.isEmpty || !waitingCookLogs.isEmpty || !pendingMutations.mutations.isEmpty
     }
 
     public func recordingOpenedRoute(_ route: AppRoute, savedAt: String) -> NativeAppSnapshot {
