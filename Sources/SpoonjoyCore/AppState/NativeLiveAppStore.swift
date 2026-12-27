@@ -310,6 +310,15 @@ public enum NativeAppBootstrapState {
             .syncFailed(contentState, message: message)
         }
     }
+
+    /// Settings for the page outside the kitchen. On the sign-in screen a refused session can still be on this device:
+    /// no account request would be accepted, so that page offers signing out of it and nothing else of the account's.
+    public var settingsSurfaceViewModel: SettingsSurfaceViewModel {
+        if case .signedOut(let contentState) = self, contentState.authSessionState != .signedOut {
+            return contentState.settingsWithoutAccount(sessionEnded: true, now: Date.init)
+        }
+        return contentState.settingsSurfaceViewModel
+    }
 }
 
 public struct NativeCachedProfile: Equatable, Sendable {
@@ -431,7 +440,8 @@ public struct NativeShellContentState {
             )
         }
 
-        guard trustedAccountID != nil else {
+        // A new session has no account ID until its first sync ends, and is signed in all the same.
+        guard authSessionState != .signedOut else {
             return SettingsSurfaceViewModel.signedOut(
                 environment: environment,
                 offline: offlineState,
@@ -439,6 +449,10 @@ public struct NativeShellContentState {
             )
         }
 
+        return settingsWithoutAccount(sessionEnded: false, now: now)
+    }
+
+    fileprivate func settingsWithoutAccount(sessionEnded: Bool, now: @escaping @Sendable () -> Date) -> SettingsSurfaceViewModel {
         let data = SettingsSurfaceData(
             account: nil,
             notifications: nil,
@@ -455,7 +469,8 @@ public struct NativeShellContentState {
             connectivity: offlineIndicatorState.display == .offline ? .offline : .online,
             secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
             now: now,
-            showsPrimaryAuthActionWhenSignedOut: false
+            showsPrimaryAuthActionWhenSignedOut: false,
+            sessionEnded: sessionEnded
         )
     }
 
@@ -4383,6 +4398,8 @@ public final class NativeLiveAppStore: ObservableObject {
     private func authorizedAuthState(from restoredAuthState: NativeAuthSessionState) async throws -> NativeAuthSessionState {
         switch restoredAuthState {
         case .signedOut:
+            // Signing out of an expired session leaves no session to call expired.
+            sessionExpired = false
             configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
             return .signedOut
         case .authenticated, .refreshRequired:

@@ -16,10 +16,26 @@ extension SettingsSurfaceViewModel {
     }
 }
 
+extension NativeLiveAppStore {
+    /// Runs a Settings plan with this store's own methods, for the Settings page outside the kitchen (a failed first
+    /// sync, the sign-in screen) and Ouro Reins. `openURL` opens the plan's web page.
+    public func performSettingsAction(_ plan: SettingsActionPlan, openURL: (URL) -> Void) async throws -> SettingsActionOutcome? {
+        try await plan.perform(
+            queuedMutations: bootstrapState.contentState.queuedMutations,
+            queueMutation: { try await queueMutation($0) },
+            queueMutations: { _ = try await queueMutations($0, drainImmediately: $1) },
+            execute: { try await executeSettingsActionRequest($0, responseHandling: $1) },
+            sessionOperation: { try await performSettingsSessionOperation($0) },
+            openURL: openURL
+        )
+    }
+}
+
 extension SettingsActionPlan {
     /// What Settings does with a plan, in order: queue it when the plan or the queue says so; otherwise send its
     /// request (queueing the offline fallback when the request finds no network), run its session change, and open
-    /// its secure web hand-off. `PlatformNavigationView` and Ouro Reins both run it with the live store's methods.
+    /// its secure web hand-off. `PlatformNavigationView`, the Settings page outside the kitchen and Ouro Reins all run
+    /// it with the live store's methods.
     @MainActor
     public func perform(
         queuedMutations: [NativeQueuedMutation],

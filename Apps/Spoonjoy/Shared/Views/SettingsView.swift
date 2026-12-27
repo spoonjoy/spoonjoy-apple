@@ -24,17 +24,14 @@ struct SettingsView: View {
     let viewModel: SettingsViewModel
     var settingsSurfaceViewModel: SettingsSurfaceViewModel?
     var notificationAPNsSurfaceViewModel: NotificationAPNsSurfaceViewModel?
-    var performSettingsAction: @MainActor @Sendable (SettingsActionPlan) async throws -> SettingsActionOutcome? = { _ in nil }
-    var performNotificationAPNsAction: @MainActor @Sendable (NotificationAPNsActionPlan) async throws -> Void = { _ in }
-    var checkNotificationPermission: @MainActor @Sendable () async -> APNsPermissionState = { .notDetermined }
-    var requestNotificationPermission: @MainActor @Sendable () async throws -> APNsPermissionState = { throw NotificationAPNsNativeBridgeError.unavailable }
-    var requestDeviceRegistrationAction: @MainActor @Sendable (String) async throws -> NotificationAPNsAction = { _ in throw NotificationAPNsNativeBridgeError.unavailable }
-    var openNotificationSettings: @MainActor @Sendable () -> Void = {}
-    var notificationAPNsSettingsContent: (@MainActor @Sendable (NotificationAPNsSurfaceViewModel) -> AnyView)?
+    /// Every caller says what its actions do; none has a default, so a page can't show an action that does nothing.
+    let performSettingsAction: @MainActor @Sendable (SettingsActionPlan) async throws -> SettingsActionOutcome?
+    /// The kitchen's notification section, or nil on a page that doesn't set up this device's notifications.
+    let notificationAPNsSettingsContent: (@MainActor @Sendable (NotificationAPNsSurfaceViewModel) -> AnyView)?
     var shellOfflineIndicatorState: OfflineIndicatorState?
     var syncFailureDiagnosticText: String?
-    var onRetrySync: @MainActor @Sendable () async -> Void = {}
-    var onDismissOfflineIndicator: @MainActor @Sendable () -> Void = {}
+    var onRetrySync: @MainActor @Sendable () async -> Void
+    var onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -263,19 +260,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.providerLinks")
                     }
 
-                    Button(role: .destructive) {
-                        confirmSettingsAction(
-                            .logout,
-                            title: "Sign out?",
-                            message: "Spoonjoy will revoke the local session and send you through the secure sign-out flow.",
-                            confirmButtonTitle: "Sign Out"
-                        )
-                    } label: {
-                        settingsRowLabel("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", prominence: .destructive)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(onlineOnlyActionsDisabled(surface))
-                    .accessibilityIdentifier("settings.signout")
+                    signOutRow(surface: surface)
                 }
                 .settingsCardText()
             }
@@ -326,20 +311,8 @@ struct SettingsView: View {
                 hydrateProfileDraft(profile)
             }
 
-            if let notificationAPNsSurfaceViewModel {
-                if let notificationAPNsSettingsContent {
-                    notificationAPNsSettingsContent(notificationAPNsSurfaceViewModel)
-                } else {
-                    NotificationAPNsSettingsView(
-                        viewModel: notificationAPNsSurfaceViewModel,
-                        performNotificationAPNsAction: performNotificationAPNsAction,
-                        checkNotificationPermission: checkNotificationPermission,
-                        requestNotificationPermission: requestNotificationPermission,
-                        requestDeviceRegistrationAction: requestDeviceRegistrationAction,
-                        openNotificationSettings: openNotificationSettings,
-                        onDismissOfflineIndicator: onDismissOfflineIndicator
-                    )
-                }
+            if let notificationAPNsSurfaceViewModel, let notificationAPNsSettingsContent {
+                notificationAPNsSettingsContent(notificationAPNsSurfaceViewModel)
             } else if let notifications = surface.notificationDraft {
                 KitchenTableSection(title: "Notifications") {
                     OuroCard {
@@ -414,24 +387,30 @@ struct SettingsView: View {
         } else {
             KitchenTableSection(title: "Account") {
                 OuroCard {
-                    Text("Account sync has not finished yet.")
-                        .font(KitchenTableTheme.objectTitle)
-                        .foregroundStyle(KitchenTableTheme.ink)
-                    Text("Spoonjoy is signed in, but the latest sync did not finish loading your profile, security, and notification settings.")
-                        .font(KitchenTableTheme.bodyNote)
-                        .foregroundStyle(KitchenTableTheme.ink2)
-                    if let syncFailureDiagnosticText {
-                        Text(syncFailureDiagnosticText)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(KitchenTableTheme.ink2)
-                            .textSelection(.enabled)
+                    if surface.accountStatus == .sessionEnded {
+                        accountNote(
+                            "You need to sign in again.",
+                            detail: "Your session on this device has ended. Go back to sign in, or sign out here to leave this account."
+                        )
+                    } else {
+                        accountNote(
+                            "Account sync has not finished yet.",
+                            detail: "Spoonjoy is signed in, but the latest sync did not finish loading your profile, security, and notification settings."
+                        )
+                        if let syncFailureDiagnosticText {
+                            Text(syncFailureDiagnosticText)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(KitchenTableTheme.ink2)
+                                .textSelection(.enabled)
+                        }
+                        Button {
+                            Task { await onRetrySync() }
+                        } label: {
+                            Label("Try Sync Again", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.ouro(.solid, fullWidth: true))
                     }
-                    Button {
-                        Task { await onRetrySync() }
-                    } label: {
-                        Label("Try Sync Again", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(.ouro(.solid, fullWidth: true))
+                    signOutRow(surface: surface)
                 }
                 .settingsCardText()
             }
@@ -488,6 +467,31 @@ struct SettingsView: View {
             }
             .settingsCardText()
         }
+    }
+
+    private func signOutRow(surface: SettingsSurfaceViewModel) -> some View {
+        Button(role: .destructive) {
+            confirmSettingsAction(
+                .logout,
+                title: "Sign out?",
+                message: "Spoonjoy will revoke the local session and send you through the secure sign-out flow.",
+                confirmButtonTitle: "Sign Out"
+            )
+        } label: {
+            settingsRowLabel("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", prominence: .destructive)
+        }
+        .buttonStyle(.plain)
+        .disabled(onlineOnlyActionsDisabled(surface))
+        .accessibilityIdentifier("settings.signout")
+    }
+
+    @ViewBuilder private func accountNote(_ title: String, detail: String) -> some View {
+        Text(title)
+            .font(KitchenTableTheme.objectTitle)
+            .foregroundStyle(KitchenTableTheme.ink)
+        Text(detail)
+            .font(KitchenTableTheme.bodyNote)
+            .foregroundStyle(KitchenTableTheme.ink2)
     }
 
     @ViewBuilder private var legacySettings: some View {

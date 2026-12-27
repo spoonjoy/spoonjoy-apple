@@ -32,6 +32,8 @@ struct SpoonjoyRootView: View {
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
 #endif
 
+    @Environment(\.openURL) private var openURL
+
     private let router: DeepLinkRouter
     /// The page this window was opened for with "Open in New Window"; nil for a window the chef opened from Home.
     private let windowValue: WindowRoute?
@@ -389,7 +391,11 @@ struct SpoonjoyRootView: View {
         NavigationStack {
             SettingsView(
                 viewModel: contentState.settingsViewModel,
-                settingsSurfaceViewModel: contentState.settingsSurfaceViewModel,
+                settingsSurfaceViewModel: liveStore.bootstrapState.settingsSurfaceViewModel,
+                performSettingsAction: { plan in
+                    try await liveStore.performSettingsAction(plan) { openURL($0) }
+                },
+                notificationAPNsSettingsContent: nil,
                 shellOfflineIndicatorState: contentState.offlineIndicatorState,
                 syncFailureDiagnosticText: syncFailureMessage.flatMap(syncFailureDiagnosticText),
                 onRetrySync: {
