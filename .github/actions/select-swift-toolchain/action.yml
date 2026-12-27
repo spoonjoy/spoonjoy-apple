@@ -1,5 +1,5 @@
-name: Select the newest stable Xcode 26
-description: Selects the newest Xcode 26.x on a macos-26-intel runner for SwiftPM-only jobs and fails unless Swift is at least 6.2, the package's tools version. Then fetches the Swift packages.
+name: Select the Swift toolchain
+description: Selects the newest Xcode 26.x on a macos-26-intel runner, or Ari's Mac's own Xcode and Homebrew Ruby 3.3 on spoonjoy-local-mac, for SwiftPM-only jobs. Fails unless Swift is at least 6.2, the package's tools version. Then fetches the Swift packages.
 runs:
   using: composite
   steps:
@@ -7,10 +7,19 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # Pick the highest stable Xcode_26.<minor>.app; the image keeps 26.0 through the newest 26.x side by side.
-        pick="$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | grep -Ev 'beta|Beta|RC|rc' | sort -V | tail -1)"
-        [[ -n "$pick" ]] || { echo "No stable Xcode 26.x on this runner:" >&2; ls -d /Applications/Xcode*.app >&2; exit 1; }
-        sudo xcode-select -s "$pick"
+        if [[ "${RUNNER_ENVIRONMENT:-github-hosted}" == "self-hosted" ]]; then
+          # Shared with other work, so its system Xcode is never switched. setup-ruby can't run there.
+          export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo /opt/homebrew/opt/ruby@3.3/bin >> "$GITHUB_PATH"
+          # Unlimited, the tests took the load to 187, and pick-mac-runner.rb sends the next build away above 60. It has 10 cores.
+          echo SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8 >> "$GITHUB_ENV"
+        else
+          # Pick the highest stable Xcode_26.<minor>.app; the image keeps 26.0 through the newest 26.x side by side.
+          pick="$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | grep -Ev 'beta|Beta|RC|rc' | sort -V | tail -1)"
+          [[ -n "$pick" ]] || { echo "No stable Xcode 26.x on this runner:" >&2; ls -d /Applications/Xcode*.app >&2; exit 1; }
+          sudo xcode-select -s "$pick"
+        fi
         echo "DEVELOPER_DIR=$(xcode-select -p)"
         xcodebuild -version
         swift_version="$(swift --version 2>&1)"

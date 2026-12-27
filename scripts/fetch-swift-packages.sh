@@ -11,7 +11,9 @@ for attempt in 1 2 3; do
   if [[ "$attempt" -lt 3 ]]; then
     echo "::warning::Fetching the Swift packages failed on attempt $attempt of 3 (#313). Trying again in ${delay} s."
     # What a dropped clone leaves behind can fail the next attempt too.
-    rm -rf .build/repositories "$HOME/Library/Caches/org.swift.swiftpm/repositories"
+    rm -rf .build/repositories
+    # Ari's Mac shares this cache with his other work.
+    [[ "${RUNNER_ENVIRONMENT:-}" == "self-hosted" ]] || rm -rf "$HOME/Library/Caches/org.swift.swiftpm/repositories"
     sleep "$delay"
   fi
 done
