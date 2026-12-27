@@ -253,7 +253,7 @@ public actor NativeAuthSessionRepository {
             expiresAt: now().addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
             serverOrigin: serverOrigin,
-            savedWorkID: UUID().uuidString
+            savedWorkID: NativeAuthSession.savedWorkID(appleIdentityToken: credential.identityToken)
         )
         try await save(session)
         return session
@@ -282,7 +282,7 @@ public actor NativeAuthSessionRepository {
             expiresAt: now().addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
             serverOrigin: serverOrigin,
-            savedWorkID: UUID().uuidString
+            savedWorkID: NativeAuthSession.savedWorkID("password", credential.emailOrUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         )
         try await save(session)
         return session
