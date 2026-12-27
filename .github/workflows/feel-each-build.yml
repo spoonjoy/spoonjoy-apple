@@ -100,3 +100,30 @@ jobs:
         mkdir -p "$RUNNER_TEMP/dd/Build" && ln -sfn "$PRODUCTS" "$RUNNER_TEMP/dd/Build/Products"
         scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only
         for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done
+
+  # The main pages, saved and compared with the last ones: length, buttons, and taps to start cooking. What grew goes in
+  # this run's summary (ourostack/ouro-ui-apple#578). It judges nothing, and never fails.
+  pages:
+    name: Pages
+    needs: build
+    # Not in the phones' lane, where it would push out a build waiting there.
+    concurrency:
+      group: spoonjoy-pages-each-build
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      tooling-ref: ${{ needs.build.outputs.kit }}
+      app-ref: ${{ needs.build.outputs.sha }}
+      name: Spoonjoy pages
+      pages-only: true
+      project: Spoonjoy.xcodeproj
+      scheme: Spoonjoy iOS
+      only-testing: SpoonjoyShoppingUITests/FeelUITests/testSaveThePages
+      phones: '["iPhone 17"]'
+      build-arguments: |
+        -configuration
+        BootstrapDebug
+      runner: xcode-27
+      before-tests: |
+        mkdir -p "$RUNNER_TEMP/dd/Build" && ln -sfn "$PRODUCTS" "$RUNNER_TEMP/dd/Build/Products"
+        scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only
+        for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done

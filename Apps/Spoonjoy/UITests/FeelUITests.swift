@@ -206,6 +206,47 @@ final class FeelUITests: XCTestCase {
         }
     }
 
+    /// Saves the app's pages for Ouro Feel's review of what grew since the last build (feel-each-build.yml). It judges nothing.
+    func testSaveThePages() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["OURO_FEEL_PAGES"] == "1", "feel-each-build.yml runs this once a build is out")
+        openApp()
+        save { $0.savePages() }
+        for name in ["Recipe", "Cookbook", "Chefs", "Account and settings", "Add a recipe"] {
+            let screen = try XCTUnwrap(Self.everyLanding.first { $0.name == name })
+            app.terminate()
+            openApp()
+            screen.parent(app)
+            guard let door = wayIn(to: screen) else { XCTFail("\(name): its way in was not on screen"); continue }
+            door.tap()
+            // The screen under it goes on showing for a moment.
+            Thread.sleep(forTimeInterval: 2.5)
+            save { $0.savePage(name) }
+        }
+
+        // What people open Spoonjoy to do, a page at a time, so the review can count the taps.
+        app.terminate()
+        openApp()
+        save { $0.savePage("Main job 1: Kitchen") }
+        let cook = app.buttons["kitchen.recipe.cook"].firstMatch
+        XCTAssertTrue(cook.waitForExistence(timeout: 30), "nothing on the kitchen starts cooking")
+        cook.tap()
+        XCTAssertTrue(app.buttons["cookMode.next"].firstMatch.waitForExistence(timeout: 30), "cooking didn't start")
+        save { $0.savePage("Main job 2: Cooking") }
+
+        // What somebody new meets first: signed out, since nothing here says who is signed in.
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["signin.settings"].firstMatch.waitForExistence(timeout: 60), "the first screen isn't signing in")
+        save { $0.savePage("First run 1: Sign in") }
+
+        func save(_ pages: (OuroFeel) -> FeelResult) {
+            let feel = OuroFeel(app)
+            feel.expect(pages(feel))
+        }
+    }
+
     /// A recipe's ingredients are the same distance apart all the way down: a name that wraps takes the room it needs
     /// rather than eating the space around it. scripts/check-feel.sh gives the fixture recipe a step with one that wraps.
     func testARecipesIngredientsKeepOneRhythm() {
