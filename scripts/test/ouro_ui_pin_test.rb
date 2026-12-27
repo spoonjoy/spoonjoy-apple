@@ -73,6 +73,30 @@ class OuroUIPinTest < Minitest::Test
     end
   end
 
+  # Main's workflow needs scripts an old build's version can lack, so only a rollback is checked with today's.
+  def test_only_a_rollback_is_checked_with_the_version_main_pins_today
+    released, today = "a" * 40, "b" * 40
+    select = workflow("testflight.yml").dig("jobs", "release-gate", "steps").find { |step| step["id"] == "select" }
+    chosen = lambda do |event, rollback|
+      Dir.mktmpdir do |dir|
+        # A stand-in for GitHub's answer that main's newest commit is the released one.
+        File.write(File.join(dir, "gh"), "#!/bin/sh\necho #{released}\n", perm: 0o755)
+        output, summary = %w[output summary].map { |file| File.join(dir, file).tap { |path| FileUtils.touch(path) } }
+        env = { "PATH" => "#{dir}:#{ENV.fetch("PATH")}", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => today, "GITHUB_OUTPUT" => output,
+                "GITHUB_STEP_SUMMARY" => summary, "EVENT_NAME" => event, "RUN_HEAD_SHA" => released, "SOURCE_SHA" => released,
+                "ALLOW_ROLLBACK" => rollback, "ROLLBACK_REASON" => "a broken build", "ROLLBACK_NOTES" => "" }
+        said, status = Open3.capture2e(env, "bash", "-c", select.fetch("run"))
+        assert status.success?, said
+        outputs = File.readlines(output, chomp: true).to_h { |line| line.split("=", 2) }
+        assert_equal released, outputs["source_sha"], "the build that goes out"
+        outputs["kit_from"]
+      end
+    end
+    assert_equal released, chosen.call("workflow_run", "")
+    assert_equal released, chosen.call("workflow_dispatch", "false")
+    assert_equal today, chosen.call("workflow_dispatch", "true")
+  end
+
   def test_a_pin_in_a_comment_is_not_read
     assert_equal "v1.22.0", OuroUIPin.ref(%(// .package(url: "#{OuroUIPin::URL}", exact: "0.4.0")\n#{package(%(exact: "1.22.0"))}))
   end
@@ -111,8 +135,7 @@ class OuroUIPinTest < Minitest::Test
       end
       app = call.dig("with", "app-ref")[/outputs\.(\w+)/, 1]
       commit = jobs.dig(reads, "outputs", app)
-      # Main's workflow needs scripts an old build's version lacks, so a rollback runs today's.
-      commit = commit.sub("${{ ", "${{ inputs.allow_rollback && github.sha || ") if name == "testflight.yml"
+      commit = "${{ steps.select.outputs.kit_from }}" if name == "testflight.yml"
       assert_equal commit, tested.dig("with", "ref"), "the version of the commit the phones test"
     end
   end
