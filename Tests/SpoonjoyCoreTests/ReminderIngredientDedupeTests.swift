@@ -24,6 +24,7 @@ struct ReminderIngredientKeyTests {
         ("salt & pepper", "salt and pepper"), ("Crème fraîche", "creme fraiche"),
         ("peas", "pea"), ("oats", "oat"), ("lentils", "lentil"), ("bananas", "banana"),
         ("salt to taste", "salt"), ("Salt, to taste", "salt"), ("salt (to taste)", "salt"), ("to taste", "to taste"),
+        ("Salt (kosher (Diamond)", "salt"), ("tomatoes (2 (14 oz can + 1 cup)", "tomato"),
         ("gas", "gas"), ("a", "a"), ("", ""), ("   ", "")
     ])
     func keys(raw: String, expected: String) {
@@ -121,7 +122,7 @@ struct ReminderQuantityParsingTests {
         (0.125, "tsp", "1/8 tsp"), (2.3, "lb", "2.3 lb"), (12.0, "", "12"), (3.0, "clove", "3 cloves"), (2.0, "bunch", "2 bunches"),
         (1.0, "pinch", "1 pinch"), (2.0, "pinch", "2 pinches"), (2.0, "oz", "2 oz"), (1.0, "can", "1 can"), (3.0, "can", "3 cans"),
         (2.0, "gal", "2 gal"), (2.0, "whole", "2"), (0.5, "Whole", "1/2"), (3.0, "each", "3 each"), (2.0, "large", "2 large"),
-        (2.0, "leaf", "2 leaves"), (2.0, "leaves", "2 leaves"), (2.0, "dl", "2 dl"), (2.0, "toes", "2 toe"), (2.0, "(14 oz) can", "2 (14 oz) can"),
+        (2.0, "leaf", "2 leaves"), (2.0, "leaves", "2 leaves"), (2.0, "dl", "2 dl"), (2.0, "toes", "2 toes"), (3.0, "rashers", "3 rashers"), (3.0, "Cartons", "3 cartons"), (3.0, "pcs", "3 pcs"), (3.0, "tranches", "3 tranches"), (2.0, "(14 oz) can", "2 (14 oz) can"),
         (0.999, "cup", "1 cup"), (1.005, "cup", "1 cup"), (1.998, "", "2")
     ])
     func format(value: Double, unit: String, expected: String) {
@@ -567,7 +568,7 @@ struct ReminderSyncPlannerTests {
 
     @Test("brackets Spoonjoy wouldn't have written stay as a person typed them", arguments: [
         "Butter (2-3 tbsp + 1 stick)", "Butter (2 for tonight + 1 for Freezer)", "Butter (1 Oatly + 2 Lidl)",
-        "Butter (1 for the kids + 1 for work)", "Butter (1 - 2 cups)", "Butter (1 tub, salted)"
+        "Butter (1 tub, salted)"
     ])
     func keepsTypedBrackets(title: String) {
         let plan = ReminderSyncPlanner.plan(incoming: [ingredient("butter", 1, "cup")], existing: [existing("a", title)], source: recipe)
@@ -684,6 +685,24 @@ struct ReminderSyncPlannerTests {
             let list = sendAll(Array(repeating: [(garlic, recipe), (garlic, otherRecipe)], count: rounds).flatMap { $0 })
             #expect(list.map(\.title) == ["garlic (\(total) + 2 tbsp)"], "after \(rounds)")
         }
+    }
+
+    @Test("a person's own words for a unit are kept beside a recipe's amount", arguments: ["3 packs", "2 cartons", "1 for the kids + 1 for work", "1 - 2 cups"])
+    func keepsTypedUnits(typed: String) {
+        let sent = ([ingredient("eggs", 1, "lb")], recipe)
+        var list = [existing("a", "Eggs (\(typed))")]
+        for sends in 1...3 {
+            list = apply(ReminderSyncPlanner.plan(incoming: sent.0, existing: list, source: sent.1), to: list)
+            #expect(list.map(\.title) == ["Eggs (\(typed) + 1 lb)"], "after \(sends)")
+        }
+    }
+
+    @Test("recipes that spell a unit differently add up, under the shorter spelling, whichever is sent first")
+    func addsDifferentSpellings() {
+        let one = ([ingredient("milk", 1, "carton")], recipe)
+        let three = ([ingredient("milk", 3, "cartons"), ingredient("milk", 1, "cup")], otherRecipe)
+        #expect(sendAll([one, three, one, three]).map(\.title) == ["milk (4 carton + 1 cup)"])
+        #expect(sendAll([three, one, three, one]).map(\.title) == ["milk (4 carton + 1 cup)"])
     }
 
     @Test("a whole lemon and one with no unit are the same count")
