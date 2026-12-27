@@ -129,6 +129,15 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "hosted", pick(heartbeat: "garbage")
   end
 
+  # #747's merge-queue run on 2026-12-27 left for a hosted Mac over a 433s-old heartbeat, though the local Mac was up.
+  def test_a_merge_queue_run_stays_through_a_gap_in_the_heartbeat
+    gap = ->(age) { "v1 #{NOW - age} busy 58 511" }
+    assert_equal "local", pick(merge_queue: true, heartbeat: gap.(433))
+    assert_equal "local", pick(merge_queue: true, heartbeat: gap.(1800))
+    assert_equal "hosted", pick(merge_queue: true, heartbeat: gap.(1801))
+    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 433} busy 40 5"), "a pull request or a push"
+  end
+
   # #578's merge-queue run on 2026-12-23 went back to the hosted runners that never place it, because #580's App bundle
   # had started here 5 minutes before. In the day to 2026-12-25 15:50Z, 8 pull request and main builds did the same.
   def test_a_run_waits_behind_one_run_on_the_local_mac_and_the_merge_queue_behind_two
@@ -147,7 +156,6 @@ class PickMacRunnerTest < Minitest::Test
       assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 19 5", active: 1)
       ["busy 40", "busy 60", "loaded 40 x", "busy 40 -1"].each { |rest| assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} #{rest}", active: 1), rest }
       %w[low-disk offline unknown].each { |state| assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} #{state} 40 5"), state }
-      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 301} busy 40 5", active: 1)
       assert_equal "hosted", pick(merge_queue: merge_queue, active: nil)
     end
   end
@@ -168,7 +176,7 @@ class PickMacRunnerTest < Minitest::Test
   end
 
   def test_main_lets_only_the_merge_queue_use_a_loaded_mac
-    { "merge_group" => "local", "push" => "hosted", "pull_request" => "hosted" }.each do |event, expected|
+    { "merge_group" => "local", "push" => "hosted", "pull_request" => "queue" }.each do |event, expected|
       Dir.mktmpdir do |dir|
         payload = File.join(dir, "event.json")
         File.write(payload, JSON.generate("action" => "synchronize", "sender" => { "login" => "arimendelow" },
@@ -180,7 +188,7 @@ class PickMacRunnerTest < Minitest::Test
         PickMacRunner.stub(:active_local_runs, 0) do
           PickMacRunner.stub(:attempt_started, nil) { assert_equal expected, PickMacRunner.main(env, out: out), event }
         end
-        assert_includes out.string, "the local Mac is loaded (40 GiB free, load 31)", event if expected == "hosted"
+        assert_includes out.string, "the local Mac is loaded (40 GiB free, load 31)", event unless expected == "local"
       end
     end
   end
@@ -198,7 +206,7 @@ class PickMacRunnerTest < Minitest::Test
   # Only a merge-queue run that has the Mac to itself: the three jobs would hold up a build already waiting there.
   def test_main_sends_the_swift_jobs_there_only_for_a_queue_run_with_none_ahead
     [["merge_group", 0, "ready", "local"], ["merge_group", 1, "ready", "hosted"], ["merge_group", 0, "low-disk", "hosted"],
-     ["merge_group", nil, "ready", "hosted"], ["push", 0, "ready", "hosted"]].each do |event, ahead, state, expected|
+     ["merge_group", nil, "ready", "hosted"], ["push", 0, "ready", "hosted"], ["pull_request", 0, "ready", "hosted"]].each do |event, ahead, state, expected|
       Dir.mktmpdir do |dir|
         env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
                 "GITHUB_OUTPUT" => File.join(dir, "out"), "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} #{state} 40 5" }
@@ -315,12 +323,12 @@ class PickMacRunnerTest < Minitest::Test
     end
   end
 
-  def test_main_writes_hosted_for_an_untrusted_pull_request_without_calling_github
+  def test_main_leaves_an_untrusted_pull_requests_app_bundle_to_the_merge_queue_without_calling_github
     Dir.mktmpdir do |dir|
       output = File.join(dir, "out")
       env = { "GITHUB_EVENT_NAME" => "pull_request", "GITHUB_REF" => "refs/pull/1/merge", "GITHUB_OUTPUT" => output }
-      assert_equal "hosted", PickMacRunner.main(env, out: StringIO.new)
-      assert_equal "mac=hosted\n", File.read(output)
+      assert_equal "queue", PickMacRunner.main(env, out: StringIO.new)
+      assert_equal "mac=queue\n", File.read(output)
     end
   end
 end

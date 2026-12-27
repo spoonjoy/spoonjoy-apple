@@ -7,6 +7,10 @@
 # In the day to 2026-12-25 15:50Z no build here took over 10 minutes, and 8 sent to hosted runners because this Mac was
 # busy were never placed.
 #
+# A pull request's App bundle that would need a hosted Mac answers "queue" and skips: the merge queue builds the exact
+# commit that merges. On 2026-12-27 pull requests took 12 of the 22 xcode-27 Macs GitHub gave this repository and
+# TestFlight got 3, so merged changes didn't reach testers (#739).
+#
 # Swift tests, Reins journeys and Native scenario verifier go there only from a merge-queue run with no run ahead of it.
 # On 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle; all four jobs took
 # 15 minutes here (run 52056359957), so the next run's App bundle can still wait.
@@ -82,7 +86,8 @@ module PickMacRunner
     end
 
     age = read_at - at.to_i
-    return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
+    # A merge-queue run stays through a gap: this Mac was up when its 433s-old heartbeat sent #747's to a hosted Mac (#739).
+    return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > (merge_queue ? MAX_RUN_WAIT_SECONDS : MAX_AGE_SECONDS)
     load_fits = merge_queue ? %w[loaded busy].include?(state) : state == "busy" && load.to_i <= MAX_BUSY_LOAD
     has_room = load_fits && load.to_s.match?(/\A\d+\z/) && free.to_i >= MIN_FREE_GIB
     usable = state == "ready" || has_room
@@ -165,6 +170,10 @@ module PickMacRunner
     runner, reason = choose(trusted: trusted, heartbeat: env["SPOONJOY_LOCAL_MAC"], now: Time.now.to_i,
                             active_local_runs: active, run_started: run_started, merge_queue: event == "merge_group")
     runner, reason = "hosted", "#{active} run(s) ahead of it on the local Mac" if swift && runner == "local" && active.positive?
+    if event == "pull_request" && runner == "hosted" && !swift
+      return answer("queue", "App bundle: skipped, because the merge queue builds it before this merges (#{reason}).", env, out)
+    end
+
     answer(runner, "#{jobs}: #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}, #{reason}.", env, out)
   end
 
