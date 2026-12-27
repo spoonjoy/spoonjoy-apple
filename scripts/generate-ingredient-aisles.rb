@@ -8,7 +8,7 @@
 #   ruby scripts/generate-ingredient-aisles.rb           # write the Swift file
 #   ruby scripts/generate-ingredient-aisles.rb --check   # fail if the Swift file differs from what the copy makes
 #
-# After `ruby scripts/check-v2-ingredient-aisles.rb --update` brings in a new copy, run this and commit both.
+# `ruby scripts/v2-copies.rb update` runs this after it brings in a new copy.
 
 require "json"
 
