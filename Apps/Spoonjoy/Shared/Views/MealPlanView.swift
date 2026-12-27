@@ -61,6 +61,7 @@ struct MealPlanView: View {
     @State private var width: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.spoonjoyCompactNavigation) private var usesCompactNavigation
 
     var body: some View {
@@ -88,6 +89,16 @@ struct MealPlanView: View {
         .task(id: week.days) {
             (shopResult, changeFailure) = (nil, nil)
             await read(week.days)
+        }
+        .task(id: week.days) {
+            await ScreenshotAccessibilityProofWriter.writeIfNeeded(
+                route: "plan",
+                source: "MealPlanView",
+                runtimeContext: ScreenshotAccessibilityRuntimeContext(
+                    dynamicTypeSize: String(describing: dynamicTypeSize),
+                    reduceMotionEnabled: accessibilityReduceMotion
+                )
+            )
         }
         .onChange(of: week.shopping) { _, shopping in
             // The result stands for as long as it is the last thing that happened.

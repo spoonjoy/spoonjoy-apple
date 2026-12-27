@@ -164,6 +164,8 @@ else
     screenshot_route="shopping-list-offline-queued"
   elif [[ "$unit_slug" == *shopping-list* || "$unit_slug" == *shopping_list* || "$unit_slug" == *shopping* ]]; then
     screenshot_route="shopping-list"
+  elif [[ "$unit_slug" == *meal-plan* || "$unit_slug" == *meal_plan* ]]; then
+    screenshot_route="plan"
   elif [[ "$unit_slug" == *chefs* ]]; then
     screenshot_route="chefs"
   elif [[ "$unit_slug" == *search-typed-results* || "$unit_slug" == *search_typed_results* ]]; then
@@ -373,6 +375,12 @@ case "$screenshot_route" in
     expected_recorded_route="shopping-list"
     deep_link_path="shopping-list"
     macos_window_title="Shopping"
+    ;;
+  plan)
+    capture_account_id="$kitchen_capture_account_id"
+    expected_recorded_route="plan"
+    deep_link_path="plan"
+    macos_window_title="Plan"
     ;;
   chefs)
     capture_account_id="$kitchen_capture_account_id"
@@ -639,6 +647,9 @@ write_design_review_success() {
       manifest["cookModeSurface"] = true
       manifest["recipeSeedAccountID"] = "chef_kitchen_capture"
       manifest["recipeID"] = "recipe_lemon_pantry_pasta"
+    elsif route == "plan"
+      manifest["planSurface"] = true
+      manifest["planSeedAccountID"] = "chef_kitchen_capture"
     elsif route == "cookbooks"
       manifest["cookbooksNativeSurface"] = true
       manifest["cookbookSeedAccountID"] = "chef_kitchen_capture"
@@ -824,7 +835,7 @@ write_app_state() {
 write_sync_store() {
   local path="$1"
   local route="$2"
-  ruby -rjson -rfileutils -e '
+  ruby -rjson -rdate -rfileutils -e '
     path, route, account_id, shopping_variant, capture_variant = ARGV
     recipes_path = "Sources/SpoonjoyCore/Fixtures/recipes-fixture.json"
     cookbooks_path = "Sources/SpoonjoyCore/Fixtures/cookbooks-fixture.json"
@@ -898,7 +909,7 @@ write_sync_store() {
               end
     # The recipe the Kitchen and Recipes lead with, and the recipe page, carry a real cover photo, so the captures
     # show the photo-led layouts and the cover zoom has a photo to grow from.
-    if %w[kitchen recipes recipe-detail].include?(route)
+    if %w[kitchen recipes recipe-detail plan].include?(route)
       cover_asset_path = File.expand_path("Apps/Spoonjoy/Shared/Assets.xcassets/LemonPantryPasta.imageset/lemon-pantry-pasta.png")
       recipes = recipes.map do |recipe|
         next recipe unless recipe.fetch("id") == "recipe_lemon_pantry_pasta"
@@ -1047,6 +1058,39 @@ write_sync_store() {
         "serverRevision" => nil
       }
     end)
+    # A planned week around today: the first days are on the shopping list, the rest are still to add.
+    if route == "plan"
+      today = Date.today
+      monday = today - ((today.wday + 6) % 7)
+      planned = lambda do |id, day, meal, fields|
+        {
+          "id" => id, "date" => (monday + day).to_s, "mealType" => meal, "position" => 0, "recipe" => nil,
+          "title" => "", "note" => "", "scaleFactor" => 1, "onShoppingList" => false
+        }.merge(fields)
+      end
+      planned_recipe = lambda do |recipe|
+        { "kind" => "recipe", "recipe" => recipe.slice("id", "title", "coverImageUrl").merge("state" => "available") }
+      end
+      first, second = recipes.first, recipes.last
+      records << {
+        "kind" => "mealPlan",
+        "resourceID" => "mine",
+        "payload" => {
+          "firstDayOfWeek" => 1,
+          "loadedDays" => [{ "from" => (monday - 7).to_s, "to" => (monday + 27).to_s }],
+          "entries" => [
+            planned.call("meal_monday", 0, "dinner", planned_recipe.call(first).merge("onShoppingList" => true)),
+            planned.call("meal_wednesday", 2, "lunch", { "kind" => "note", "title" => "Leftovers", "note" => "The rest of the pasta" }),
+            planned.call("meal_thursday", 3, "dinner", { "kind" => "note", "title" => "Eating out", "note" => "Booked for seven" }),
+            planned.call("meal_saturday", 5, "breakfast", planned_recipe.call(second)),
+            planned.call("meal_sunday", 6, "dinner", planned_recipe.call(first).merge("scaleFactor" => 2))
+          ],
+          "cursor" => "v1.fixture.plan.cursor",
+          "serverIDs" => {}
+        },
+        "serverRevision" => nil
+      }
+    end
     queue_mutations = []
     if shopping_variant == "offline-queued" || shopping_variant == "conflict"
       client_mutation_id = shopping_variant == "conflict" ? "cm_shopping_conflict_capture" : "cm_shopping_offline_capture"
@@ -1671,6 +1715,7 @@ wait_for_accessibility_proof() {
                         when "cook-log" then "SpoonCookLogView"
                         when "cook-mode" then "CookModeView"
                         when "shopping-list" then "ShoppingListView"
+                        when "plan" then "MealPlanView"
                         when "chefs" then "ChefsView"
                         else abort("unsupported route #{expected_route}")
                         end
@@ -1792,6 +1837,14 @@ wait_for_accessibility_proof() {
           "contrastPairs" => ["charcoal on bone", "brass label on bone", "destructive action role"],
           "hierarchyAnchors" => ["ShoppingListView", "shoppingHeaderTools", "shoppingReceiptComposer", "shoppingReceiptState", "TabView"],
           "declaredLayoutGuards" => ["text-fit", "no-tiny-clusters", "tab-bar-safe-area"]
+        },
+        "plan" => {
+          "voiceOverLabels" => ["Plan", "Previous week", "Next week", "On your list"],
+          "keyboardNavigationTargets" => ["week buttons", "shopping button", "planned meals", "plan a meal buttons"],
+          "dynamicTypeTextStyles" => ["KitchenTableTheme.sectionTitle", "KitchenTableTheme.indexTitle", "KitchenTableTheme.uiLabel"],
+          "contrastPairs" => ["charcoal on bone", "brass on bone", "herb on bone"],
+          "hierarchyAnchors" => ["MealPlanView", "MealPlanWeek", "KitchenTablePage"],
+          "declaredLayoutGuards" => ["scroll-view", "text-fit"]
         },
         "chefs" => {
           "voiceOverLabels" => ["Chefs", "Fellow chefs", "Kitchen visitors"],
