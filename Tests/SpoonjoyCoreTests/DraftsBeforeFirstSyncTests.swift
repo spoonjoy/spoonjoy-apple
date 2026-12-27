@@ -263,6 +263,29 @@ struct DraftsBeforeFirstSyncTests {
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "more salt\nless water")
     }
 
+    @Test("a cook that was cleared, or never started, brings only its servings to the other one", arguments: [true, false])
+    func aClearedCookJoinsWithItsServings(clearedFirst: Bool) throws {
+        let live = { (minutes: Int) in try Self.cook("soup", minutesIn: minutes, done: "step_1") }
+        let cleared = { (minutes: Int) in
+            try Self.cook("soup", minutesIn: minutes, done: "step_1", step: "step_2")
+                .clearingProgress(at: Self.stamp(minutes)).settingScaleFactor(3, updatedAt: Self.stamp(minutes))
+        }
+        let joined = try clearedFirst ? cleared(0).continued(by: live(5)) : live(0).continued(by: cleared(5))
+        // Not the step the cleared cook was left on: nobody is cooking there.
+        #expect(joined.currentStepID == "step_1")
+        #expect(joined.completedStepIDs == ["step_1"])
+        #expect(joined.scaleFactor == 3)
+
+        // Two cooks with nothing under way stay that way, so neither shows as a cook to go back to.
+        let neither = try cleared(0).continued(by: clearedFirst ? cleared(5) : Self.cook("soup", minutesIn: 5))
+        #expect(!neither.hasStarted)
+        #expect(neither.scaleFactor == 3)
+        let step = try Self.cook("soup", step: "step_2").continued(by: cleared(5).settingScaleFactor(1, updatedAt: Self.stamp(5)))
+        #expect(step.currentStepID == "step_2")
+        #expect(step.hasStarted)
+        #expect(step.scaleFactor == 1)
+    }
+
     @Test("two cook logs with a photo each both stay: the older one comes back once the newer is done with")
     func bothPhotosAreKept() async throws {
         let phone = try Phone()
@@ -385,6 +408,11 @@ struct DraftsBeforeFirstSyncTests {
         let over = cooking.following(cooking.finishing(at: Self.stamp(6)))
         #expect(over.completedStepIDs.isEmpty)
         #expect(over.activeStepIndex == 0)
+        let firstStepDone = try Self.cook("soup", done: "step_1")
+        #expect(firstStepDone.following(firstStepDone.finishing(at: Self.stamp(6))).completedStepIDs.isEmpty)
+        // Finished here, the cook stays finished on screen.
+        let finished = cooking.finishing(at: Self.stamp(6))
+        #expect(finished.following(finished) == finished)
 
         // The recipe gained a step at the front since the older cook, which stays on the step it was at.
         let longer = CookModeProgress(recipeID: "soup", stepIDs: ["step_0", "step_1", "step_2"], startedAt: Self.stamp(5))
