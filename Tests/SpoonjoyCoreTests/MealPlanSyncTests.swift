@@ -101,6 +101,20 @@ struct MealPlanSyncTests {
         #expect(await device.server.count(of: "GET", "/api/v1/plan/sync") == 2)
     }
 
+    @Test("a slow read is dropped when someone else signed in before it was answered")
+    func signInDuringSlowRead() async throws {
+        let device = try Device()
+        await device.server.plan("curry", on: "2026-06-03")
+        await device.server.holdReads()
+        async let reading: Void = device.refresh()
+        await device.server.waitForHeldRead()
+        try await device.store.saveQueue(try NativeMutationQueue(mutations: []), accountID: "chef_other", environment: .local)
+        await device.server.answerReads()
+        try await reading
+        #expect(try await device.store.loadSnapshot().accountID == "chef_other")
+        #expect(try await device.saved() == nil)
+    }
+
     @Test("a slow read is kept when the drain meanwhile had nothing to do with the plan")
     func unrelatedDrainDuringSlowRead() async throws {
         let device = try Device()

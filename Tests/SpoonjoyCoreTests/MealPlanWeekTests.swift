@@ -43,7 +43,7 @@ struct MealPlanWeekTests {
     @Test("a week is seven days under their names, with today marked and the days gone by apart")
     func days() {
         let week = Self.week(Self.plan([Self.meal("m", on: 3)]))
-        #expect(week.title == "Week of Jun 1")
+        #expect(week.title == "Jun 1\u{2009}–\u{2009}7")
         #expect(week.isRead)
         #expect(week.isThisWeek)
         #expect(week.schedule.count == 7)
@@ -102,9 +102,9 @@ struct MealPlanWeekTests {
         ]))
         let days = MealPlanDays(from: Self.today, to: Self.day(7))
         #expect(offer.shopping == .offer(days, meals: 2))
-        #expect(offer.shopping.label == "Add 2 meals to the list")
+        #expect(offer.shopping.label == "Add 2 meals to your shopping list")
         #expect(offer.goneRecipes(in: days) == ["Lemon Pasta"])
-        #expect(Self.week(Self.plan([Self.meal("a", on: 3)])).shopping.label == "Add 1 meal to the list")
+        #expect(Self.week(Self.plan([Self.meal("a", on: 3)])).shopping.label == "Add 1 meal to your shopping list")
 
         let done = Self.week(Self.plan([Self.meal("on", on: 5, listed: true)]))
         #expect(done.shopping == .done)
