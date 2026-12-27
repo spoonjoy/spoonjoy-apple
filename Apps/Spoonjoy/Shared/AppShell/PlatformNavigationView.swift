@@ -252,6 +252,7 @@ struct PlatformNavigationView: View {
             }
         }
         .ouroKeepsState()
+        .environment(\.hasUnsavedShoppingChanges, shoppingMutationFeedback?.isUnsaved == true)
 #if os(iOS)
         .onChange(of: horizontalSizeClass) { _, width in
             guard width != .compact, !isClosingTabSearch, let closeTabSearch else { return }
@@ -316,7 +317,8 @@ struct PlatformNavigationView: View {
                     .padding(.bottom, usesCompactMobileShell ? 96 : 24)
                     .transition(.opacity)
                     .task(id: listAddNotice) {
-                        try? await Task.sleep(for: .seconds(4))
+                        // A failure also says what to do, which takes longer to read.
+                        try? await Task.sleep(for: .seconds(listAddNotice.isFailure ? 10 : 4))
                         if self.listAddNotice == listAddNotice {
                             self.listAddNotice = nil
                         }
@@ -2764,7 +2766,7 @@ struct PlatformNavigationView: View {
                 let outcome = try await performShoppingAction(plan)
                 notice = .added(recipeTitle: recipe.title, outcome: outcome)
             } catch {
-                notice = .failed(recipeTitle: recipe.title, error: error)
+                notice = .failed(action, recipeTitle: recipe.title, error: error)
             }
             listAddNotice = notice
             AccessibilityNotification.Announcement(notice.message).post()
@@ -3261,6 +3263,11 @@ private struct CookingNowTabAccessory<Accessory: View>: ViewModifier {
     }
 }
 #endif
+
+extension EnvironmentValues {
+    /// The shopping list has changes it couldn't save, waiting on its Retry.
+    @Entry var hasUnsavedShoppingChanges = false
+}
 
 #if os(iOS)
 /// Where each recipe's Cook button sits on screen, so cook mode can grow out of it, and which button to hide while
