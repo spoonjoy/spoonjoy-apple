@@ -190,14 +190,27 @@ public struct NativeAppSnapshot: Codable, Equatable {
         }
 
         var nextDrafts = spoonCookLogDraftsByRecipeID
-        var waiting = waitingCookLogs
         if let draft = draft?.persistable {
             nextDrafts[draft.recipeID] = draft
         } else {
-            let next = waiting.firstIndex { $0.recipeID == trimmedRecipeID }
-            nextDrafts[trimmedRecipeID] = next.map { waiting.remove(at: $0) }
+            nextDrafts.removeValue(forKey: trimmedRecipeID)
         }
-        return copy(spoonCookLogDraftsByRecipeID: nextDrafts, waitingCookLogs: waiting, savedAt: savedAt)
+        return copy(spoonCookLogDraftsByRecipeID: nextDrafts, savedAt: savedAt)
+    }
+
+    /// Shows each cook log that waited behind one that is gone now. This happens when saved work is loaded, not when a
+    /// log becomes empty: someone may only be rewriting it.
+    func showingWaitingCookLogs() -> NativeAppSnapshot {
+        var drafts = spoonCookLogDraftsByRecipeID
+        var waiting: [SpoonCookLogDraftState] = []
+        for log in waitingCookLogs {
+            if drafts[log.recipeID] == nil {
+                drafts[log.recipeID] = log.broughtBack()
+            } else {
+                waiting.append(log)
+            }
+        }
+        return copy(spoonCookLogDraftsByRecipeID: drafts, waitingCookLogs: waiting, savedAt: savedAt)
     }
 
     public func updatingShoppingList(
@@ -275,14 +288,19 @@ public struct NativeAppSnapshot: Codable, Equatable {
         return isDrained(pendingCaptureImport) ? remaining.showingNextCapture(savedAt: savedAt) : remaining
     }
 
-    /// Adds the work saved between signing in and the sync that named this account. The newer of two cooks of one recipe
-    /// is the one the cook is in. Two cook logs for one recipe become one, unless each has a photo. Then, as with two
+    /// Adds the work saved between signing in and the sync that named this account. Two unfinished
+    /// cooks of one recipe become one, and a finished cook gives way to a newer one. Two cook logs for one recipe become one, unless each has a photo. Then, as with two
     /// captures, the newer is shown and the older waits behind it.
     func addingWork(from unnamed: NativeAppSnapshot) -> NativeAppSnapshot {
         var progress = cookProgressByRecipeID
         var ends = cookEndsByRecipeID
-        for (recipeID, newer) in unnamed.cookProgressByRecipeID where !Self.isTime(newer.updatedAt, before: progress[recipeID]?.updatedAt) {
-            progress[recipeID] = newer
+        for (recipeID, theirs) in unnamed.cookProgressByRecipeID {
+            guard let own = progress[recipeID] else {
+                progress[recipeID] = theirs
+                continue
+            }
+            let (older, newer) = Self.isTime(theirs.updatedAt, before: own.updatedAt) ? (theirs, own) : (own, theirs)
+            progress[recipeID] = older.continued(by: newer)
         }
         for (recipeID, end) in unnamed.cookEndsByRecipeID where !Self.isTime(end, before: ends[recipeID]) {
             ends[recipeID] = end

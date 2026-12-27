@@ -181,6 +181,9 @@ public struct SpoonCookLogDraftState: Codable, Equatable, Sendable {
     public let stagedPhoto: NativeStagedMediaUpload?
     public let useAsRecipeCover: Bool
     public let updatedAt: String
+    /// Set when saved work was joined into this log or it took another's place, new each time, so a form that is already
+    /// open shows it. Nil for a log as the form saved it.
+    public let broughtBackID: String?
 
     public init(
         recipeID: String,
@@ -188,7 +191,8 @@ public struct SpoonCookLogDraftState: Codable, Equatable, Sendable {
         nextTime: String?,
         stagedPhoto: NativeStagedMediaUpload?,
         useAsRecipeCover: Bool,
-        updatedAt: String
+        updatedAt: String,
+        broughtBackID: String? = nil
     ) {
         self.recipeID = Self.clean(recipeID) ?? recipeID
         self.note = Self.clean(note)
@@ -196,6 +200,19 @@ public struct SpoonCookLogDraftState: Codable, Equatable, Sendable {
         self.stagedPhoto = stagedPhoto
         self.useAsRecipeCover = stagedPhoto != nil && useAsRecipeCover
         self.updatedAt = updatedAt
+        self.broughtBackID = broughtBackID
+    }
+
+    func broughtBack() -> SpoonCookLogDraftState {
+        SpoonCookLogDraftState(
+            recipeID: recipeID,
+            note: note,
+            nextTime: nextTime,
+            stagedPhoto: stagedPhoto,
+            useAsRecipeCover: useAsRecipeCover,
+            updatedAt: updatedAt,
+            broughtBackID: UUID().uuidString
+        )
     }
 
     public var hasContent: Bool {
@@ -218,7 +235,7 @@ public struct SpoonCookLogDraftState: Codable, Equatable, Sendable {
             stagedPhoto: later.stagedPhoto ?? stagedPhoto,
             useAsRecipeCover: later.stagedPhoto == nil ? useAsRecipeCover : later.useAsRecipeCover,
             updatedAt: later.updatedAt
-        )
+        ).broughtBack()
     }
 
     private static func clean(_ value: String?) -> String? {

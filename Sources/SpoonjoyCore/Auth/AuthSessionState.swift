@@ -29,8 +29,9 @@ public struct AuthSession: Equatable, Codable, Sendable {
     /// The origin of the server that issued these tokens (`https://spoonjoy.app`). Nil for a session stored before
     /// the app kept it.
     public let serverOrigin: String?
-    /// Which sign-in this session came from. Unlike the client id, which everyone using the app shares, it tells one
-    /// person's sign-in from the next one's on the same device. Nil for a session stored before the app kept it.
+    /// Who signed in, as far as the sign-in itself tells (`NativeAuthSession.signInID`). Unlike the client id, which
+    /// everyone using the app shares, it tells one person from the next on the same device. Nil for a session stored
+    /// before the app kept it.
     public let signInID: String?
 
     /// Whose saved work this is: the account, or this sign-in until a sync has named the account.

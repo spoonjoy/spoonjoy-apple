@@ -239,6 +239,28 @@ public struct CookModeProgress: Codable, Equatable {
         )
     }
 
+    /// One cook out of this one and a later one of the same recipe: everything either checked or did, at the later one's
+    /// step and scale unless it never left the start. When either is finished they are two cooks, and the later one counts.
+    func continued(by later: CookModeProgress) -> CookModeProgress {
+        guard !isFinished, !later.isFinished else {
+            return later
+        }
+        return CookModeProgress(
+            recipeID: recipeID,
+            stepIDs: later.stepIDs,
+            activeStepIndex: later.activeStepIndex == 0 ? activeStepIndex : later.activeStepIndex,
+            completedStepIDs: completedStepIDs + later.completedStepIDs,
+            ingredientIDs: later.ingredientIDs,
+            stepOutputUseIDs: later.stepOutputUseIDs,
+            scaleFactor: later.scaleFactor == 1 ? scaleFactor : later.scaleFactor,
+            checkedIngredientIDs: checkedIngredientIDs + later.checkedIngredientIDs,
+            checkedStepOutputUseIDs: checkedStepOutputUseIDs + later.checkedStepOutputUseIDs,
+            startedAt: startedAt,
+            updatedAt: later.updatedAt,
+            autoStartedStepIDs: autoStartedStepIDs + later.autoStartedStepIDs
+        )
+    }
+
     /// Finish cooking was a mistake: the cook carries on where it was, with its checks.
     public func keepingCooking(updatedAt: String) -> CookModeProgress {
         copy(updatedAt: updatedAt, finishedAt: .some(nil))
