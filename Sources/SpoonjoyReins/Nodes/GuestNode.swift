@@ -121,7 +121,7 @@ extension SpoonjoyReinsShell {
             self.guest.signingIn(from: self.guestPages.recipeSigningInFrom)
             try await vault.saveSession(session)
             await self.store.bootstrap()
-            self.guest.handOver(to: self.store, timers: self.cook.registry)
+            self.guest.handOver(to: self.store)
             if !self.isGuest { self.guestPages = GuestPages() }
         }]
     }
