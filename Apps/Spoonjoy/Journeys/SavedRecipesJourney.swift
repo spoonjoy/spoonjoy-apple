@@ -51,7 +51,17 @@ final class SavedRecipesJourney: JourneyTestCase {
             wait(for: saved, toSay: "Save to", in: journey)
         }
 
-        // Its cook deletes it while the sheet is open, so the server turns the next save down.
+        journey.relaunch()
+        openSaved(journey)
+        XCTAssertTrue(
+            journey.element(JourneyID.recipesRow, labelContaining: title).waitForNonExistence(timeout: JourneyApp.networkTimeout),
+            "Saved still lists the recipe that was taken out. Screen: \(journey.screen)"
+        )
+
+        // Its cook deletes it while the Save sheet is open, so the server turns the next save down.
+        journey.openLink(link)
+        journey.tap(JourneyID.recipeDetailSave)
+        wait(for: saved, toSay: "Save to", in: journey)
         try await chef.deleteRecipe(recipeID)
         saved.tap()
         XCTAssertTrue(
@@ -60,13 +70,6 @@ final class SavedRecipesJourney: JourneyTestCase {
         )
         XCTAssertTrue(saved.isHittable && saved.label.hasPrefix("Save to"), "The save can't be tried again. Screen: \(journey.screen)")
         try capture.shootPortraitSchemes("save-sheet-failed")
-
-        journey.relaunch()
-        openSaved(journey)
-        XCTAssertTrue(
-            journey.element(JourneyID.recipesRow, labelContaining: title).waitForNonExistence(timeout: JourneyApp.networkTimeout),
-            "Saved still lists the recipe that was taken out. Screen: \(journey.screen)"
-        )
     }
 
     private func openSaved(_ journey: JourneyApp) {
