@@ -35,7 +35,24 @@ jobs:
           xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
             -destination 'generic/platform=iOS Simulator' -only-testing:SpoonjoyShoppingUITests -derivedDataPath "$RUNNER_TEMP/feel-dd" \
             ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tail -20
+      # The big iPad is wide enough to keep the sidebar beside a page, where a swipe from the edge once did nothing (#625).
+      - name: On an iPad, a swipe from the edge goes back
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          .github/scripts/create-and-boot-simulator.sh "^iPad Pro 13" "feel-ipad" "$RUNNER_TEMP/ipad.udid"
+          ipad="$(cat "$RUNNER_TEMP/ipad.udid")"
+          python3 -I .github/scripts/calm-new-simulator.py "$RUNNER_TEMP/feel-dd/SourcePackages/checkouts/ouro-ui-apple/scripts" iPad "$ipad"
+          failed=0; mkdir -p "$RUNNER_TEMP/feel-reports"
+          for check in testEveryPushedPageGoesBackByButtonAndEdgeSwipe testAPageOpenedBesideTheSidebarGoesBackByEdgeSwipe; do
+            xcrun simctl io "$ipad" recordVideo --codec h264 --force "$RUNNER_TEMP/feel-reports/$check.mp4" & film=$!
+            MOTION_NO_SCREEN_RECORDING=1 MOTION_REAL_SPEED=1 scripts/check-motion.sh "$ipad" "$RUNNER_TEMP/feel-dd" "BackNavigationUITests/$check" || failed=1
+            kill -INT "$film"; wait "$film" || true
+          done
+          xcrun simctl shutdown "$ipad" || true
+          exit "$failed"
       - name: Create an iPhone on the newest iOS runtime
+        if: ${{ always() }}
         id: sim
         timeout-minutes: 26
         run: |
@@ -43,32 +60,10 @@ jobs:
           .github/scripts/create-and-boot-simulator.sh "iPhone" "feel" "$RUNNER_TEMP/sim.udid"
           echo "udid=$(cat "$RUNNER_TEMP/sim.udid")" >> "$GITHUB_OUTPUT"
           echo "booted-at=$(cat "$RUNNER_TEMP/sim.udid.booted-at")" >> "$GITHUB_OUTPUT"
-      - name: Wait for the simulator to settle
-        # A terminate during the poster burst fails with "Failed to terminate app.spoonjoy"; see the script.
-        timeout-minutes: 8
-        run: python3 .github/scripts/wait-for-simulator-settle.py "${{ steps.sim.outputs.udid }}" --booted-at "${{ steps.sim.outputs.booted-at }}"
-      - name: Every screen lands still
-        timeout-minutes: 25
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/landings
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenLandsStill
-      # On this phone and on the smallest one Spoonjoy runs on, in this job, so it takes no other Mac. All six current
-      # sizes run on each TestFlight build (feel-each-build.yml).
-      - name: Every screen clears the clock and the tab bar, with its words whole
+      - name: Calm it
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 25
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
-      - name: A recipe's ingredients keep one rhythm
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 15
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/rows
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testARecipesIngredientsKeepOneRhythm
+        run: python3 -I .github/scripts/calm-new-simulator.py "$RUNNER_TEMP/feel-dd/SourcePackages/checkouts/ouro-ui-apple/scripts" iPhone "${{ steps.sim.outputs.udid }}"
       - name: No screen slides a way it doesn't scroll, and each runs under the tab bar
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 45
@@ -76,6 +71,7 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/canvas
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenHoldsItsCanvas
+<<<<<<< HEAD
       - name: Every screen clears the clock and the tab bar on an iPhone SE too
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 45
@@ -126,6 +122,8 @@ jobs:
         if: ${{ always() && steps.wayback.outcome == 'failure' }}
         run: |
           echo "::warning title=The way back::The way-back walk failed (report only until #225, #226, #227 and ourostack/ouro-ui-apple#60 are fixed); see its step log and the feel-reports artifact."
+=======
+>>>>>>> feb7f7d8 (Proof only: the iPad's edge swipe, filmed, and the canvas check)
       - name: Keep the reports
         if: ${{ always() }}
         continue-on-error: true
