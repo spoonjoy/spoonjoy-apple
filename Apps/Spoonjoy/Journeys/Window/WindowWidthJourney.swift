@@ -23,11 +23,11 @@ final class WindowWidthJourney: JourneyTestCase {
         journey.openLink(recipeLink)
         XCTAssertTrue(journey.comesIntoView(journey.element(JourneyID.recipeDetailCover)), "The link did not open the recipe. Screen: \(journey.screen)")
         let wide = journey.app.frame.width
-        XCTAssertGreaterThan(wide, 600, "The window is narrow already: the iPad keeps a window's size from run to run.")
+        XCTAssertGreaterThan(wide, 940, "The window is too narrow for two pages, which take 900 points: the iPad keeps a window's size from run to run.")
         // Short enough that the corner stays clear of the keyboard.
         dragCorner(journey, by: CGVector(dx: 0, dy: 730 - journey.app.frame.height))
 
-        // Wider than it is tall, the window lays the recipe open as two pages; narrow, it has the phone's one page.
+        // Wider than it is tall, and at least 900 points wide, the window lays the recipe open as two pages; narrow, it has the phone's one page.
         let wideStep = journey.element(JourneyID.recipeSpreadStep(9))
         journey.scrollRecipe(to: wideStep, on: journey.element(JourneyID.recipeSpreadMethodPage))
         resize(journey, to: 400)
