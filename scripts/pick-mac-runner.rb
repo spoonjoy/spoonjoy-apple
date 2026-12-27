@@ -37,9 +37,8 @@ module PickMacRunner
   # certain timeout: at 85 to 190 the four builds once took 32 minutes, past the job's timeout then, but others finished in
   # about 7 while the load reached 89 and 125. A build alone reaches 56.
   MAX_BUSY_LOAD = 60
-  # A merge-queue run accepts more, on an idle Mac ("loaded") too: the load is mostly the run before it, whose four jobs
-  # reached 111 and still took 15 minutes (run 52056359957), and a hosted Mac can take an hour or never come (#599).
-  MAX_LOAD_OF_MERGE_QUEUE = 120
+  # A merge-queue run accepts any load, on an idle Mac ("loaded") too: the load is mostly the run before it, whose four
+  # jobs took 14 minutes at 122 to 153 (run 52121250102), and a hosted Mac can take an hour or never come (#599, #739).
   # Unfinished runs an App bundle may wait behind there.
   MAX_AHEAD = 1
   MAX_AHEAD_OF_MERGE_QUEUE = 2
@@ -69,7 +68,7 @@ module PickMacRunner
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts (run_started), not when this job runs, so the heartbeat's
   # age is measured from then. A heartbeat read more than MAX_RUN_WAIT_SECONDS ago says too little about the Mac now.
   # A run may wait for a job ahead of it, so a busy Mac with disk and load to spare is fine. A merge-queue run may also
-  # use an idle one the heartbeat calls loaded, up to MAX_LOAD_OF_MERGE_QUEUE.
+  # use an idle one the heartbeat calls loaded.
   def choose(trusted:, heartbeat:, now:, active_local_runs:, run_started: nil, merge_queue: false)
     return ["hosted", "this run may not use the local Mac"] unless trusted
 
@@ -83,10 +82,10 @@ module PickMacRunner
 
     age = read_at - at.to_i
     return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    max_load = if %w[loaded busy].include?(state) && merge_queue then MAX_LOAD_OF_MERGE_QUEUE
-               elsif state == "busy" then MAX_BUSY_LOAD
-               end
-    has_room = max_load && free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= max_load
+    load_fits = if merge_queue then %w[loaded busy].include?(state)
+                else state == "busy" && load.to_s.match?(/\A\d+\z/) && load.to_i <= MAX_BUSY_LOAD
+                end
+    has_room = load_fits && free.to_i >= MIN_FREE_GIB
     usable = state == "ready" || has_room
     return ["hosted", "the local Mac is #{state} (#{free} GiB free, load #{load || 'unknown'})"] unless usable
     return ["hosted", "the local Mac's state is unknown"] if active_local_runs.nil?

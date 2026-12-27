@@ -145,20 +145,23 @@ class PickMacRunnerTest < Minitest::Test
     [false, true].each do |merge_queue|
       assert_equal "local", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 20 60", active: 1)
       assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 19 5", active: 1)
-      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 40 #{merge_queue ? 121 : 61}", active: 1), "a build here would crawl"
-      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 40", active: 1), "the load is unknown"
       %w[low-disk offline unknown].each { |state| assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} #{state} 40 5"), state }
       assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 301} busy 40 5", active: 1)
       assert_equal "hosted", pick(merge_queue: merge_queue, active: nil)
     end
   end
 
+  def test_a_pull_request_or_push_waits_for_no_heavily_loaded_mac
+    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} busy 40 61", active: 1)
+    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} busy 40", active: 1), "the load is unknown"
+  end
+
   # On 2026-12-24 a load of 31 sent #599's merge-queue App bundle to a hosted runner that GitHub never gave it.
   def test_only_the_merge_queue_uses_an_idle_mac_that_is_loaded
     loaded = ->(load, free: 40) { "v1 #{NOW - 10} loaded #{free} #{load}" }
-    assert_equal "local", pick(merge_queue: true, heartbeat: loaded.(120))
-    assert_equal "local", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40 120", active: 1), "the run before it raised the load"
-    assert_equal "hosted", pick(merge_queue: true, heartbeat: loaded.(121))
+    # #695's on 2026-12-27 went the same way at 140, which #698's run just before it had left behind (#739).
+    assert_equal "local", pick(merge_queue: true, heartbeat: loaded.(140))
+    assert_equal "local", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40 218", active: 1), "the run before it raised the load"
     assert_equal "hosted", pick(merge_queue: true, heartbeat: loaded.(31, free: 19))
     assert_equal "hosted", pick(heartbeat: loaded.(31)), "a pull request or a push"
     assert_equal "local", pick(heartbeat: "v1 #{NOW - 10} ready 40 30"), "a pull request or a push"
