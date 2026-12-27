@@ -4186,7 +4186,9 @@ public final class NativeLiveAppStore: ObservableObject {
             )
         }
         dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations)
-        planShopAnswers.merge(report.planShopAnswers) { $1 }
+        for (id, answer) in report.planShopAnswers {
+            planShopAnswers[id] = answer
+        }
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
         clearDrainedCaptureImports(
             Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
