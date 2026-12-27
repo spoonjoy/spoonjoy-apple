@@ -210,7 +210,11 @@ final class FeelUITests: XCTestCase {
     /// itself; and where the tab bar shows, the page runs underneath it and its last line still comes clear of it.
     func testEveryScreenHoldsItsCanvas() {
         let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
-        for screen in landings {
+        // FEEL_LANDING_ONLY narrows this one too.
+        let only = Set((ProcessInfo.processInfo.environment["FEEL_LANDING_ONLY"] ?? "").split(separator: ",").map(String.init))
+        let unknown = only.subtracting(landings.map(\.name))
+        XCTAssertTrue(unknown.isEmpty, "FEEL_LANDING_ONLY names no such screen: \(unknown.sorted())")
+        for screen in landings where only.isEmpty || only.contains(screen.name) {
             openApp()
             screen.parent(app)
             if screen.name != "Kitchen" {
@@ -222,14 +226,14 @@ final class FeelUITests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 2.5)
             let feel = OuroFeel(app)
-            // The bar and not its tabs, because a page's title can read the same as a tab. Cook mode and Add a recipe
-            // hide it, so there is nothing to float there.
+            // The bar and not its tabs, because a page's title can read the same as a tab. Cook mode and a sheet cover it,
+            // though accessibility still lists it, so there is nothing to float there.
             let bar = app.tabBars.firstMatch
-            let tabBar = bar.exists ? [bar.identifier, bar.label].first { !$0.isEmpty } ?? "Tab Bar" : nil
+            let tabBar = bar.exists && !Self.coversTheTabBar.contains(screen.name) ? [bar.identifier, bar.label].first { !$0.isEmpty } ?? "Tab Bar" : nil
             let toEnd: ((OuroFeel) -> Void)? = screen.name == "Account and settings" ? { Self.toTheEndOfAccount($0) } : nil
             XCTContext.runActivity(named: screen.name) { _ in
-                // Cook mode turns its steps sideways, which accessibility doesn't say.
-                feel.expect(feel.viewportHolds(scrolling: ["cook.page": .horizontal], poses: [.current]))
+                // Cook mode's page turns sideways to the next step, and a long step scrolls up and down in it.
+                feel.expect(feel.viewportHolds(scrolling: ["cook.page": .both], poses: [.current]))
                 if let tabBar {
                     feel.expect(feel.chromeFloats([tabBar], toEnd: toEnd))
                 }
@@ -237,6 +241,8 @@ final class FeelUITests: XCTestCase {
             app.terminate()
         }
     }
+
+    private static let coversTheTabBar: Set<String> = ["Cook mode", "Add a recipe", "Add from recipe"]
 
     /// Account and settings is longer than the 15 swipes Ouro Feel gives a page, so this swipes until its last row,
     /// Delete account, has stopped moving.
