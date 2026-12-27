@@ -50,9 +50,15 @@ public struct NativeAuthSignInStart: Equatable, Sendable {
 
 public enum NativeAuthSession {
     /// The same for the same person signing in the same way again, so what they saved before a sync named their account is
-    /// theirs once more. It holds a hash, not what they typed.
+    /// theirs once more. It says how they signed in, and holds a hash of who, not what they typed.
     static func signInID(_ method: String, _ name: String) -> String {
-        SHA256.hash(data: Data("\(method):\(name)".utf8)).map { String(format: "%02x", $0) }.joined()
+        "\(method)-" + SHA256.hash(data: Data("\(method):\(name)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The server ignores case in an email address, and not in a username.
+    static func signInID(emailOrUsername: String) -> String {
+        let name = emailOrUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        return signInID("password", name.contains("@") ? name.lowercased() : name)
     }
 
     /// The person in an Apple identity token, or a new ID when it can't be read. The server has already checked the token.
