@@ -23,7 +23,7 @@ struct KitchenNavigationDocumentationContractTests {
                 "`Kitchen Search` -> `/search`",
                 "compact iPhone tabs are exactly `Kitchen`, `Recipes`, `Plan`, and `Shopping`, plus Search as the tab bar's search tab",
                 "Each tab owns its own `NavigationStack`",
-                "Saved Recipes derive from cookbooks owned by the current chef",
+                "Saved Recipes are the recipes the current chef kept in Saved or in one of their cookbooks",
                 "route matrix covers `kitchen`, `recipes`, `saved-recipes`, `cookbooks`, `plan`, `shopping-list`, `chefs`, and `search`"
             ],
             forbids: [

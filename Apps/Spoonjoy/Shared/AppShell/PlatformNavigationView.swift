@@ -93,7 +93,7 @@ struct PlatformNavigationView: View {
     /// Nil only for the hermetic fixture, which supplies its own coordinator.
     private let requestSync: (@MainActor @Sendable () async -> Void)?
     private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void
-    private let recordSentCookChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
+    private let recordSentChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
     private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder, [NativeQueuedMutation]) async throws -> String?
     private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling, NativeQueuedMutation?) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
@@ -146,7 +146,7 @@ struct PlatformNavigationView: View {
         resolveRecipeEditConflict: @escaping @Sendable (String, NativeRecipeEditChoice) async throws -> Void = { _, _ in },
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
         executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void,
-        recordSentCookChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
+        recordSentChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
         executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder, [NativeQueuedMutation]) async throws -> String?,
         executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling, NativeQueuedMutation?) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
@@ -198,7 +198,7 @@ struct PlatformNavigationView: View {
         self.resolveRecipeEditConflict = resolveRecipeEditConflict
         self.requestSync = requestSync
         self.executeRecipeEditorRequest = executeRecipeEditorRequest
-        self.recordSentCookChanges = recordSentCookChanges
+        self.recordSentChanges = recordSentChanges
         self.executeRecipeCreateRequest = executeRecipeCreateRequest
         self.executeSettingsActionRequest = executeSettingsActionRequest
         self.executeCaptureImportRequest = executeCaptureImportRequest
@@ -1525,6 +1525,7 @@ struct PlatformNavigationView: View {
             actionConnectivity: recipeActionConnectivity,
             shoppingViewModel: shoppingViewModel,
             context: recipeDetailContext(for:),
+            inSaved: contentState.inSaved,
             actionPlanner: { viewModel, context in
                 recipeActionsViewModel(for: viewModel, context: context)
             },
@@ -1536,7 +1537,7 @@ struct PlatformNavigationView: View {
             serverCooksDidLoad: { cooks in
                 // `contentState` here is from before the load began, so a cook saved meanwhile isn't mistaken for a deleted one.
                 guard let saved = recipe(id: id) else { return }
-                try? await recordSentCookChanges(saved.missedCookDeletions(
+                try? await recordSentChanges(saved.missedCookDeletions(
                     serverCooks: cooks,
                     queuedMutations: contentState.queuedMutations,
                     at: Date().ISO8601Format()
