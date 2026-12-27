@@ -184,6 +184,27 @@ struct RecipeEditServerTests {
         #expect(try await phone.saved().isEmpty)
         #expect(await server.fields.title == "Newer soup")
         #expect(store.bootstrapState.contentState.recipe(id: "soup")?.title == "Newer soup")
+        #expect(store.bootstrapState.contentState.recipe(id: "soup")?.updatedAt == (await server.updatedAt), "the next edit starts from the version the server has")
+    }
+
+    @Test("an edit the server finishes saving just after the phone downloads the recipe stays on the phone")
+    func savedAfterTheDownload() async throws {
+        let server = RecipeEditServer(Self.opened)
+        let edit = NativeRecipeEdit(from: Self.opened, to: NativeRecipeFields(title: "Better soup", description: nil, servings: "2"), expectedUpdatedAt: await server.updatedAt)
+        let change = NativeQueuedMutation.recipeUpdate(recipeID: "soup", clientMutationID: "cm_edit", edit: edit, createdAt: "2026-12-26T00:00:00.000Z")
+        let phone = try HeldChangePhone([change])
+        defer { phone.erase() }
+        _ = try await phone.launch(HeldChangeTransport(Recipe.cookSyncFixture(id: "soup")) { _ in throw URLError(.networkConnectionLost) })
+        var transport = server.transport
+        transport.current = {
+            let downloaded = await server.recipe
+            if await server.accepted == 0 { _ = try? await server.transport.send(change, configuration: .spoonjoyProduction) }
+            return downloaded
+        }
+        let store = try await phone.launch(transport, after: 60)
+        #expect(await server.accepted == 1)
+        #expect(try await phone.saved().isEmpty)
+        #expect(store.bootstrapState.contentState.recipe(id: "soup")?.title == "Better soup")
     }
 
     @Test("the phone keeps servings that somebody else set to the same as the cook just then")
@@ -300,6 +321,7 @@ actor RecipeEditServer: URLSessionPerforming {
     private(set) var fields: NativeRecipeFields
     private var version = 0
     private var taken: [String: NSDictionary] = [:]
+    private var savedAt: [String: String] = [:]
     private var beforeAnswering: (@Sendable () async throws -> Void)?
     private var beforeRefusing: (@Sendable () async throws -> Void)?
     var accepted: Int { taken.count }
@@ -342,7 +364,9 @@ actor RecipeEditServer: URLSessionPerforming {
         let sent = try #require(try JSONSerialization.jsonObject(with: body) as? NSDictionary)
         let id = try #require(sent["clientMutationId"] as? String)
         if let first = taken[id] {
-            return first == sent ? try answer(200, ["ok": true, "requestId": "req", "data": ["mutation": ["clientMutationId": id, "replayed": true] as [String: Any]]]) : try refusal("idempotency_conflict")
+            return first == sent ? try answer(200, ["ok": true, "requestId": "req", "data": [
+                "recipe": ["id": "soup", "updatedAt": savedAt[id] ?? ""], "mutation": ["clientMutationId": id, "replayed": true] as [String: Any],
+            ] as [String: Any]]) : try refusal("idempotency_conflict")
         }
         if let expected = sent["expectedUpdatedAt"] as? String, expected != updatedAt {
             let refused = try refusal("edit_conflict", ["currentUpdatedAt": updatedAt, "recipe": [
@@ -359,6 +383,7 @@ actor RecipeEditServer: URLSessionPerforming {
         fields = NativeRecipeFields(title: value(.title) ?? fields.title, description: value(.description), servings: value(.servings))
         version += 1
         taken[id] = sent
+        savedAt[id] = updatedAt
         let action = beforeAnswering
         beforeAnswering = nil
         try await action?()
