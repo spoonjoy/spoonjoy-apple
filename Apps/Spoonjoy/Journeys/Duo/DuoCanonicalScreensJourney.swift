@@ -36,19 +36,62 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try DuoHinge.installSession(try await JourneyQAClient.nativeSession(account))
         journey.relaunch()
         try capture.emptyKitchen()
+        // UI: held like a book, an empty Kitchen keeps whose kitchen it is and its first-recipe invitation off the fold,
+        // as the web does (spoonjoy-apple#654); the invitation's line and Import ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "The empty Kitchen", expecting: FoldEvidence(
+            text: [JourneyCopy.kitchenTitle, JourneyCopy.kitchenEmptyTitle],
+            controls: [JourneyID.kitchenEmptyHeroCreate, JourneyID.kitchenEmptyHeroImport]
+        ))
 
         let kitchen = try await ParityCapture.seed(account)
         // The kitchen QA now holds reaches the app on a cold start.
         try verifyAfterRelaunch(journey) {
             try capture.kitchen()
         }
+        // UI: held like a book, the Kitchen keeps its header, its dish on the counter and its shelves off the fold, as
+        // the web does (spoonjoy-apple#654); the counter card and its title ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "The Kitchen", expecting: FoldEvidence(
+            text: [JourneyCopy.kitchenTitle, ParityCapture.soupTitle],
+            controls: [JourneyID.kitchenRecipeCook, JourneyID.kitchenRecipeOpen]
+        ))
         try capture.recipe(kitchen)
         try capture.recipeChecked(kitchen)
         try capture.shopping()
         try capture.cookbooks()
         try capture.cookbook(kitchen)
+        // UI: held like a book, a cookbook keeps its cover and its contents off the fold, as the web does
+        // (spoonjoy-apple#654); the cover and the contents' rows ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "A cookbook", expecting: FoldEvidence(
+            text: [ParityCapture.cookbookTitle, ParityCapture.recipeTitle],
+            controls: [JourneyID.cookbookRecipeRemove]
+        ))
         try capture.chef(kitchen)
+        // UI: held like a book, a chef's page keeps its header and its shelves off the fold, as the web does
+        // (spoonjoy-apple#654); the handle and Edit Profile ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "A chef's page", expecting: FoldEvidence(
+            text: [JourneyCopy.chefEyebrow, ParityCapture.soupTitle],
+            controls: [JourneyID.profileEdit, JourneyID.profileKitchenVisitors]
+        ))
         try capture.search()
+        // UI: held like a book, Search keeps its field, its scopes and its results off the fold, as the web does
+        // (spoonjoy-apple#654); all three ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "Search", expecting: FoldEvidence(
+            text: [ParityCapture.searchResultsLine, ParityCapture.recipeTitle],
+            controls: [JourneyID.searchField, JourneyID.searchResult]
+        ))
+        // UI: opened without a query, Search puts the caret in the left page's field, as it does everywhere else; what is
+        // typed there brings its results on the right.
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://search")))
+        XCTAssertTrue(
+            journey.focusedField(JourneyID.searchField).waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "Search opened without a query did not put the caret in its field. Screen: \(journey.screen)"
+        )
+        journey.replaceText(in: JourneyID.searchField, with: ParityCapture.soupTitle)
+        XCTAssertTrue(
+            journey.element(JourneyID.searchResult, labelContaining: ParityCapture.soupTitle)
+                .waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Typing \"\(ParityCapture.soupTitle)\" on the left page did not list it on the right. Screen: \(journey.screen)"
+        )
         try capture.addToListSheet(kitchen)
         // A relaunch closes the Reminders sheet; cook mode comes last, as it puts the recipe under Cooking now.
         journey.relaunch()
