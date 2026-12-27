@@ -166,6 +166,16 @@ struct RecipeActionParityTests {
             "clientMutationId": "cm_remove"
         ])
 
+        for (keep, method, kind) in [(true, APIRequestMethod.put, NativeQueuedMutationKind.savedRecipeKeep), (false, .delete, .savedRecipeRemove)] {
+            let plan = try viewModel.plan(.setInSaved(keep, clientMutationID: "cm_saved"))
+            let path = "/api/v1/saved-recipes/recipe_lemon_pantry_pasta"
+            try assertJSONRequest(try remoteRequest(from: plan), method: method, path: path, expected: ["clientMutationId": "cm_saved"])
+            #expect(plan.queuedMutation == nil)
+            let fallback = try requireMutation(plan.offlineFallbackMutation, "Saved offline fallback")
+            #expect(fallback.queueableKind == kind)
+            try assertJSONRequest(try queuedRequest(from: fallback), method: method, path: path, expected: ["clientMutationId": "cm_saved"])
+        }
+
         let delete = try viewModel.plan(.deleteRecipe(
             clientMutationID: "cm_delete_online",
             confirmation: .confirmed
