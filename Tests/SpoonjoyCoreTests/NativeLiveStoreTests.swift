@@ -7587,7 +7587,7 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
         return update
     }
 
-    func queuedClientMutationIDs(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> Set<String> {
+    func queuedMutations(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> [NativeQueuedMutation] {
         []
     }
 }
