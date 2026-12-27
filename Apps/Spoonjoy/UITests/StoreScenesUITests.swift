@@ -104,7 +104,7 @@ final class StoreScenesUITests: XCTestCase {
             XCTAssertTrue(item.waitForExistence(timeout: Self.networkTimeout), "The shopping list does not show \(Self.shoppingItem).")
         case "cook-mode":
             openRecipe(Self.cookTitle)
-            // Clear progress a reviewer may have left, so the step shows unchecked.
+            // Clear checks a reviewer may have left, so the step shows unchecked.
             let clear = element("recipeDetail.clearProgress")
             if clear.waitForExistence(timeout: 5), clear.isHittable {
                 clear.tap()
@@ -115,6 +115,11 @@ final class StoreScenesUITests: XCTestCase {
             // A wide landscape screen (the iPad set) opens cook mode as a two-page spread instead of one page.
             let page = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "cook.page", "cookSpread.stepPage")).firstMatch
             XCTAssertTrue(page.waitForExistence(timeout: Self.networkTimeout), "Cook mode did not open.")
+            // Clear progress keeps the step a reviewer left; the shot shows the first.
+            let back = element("cook.previous").exists ? element("cook.previous") : element("cookSpread.back")
+            for _ in 0..<20 where back.exists && back.isEnabled && back.isHittable {
+                back.tap()
+            }
             settleAndShoot(scene)
             closeCookMode()
             return

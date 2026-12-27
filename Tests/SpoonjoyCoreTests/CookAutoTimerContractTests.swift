@@ -124,7 +124,7 @@ struct CookAutoTimerContractTests {
     /// Plays one scenario on a clock of its own. Restored progress is set directly, as a saved or synced snapshot is, so
     /// only the scenario's own checks go through the cook's check. A timer ends as the Mac's does
     /// (`CookModeSessionCenter.finish`): its step is free the moment it ends. `cancel` is the ring's Cancel, `dismiss`
-    /// stops an alarm still sounding, `clearProgress` is a new cook (`SpoonjoyShell.cookProgress` with nothing saved), and
+    /// stops an alarm still sounding, `clearProgress` is the recipe page's Clear progress, and
     /// `reopen` is a relaunch: progress from its snapshot, timers from what the registry saved, and nothing still waiting.
     static func play(_ scenario: Contract.Scenario, recipe: Recipe, pauseMs: Int) async throws -> Play {
         let play = Play()
@@ -211,7 +211,7 @@ struct CookAutoTimerContractTests {
                     registry.forget(alarmID: alarm.id)
                 }
             } else if event.clearProgress == true {
-                progress = SpoonjoyShell.cookProgress(for: recipe, saved: nil, startedAt: Self.clock(at: now))
+                progress = progress.clearingProgress(at: Self.clock(at: now))
             } else if event.reopen == true {
                 progress = try CookModeProgress.restore(from: progress.snapshot(), recipe: recipe)
                 registry = CookStepTimerRegistry(persisted: savedAlarms, persist: { savedAlarms = $0 })
