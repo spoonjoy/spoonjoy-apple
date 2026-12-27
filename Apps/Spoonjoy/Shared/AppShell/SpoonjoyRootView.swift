@@ -29,7 +29,7 @@ struct SpoonjoyRootView: View {
     /// This window has shown an account, so once nobody is signed in it opens on the sign-in screen, not on a page.
     @State private var hasShownAccount = false
     /// They signed in here and the first sync failed: the page they are on is saved once a later one finds the account.
-    @State private var remembersPageOnceOpened = false
+    @State private var pageAfterSignIn = PageAfterSignIn()
     /// Holds the page this window opened until the system names the window, as for the link that launched the app.
     @State private var pageRecorder = OpenedPageRecorder()
 #if os(iOS)
@@ -441,11 +441,17 @@ struct SpoonjoyRootView: View {
             return
         }
         guestPages = GuestPages()
-        // Until the account is known, the saved page and cooks may be an earlier account's: leave them alone.
-        remembersPageOnceOpened = !liveStore.bootstrapState.hasOpenedAccount
-        if !remembersPageOnceOpened {
-            rememberWindowPage(navigation.route)
+        pageAfterSignIn.signedIn()
+        rememberPageAfterSignIn()
+    }
+
+    /// Now, or once a later sync has found the account (`followAccountOnGuestPages`).
+    private func rememberPageAfterSignIn() {
+        guard pageAfterSignIn.isReady(for: liveStore.bootstrapState) else {
+            return
         }
+        applyRestoredRouteIfNeeded()
+        rememberWindowPage(navigation.route)
     }
 
     private func followAccountOnGuestPages() {
@@ -455,16 +461,11 @@ struct SpoonjoyRootView: View {
             // At once, so the recipe page opens in the account with the cook on it; after a first sync that failed, when a
             // later one finds the account.
             guest.handOver(to: liveStore)
-            if remembersPageOnceOpened {
-                remembersPageOnceOpened = false
-                // First, or the kitchen would be saved over the page they are due back on.
-                applyRestoredRouteIfNeeded()
-                rememberWindowPage(navigation.route)
-            }
+            rememberPageAfterSignIn()
         } else if liveStore.bootstrapState.isGuest {
             // A sign-in that came to nothing: whoever signs in next says for themselves where from.
             guest.signingIn(from: nil)
-            remembersPageOnceOpened = false
+            rememberPageAfterSignIn()
             if hasShownAccount {
                 hasShownAccount = false
                 guestPages = GuestPages()
