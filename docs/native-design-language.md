@@ -63,6 +63,8 @@ Cookbooks gave its tab to Plan because an iPhone's tab bar holds five: a sixth g
 
 Saved Recipes derive from cookbooks owned by the current chef: filter cookbooks to the authenticated chef, flatten cookbook recipes, dedupe by recipe ID, and preserve deterministic first-seen ordering. My Recipes means authored by the current chef, not every recipe they saved.
 
+Tags, categories and tools are the cook's own filing, as on the web, and only they see it. Organize, in your own recipe's More menu, is the one place to set them; the recipe page shows them as one quiet line. My Recipes' Filter keeps recipes that have a name or leaves out ones that do, together with the search text, and the line under the title says what is filtered. Neither shows until the app has read the cook's names once.
+
 The route matrix covers `kitchen`, `recipes`, `saved-recipes`, `cookbooks`, `plan`, `shopping-list`, `chefs`, and `search` for this navigation model.
 
 ## Plan
