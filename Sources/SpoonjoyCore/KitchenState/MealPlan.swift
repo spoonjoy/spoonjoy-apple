@@ -32,6 +32,11 @@ public struct MealPlanDay: Hashable, Comparable, Codable, Sendable {
         self.init(number: Int((seconds / 86_400).rounded(.down)))
     }
 
+    /// Today where the cook is.
+    public static var current: MealPlanDay {
+        MealPlanDay(.now, in: .current)
+    }
+
     // Days are counted in years that start in March, so a leap day comes last and every month keeps its place.
     private init(year: Int, month: Int, day: Int) {
         let shiftedYear = month <= 2 ? year - 1 : year
