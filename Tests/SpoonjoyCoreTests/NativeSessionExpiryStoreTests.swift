@@ -409,9 +409,9 @@ struct NativeSessionExpiryStoreTests {
         }
         Self.assertKeepsAccountScope(content)
         #expect(content.recipes.isEmpty)
-        // So a link to a public recipe opens here, as it does for anyone else at the sign-in screen.
-        #expect(fixture.store.bootstrapState.isGuest)
-        #expect(fixture.store.bootstrapState.timerOwner == GuestRecipeStore.timerOwner)
+        // Still the chef's: nothing cooked now may land with a guest, nor their timers with whoever comes next.
+        #expect(!fixture.store.bootstrapState.isGuest)
+        #expect(fixture.store.bootstrapState.timerOwner == content.trustedAccountID)
     }
 
     /// With the account's details saved, the sign-in screen's Settings used to list all of its actions, and none ran.
