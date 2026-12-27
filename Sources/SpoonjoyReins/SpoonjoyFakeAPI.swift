@@ -6,7 +6,7 @@ import SpoonjoyCore
 /// `ReinsNetworkGuard` never sees it. It records every request, so a journey can assert what was sent.
 ///
 /// It serves what the recipe journeys need: the public recipe list (Everyone), a public recipe, search over the recipes by title and
-/// ingredient, the sync feed (empty, for the signed-in kitchen), and recipe edits, which it applies only to the version
+/// ingredient, the sync feed (empty, for the signed-in kitchen), tags, categories and tools, and recipe edits, which it applies only to the version
 /// they were based on and otherwise answers `409 edit_conflict` with its own version, as the real server does.
 /// Any other request is answered 404 and recorded under `unexpected`.
 public actor SpoonjoyFakeAPI: URLSessionPerforming {
@@ -40,6 +40,10 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private var hidden: Set<String> = []
     private var isOffline = false
     private var isSyncFailing = false
+    private var organizers: [Organizer] = []
+    private var organized: [String: [String]] = [:]
+    /// A name the server turns down, as it does an objectionable one.
+    public static let refusedOrganizerName = "refused"
     public private(set) var requests: [Request] = []
     public private(set) var unexpected: [Request] = []
 
@@ -80,6 +84,56 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         isSyncFailing = failing
     }
 
+    /// What a recipe carries on the server, by name.
+    public func organizerNames(on recipeID: String) -> [String] {
+        kitchenOrganizers.organizers(on: recipeID).map(\.name)
+    }
+
+    /// Another device renames a tag, category or tool: it keeps its id.
+    public func renameOrganizer(_ kind: OrganizerKind, from name: String, to newName: String) {
+        organizers = organizers.map { organizer in
+            organizer.kind == kind && organizer.name == name
+                ? Organizer(id: organizer.id, kind: kind, name: newName, slug: OrganizerName.slug(newName))
+                : organizer
+        }
+    }
+
+    private var kitchenOrganizers: KitchenOrganizers {
+        KitchenOrganizers(
+            version: "v\(organizers.map { "\($0.id)\($0.slug)" }.joined())\(organized.keys.sorted().map { "\($0)\(recipeOrganizerVersion($0))" }.joined())",
+            organizers: organizers,
+            recipes: organized.filter { !$0.value.isEmpty }.keys.sorted().map { .init(recipeID: $0, version: recipeOrganizerVersion($0), organizerIDs: organized[$0] ?? []) }
+        )
+    }
+
+    private func recipeOrganizerVersion(_ recipeID: String) -> String {
+        let ids = organized[recipeID] ?? []
+        return ids.isEmpty ? "none" : ids.sorted().joined(separator: "+")
+    }
+
+    private func organize(_ url: URL, recipeID: String, body: [String: Any]) throws -> (Data, URLResponse) {
+        func refuse(_ status: Int, _ code: String, _ message: String) throws -> (Data, URLResponse) {
+            try respond(url, status, ["ok": false, "requestId": "req_fake_organize", "error": ["code": code, "message": message, "status": status]])
+        }
+        if let base = body["baseVersion"] as? String, base != recipeOrganizerVersion(recipeID) {
+            return try refuse(409, "edit_conflict", "The recipe's organizers changed; nothing was updated")
+        }
+        let sent = [(OrganizerKind.tag, "tags"), (.category, "categories"), (.tool, "tools")].compactMap { kind, key in (body[key] as? [String]).map { (kind, $0) } }
+        if sent.contains(where: { $0.1.contains(Self.refusedOrganizerName) }) {
+            return try refuse(400, "validation_error", "That name isn't allowed.")
+        }
+        for (kind, names) in sent {
+            let kept = (organized[recipeID] ?? []).filter { id in organizers.first { $0.id == id }?.kind != kind }
+            organized[recipeID] = kept + names.map { name in
+                let slug = OrganizerName.slug(name)
+                if let existing = organizers.first(where: { $0.kind == kind && $0.slug == slug }) { return existing.id }
+                organizers.append(Organizer(id: "org_\(organizers.count + 1)", kind: kind, name: name, slug: slug))
+                return "org_\(organizers.count)"
+            }
+        }
+        return try ok(url, ["organizers": [Any]()])
+    }
+
     public func requests(_ method: String, _ path: String) -> [Request] {
         requests.filter { $0.method == method && $0.path == path }
     }
@@ -108,9 +162,21 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
             }
             return try ok(url, ["recipe": JSONSerialization.jsonObject(with: JSONEncoder().encode(recipe))])
         }
+        if request.method == "PUT", parts.count == 5, parts[0...2] == ["api", "v1", "recipes"], parts[4] == "organizers", versions[parts[3]] != nil {
+            return try organize(url, recipeID: parts[3], body: request.json ?? [:])
+        }
         switch (request.method, parts) {
         case ("GET", ["api", "v1", "me", "sync"]) where isSyncFailing:
             return try respond(url, 503, ["ok": false, "requestId": "req_fake_503", "error": ["code": "unavailable", "message": "Try later", "status": 503]])
+        case ("GET", ["api", "v1", "organizers"]):
+            let now = kitchenOrganizers
+            guard query["version"] != now.version else {
+                return try ok(url, ["changed": false, "version": now.version])
+            }
+            var data = try JSONSerialization.jsonObject(with: JSONEncoder().encode(now)) as? [String: Any] ?? [:]
+            data["changed"] = true
+            data["smartCookbooks"] = [Any]()
+            return try ok(url, data)
         case ("GET", ["api", "v1", "me", "sync"]):
             return try ok(url, [
                 "freshness": [
