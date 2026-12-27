@@ -4307,7 +4307,9 @@ public final class NativeLiveAppStore: ObservableObject {
             )
         }
         dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations)
-        planShopAnswers.merge(report.planShopAnswers) { $1 }
+        for (id, answer) in report.planShopAnswers {
+            planShopAnswers[id] = answer
+        }
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
         if !isStaleSyncPass, currentContentState.authSessionState == .authenticated(session) {
             // Whose session it is stays known even if their saved kitchen can't be read below.
