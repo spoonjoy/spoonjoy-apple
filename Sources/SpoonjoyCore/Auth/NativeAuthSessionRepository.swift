@@ -124,6 +124,7 @@ public actor NativeAuthSessionRepository {
                 return derivedClientID
             },
             serverBaseURL: serverBaseURL,
+            isChosenServer: isChosenServer,
             refreshLock: refreshLock
         )
     }
@@ -415,7 +416,7 @@ public actor NativeAuthSessionRepository {
     public func bindAccountID(_ accountID: String) async throws -> AuthSession {
         let session = try await validSession()
         let boundSession = try session.bindingAccountID(accountID)
-        guard await !refreshCoordinator.vaultHoldsAnotherServersSession() else {
+        guard await refreshCoordinator.replacement(ofSessionWith: session.refreshToken) == .allowed else {
             throw TokenRefreshError.missingSession
         }
         try await vault.saveSession(boundSession)
@@ -430,8 +431,8 @@ public actor NativeAuthSessionRepository {
         try await refreshCoordinator.disconnect()
     }
 
-    /// Signs this device out. The local session and saved client ID are always
-    /// cleared, even when the server revoke fails (offline, outage, or a client ID
+    /// Signs this device out. The local session and saved client ID are cleared
+    /// even when the server revoke fails (offline, outage, or a client ID
     /// the server no longer recognises), so a shared device can always be signed out.
     /// The server revoke is best-effort. A session another server issued is neither sent nor cleared.
     public func revokeAndLogout() async throws {
