@@ -54,11 +54,24 @@ public struct NativeRecipeFieldChange: Codable, Equatable, Sendable {
     /// The value the edit started from, or `nil` when it is not known (an edit queued by an earlier version
     /// of the app, which did not record it).
     public let base: NativeRecipeFieldBase?
+    /// True when the cook chose a saved value over their own. If the recipe has another value by then, that one stands.
+    public let givesWay: Bool
 
-    public init(field: NativeRecipeEditField, value: String?, base: NativeRecipeFieldBase?) {
+    public init(field: NativeRecipeEditField, value: String?, base: NativeRecipeFieldBase?, givesWay: Bool = false) {
         self.field = field
         self.value = value
         self.base = base
+        self.givesWay = givesWay
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            field: try container.decode(NativeRecipeEditField.self, forKey: .field),
+            value: try container.decodeIfPresent(String.self, forKey: .value),
+            base: try container.decodeIfPresent(NativeRecipeFieldBase.self, forKey: .base),
+            givesWay: try container.decodeIfPresent(Bool.self, forKey: .givesWay) ?? false
+        )
     }
 }
 
@@ -103,7 +116,8 @@ public struct NativeRecipeEdit: Equatable, Sendable {
     ///
     /// A field the server already has at the cook's value needs nothing. A field the server still has at the
     /// value the edit started from was changed by nobody else, so the cook's value can go on top of the
-    /// current version. Any other field was changed elsewhere too: that is a conflict only the cook can settle.
+    /// current version. Any other field was changed elsewhere too: that is a conflict only the cook can settle,
+    /// unless the change gives way.
     public func merged(with server: NativeRecipeServerVersion) -> NativeRecipeEditMerge {
         var unconflicted: [NativeRecipeFieldChange] = []
         var conflicts: [NativeRecipeEditConflict.Field] = []
@@ -113,8 +127,8 @@ public struct NativeRecipeEdit: Equatable, Sendable {
                 continue
             }
             if change.base == NativeRecipeFieldBase(current) {
-                unconflicted.append(NativeRecipeFieldChange(field: change.field, value: change.value, base: NativeRecipeFieldBase(current)))
-            } else {
+                unconflicted.append(NativeRecipeFieldChange(field: change.field, value: change.value, base: NativeRecipeFieldBase(current), givesWay: change.givesWay))
+            } else if !change.givesWay {
                 conflicts.append(NativeRecipeEditConflict.Field(field: change.field, mine: change.value, theirs: current))
             }
         }
@@ -220,21 +234,18 @@ public struct NativeRecipeEditConflict: Codable, Equatable, Sendable {
     /// What the conflict banner says under its heading, which already says the recipe changed somewhere else.
     public static let choicePrompt = "Choose which version to keep."
 
-    /// The edit to send once the cook has chosen, based on the current version, or `nil` when there is
-    /// nothing left to send.
-    public func resolved(keeping choice: NativeRecipeEditChoice) -> NativeRecipeEdit? {
+    /// The edit to send once the cook has chosen, based on the current version. A saved version they chose is sent
+    /// too: the server may have taken the held edit meanwhile, or taken it and its answer never came.
+    public func resolved(keeping choice: NativeRecipeEditChoice) -> NativeRecipeEdit {
         let kept: [NativeRecipeFieldChange]
         switch choice {
         case .mine:
             kept = fields.map { NativeRecipeFieldChange(field: $0.field, value: $0.mine, base: NativeRecipeFieldBase($0.theirs)) }
         case .theirs:
-            kept = []
+            kept = fields.map { NativeRecipeFieldChange(field: $0.field, value: $0.theirs, base: NativeRecipeFieldBase($0.mine), givesWay: true) }
         }
         let changes = NativeRecipeEditField.allCases.compactMap { field in
             (unconflicted + kept).first { $0.field == field }
-        }
-        guard !changes.isEmpty else {
-            return nil
         }
         return NativeRecipeEdit(changes: changes, expectedUpdatedAt: server.updatedAt)
     }
