@@ -66,6 +66,8 @@ Saved Recipes are the recipes the current chef kept in Saved or in one of their 
 
 A cookbook page opened from the saved copy lists the recipes this device knows are in it: from Saved when that list is known, otherwise those that name the cookbook. When the cookbook's count is higher, Contents says how many recipes haven't loaded, or that none have, once the live copy can't be read. "No recipes yet" appears only when the count is 0.
 
+Tags, categories and tools are the cook's own filing, as on the web, and only they see it. Organize, in your own recipe's More menu, is the one place to set them; the recipe page shows them as one quiet line. My Recipes' Filter keeps recipes that have a name or leaves out ones that do, together with the search text, and the line under the title says what is filtered. Neither shows until the app has read the cook's names once.
+
 The route matrix covers `kitchen`, `recipes`, `saved-recipes`, `cookbooks`, `plan`, `shopping-list`, `chefs`, and `search` for this navigation model.
 
 ## Plan
