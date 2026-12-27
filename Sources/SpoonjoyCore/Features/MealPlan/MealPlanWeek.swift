@@ -18,7 +18,7 @@ public struct MealPlanWeek: Equatable, Sendable {
     public struct Meal: Equatable, Identifiable, Sendable {
         public enum OnList: Equatable, Sendable {
             case no
-            /// Shopping for it is queued: its ingredients go on the list once the app is online.
+            /// Shopping for it is queued: its ingredients go on the list once the server has the change.
             case queued
             case yes
         }
@@ -62,9 +62,22 @@ public struct MealPlanWeek: Equatable, Sendable {
             switch self {
             case .nothing: nil
             case .offer(_, let meals): "Add \(meals) \(meals == 1 ? "meal" : "meals") to your shopping list"
-            case .queued: "These meals go on your list when you're online"
+            // True while it is being sent as well as with no connection: the app's offline line says which.
+            case .queued: "These meals are waiting to go on your list"
             case .done: "These meals are on your list"
             }
+        }
+
+        /// What the shopping button says, or nil when it has gone. `adding` is what it said when the cook tapped it, while
+        /// that is still being sent: the button stays until it is over.
+        public func buttonLabel(adding: String?) -> String? {
+            if let adding {
+                return adding
+            }
+            guard case .offer = self else {
+                return nil
+            }
+            return label
         }
     }
 
