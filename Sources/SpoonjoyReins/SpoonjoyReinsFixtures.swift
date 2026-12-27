@@ -76,7 +76,7 @@ public enum SpoonjoyReinsLaunch {
 
     /// The session `spoonjoy-reins` serves: the bundled fixture kitchen, on a clock that moves on a second after every
     /// action, so the cook touched last is the one touched latest. It moves with the actions, not with real time, so
-    /// the same actions always print the same thing.
+    /// running the same commands again prints the same times.
     @MainActor
     public static func commandLineSession() async throws -> ReinsSession {
         let clock = SpoonjoyReinsClock()
