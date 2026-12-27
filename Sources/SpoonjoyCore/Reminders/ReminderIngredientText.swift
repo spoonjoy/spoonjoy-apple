@@ -3,16 +3,26 @@ import Foundation
 /// A quantity with a normalized unit, such as 2 cups or 12 (no unit), or the words of one the cook judges ("to taste").
 public struct ReminderQuantity: Equatable, Sendable {
     public let value: Double?
+    /// The unit in the form amounts are added by: "cup" for "cups", "carton" for "cartons".
     public let unit: String?
+    /// The unit as it was given, "cartons", which is how a unit the recipe page has no plural for is shown.
+    let spelling: String?
     /// The cook judges it, so it has no number, whatever was given: a recipe stores salt to taste as 1 "to taste".
     var isJudged: Bool { judgedWords != nil }
     private let judgedWords: String?
 
     public init(value: Double?, unit: String?) {
+        let spelling = ReminderIngredientText.unitSpelling(unit)
         let unit = ReminderIngredientText.normalizedUnit(unit)
         judgedWords = unit.flatMap(RecipeQuantityFormatter.judgedWords)
         self.value = judgedWords == nil ? value : nil
         self.unit = judgedWords ?? unit
+        self.spelling = unit == nil ? nil : spelling
+    }
+
+    /// The same amount, however its unit is spelled.
+    public static func == (first: ReminderQuantity, second: ReminderQuantity) -> Bool {
+        first.value == second.value && first.unit == second.unit
     }
 
     /// The text shown in a reminder title and in notes, for example "1 1/2 cups" or "to taste". Empty when there is
@@ -22,10 +32,10 @@ public struct ReminderQuantity: Equatable, Sendable {
             return judgedWords ?? ""
         }
         let number = ReminderIngredientText.formatNumber(value)
-        guard let unit else {
+        guard let unit, let spelling else {
             return number
         }
-        return "\(number) \(ReminderIngredientText.displayUnit(unit, number: number, value: value))"
+        return "\(number) \(ReminderIngredientText.displayUnit(unit, spelling: spelling, isPlural: value > 1 && number != "1"))"
     }
 
     /// Reads text such as "2 cups", "1/2 tsp", "12" or "to taste". Any words after a number are kept as the unit.
@@ -62,7 +72,7 @@ public enum ReminderIngredientText {
     public static func key(for raw: String) -> String {
         var text = raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         text = replacing(bracket, in: text, with: " ")
-        text = replacing(#"\([^)]*\)"#, in: text, with: " ")
+        text = replacing(#"\([^)]*(?:\)|$)"#, in: text, with: " ")
         if let cut = text.firstIndex(where: { $0 == "," || $0 == ";" }) {
             text = String(text[..<cut])
         }
@@ -167,12 +177,13 @@ public enum ReminderIngredientText {
         return table
     }()
 
+    static func unitSpelling(_ raw: String?) -> String? {
+        let unit = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return unit?.isEmpty == false ? unit : nil
+    }
+
     static func normalizedUnit(_ raw: String?) -> String? {
-        guard var unit = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
-            return nil
-        }
-        unit = unit.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        guard !unit.isEmpty else {
+        guard let unit = unitSpelling(raw) else {
             return nil
         }
         if let known = unitTable[unit] {
@@ -188,13 +199,13 @@ public enum ReminderIngredientText {
         return hasPlainPlural ? String(unit.dropLast()) : singularized(unit)
     }
 
-    /// The unit as recipes write it beside this number: the plural of a word that has one ("2 cups"), and any other unit
-    /// as it is ("3 each", "2 large").
-    static func displayUnit(_ unit: String, number: String, value: Double) -> String {
-        guard value > 1, number != "1" else {
-            return unit
+    /// The unit as recipes write it: the plural of a word that has one ("2 cups"), one spelling for an abbreviation
+    /// ("2 tbsp"), and any other unit as it was given ("3 each", "2 cartons").
+    static func displayUnit(_ unit: String, spelling: String, isPlural: Bool) -> String {
+        if let plural = RecipeQuantityFormatter.pluralUnits[unit] {
+            return isPlural ? plural : unit
         }
-        return RecipeQuantityFormatter.pluralUnits[unit] ?? unit
+        return unitTable[unit] ?? spelling
     }
 
     // MARK: Numbers
