@@ -98,7 +98,8 @@ struct MealPlanWeekTests {
     func shopping() {
         let offer = Self.week(Self.plan([
             Self.meal("past", on: 2), Self.meal("a", on: 3), Self.meal("b", on: 7), Self.meal("on", on: 5, listed: true),
-            Self.meal("gone", on: 6, state: .deleted)
+            Self.meal("gone", on: 6, state: .deleted),
+            MealPlanEntry(id: "n", date: Self.day(4), mealType: .lunch, position: 0, kind: .note, title: "Eating out", note: "")
         ]))
         let days = MealPlanDays(from: Self.today, to: Self.day(7))
         #expect(offer.shopping == .offer(days, meals: 2))
