@@ -1201,7 +1201,7 @@ struct CookModeView: View {
                 shoppingErrorMessage = nil
             } catch {
                 shoppingStatusMessage = nil
-                shoppingErrorMessage = "Could not update shopping list."
+                shoppingErrorMessage = ShoppingChangeFailure.awayFromList(error)
             }
         }
     }

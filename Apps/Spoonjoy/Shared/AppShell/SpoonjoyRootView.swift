@@ -84,6 +84,15 @@ struct SpoonjoyRootView: View {
         retryIntent: .reconcileOnly(nil)
     )
 
+    /// What the list is told when a change can't be saved on the device.
+    private static let unsavedShoppingUITestChange = ShoppingMutationFeedback(
+        identity: nil,
+        state: .failed,
+        title: "Couldn't save your shopping changes",
+        message: "They're on this list but not saved yet. Retry before you close Spoonjoy.",
+        retryIntent: .persistAlreadyAppliedBatch(["ui-test-unsaved"])
+    )
+
     private var shoppingUITestFixture: some View {
         Group {
             if Self.truthy("SPOONJOY_SHOPPING_UI_TEST_PLATFORM", in: ProcessInfo.processInfo.environment),
@@ -111,6 +120,9 @@ struct SpoonjoyRootView: View {
                             case "recovering":
                                 shoppingUITestFeedback = Self.unconfirmedShoppingUITestChange
                                 return .recovering
+                            case "unsaved":
+                                shoppingUITestFeedback = Self.unsavedShoppingUITestChange
+                                throw ShoppingMutationCoordinatorError.unsaved
                             case "failed": throw ShoppingUITestError.forcedFailure
                             default: return .synced
                             }

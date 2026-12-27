@@ -348,6 +348,8 @@ public final class ShoppingMutationCoordinator {
     private var drainTask: Task<Void, Never>?
     private var pendingPersistenceBatch: [NativeQueuedMutation] = []
     private var pendingPersistenceIdentity: ShoppingSurfaceMutationIdentity?
+    private var isSaving = false
+    private var saveWaiters: [CheckedContinuation<Void, Never>] = []
     private var pendingRecoveries: [PendingRecovery] = []
     /// The newest change the server turned down, until one started after it is made, or it is made again.
     private var refusal: ShoppingMutationFeedback?
@@ -515,21 +517,33 @@ public final class ShoppingMutationCoordinator {
 
     public func retryPendingPersistence() async throws -> ShoppingSurfaceMutationOutcome {
         guard !pendingPersistenceBatch.isEmpty else { return .synced }
-        defer { publishCurrentFeedback() }
         try await save([])
+        publishCurrentFeedback()
         return .queuedForSync
     }
 
-    /// Saves `batch` after the changes that couldn't be saved before it. While a save runs, nothing else holds its
-    /// changes: the queue refuses a change it already has.
+    /// Saves `batch` after the changes that couldn't be saved before it. One save runs at a time, so changes are kept in
+    /// the order they were made.
     private func save(_ batch: [NativeQueuedMutation]) async throws {
-        let unsaved = pendingPersistenceBatch + batch
         let epoch = scopeEpoch
-        pendingPersistenceBatch = []
+        while isSaving {
+            await withCheckedContinuation { saveWaiters.append($0) }
+        }
+        guard epoch == scopeEpoch else { throw CancellationError() }
+        let unsaved = pendingPersistenceBatch + batch
+        guard !unsaved.isEmpty else { return }
+        isSaving = true
+        defer {
+            isSaving = false
+            let waiters = saveWaiters
+            saveWaiters = []
+            waiters.forEach { $0.resume() }
+        }
         do {
             try await persistAlreadyAppliedBatch(unsaved)
+            if epoch == scopeEpoch { pendingPersistenceBatch = [] }
         } catch {
-            if epoch == scopeEpoch { pendingPersistenceBatch = unsaved + pendingPersistenceBatch }
+            if epoch == scopeEpoch { pendingPersistenceBatch = unsaved }
             throw error
         }
     }
@@ -588,12 +602,11 @@ public final class ShoppingMutationCoordinator {
     }
 
     private func persistQueuedPrefix() async {
-        await persist(entries.prefix { $0.plan.queuedMutation != nil && !dependsOnPendingRecovery($0.plan) })
+        await persist(Array(entries.prefix { $0.plan.queuedMutation != nil && !dependsOnPendingRecovery($0.plan) }))
     }
 
-    /// A change waiting on a recovery keeps waiting: the item it is for may never be made.
     private func persistOfflineRemainder(error: Error) async {
-        let ready = entries.prefix { !dependsOnPendingRecovery($0.plan) }
+        let ready = entriesReadyToSave()
         guard ready.allSatisfy({ $0.plan.savedForLater != nil }) else {
             await rejectDefinite(entries[0], error: error)
             return
@@ -601,7 +614,30 @@ public final class ShoppingMutationCoordinator {
         await persist(ready)
     }
 
-    private func persist(_ ready: ArraySlice<Entry>) async {
+    /// Every change but the ones waiting on a recovery, whose item may never be made, and those that would come out
+    /// differently if they were sent before them: a change to the same product, or a clear and all that follows it.
+    private func entriesReadyToSave() -> [Entry] {
+        let unsettled = pendingRecoveries.reduce(into: Set<ProductKey>()) { $0.formUnion(affectedProductKeys(for: $1.plan)) }
+        var isHolding = false
+        var holdsTheRest = false
+        return entries.filter { entry in
+            if holdsTheRest { return false }
+            if dependsOnPendingRecovery(entry.plan) {
+                isHolding = true
+                return false
+            }
+            guard isHolding else { return true }
+            switch entry.plan.action {
+            case .clearCompleted, .clearAll:
+                holdsTheRest = true
+                return false
+            default:
+                return affectedProductKeys(for: entry.plan).isDisjoint(with: unsettled)
+            }
+        }
+    }
+
+    private func persist(_ ready: [Entry]) async {
         let epoch = scopeEpoch
         let result: Result<ShoppingSurfaceMutationOutcome, Error>
         do {
@@ -612,7 +648,8 @@ public final class ShoppingMutationCoordinator {
         }
         // Signing out has ended these already.
         guard epoch == scopeEpoch else { return }
-        entries.removeFirst(ready.count)
+        let finished = Set(ready.map(\.generation))
+        entries.removeAll { finished.contains($0.generation) }
         baselineShoppingList = projectedState(from: baselineShoppingList, applying: ready.map(\.plan))
         reprojectVisibleState()
         switch result {
