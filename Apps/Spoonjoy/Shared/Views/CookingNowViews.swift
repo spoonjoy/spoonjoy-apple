@@ -104,7 +104,7 @@ final class CookingNowCenter {
         }
         let ended = CookingNowBoard.endedElsewhere(
             previous: server, fetched: fetched, fetchedAt: fetchedAt,
-            local: CookingNowBoard.localEntries(progress: progress, recipes: recipes), progress: progress
+            local: CookingNowBoard.localEntries(progress: progress, recipes: recipes)
         )
         CookModeSessionCenter.shared.updateTimerClock { clock in
             for recipeID in ended {
