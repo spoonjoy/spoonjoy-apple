@@ -134,7 +134,8 @@ struct HeldChangeRelaunchTests {
             if let store = await app.value {
                 // Settling waits for this sync, so let it save the choice and carry on.
                 Task { try? await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: .theirs) }
-                for _ in 0..<2_000 where try await phone.saved().first?.recipeEdit == old {
+                for _ in 0..<2_000 {
+                    guard try await phone.saved().first?.recipeEdit == old else { break }
                     try await Task.sleep(for: .milliseconds(5))
                 }
             }
@@ -241,6 +242,8 @@ struct LostConnection: URLSessionPerforming {
 /// Syncs `recipe` and answers every change with `answer`, or with `result`. With no result there is no connection.
 struct HeldChangeTransport: NativeSyncTransport {
     let recipe: Recipe
+    /// The recipe as the server has it now, when that changes during the test.
+    var current: (@Sendable () async -> Recipe)?
     let answer: (@Sendable (NativeQueuedMutation) async throws -> NativeSyncMutationResult)?
 
     init(_ recipe: Recipe, answer: @escaping @Sendable (NativeQueuedMutation) async throws -> NativeSyncMutationResult) {
@@ -261,6 +264,7 @@ struct HeldChangeTransport: NativeSyncTransport {
 
     func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
         guard answer != nil else { throw Self.offline }
+        let recipe = await current?() ?? recipe
         return .syncData(NativeSyncData(
             freshness: NativeSyncFreshness(
                 accountID: "chef_ari", environment: .production, schemaVersion: 1, sourceEndpoint: "/api/v1/me/sync",
