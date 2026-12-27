@@ -4698,7 +4698,7 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
     private func sendRecipeOrganize(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
         guard let recipeID = mutation.recipeID, let change = mutation.organizerChange else {
             // Held where the cook can discard it: throwing would stop every sync here, and nothing behind it would go.
-            return .conflict(kind: .validation, serverRevision: nil, message: "This change can't be read. Discard it, then organize the recipe again.")
+            return .conflict(kind: .validation, serverRevision: nil, message: NativeQueuedMutation.unreadableMessage)
         }
         for _ in 1...2 {
             if try await makeOrganizerChange(change, on: recipeID, for: mutation, configuration: configuration) {
@@ -6058,6 +6058,17 @@ public extension NativeQueuedMutation {
             return nil
         }
         return values[Self.organizerChangeKey].flatMap { try? $0.decoded(RecipeOrganizerChange.self) }
+    }
+
+    internal static let unreadableMessage = "This change can't be read. Discard it, then organize the recipe again."
+
+    /// What holds a change to a recipe's tags, categories and tools that this build can't read, as after going back to an
+    /// older build. It needs no server to tell, so its recipe offers Discard without a connection too.
+    internal var unreadableConflict: NativeSyncConflict? {
+        guard queueableKind == .recipeOrganize, organizerChange == nil else {
+            return nil
+        }
+        return NativeSyncConflict(clientMutationID: clientMutationID, kind: .validation, serverRevision: nil, message: Self.unreadableMessage)
     }
 }
 

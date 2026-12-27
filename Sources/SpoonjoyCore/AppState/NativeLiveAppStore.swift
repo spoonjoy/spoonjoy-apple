@@ -1281,7 +1281,7 @@ public struct NativeShellContentState {
             cookProgressByRecipeID: cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID,
             queuedMutations: syncSnapshot.queue.mutations,
-            syncConflicts: [],
+            syncConflicts: syncSnapshot.queue.mutations.compactMap(\.unreadableConflict),
             searchSurfaceSnapshots: searchSurfaceSnapshots,
             authSessionState: authSessionState,
             environment: cacheSnapshot.environment,
@@ -4385,9 +4385,12 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         var settingsRefreshCanReportFailure = false
-        if let conflict = report.conflicts.first {
+        // A held change discarded while the sync ran is gone, so there is nothing left to review.
+        let queuedClientMutationIDs = Set(content.queuedMutations.map(\.clientMutationID))
+        let conflicts = report.conflicts.filter { queuedClientMutationIDs.contains($0.clientMutationID) }
+        if let conflict = conflicts.first {
             apply(.conflict(content.copy(
-                syncConflicts: report.conflicts,
+                syncConflicts: conflicts,
                 offlineIndicatorState: OfflineIndicatorState(display: .conflict(recordID: conflict.clientMutationID, mutationID: conflict.clientMutationID), dismissal: nil)
             )))
         } else if case .authRequired? = report.pausedReason {
