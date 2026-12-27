@@ -2011,10 +2011,16 @@ public final class NativeLiveAppStore: ObservableObject {
         return task
     }
 
-    /// Waits for the sync that is running now, if any. Safe to await from a view task.
+    /// Waits for the sync that is running now, if any. Safe to await from a view task. The meal plan is read after a sync
+    /// and isn't waited for: only the Plan page shows it, and it reads the plan itself (`refreshMealPlan`).
     public func waitForSync() async {
         await activeSync?.value
         await activeCookSync?.value
+    }
+
+    /// Waits for the sync that is running now and the reading of the plan that follows it.
+    func waitForSyncAndMealPlan() async {
+        await waitForSync()
         await activePlanRead?.value
         // Meals that waited for the plan to be read are being sent now.
         await activeSync?.value
