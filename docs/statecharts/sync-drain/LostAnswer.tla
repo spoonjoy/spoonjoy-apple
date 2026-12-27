@@ -97,6 +97,8 @@ Spec == Init /\ [][Next]_vars
 \* Rules you would agree to.
 \* The app never says the server turned down a change that the server saved.
 SavedIsNotRefused == ~refused
+\* The next sync sends a saved edit exactly as the server took it, so the server answers it as saved.
+SavedIsRepeatedExactly == (taken # None /\ edit = "queued") => base = taken
 \* An edit leaves the queue as done only once the server has it.
 DoneIsSaved == edit = "done" => taken # None
 \* An edit you took back isn't sent again.

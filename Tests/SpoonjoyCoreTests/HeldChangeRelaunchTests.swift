@@ -81,6 +81,18 @@ struct HeldChangeRelaunchTests {
         #expect(try await phone.saved().map(\.recipeEdit) == [Self.clash.resolved(keeping: choice)])
     }
 
+    @Test("an edit put on top of a newer version says why the server turned that down")
+    func turnedDownTheSecondTime() async throws {
+        let phone = try HeldChangePhone([Self.changes[0]])
+        defer { phone.erase() }
+        let rebased = NativeRecipeEdit(changes: [NativeRecipeFieldChange(field: .title, value: "Better soup", base: NativeRecipeFieldBase("Soup"))], expectedUpdatedAt: "2026-12-26T01:00:00.000Z")
+        let store = try await phone.launch(HeldChangeTransport(Self.recipe) { change in
+            change.recipeEdit == rebased ? Self.refusal : .retry(afterSeconds: 5, message: NativeRecipeEditConflict.message, rebased: rebased)
+        })
+        #expect(Self.held(in: store) == [Self.turnedDown])
+        #expect(try await phone.saved().map(\.recipeEdit) == [rebased])
+    }
+
     @Test("once the server takes it, nothing says it was turned down")
     func acceptedLater() async throws {
         let phone = try HeldChangePhone([Self.changes[0]])
