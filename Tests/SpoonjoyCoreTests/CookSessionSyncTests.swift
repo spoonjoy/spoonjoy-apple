@@ -111,6 +111,9 @@ struct CookSessionSyncTests {
         let turned = Self.progress(step: 1, ingredients: ["rice"])
         #expect(CookSyncProgress.merge(base: base, local: Self.progress(step: 1, ingredients: ["rice", "lemon"]), remote: Self.progress())
             == Self.progress(step: 1, ingredients: ["lemon"]))
+        // Checking alone starts the cook again on the step it was made at, not on the first (spoonjoy/spoonjoy-v2#1487).
+        #expect(CookSyncProgress.merge(base: base, local: Self.progress(step: 2, ingredients: ["rice", "lemon"]), remote: Self.progress())
+            == Self.progress(step: 2, ingredients: ["lemon"]))
         #expect(CookSyncProgress.merge(base: base, local: turned, remote: Self.progress(step: 1)).activeStepIndex == 1)
         #expect(CookSyncProgress.merge(base: base, local: turned, remote: Self.progress(ingredients: ["stock"])).activeStepIndex == 1)
         #expect(CookSyncProgress.merge(base: base, local: turned, remote: Self.progress(outputs: ["use-1"])).activeStepIndex == 1)
