@@ -1592,7 +1592,8 @@ struct RecipeDetailView: View {
             availableCookbooks: viewModel.actionContext.availableCookbooks,
             savedInCookbookIDs: currentSavedCookbookIDs,
             hasIngredientsInShoppingList: hasIngredientsInShoppingList,
-            now: viewModel.actionContext.now
+            now: viewModel.actionContext.now,
+            isGuest: viewModel.actionContext.isGuest
         )
     }
 
