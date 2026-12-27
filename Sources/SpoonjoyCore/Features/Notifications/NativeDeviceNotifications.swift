@@ -6,22 +6,19 @@ import Foundation
 public final class NativeDeviceNotifications {
     private let requestRegistration: @MainActor () async throws -> NotificationAPNsAction
     private let stopAccepting: @MainActor () -> Void
-    private let isAccepting: @MainActor () -> Bool
     /// The account this device was last set up for, since the app opened and since the last sign-out.
     private var upToDateAccountID: String?
     /// Tells a registration that someone signed out while it was on its way.
     private(set) var signOutCount = 0
 
     /// `register` asks Apple for this device's token; `stopAccepting` makes the device turn Spoonjoy's notifications
-    /// away until it registers again; `isAccepting` is whether it takes them now, whoever turned them on.
+    /// away until it registers again, and does no harm when it already does.
     public init(
         register: @escaping @MainActor () async throws -> NotificationAPNsAction,
-        stopAccepting: @escaping @MainActor () -> Void,
-        isAccepting: @escaping @MainActor () -> Bool
+        stopAccepting: @escaping @MainActor () -> Void
     ) {
         self.requestRegistration = register
         self.stopAccepting = stopAccepting
-        self.isAccepting = isAccepting
     }
 
     /// Whether the device already takes this account's notifications, or none if it has them off, so no sync needs to
@@ -34,11 +31,8 @@ public final class NativeDeviceNotifications {
         upToDateAccountID = accountID
     }
 
-    /// The signed-in account has notifications off, so any still coming are someone else's.
-    func stopAnyoneElses() {
-        if isAccepting() {
-            stopAccepting()
-        }
+    func stop() {
+        stopAccepting()
     }
 
     /// Call when the session leaves this device. The server may not have heard, and would go on sending, so the device
