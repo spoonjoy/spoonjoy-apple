@@ -52,7 +52,31 @@ struct KitchenOrganizersTests {
         #expect(try JSONDecoder().decode(KitchenOrganizersAnswer.self, from: Data(#"{"changed":false,"version":"v9"}"#.utf8)) == .unchanged)
     }
 
+    @Test("a recipe's names are one line, spoken with their kinds, and a recipe with none has no line")
+    func lines() {
+        let kitchen = KitchenOrganizers(version: "v", organizers: [Self.pot, Self.soup, Self.weeknight, Self.spicy], recipes: [
+            .init(recipeID: "stew", version: "1", organizerIDs: ["org_pot", "org_weeknight", "org_soup", "org_spicy"]),
+        ])
+        #expect(kitchen.line(on: "stew") == "Spicy · weeknight · Soup · Dutch oven")
+        #expect(kitchen.spokenLine(on: "stew") == "Tags: Spicy, weeknight. Categories: Soup. Tools: Dutch oven.")
+        #expect(kitchen.line(on: "toast") == nil)
+        #expect(kitchen.spokenLine(on: "toast") == "")
+    }
+
     // MARK: Organize
+
+    @Test("each field says what it adds, with examples the server would take", arguments: [
+        (OrganizerKind.tag, "Add a tag"), (.category, "Add a category"), (.tool, "Add a tool"),
+    ])
+    func fields(kind: OrganizerKind, title: String) throws {
+        #expect(kind.addTitle == title)
+        var form = RecipeOrganizeForm(recipeID: "toast", organizers: KitchenOrganizers(version: "v", organizers: [], recipes: []))
+        form.typed[kind] = kind.examples
+        let added = try #require(form.change()).added
+        #expect(added.count > 1, "the examples show that commas separate names")
+        #expect(added.allSatisfy { $0.kind == kind })
+        #expect(Set(added.map(\.name)) == Set(kind.examples.components(separatedBy: ", ")))
+    }
 
     @Test("the Organize sheet lists what the recipe has first, and saving sends only what changed")
     func organizeForm() throws {
@@ -129,6 +153,11 @@ struct KitchenOrganizersTests {
         filtering.filter.toggle(.has, Self.weeknight.key)
         filtering.filter.toggle(.has, Self.spicy.key)
         #expect(filtering.filteredIDs == ["minestrone", "tom-yum"], "choosing a chosen row clears it")
+
+        filtering.filter.clear()
+        #expect(filtering.filteredIDs == ["minestrone", "tom-yum", "toast"])
+        #expect(filtering.summary == nil)
+        #expect(Set(filtering.sections.map(\.id)).count == filtering.sections.count, "each section is its own")
     }
 
     @Test("a name that is gone from every recipe stops filtering")
@@ -233,6 +262,28 @@ struct RecipeOrganizeSendTests {
         #expect(try await Self.send(Self.mutation(added: [name]), to: server) == .conflict(kind: .validation, serverRevision: nil, message: "That name isn't allowed."))
     }
 
+    @Test("a saved change that lost what it changes isn't sent as something else")
+    func damagedChange() async throws {
+        let saved = try JSONEncoder().encode(Self.mutation(added: [Fixture.weeknight]))
+        var fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        var values = try #require(fields["kind"] as? [String: Any])
+        #expect(values.removeValue(forKey: "organizerChange") != nil)
+        fields["kind"] = values
+        let damaged = try JSONDecoder().decode(NativeQueuedMutation.self, from: JSONSerialization.data(withJSONObject: fields))
+        let server = OrganizerServer(states: [Fixture.kitchen])
+        await #expect(throws: NativeQueuedMutationRequestError.missingField("organizerChange")) {
+            try await Self.send(damaged, to: server)
+        }
+        #expect(await server.paths.isEmpty)
+    }
+
+    @Test("the change has no request of its own, because one is built from what the server has")
+    func needsServerState() throws {
+        #expect(throws: NativeQueuedMutationRequestError.needsServerState) {
+            try Self.mutation(added: [Fixture.weeknight]).requestBuilder()
+        }
+    }
+
     // MARK: The saved copy
 
     static func engine(_ server: OrganizerServer, _ store: any NativeSyncStore) -> NativeSyncEngine {
@@ -252,6 +303,23 @@ struct RecipeOrganizeSendTests {
         let other = try await Self.engine(OrganizerServer(states: [Fixture.kitchen]), store).refreshOrganizers(configuration: Self.configuration, accountID: "chef_other", environment: .production)
         #expect(other == nil)
     }
+
+    @Test("a server that says nothing about them leaves the saved copy, and other waiting changes don't touch it")
+    func unchanged() async throws {
+        let deletion = NativeQueuedMutation.recipeDelete(recipeID: "tom-yum", clientMutationID: "cm_delete", createdAt: "2026-12-26T00:00:00.000Z")
+        #expect(deletion.organizerChange == nil)
+        #expect(Fixture.kitchen.applying([deletion]) == Fixture.kitchen)
+
+        let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: [try Fixture.kitchen.cachedRecord()])
+        let engine = NativeSyncEngine(store: store, transport: ServerWithoutOrganizers())
+        #expect(try await engine.refreshOrganizers(configuration: Self.configuration, accountID: "chef_ari", environment: .production) == nil)
+        #expect(try await KitchenOrganizers.cached(in: store.loadSnapshot().cachedRecords) == Fixture.kitchen)
+    }
+}
+
+private struct ServerWithoutOrganizers: NativeSyncTransport {
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult { .success(cursor: nil, tombstones: []) }
+    func send(_: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult { .success(serverRevision: nil) }
 }
 
 /// `GET /organizers` answers each of `states` in turn and then the last; `PUT` answers `answers` in turn and then OK.
