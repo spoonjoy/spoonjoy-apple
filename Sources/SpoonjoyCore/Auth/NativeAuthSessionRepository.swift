@@ -231,7 +231,7 @@ public actor NativeAuthSessionRepository {
             expiresAt: now().addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
             serverOrigin: serverOrigin,
-            signInID: UUID().uuidString
+            signInID: NativeAuthSession.signInID(appleIdentityToken: credential.identityToken)
         )
         try await vault.saveClientID(clientID)
         try await vault.saveSession(session)
@@ -261,7 +261,7 @@ public actor NativeAuthSessionRepository {
             expiresAt: now().addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
             serverOrigin: serverOrigin,
-            signInID: UUID().uuidString
+            signInID: NativeAuthSession.signInID("password", credential.emailOrUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         )
         try await vault.saveClientID(clientID)
         try await vault.saveSession(session)

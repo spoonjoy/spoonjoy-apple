@@ -3658,7 +3658,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
-        var nextPersistableDraft = draft?.persistable
+        let nextPersistableDraft = draft?.persistable
         let previousDraft = currentContentState.spoonCookLogDraft(recipeID: trimmedRecipeID)
         var previousStoredDraft = previousDraft
         if let appStateStore = dependencies.appStateStoreProvider() {
@@ -3678,11 +3678,11 @@ public final class NativeLiveAppStore: ObservableObject {
                 )
                 let baseSnapshot = try appStateStore.loadOwn(fallback: fallback)
                 previousStoredDraft = baseSnapshot.spoonCookLogDraft(for: trimmedRecipeID) ?? previousDraft
-                let next = baseSnapshot
-                    .completingFirstRun(savedAt: savedAt)
-                    .updatingSpoonCookLogDraft(draft, forRecipeID: trimmedRecipeID, savedAt: savedAt)
-                try appStateStore.save(next)
-                nextPersistableDraft = next.spoonCookLogDraft(for: trimmedRecipeID)
+                try appStateStore.save(
+                    baseSnapshot
+                        .completingFirstRun(savedAt: savedAt)
+                        .updatingSpoonCookLogDraft(draft, forRecipeID: trimmedRecipeID, savedAt: savedAt)
+                )
             } catch {
                 if let newlySavedStagedPhoto {
                     deleteSpoonDraftMediaIfUnqueued(newlySavedStagedPhoto)
@@ -3934,12 +3934,29 @@ public final class NativeLiveAppStore: ObservableObject {
             environment: cacheEnvironment,
             savedAt: savedAt
         )
-        // A sync has named the account, so what was saved since signing in is this account's. The session remembers its
-        // sign-in, so if the app is closed here, the next launch does it.
-        if let session = authSessionState.session, session.accountID != nil, let unnamedWorkOwner = session.unnamedWorkOwner {
-            try? appStateStore.giveWork(of: unnamedWorkOwner, to: fallback)
+        giveUnnamedWorkToItsAccount(authSessionState)
+        guard let own = try? appStateStore.loadOwn(fallback: fallback) else {
+            return nil
         }
-        return try? appStateStore.loadOwn(fallback: fallback)
+        let next = own.showingWaitingCookLogs()
+        guard next != own else {
+            return own
+        }
+        return (try? appStateStore.save(next)) == nil ? own : next
+    }
+
+    /// Once a sync has named the account, what was saved since signing in is this account's. The session remembers its
+    /// sign-in, so if the app is closed before this, the next launch does it.
+    private func giveUnnamedWorkToItsAccount(_ authSessionState: NativeAuthSessionState) {
+        guard let session = authSessionState.session, session.accountID != nil, let unnamedWorkOwner = session.unnamedWorkOwner else {
+            return
+        }
+        try? dependencies.appStateStoreProvider()?.giveWork(of: unnamedWorkOwner, to: NativeAppSnapshot.bootstrap(
+            shoppingList: nil,
+            accountID: session.accountID,
+            environment: cacheEnvironment,
+            savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())
+        ))
     }
 
     private func bootstrapFromLiveAPI(
@@ -3990,6 +4007,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations)
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
+        giveUnnamedWorkToItsAccount(boundAuthState)
         clearDrainedCaptureImports(
             Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
             authSessionState: boundAuthState
