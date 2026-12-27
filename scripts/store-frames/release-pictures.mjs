@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Makes the App Store screenshots that go with a build, from the build's own commit, for the App Store workflow
-// (docs/apple-distribution.md#app-store-screenshots). It decides nothing about the App Store: apple-distribution-kit
+// Makes the App Store screenshots that go with a build, from the build's own commit, for App Store preview
+// (docs/apple-distribution.md). It decides nothing about the App Store: apple-distribution-kit
 // compares the folder with Apple's pictures and uploads only a set that differs.
 //
 //   node scripts/store-frames/release-pictures.mjs find --rev SHA --listing FILE
