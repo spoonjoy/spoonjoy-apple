@@ -73,6 +73,17 @@ struct SpoonjoyRootView: View {
 
     private static func shoppingUITestNavigationNoOp() {}
 
+    @State private var shoppingUITestFeedback: ShoppingMutationFeedback?
+
+    /// What the list is told when the server never answers.
+    private static let unconfirmedShoppingUITestChange = ShoppingMutationFeedback(
+        identity: ShoppingSurfaceMutationIdentity(kind: .setItemChecked, clientMutationID: "ui-test-unconfirmed", itemID: "item_lemons"),
+        state: .recovering,
+        title: "Spoonjoy tried to move lemons to Basket",
+        message: "There's no answer yet, so it may not be saved. Retry to check.",
+        retryIntent: .reconcileOnly(nil)
+    )
+
     private var shoppingUITestFixture: some View {
         Group {
             if Self.truthy("SPOONJOY_SHOPPING_UI_TEST_PLATFORM", in: ProcessInfo.processInfo.environment),
@@ -96,14 +107,19 @@ struct SpoonjoyRootView: View {
                         ),
                         actionDidPlan: { _ in
                             switch ProcessInfo.processInfo.environment["SPOONJOY_SHOPPING_UI_TEST_OUTCOME"] {
-                            case "queued": .queuedForSync
-                            case "recovering": .recovering
+                            case "queued": return .queuedForSync
+                            case "recovering":
+                                shoppingUITestFeedback = Self.unconfirmedShoppingUITestChange
+                                return .recovering
                             case "failed": throw ShoppingUITestError.forcedFailure
-                            default: .synced
+                            default: return .synced
                             }
                         },
-                        shoppingMutationFeedback: nil,
-                        retryShoppingMutationRecovery: { .synced },
+                        shoppingMutationFeedback: shoppingUITestFeedback,
+                        retryShoppingMutationRecovery: {
+                            shoppingUITestFeedback = nil
+                            return .synced
+                        },
                         hasRecipes: !Self.truthy("SPOONJOY_SHOPPING_UI_TEST_NO_RECIPES", in: ProcessInfo.processInfo.environment),
                         pickRecipe: Self.shoppingUITestNavigationNoOp,
                         pickedRecipe: .constant(nil),

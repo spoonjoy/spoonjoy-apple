@@ -97,7 +97,7 @@ struct RemindersSendingTests {
 
         store.existingError = SpoonjoyRemindersError.saveFailed
         await sender.send(ingredients: Self.flour, source: Self.source)?.value
-        #expect(sender.errorMessage == "Could not send to Reminders.")
+        #expect(sender.errorMessage == "Couldn't send to Reminders. Try again in a moment.")
         store.existingError = nil
 
         store.accessError = SpoonjoyRemindersError.accessDenied
@@ -108,14 +108,14 @@ struct RemindersSendingTests {
 
         store.accessError = SpoonjoyRemindersError.saveFailed
         await sender.send(ingredients: Self.flour, source: Self.source)?.value
-        #expect(sender.errorMessage == "Could not send to Reminders.")
+        #expect(sender.errorMessage == "Couldn't send to Reminders. Try again in a moment.")
         await sender.chooseList().value
         #expect(sender.phase == .idle)
         store.accessError = nil
 
         store.createError = SpoonjoyRemindersError.saveFailed
         #expect(sender.createList(named: "Shop") == nil)
-        #expect(sender.errorMessage == "Could not send to Reminders.")
+        #expect(sender.errorMessage == "Couldn't send to Reminders. Try again in a moment.")
     }
 
     @Test("a send whose choice was cancelled while access was pending delivers nothing")

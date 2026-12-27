@@ -495,8 +495,8 @@ struct ShoppingMutationCoordinatorTests {
         #expect(try await coordinator.submit(plan) == .recovering)
         #expect(visible.item(id: "item_lemons")?.isEffectivelyChecked == true)
         #expect(feedback?.state == .recovering)
-        #expect(feedback?.title == "Spoonjoy hasn't confirmed your change")
-        #expect(feedback?.message == "It may not be saved yet. Retry to check.")
+        #expect(feedback?.title == "Spoonjoy tried to move lemons to Basket")
+        #expect(feedback?.message == "There's no answer yet, so it may not be saved. Retry to check.")
         #expect(feedback?.isFinishedByRecovery == true)
         #expect(feedback?.retryIntent == .reconcileThenReplaySameID(plan.identity))
     }
@@ -2256,7 +2256,8 @@ struct ShoppingMutationCoordinatorTests {
             try await coordinator.submit(failed)
         }
         #expect(try await coordinator.submit(add) == .recovering)
-        #expect(feedback?.identity == failed.identity)
+        // The change waiting on Retry comes first; the refusal is still there once it settles.
+        #expect(feedback?.identity == add.identity)
         #expect(try await coordinator.retryCurrentRecovery() == .synced)
         #expect(feedback?.identity == failed.identity)
     }
@@ -2316,6 +2317,160 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
+    @Test("a retry whose change is settled or signed out meanwhile ends quietly")
+    func retryOutlivedByItsChange() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let cancelled = APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+        for replayIsRefused in [false, true] {
+            var writes = 0
+            var feedback: ShoppingMutationFeedback?
+            let signedIn = SignedInCoordinator()
+            let coordinator = ShoppingMutationCoordinator(
+                persistAlreadyApplied: { _ in },
+                executeRemote: { _ in
+                    writes += 1
+                    if writes == 1 { throw cancelled }
+                    signedIn.coordinator?.resetScope()
+                    if replayIsRefused { throw Self.refusal(status: 400) }
+                },
+                fetchShoppingList: { baseline },
+                recordShoppingList: { _ in },
+                recordFeedback: { feedback = $0 }
+            )
+            signedIn.coordinator = coordinator
+            #expect(try await coordinator.submit(viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_outlived"))) == .recovering)
+            if replayIsRefused {
+                await #expect(throws: APITransportError.self) { try await coordinator.retryCurrentRecovery() }
+            } else {
+                #expect(try await coordinator.retryCurrentRecovery() == .synced)
+            }
+            #expect(feedback == nil)
+        }
+    }
+
+    private static func refusal(status: Int) -> APITransportError {
+        APITransportError(kind: .apiError, requestID: "req", statusCode: status, apiError: nil, retryDecision: .doNotRetry)
+    }
+
+    @MainActor
+    @Test("a change to an item that is gone takes the item off the list")
+    func goneItemLeavesTheList() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let withoutLemons = try baseline.removingItem(id: "item_lemons", deletedAt: baseline.updatedAt)
+        var visible = baseline
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in throw Self.refusal(status: 404) },
+            fetchShoppingList: { withoutLemons },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 }
+        )
+        await #expect(throws: APITransportError.self) {
+            try await coordinator.submit(viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_gone")))
+        }
+        #expect(visible == withoutLemons)
+        #expect(feedback?.title == "Couldn't move lemons to Basket")
+        #expect(feedback?.message == "It's no longer on your list. Add it again if you still need it.")
+    }
+
+    @MainActor
+    @Test("the newest refusal is the one said, and the next change that is made ends it")
+    func newestRefusalIsSaidUntilAChangeIsMade() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var writes = 0
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in
+                writes += 1
+                if writes <= 2 { throw ShoppingMutationCoordinatorTestError.rejected }
+            },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { _ in },
+            recordFeedback: { feedback = $0 }
+        )
+        func add(_ name: String) throws -> ShoppingSurfaceMutationPlan {
+            try viewModel(baseline).plan(.addItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_newest_\(name)"))
+        }
+        for name in ["mint", "sage"] {
+            await #expect(throws: ShoppingMutationCoordinatorTestError.rejected) { try await coordinator.submit(add(name)) }
+            #expect(feedback?.title == "Couldn't add \(name)")
+        }
+        #expect(try await coordinator.submit(viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_newest_check"))) == .synced)
+        #expect(feedback == nil)
+    }
+
+    @MainActor
+    @Test("changes that couldn't be saved are kept, in order, until a save holds all of them")
+    func unsavedChangesAreSavedTogether() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var attempts: [[String]] = []
+        var failures = 2
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { batch in
+                attempts.append(batch.map(\.clientMutationID))
+                failures -= 1
+                if failures >= 0 { throw ShoppingMutationCoordinatorTestError.persistenceFailed }
+            },
+            executeRemote: { _ in },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { _ in },
+            recordFeedback: { feedback = $0 }
+        )
+        let offline = ShoppingSurfaceViewModel(shoppingList: baseline, queuedMutations: [], conflicts: [], connectivity: .offline, now: { "2026-08-21T20:00:00.000Z" })
+        func submit(_ name: String) async throws -> ShoppingSurfaceMutationOutcome {
+            try await coordinator.submit(offline.plan(.addItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: name)))
+        }
+        for name in ["mint", "sage"] {
+            await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await submit(name) }
+        }
+        #expect(feedback?.retryIntent == .persistAlreadyAppliedBatch(["mint", "sage"]))
+        #expect(try await submit("dill") == .queuedForSync)
+        #expect(attempts == [["mint"], ["mint", "sage"], ["mint", "sage", "dill"]])
+        #expect(feedback == nil)
+    }
+
+    @MainActor
+    @Test("a retry the server turns down ends there, along with the changes that waited on it")
+    func refusedReplayEndsTheRecovery() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let cancelled = APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+        var visible = baseline
+        var writes = 0
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in
+                writes += 1
+                throw writes <= 2 ? cancelled : Self.refusal(status: 400)
+            },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 }
+        )
+        let add = try viewModel(baseline).plan(.addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_refused_replay"))
+        #expect(try await coordinator.submit(add) == .recovering)
+        #expect(feedback?.title == "Spoonjoy tried to add mint")
+        let check = try viewModel(visible).plan(.setItemChecked(itemID: "item_local_cm_refused_replay", checked: true, clientMutationID: "cm_refused_replay_check"))
+        let waiting = Task { try await coordinator.submit(check) }
+        await Task.yield()
+
+        // Still no answer: it stays, to be retried.
+        await #expect(throws: APITransportError.self) { try await coordinator.retryCurrentRecovery() }
+        #expect(feedback?.isFinishedByRecovery == true)
+
+        await #expect(throws: APITransportError.self) { try await coordinator.retryCurrentRecovery() }
+        await #expect(throws: ShoppingMutationCoordinatorError.dependencyRejected(check.identity)) { try await waiting.value }
+        #expect(feedback?.title == "Couldn't add mint")
+        #expect(feedback?.isFinishedByRecovery == false)
+        #expect(visible == baseline)
+        #expect(try await coordinator.retryCurrentRecovery() == .synced)
+        #expect(writes == 3)
+    }
+
+    @MainActor
     private func viewModel(_ shoppingList: ShoppingListState) -> ShoppingSurfaceViewModel {
         ShoppingSurfaceViewModel(
             shoppingList: shoppingList,
@@ -2325,6 +2480,12 @@ struct ShoppingMutationCoordinatorTests {
             now: { "2026-08-21T20:00:00.000Z" }
         )
     }
+}
+
+/// Lets a request in flight sign its own account out.
+@MainActor
+private final class SignedInCoordinator {
+    weak var coordinator: ShoppingMutationCoordinator?
 }
 
 private enum ShoppingMutationCoordinatorTestError: Error {
