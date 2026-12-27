@@ -69,7 +69,14 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/rows
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testARecipesIngredientsKeepOneRhythm
-      - name: The same on an iPhone SE
+      - name: Cook mode closes from where it is
+        if: ${{ always() && steps.sim.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/cook-close
+        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testCookModeClosesFromWhereItIs
+      - name: Every screen is clear and whole on an iPhone SE
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 45
         env:
