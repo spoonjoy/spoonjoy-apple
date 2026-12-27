@@ -122,7 +122,11 @@ extension SpoonjoyReinsShell {
             try await vault.saveSession(session)
             await self.store.bootstrap()
             self.guest.handOver(to: self.store)
-            if !self.isGuest { self.guestPages = GuestPages() }
+            guard !self.isGuest else { return }
+            self.guestPages = GuestPages()
+            self.applyRestoredRoute()
+            self.pageAfterSignIn.signedIn()
+            self.rememberPageAfterSignIn()
         }]
     }
 }

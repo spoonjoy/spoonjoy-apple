@@ -29,6 +29,15 @@ extension SpoonjoyReinsShell {
         store.recordingOpenedRoute(navigation.route)
     }
 
+    /// SpoonjoyRootView's `rememberPageAfterSignIn`.
+    func rememberPageAfterSignIn() {
+        guard pageAfterSignIn.isReady(for: store.bootstrapState) else {
+            return
+        }
+        applyRestoredRoute()
+        rememberPage()
+    }
+
     /// At launch, the app's only window reopens on the app's last page (SpoonjoyRootView's
     /// `applyRestoredRouteIfNeeded`); cook mode reopens on the saved step its progress keeps.
     func applyRestoredRoute() {
