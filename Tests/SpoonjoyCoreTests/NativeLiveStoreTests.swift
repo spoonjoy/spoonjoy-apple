@@ -1199,16 +1199,15 @@ struct NativeLiveStoreTests {
                 if case .conflict = liveStore.bootstrapState {
                     Issue.record("The settled edit is still shown as held")
                 }
-                switch choice {
-                case .mine:
-                    #expect(sent.map(\.clientMutationID) == ["cm_choice", "cm_choice"])
-                    #expect(sent.last?.recipeEdit == NativeRecipeEdit(
-                        changes: [NativeRecipeFieldChange(field: .title, value: "My Pasta", base: NativeRecipeFieldBase("Their Pasta"))],
-                        expectedUpdatedAt: server.updatedAt
-                    ))
-                case .theirs:
-                    #expect(sent.map(\.clientMutationID) == ["cm_choice"])
-                }
+                #expect(sent.count == 2)
+                #expect(sent.first?.clientMutationID == "cm_choice")
+                #expect(sent.last?.clientMutationID != "cm_choice", "the server takes one change ID for one edit only")
+                #expect(sent.last?.recipeEdit == NativeRecipeEdit(
+                    changes: [choice == .mine
+                        ? NativeRecipeFieldChange(field: .title, value: "My Pasta", base: NativeRecipeFieldBase("Their Pasta"))
+                        : NativeRecipeFieldChange(field: .title, value: "Their Pasta", base: NativeRecipeFieldBase("My Pasta"), givesWay: true)],
+                    expectedUpdatedAt: server.updatedAt
+                ))
             }
         }
     }
