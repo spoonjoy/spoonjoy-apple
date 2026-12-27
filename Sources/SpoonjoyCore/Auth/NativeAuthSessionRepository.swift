@@ -62,8 +62,8 @@ public actor NativeAuthSessionRepository {
     private var pendingAppleLinkGeneration = 0
     /// True when the last sign-in's server answer said Apple is now connected to the account.
     private var appleConnectedOnLastSignIn = false
-    /// Once this repository has had its own server's session, one from another server is newer: the person moved there.
-    private var hasRestoredOwnSession = false
+    /// After the first `restoreState()`, a session from another server is newer: the person moved there.
+    private var hasLaunched = false
 
     public init(
         vault: any TokenVault,
@@ -173,6 +173,7 @@ public actor NativeAuthSessionRepository {
         )
 
         appleConnectedOnLastSignIn = false
+        let sessionAtStart = try? await vault.loadSession()
         let response: OAuthTokenResponse
         if let exchangeAuthorizationCode {
             let taken = await takePendingAppleLink(sendingVia: .browser)
@@ -203,13 +204,13 @@ public actor NativeAuthSessionRepository {
             scope: response.scope,
             serverOrigin: serverOrigin
         )
-        try await vault.saveClientID(clientID)
-        try await vault.saveSession(session)
+        try await save(session, startedFrom: sessionAtStart)
         return session
     }
 
     public func handleAppleSignInCredential(_ credential: NativeAppleSignInCredential) async throws -> AuthSession {
         _ = try NativeAppleSignInRequests.exchangeCredential(credential)
+        let sessionAtStart = try? await vault.loadSession()
         let response: OAuthTokenResponse
         do {
             response = try await exchangeAppleCredential(credential)
@@ -234,13 +235,13 @@ public actor NativeAuthSessionRepository {
             scope: response.scope,
             serverOrigin: serverOrigin
         )
-        try await vault.saveClientID(clientID)
-        try await vault.saveSession(session)
+        try await save(session, startedFrom: sessionAtStart)
         return session
     }
 
     public func handlePasswordSignInCredential(_ credential: NativePasswordSignInCredential) async throws -> AuthSession {
         _ = try NativePasswordSignInRequests.exchangeCredential(credential)
+        let sessionAtStart = try? await vault.loadSession()
         appleConnectedOnLastSignIn = false
         let taken = await takePendingAppleLink(sendingVia: .password)
         let response: OAuthTokenResponse
@@ -263,9 +264,18 @@ public actor NativeAuthSessionRepository {
             scope: response.scope,
             serverOrigin: serverOrigin
         )
-        try await vault.saveClientID(clientID)
-        try await vault.saveSession(session)
+        try await save(session, startedFrom: sessionAtStart)
         return session
+    }
+
+    /// Keeps a new sign-in, unless the person finished signing in to another server, in another window, while this one
+    /// waited for its answer. A session another server left behind before then is replaced.
+    private func save(_ session: AuthSession, startedFrom sessionAtStart: AuthSession?) async throws {
+        if await refreshCoordinator.vaultHoldsAnotherServersSession(), try await vault.loadSession() != sessionAtStart {
+            throw TokenRefreshError.missingSession
+        }
+        try await vault.saveClientID(session.clientID)
+        try await vault.saveSession(session)
     }
 
     /// True while an Apple sign-in that found no account is waiting for the next sign-in another way to link it.
@@ -353,17 +363,19 @@ public actor NativeAuthSessionRepository {
     /// its tokens never reach this server: a build pointed at production must not send a QA token, or the reverse. Later
     /// on it is left alone, because the person chose that server while this one's work was finishing.
     public func restoreState() async throws -> NativeAuthSessionState {
-        guard let session = try await vault.loadSession() else {
+        let stored = try await vault.loadSession()
+        let isLaunching = !hasLaunched
+        hasLaunched = true
+        guard let session = stored else {
             return .signedOut
         }
         if let serverBaseURL, session.wasIssued(elsewhereThan: serverBaseURL) {
-            if !hasRestoredOwnSession {
+            if isLaunching {
                 try await vault.clearSession()
                 try await vault.clearClientID()
             }
             return .signedOut
         }
-        hasRestoredOwnSession = true
 
         if case .authenticated = session.state(at: now()) {
             return .authenticated(session)
