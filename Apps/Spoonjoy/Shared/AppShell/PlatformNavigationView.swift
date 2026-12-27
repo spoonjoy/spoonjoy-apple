@@ -451,9 +451,10 @@ struct PlatformNavigationView: View {
             }
         }
         .readingHingeDivision($shellHingeDivision)
-        .onChange(of: pageTakesWholeWindow, initial: true) { _, hides in
-            sidebarHiddenAt = hides ? Date() : nil
-            if hides {
+        // Each page, not only the first: the sidebar may have been brought back beside the page this one opened from.
+        .onChange(of: wholeWindowPage, initial: true) { _, page in
+            sidebarHiddenAt = page == nil ? nil : Date()
+            if page != nil {
                 // Kept while cook mode, which has a shell of its own, covers the page.
                 sidebarBeforePage = sidebarBeforePage ?? splitColumnVisibility
                 // Rewriting a hidden one resets the page stack mid-push.
@@ -462,7 +463,7 @@ struct PlatformNavigationView: View {
                 }
             } else {
                 // Somebody who had put the sidebar away finds it still away. One squeezing the page never comes back.
-                if let before = sidebarBeforePage, splitColumnVisibility == .detailOnly {
+                if let before = sidebarBeforePage, before != .detailOnly, splitColumnVisibility == .detailOnly {
                     splitColumnVisibility = sidebarSqueezesPage ? .automatic : before
                 }
                 sidebarBeforePage = nil
@@ -482,6 +483,10 @@ struct PlatformNavigationView: View {
 
 #if os(iOS)
     private static var sidebarSettleInterval: TimeInterval { 1 }
+
+    private var wholeWindowPage: AppRoute? {
+        pageTakesWholeWindow ? splitDetail.route : nil
+    }
 
     /// A pushed page, and a recipe opened as a spread wherever it sits: on an upright iPad too (`allowsTallSpread`),
     /// where a sidebar beside it would leave it too narrow for two pages.
