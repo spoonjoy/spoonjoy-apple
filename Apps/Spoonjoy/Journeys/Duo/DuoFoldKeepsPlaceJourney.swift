@@ -85,6 +85,23 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
             "After shutting the Duo, the search field does not hold what was typed. Screen: \(journey.screen)"
         )
 
+        // UI: with the Duo already open, Search puts the caret in its empty field, opened by its link or from the sidebar.
+        try DuoHinge.set(.open)
+        try openTheKitchen(journey, leaving: pageField)
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://search")))
+        XCTAssertTrue(
+            pageField.waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "Search opened by its link on the open Duo has no caret in its field. Screen: \(journey.screen)"
+        )
+        try openTheKitchen(journey, leaving: pageField)
+        chooseSearchInTheSidebar(journey)
+        try capture("fold-search-4-from-the-sidebar")
+        XCTAssertTrue(
+            pageField.waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "Search chosen in the sidebar did not put the caret in its field. Screen: \(journey.screen)"
+        )
+        try DuoHinge.set(.closed)
+
         // The recipe is still found after a cold start.
         let searchLink = try XCTUnwrap(URL(string: "spoonjoy://search?q=\(token)"))
         verifyAfterRelaunch(journey) {
@@ -133,6 +150,22 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
             "After shutting the Duo, the eighth recipe is not in view. Screen: \(journey.screen)"
         )
 
+        // UI: the recipe is opened and left with Back, and the Duo opened before anything is scrolled: still that recipe.
+        row.tap()
+        XCTAssertTrue(
+            journey.element(JourneyID.recipeDetailTitle).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The eighth recipe did not open. Screen: \(journey.screen)"
+        )
+        journey.goBack()
+        XCTAssertTrue(journey.comesIntoView(row), "Back from the recipe, the eighth recipe is not in view. Screen: \(journey.screen)")
+        try DuoHinge.set(.open)
+        try capture("fold-cookbook-4-opened-after-back")
+        XCTAssertTrue(
+            journey.comesIntoView(row),
+            "After Back and opening the Duo, the eighth recipe is not in view. Screen: \(journey.screen)"
+        )
+        try DuoHinge.set(.closed)
+
         // A cold start is a new visit: the cookbook opens at its cover.
         verifyAfterRelaunch(journey) {
             journey.openLink(cookbookLink)
@@ -167,6 +200,38 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
     /// What a field with the caret holds, or nil if none has it.
     private func text(in focusedField: XCUIElement) -> String? {
         focusedField.waitForExistence(timeout: JourneyApp.interactionTimeout) ? focusedField.value as? String : nil
+    }
+
+    /// Opens the Kitchen by its link and waits for Search's field to go.
+    private func openTheKitchen(_ journey: JourneyApp, leaving searchField: XCUIElement) throws {
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://kitchen")))
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The Kitchen did not open from Search. Screen: \(journey.screen)"
+        )
+        XCTAssertTrue(
+            searchField.waitForNonExistence(timeout: JourneyApp.interactionTimeout),
+            "The Kitchen still shows Search's field with the caret. Screen: \(journey.screen)"
+        )
+    }
+
+    /// Chooses Kitchen Search in the library sidebar. A hidden sidebar is shown first; one already out is left alone, as the
+    /// same button would hide it. The account's cookbooks are listed above the row and can push it below the screen.
+    private func chooseSearchInTheSidebar(_ journey: JourneyApp) {
+        let show = journey.app.buttons.matching(
+            NSPredicate(format: "label ENDSWITH[c] %@ AND NOT label BEGINSWITH[c] %@", " sidebar", "hide")
+        ).firstMatch
+        if show.waitForExistence(timeout: JourneyApp.interactionTimeout) {
+            show.tap()
+        }
+        let addRecipe = journey.app.buttons.matching(NSPredicate(format: "identifier == %@", "sidebar.addRecipe")).firstMatch
+        XCTAssertTrue(journey.comesIntoView(addRecipe), "The sidebar did not come out. Screen: \(journey.screen)")
+        let row = journey.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Kitchen Search")).firstMatch
+        if !row.isHittable {
+            addRecipe.swipeUp()
+        }
+        XCTAssertTrue(journey.comesIntoView(row), "The sidebar does not list Kitchen Search. Screen: \(journey.screen)")
+        row.tap()
     }
 
     /// Drags the page up a third of the screen at a time until `row` shows. A swipe's fling can carry a row right past.

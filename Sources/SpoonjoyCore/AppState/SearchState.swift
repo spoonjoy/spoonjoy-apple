@@ -52,6 +52,11 @@ public struct SearchFieldSync: Equatable, Sendable {
 
     public init() {}
 
+    /// Whether the cook is in Search: a page that appears then is the same visit, laid out anew.
+    public var isVisiting: Bool {
+        route != nil
+    }
+
     /// Whether a page that appears on `route` fills the field from it.
     public mutating func fills(from route: AppRoute) -> Bool {
         defer { self.route = route }
@@ -71,5 +76,29 @@ public struct SearchFieldSync: Equatable, Sendable {
     /// The cook left Search: the next visit fills the field from its route.
     public mutating func leave() {
         route = nil
+    }
+}
+
+/// The caret that opening Search asks for: one request, however long the field takes to be drawn.
+///
+/// The first field to take the caret uses it up, and the cook typing, picking a scope or leaving ends it. Cancelling the
+/// search or putting the keyboard away comes after a field has had the caret, so neither brings it back. A caret that moves
+/// between layouts as a Duo folds is handed over by `ouroKeepsFocus` and is no part of this.
+public struct SearchFocusRequest: Equatable, Sendable {
+    /// Whether the caret is still wanted, so a field drawn now asks for it.
+    public private(set) var isPending = false
+
+    public init() {}
+
+    /// A page built again during a visit, by a fold or a turn, asks for nothing new.
+    public mutating func pageAppeared(isNewVisit: Bool, wantsCaret: Bool) {
+        if isNewVisit {
+            isPending = wantsCaret
+        }
+    }
+
+    /// A field took the caret, or the cook went on to something else.
+    public mutating func end() {
+        isPending = false
     }
 }
