@@ -1,5 +1,5 @@
 {
-  "about": "App Store frames. Store scenes (StoreScenesUITests) photographs each set's scenes in the App Store build on the review demo kitchen; scripts/store-frames/render.mjs puts each scene in its frame with the caption here. Every caption must stay true of the build it ships with (Guideline 2.3), and a siri phrase must be one of the app's App Shortcuts phrases (SpoonjoyAppIntents.swift). The first three shots of a set are the ones search results show. Every shot in a set shows a different scene with a different headline, and scripts/store-frames/distinct.mjs refuses two screenshots in one set that look the same. The iPhone Duo set's scenes are checked in under scenes_from: the Duo tour (duo-tour.yml, store_shots) photographs them in each pose.",
+  "about": "App Store frames. Store scenes (StoreScenesUITests) photographs each set's scenes in the App Store build on the review demo kitchen; scripts/store-frames/render.mjs puts each scene in its frame with the caption here. Every caption must stay true of the build it ships with (Guideline 2.3), and a siri phrase must be one of the app's App Shortcuts phrases (SpoonjoyAppIntents.swift). The first three shots of a set are the ones search results show. Every shot in a set shows a different scene with a different headline, and scripts/store-frames/distinct.mjs refuses two screenshots in one set that look the same. The iPhone Duo set's scenes are checked in under scenes_from: the Duo tour (duo-tour.yml, store_shots) photographs them in each pose. The Mac set's scenes are checked in the same way: Mac capture (mac-capture.yml) photographs the app's window on the demo kitchen, light and dark.",
   "sets": {
     "iphone-69": {
       "simulator": "^iPhone \\d+ Pro Max$",
@@ -231,6 +231,56 @@
         }
       ],
       "orientation": "landscape"
+    },
+    "mac": {
+      "size": [
+        2880,
+        1800
+      ],
+      "device": "mac",
+      "scenes_from": "distribution/app-store/frames/scenes/mac",
+      "shots": [
+        {
+          "id": "01-cook",
+          "scene": "cook-mode",
+          "palette": "tomato",
+          "kicker": "Cook mode",
+          "headline": "One big step at a time",
+          "subline": "Say “next” and it moves on. The step’s ingredients wait beside it."
+        },
+        {
+          "id": "02-recipe",
+          "scene": "recipe-detail",
+          "palette": "brass",
+          "kicker": "Recipes",
+          "headline": "Reads like a cookbook",
+          "subline": "Ingredients on the left page, the method on the right."
+        },
+        {
+          "id": "03-kitchen",
+          "scene": "kitchen",
+          "palette": "charcoal",
+          "kicker": "Spoonjoy for Mac",
+          "headline": "Your whole kitchen, on the big screen",
+          "subline": "Recipes, cookbooks and your shopping list in one window."
+        },
+        {
+          "id": "04-shopping",
+          "scene": "shopping-list",
+          "palette": "bone",
+          "kicker": "Shopping",
+          "headline": "Every ingredient in one click",
+          "subline": "Sorted by aisle, beside the recipes that need it."
+        },
+        {
+          "id": "05-cookbooks",
+          "scene": "cookbook-detail",
+          "palette": "herb",
+          "kicker": "Cookbooks",
+          "headline": "Bind your own cookbooks",
+          "subline": "Gather recipes into a book and send the whole thing with one link."
+        }
+      ]
     }
   },
   "creative": {
