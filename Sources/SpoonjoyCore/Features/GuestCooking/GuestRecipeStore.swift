@@ -41,7 +41,7 @@ public final class GuestRecipeStore {
         self.now = now
         let empty = Saved(server: server.absoluteString)
         let onDisk = (try? file?.load())?.value
-        saved = onDisk?.server == empty.server ? onDisk ?? empty : empty
+        saved = if let onDisk, onDisk.server == empty.server { onDisk } else { empty }
     }
 
     public func recipe(_ id: String) -> Recipe? {
@@ -55,10 +55,10 @@ public final class GuestRecipeStore {
 
     /// The saved copy as a page's result, with when the server last sent it.
     public func savedResult(_ id: String) -> RecipeCatalogDetailResult? {
-        guard let entry = saved.entries[id], let recipe = entry.recipe else {
+        guard let entry = saved.entries[id], let recipe = entry.recipe, let readAt = entry.readAt else {
             return nil
         }
-        return RecipeCatalogDetailResult(recipe: recipe, source: .cache(serverRevision: nil, lastValidatedAt: entry.readAt ?? entry.usedAt))
+        return RecipeCatalogDetailResult(recipe: recipe, source: .cache(serverRevision: nil, lastValidatedAt: readAt))
     }
 
     public func progress(for recipeID: String) -> CookModeProgress? {
