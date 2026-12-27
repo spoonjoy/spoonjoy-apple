@@ -9,10 +9,15 @@ struct ShoppingListView: View {
 #endif
     @OuroKeptState private var addItemForm = ShoppingAddItemFormState()
     @OuroKeptState private var actionStatusMessage: String? = nil
-    @OuroKeptState private var actionErrorMessage: String? = nil
+    @OuroKeptState private var remindersErrorMessage: String? = nil
+    /// The last change that wasn't made, until the next one starts.
+    @OuroKeptState private var failure: ShoppingChangeFailure? = nil
     @OuroKeptState private var activeConfirmationDialog: ShoppingConfirmationDialog? = nil
     @State private var pendingItemIDs: Set<String> = []
-    @OuroKeptState private var lastFailedAction: ShoppingSurfaceAction? = nil
+    /// What Retry makes again: the change `failure` is about.
+    @OuroKeptState private var failedAction: ShoppingSurfaceAction? = nil
+    @OuroKeptState private var failedRecipeTitle: String? = nil
+    @State private var changesUnderWay = 0
     @OuroKeptState private var viewMode: ShoppingListViewMode = .all
     @OuroKeptState private var activeCategory = "all"
     @State private var checkHapticTick = 0
@@ -78,6 +83,22 @@ struct ShoppingListView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+                // A change made from the menu or by an item since taken off the list has no row to be said at, and the
+                // page may be scrolled past its top.
+                .onChange(of: failureNotice) { _, notice in
+                    guard notice != nil, failedRowID == nil else { return }
+                    Task { @MainActor in
+                        withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) { proxy.scrollTo(Self.failureID) }
+                    }
+                }
+        }
+    }
+
+    private static let failureID = "shopping.failure"
+
+    private var page: some View {
         KitchenTablePage(maxContentWidth: CGFloat(ShoppingAisleColumns.pageWidth(columns: aisleColumnCount)), topPadding: usesCompactNavigation ? 4 : 20) {
             shoppingRunHeader
             VStack(alignment: .leading, spacing: 10) {
@@ -95,14 +116,15 @@ struct ShoppingListView: View {
         .spoonjoyRemindersSend(remindersSender)
         .onChange(of: remindersSender.statusMessage) { _, message in
             if let message {
-                actionErrorMessage = nil
+                clearFailure()
                 actionStatusMessage = message
             }
         }
         .onChange(of: remindersSender.errorMessage) { _, message in
             if let message {
+                clearFailure()
                 actionStatusMessage = nil
-                actionErrorMessage = message
+                remindersErrorMessage = message
             }
         }
         .confirmationDialog(
@@ -504,7 +526,7 @@ struct ShoppingListView: View {
             scaleFactor: 1,
             recipeIngredients: recipe.steps.flatMap(\.ingredients),
             clientMutationID: clientMutationID(prefix: "shopping-recipe")
-        ))
+        ), recipeTitle: recipe.title)
     }
 
     private var addFromRecipeButton: some View {
@@ -604,8 +626,11 @@ struct ShoppingListView: View {
                         sections: Array(sections[range]),
                         pendingItemIDs: pendingItemIDs,
                         setChecked: settingChecked,
-                        deleteItem: deleteItem
-                    )
+                        deleteItem: deleteItem,
+                        failedItemID: failedRowID
+                    ) {
+                        failureBanner
+                    }
                     .frame(maxWidth: .infinity, alignment: .top)
                 }
             }
@@ -614,8 +639,11 @@ struct ShoppingListView: View {
                 sections: sections,
                 pendingItemIDs: pendingItemIDs,
                 setChecked: settingChecked,
-                deleteItem: deleteItem
-            )
+                deleteItem: deleteItem,
+                failedItemID: failedRowID
+            ) {
+                failureBanner
+            }
         }
     }
 
@@ -658,27 +686,46 @@ struct ShoppingListView: View {
                 Label(visibleActionStatusMessage, systemImage: "checkmark.circle")
                     .font(KitchenTableTheme.uiLabel)
                     .foregroundStyle(KitchenTableTheme.herb)
-            } else if let visibleActionErrorMessage {
-                HStack(alignment: .center, spacing: 10) {
-                    Label(visibleActionErrorMessage, systemImage: "exclamationmark.triangle")
-                        .font(KitchenTableTheme.uiLabel)
-                        .foregroundStyle(KitchenTableTheme.tomato)
-                    Spacer(minLength: 8)
-                    Button("Retry", action: retryFailedAction)
-                        .font(KitchenTableTheme.uiLabel.weight(.semibold))
-                        .focused($isRetryButtonFocused)
-                        .accessibilityHint("Retries only the failed shopping action.")
-                }
+            } else if failedRowID == nil {
+                failureBanner
+                    .id(Self.failureID)
+            }
+            if let remindersErrorMessage {
+                OuroBanner(remindersErrorMessage, tone: .destructive)
             }
         }
     }
 
     private var visibleActionStatusMessage: String? {
-        actionStatusMessage ?? addItemForm.actionStatusMessage
+        failure == nil ? actionStatusMessage ?? addItemForm.actionStatusMessage : nil
     }
 
-    private var visibleActionErrorMessage: String? {
-        effectiveShoppingMutationFeedback?.message ?? actionErrorMessage ?? addItemForm.actionErrorMessage
+    private var failureNotice: ShoppingFailureNotice? {
+        guard visibleActionStatusMessage == nil else { return nil }
+        return ShoppingFailureNotice(failure: failure, feedback: effectiveShoppingMutationFeedback, isChanging: changesUnderWay > 0)
+    }
+
+    /// The item whose row the failure is said at, or nil when that row isn't showing.
+    private var failedRowID: String? {
+        guard let id = failureNotice?.itemID,
+              shoppingPresentation?.sections.contains(where: { $0.items.contains { $0.item.id == id } }) == true
+        else { return nil }
+        return id
+    }
+
+    /// Says what wasn't changed. Retry shows only where it does something.
+    @ViewBuilder private var failureBanner: some View {
+        if let notice = failureNotice {
+            OuroBanner(notice.title, description: notice.message, tone: notice.isUnconfirmed ? .warning : .destructive) {
+                if notice.retry != .none {
+                    Button("Retry", action: { retry(notice.retry) })
+                        .buttonStyle(.ouro(.outline, tone: .secondary, size: .sm))
+                        .focused($isRetryButtonFocused)
+                        .accessibilityHint("Retries only the failed shopping action.")
+                }
+            }
+            .accessibilityIdentifier("shopping.failure")
+        }
     }
 
     private var effectiveShoppingMutationFeedback: ShoppingMutationFeedback? {
@@ -696,12 +743,31 @@ struct ShoppingListView: View {
                 itemID: "item_lemons"
             ),
             state: .failed,
-            message: "Couldn't update lemons. Try again.",
-            retryIntent: .resubmitWithNewID(nil)
+            title: "Couldn't move lemons to Basket",
+            message: "Try again in a moment.",
+            retryIntent: .reconcileOnly(nil)
         )
 #else
         return nil
 #endif
+    }
+
+    private func clearFailure() {
+        withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) {
+            failure = nil
+            failedAction = nil
+            remindersErrorMessage = nil
+        }
+    }
+
+    private func show(_ failure: ShoppingChangeFailure, of action: ShoppingSurfaceAction) {
+        withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) {
+            self.failure = failure
+            failedAction = action
+            actionStatusMessage = nil
+            addItemForm.actionStatusMessage = nil
+        }
+        isRetryButtonFocused = failure.canRetry
     }
 
     /// Return in the item field, or a press while the form isn't an input yet. A valid form runs the action's one
@@ -713,7 +779,9 @@ struct ShoppingListView: View {
         }
         Task { @MainActor in
             actionStatusMessage = nil
-            actionErrorMessage = nil
+            clearFailure()
+            changesUnderWay += 1
+            defer { changesUnderWay -= 1 }
             var submittedForm = addItemForm
             await submittedForm.submit(
                 viewModel: viewModel,
@@ -721,6 +789,16 @@ struct ShoppingListView: View {
                 actionDidPlan: actionDidPlan
             )
             addItemForm = submittedForm
+            if let failure = submittedForm.actionFailure {
+                show(failure, of: .addItem(
+                    name: submittedForm.itemName,
+                    quantity: Double(submittedForm.itemQuantity),
+                    unit: submittedForm.itemUnit,
+                    categoryKey: nil,
+                    iconKey: nil,
+                    clientMutationID: ""
+                ))
+            }
         }
     }
 
@@ -729,31 +807,35 @@ struct ShoppingListView: View {
     private func registerLiveAdd() {
         ShoppingLiveAdd.host = { input in
             actionStatusMessage = nil
-            actionErrorMessage = nil
+            clearFailure()
+            changesUnderWay += 1
+            defer { changesUnderWay -= 1 }
+            let action = ShoppingSurfaceAction.addItem(
+                name: input.name,
+                quantity: input.quantity,
+                unit: input.unit ?? "",
+                categoryKey: nil,
+                iconKey: nil,
+                clientMutationID: clientMutationID(prefix: "shopping-add")
+            )
             do {
-                let plan = try viewModel.plan(.addItem(
-                    name: input.name,
-                    quantity: input.quantity,
-                    unit: input.unit ?? "",
-                    categoryKey: nil,
-                    iconKey: nil,
-                    clientMutationID: clientMutationID(prefix: "shopping-add")
-                ))
-                let outcome = try await actionDidPlan(plan)
-                if addItemForm.itemName.trimmingCharacters(in: .whitespacesAndNewlines) == input.name {
-                    addItemForm.itemName = ""
-                    addItemForm.itemQuantity = ""
-                    addItemForm.itemUnit = ""
-                }
+                let outcome = try await actionDidPlan(viewModel.plan(action))
+                clearForm(added: input.name)
                 addItemForm.actionStatusMessage = outcome == .queuedForSync ? "Saved for sync" : "Shopping list updated"
-                addItemForm.actionErrorMessage = nil
                 return outcome
             } catch {
-                addItemForm.actionErrorMessage = "Shopping action failed."
-                addItemForm.actionStatusMessage = nil
+                show(ShoppingChangeFailure(action, in: viewModel.shoppingList, error: error), of: action)
                 throw error
             }
         }
+    }
+
+    /// Empties the form once what it holds is on the list.
+    private func clearForm(added name: String) {
+        guard addItemForm.itemName.trimmingCharacters(in: .whitespacesAndNewlines) == name.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        addItemForm.itemName = ""
+        addItemForm.itemQuantity = ""
+        addItemForm.itemUnit = ""
     }
 
     private func settingChecked(_ item: ShoppingListItem, _ checked: Bool) {
@@ -787,29 +869,21 @@ struct ShoppingListView: View {
         ))
     }
 
-    private func runAction(
-        _ action: ShoppingSurfaceAction,
-        pendingItemID: String? = nil,
-        clearsFailedActionOnSuccess: Bool = false
-    ) {
+    /// `recipeTitle` names the recipe whose ingredients are being added, for the message if they can't be.
+    private func runAction(_ action: ShoppingSurfaceAction, pendingItemID: String? = nil, recipeTitle: String? = nil) {
         Task {
-            await perform(
-                action,
-                pendingItemID: pendingItemID,
-                clearsFailedActionOnSuccess: clearsFailedActionOnSuccess
-            )
+            await perform(action, pendingItemID: pendingItemID, recipeTitle: recipeTitle)
         }
     }
 
-    @MainActor private func perform(
-        _ action: ShoppingSurfaceAction,
-        pendingItemID: String? = nil,
-        clearsFailedActionOnSuccess: Bool = false
-    ) async {
+    @MainActor private func perform(_ action: ShoppingSurfaceAction, pendingItemID: String?, recipeTitle: String?) async {
+        clearFailure()
+        changesUnderWay += 1
         if let pendingItemID {
             pendingItemIDs.insert(pendingItemID)
         }
         defer {
+            changesUnderWay -= 1
             if let pendingItemID {
                 pendingItemIDs.remove(pendingItemID)
             }
@@ -824,49 +898,51 @@ struct ShoppingListView: View {
                 return
             }
             if let blockedReason = plan.blockedReason {
-                actionErrorMessage = blockedReason
-                actionStatusMessage = nil
+                show(ShoppingChangeFailure(action, in: viewModel.shoppingList, recipeTitle: recipeTitle, reason: blockedReason), of: action)
                 return
             }
-            let outcome = try await actionDidPlan(plan)
-            switch outcome {
-            case .queuedForSync:
-                actionStatusMessage = "Saved for sync"
-            case .recovering:
-                actionStatusMessage = "Confirming shopping change…"
-            case .synced:
-                actionStatusMessage = "Shopping list updated"
-            }
-            actionErrorMessage = nil
-            if clearsFailedActionOnSuccess {
-                lastFailedAction = nil
-            }
+            actionStatusMessage = statusMessage(for: try await actionDidPlan(plan))
             addItemForm.actionStatusMessage = nil
-            addItemForm.actionErrorMessage = nil
-        } catch {
-            actionErrorMessage = "Shopping action failed."
+            if case .addItem(let name, _, _, _, _, _) = action {
+                clearForm(added: name)
+            }
+        } catch ShoppingMutationCoordinatorError.dependencyRejected {
+            // The change it waited on failed, and the message about that one is what to act on.
             actionStatusMessage = nil
-            lastFailedAction = action
-            isRetryButtonFocused = true
-            addItemForm.actionStatusMessage = nil
-            addItemForm.actionErrorMessage = nil
+        } catch {
+            show(ShoppingChangeFailure(action, in: viewModel.shoppingList, recipeTitle: recipeTitle, error: error), of: action)
+            failedRecipeTitle = recipeTitle
         }
     }
 
-    private func retryFailedAction() {
-        if let lastFailedAction {
-            runAction(resubmittedAction(lastFailedAction), clearsFailedActionOnSuccess: true)
-            return
+    private func statusMessage(for outcome: ShoppingSurfaceMutationOutcome) -> String {
+        switch outcome {
+        case .queuedForSync: "Saved for sync"
+        case .recovering: "Confirming shopping change…"
+        case .synced: "Shopping list updated"
         }
-        Task { @MainActor in
-            do {
-                let outcome = try await retryShoppingMutationRecovery()
-                actionStatusMessage = outcome == .queuedForSync ? "Saved for sync" : "Shopping list updated"
-                actionErrorMessage = nil
-                isRetryButtonFocused = false
-            } catch {
-                actionErrorMessage = "Shopping action failed."
-                isRetryButtonFocused = true
+    }
+
+    private func retry(_ retry: ShoppingFailureNotice.Retry) {
+        switch retry {
+        case .none:
+            break
+        case .sameChange:
+            if let failedAction {
+                runAction(resubmittedAction(failedAction), recipeTitle: failedRecipeTitle)
+            }
+        case .recovery:
+            Task { @MainActor in
+                clearFailure()
+                changesUnderWay += 1
+                defer { changesUnderWay -= 1 }
+                do {
+                    actionStatusMessage = statusMessage(for: try await retryShoppingMutationRecovery())
+                    isRetryButtonFocused = false
+                } catch {
+                    // The list still holds the change, so its message comes back once this ends.
+                    isRetryButtonFocused = true
+                }
             }
         }
     }
