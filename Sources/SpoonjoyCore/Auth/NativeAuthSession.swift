@@ -49,6 +49,26 @@ public struct NativeAuthSignInStart: Equatable, Sendable {
 }
 
 public enum NativeAuthSession {
+    /// The same for the same person signing in the same way again, so what they saved before a sync named their account is
+    /// theirs once more. It holds a hash, not what they typed.
+    static func signInID(_ method: String, _ name: String) -> String {
+        SHA256.hash(data: Data("\(method):\(name)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The person in an Apple identity token, or a new ID when it can't be read. The server has already checked the token.
+    static func signInID(appleIdentityToken token: String) -> String {
+        struct Claims: Decodable {
+            let sub: String
+        }
+        let parts = token.split(separator: ".")
+        var payload = parts.count == 3 ? parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") : ""
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let data = Data(base64Encoded: payload), let claims = try? JSONDecoder().decode(Claims.self, from: data) else {
+            return UUID().uuidString
+        }
+        return signInID("apple", claims.sub)
+    }
+
     public static let redirectURI = URL(string: "https://spoonjoy.app/oauth/callback")!
     public static let localDogfoodRedirectURI = URL(string: "http://127.0.0.1:53123/callback")!
     public static let nativeAppClientID = "spoonjoy-apple-native"
