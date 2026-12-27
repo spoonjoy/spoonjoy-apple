@@ -224,6 +224,24 @@ struct JourneyQAClient: Sendable {
         _ = try await Self.send(builder, configuration: configuration)
     }
 
+    /// Sets the earlier steps whose outputs `step` uses, as `step.outputStepNums` names them, on the step QA made from it.
+    /// `POST /api/v1/recipes` takes no output uses (`RecipeStepDraft`), so a recipe made with `createRecipe` gets them here.
+    func setOutputUses(of step: RecipeStepDraft, inRecipe recipeID: String) async throws {
+        guard let stepID = SeededRecipeReadback.stepID(numbered: step.stepNum, in: try await recipeAnswer(recipeID)) else {
+            throw JourneyQAClientError.seededRecipe("QA's copy of the recipe has no step \(step.stepNum).")
+        }
+        let builder = try RecipeWriteRequests.updateStep(
+            recipeID: recipeID,
+            stepID: stepID,
+            clientMutationID: "journey-\(UUID().uuidString.lowercased())",
+            stepTitle: step.stepTitle,
+            description: step.description,
+            duration: step.duration,
+            outputStepNums: step.outputStepNums
+        )
+        _ = try await Self.send(builder, configuration: configuration)
+    }
+
     /// QA's recipe-detail answer for the recipe, as QA holds it now, for `SeededRecipeReadback`.
     func recipeAnswer(_ recipeID: String) async throws -> JSONValue {
         let data = try await Self.send(PublicCatalogRequests.recipeDetail(id: recipeID), configuration: configuration)

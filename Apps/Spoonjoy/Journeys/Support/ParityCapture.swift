@@ -52,10 +52,13 @@ struct ParityCapture {
     static func seed(_ account: JourneyAccount) async throws -> Kitchen {
         let qa = try await JourneyQAClient.signIn(account)
         let riceID = try await qa.createRecipe(title: recipeTitle, servings: "4", steps: riceSteps)
+        let combine = try XCTUnwrap(riceSteps.last)
+        // Creating a recipe sets no output uses, so the cooked rice goes on the last step here, before the soup is made,
+        // so the soup stays the recipe updated last.
+        try await qa.setOutputUses(of: combine, inRecipe: riceID)
         // In the web's seed (spoonjoy-v2 scripts/seed-qa-kitchen.mjs) the rice's last step folds in step 1's cooked rice. A
         // rice QA holds otherwise would put a different recipe beside the web's in the recipe, recipe-checked and
         // cook-finish shots, so the seed stops here, before any of them.
-        let combine = try XCTUnwrap(riceSteps.last)
         if let mismatch = SeededRecipeReadback.mismatch(of: combine, among: riceSteps, in: try await qa.recipeAnswer(riceID)) {
             throw JourneyQAClientError.seededRecipe(mismatch)
         }
