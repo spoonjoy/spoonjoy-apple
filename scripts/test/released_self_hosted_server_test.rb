@@ -117,4 +117,24 @@ class ReleasedSelfHostedServerTest < Minitest::Test
       assert_includes out, "not the released"
     end
   end
+
+  # Runs the walk's own build step in a checkout of its own, with GITHUB_SHA naming the app's commit as Actions does.
+  def test_the_server_is_built_to_report_its_own_commit
+    step = steps.find { |candidate| candidate["name"] == "Build the self-hosted server" }
+    assert_equal ".ci/spoonjoy-v2", step.fetch("working-directory")
+    Dir.mktmpdir do |dir|
+      server = File.join(dir, "server")
+      FileUtils.mkdir_p([File.join(server, "self-host"), File.join(server, "build/server")])
+      git = ["git", "-C", server, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+      system(*git, "init", "-q", exception: true)
+      system(*git, "commit", "-q", "--allow-empty", "-m", "server", exception: true)
+      head = Open3.capture2(*git, "rev-parse", "HEAD").first.strip
+      write_tool(dir, "pnpm", 'File.write(File.join(__dir__, "built-as"), ENV["SPOONJOY_SOURCE_SHA"].to_s) if ARGV == %w[run build]')
+      %w[corepack npm].each { |name| write_tool(dir, name, "") }
+      out, status = Open3.capture2e({ "PATH" => "#{dir}:#{ENV.fetch("PATH")}", "GITHUB_SHA" => "a" * 40 },
+                                    "bash", "-c", step.fetch("run"), chdir: server)
+      assert status.success?, out
+      assert_equal head, File.read(File.join(dir, "built-as"))
+    end
+  end
 end
