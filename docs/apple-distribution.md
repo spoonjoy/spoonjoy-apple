@@ -185,7 +185,10 @@ added, then the others still waiting; see `changes/README.md`). The
 release fails closed when the run, a required job, the artifact, or any embedded
 provenance is missing, unsuccessful, expired, stale, or mismatched.
 
-The workflow pins every external action to a full commit SHA. Its checkout of
+The workflow pins every external action to a full commit SHA, except Ouro UI for
+Apple's `feel-phones.yml`: that follows its repository's `main` with read access
+only, and runs the scripts of the version `Package.swift` pins (today's version,
+for a rollback). The workflow's checkout of
 `ourostack/apple-distribution-kit` is also pinned to an audited full commit SHA,
 then built with pinned Node `22.17.1` from its lockfile under
 `.ci/apple-distribution-kit`. The complete generated `dist/` tree must match the

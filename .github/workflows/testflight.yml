@@ -120,11 +120,13 @@ jobs:
           sparse-checkout: scripts
           persist-credentials: false
 
-      - name: Check out Package.swift at the release commit
+      # A rollback goes back to a build whose version can be too old for main's workflow, which needs scripts it lacks. So a
+      # rollback is checked with today's version, as it always was.
+      - name: Check out Package.swift at the release commit, or today's for a rollback
         if: steps.select.outputs.publish == 'true'
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
-          ref: ${{ steps.select.outputs.source_sha }}
+          ref: ${{ inputs.allow_rollback && github.sha || steps.select.outputs.source_sha }}
           path: tested
           sparse-checkout: /Package.swift
           sparse-checkout-cone-mode: false
