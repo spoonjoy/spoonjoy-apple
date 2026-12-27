@@ -408,6 +408,7 @@ struct NativeSessionExpiryStoreTests {
         let settings = NativeAppBootstrapState.signedOut(content.copy(settingsSurfaceData: .some(saved))).settingsSurfaceViewModel
         #expect(settings.accountStatus == .sessionEnded)
         #expect(settings.accountStatus.offersSignOut)
+        #expect(settings.accountStatus.needsSignIn)
         #expect(settings.data.account == nil)
         #expect(settings.profileDraft == nil)
         #expect(settings.accountDeletionForm() == nil)
@@ -450,6 +451,7 @@ struct NativeSessionExpiryStoreTests {
 
             let settings = fixture.store.bootstrapState.settingsSurfaceViewModel
             #expect(settings.accountStatus == .notLoaded, "after \(outcome)")
+            #expect(!settings.accountStatus.needsSignIn)
         }
     }
 
