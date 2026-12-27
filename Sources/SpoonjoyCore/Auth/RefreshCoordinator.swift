@@ -70,6 +70,7 @@ public actor RefreshCoordinator {
     private var rejectionWasRevocation = false
     private let alternateClientID: @Sendable (AuthSession) -> String?
     private let serverBaseURL: URL?
+    private let isChosenServer: @Sendable () -> Bool
     private let refreshLock: RefreshLock?
     private let rotationSettleDelays: [UInt64]
     private let sleep: (@Sendable (UInt64) async throws -> Void)?
@@ -79,7 +80,8 @@ public actor RefreshCoordinator {
     /// carry a guessed id that only works on some servers. Only the id that works is ever saved.
     ///
     /// `serverBaseURL` names the server this coordinator talks to: a stored session another server issued counts as
-    /// missing, so its tokens never reach this one. `refreshLock` serializes refreshes with other coordinators on the
+    /// missing, so its tokens never reach this one. `isChosenServer` says whether the person still has the app on that
+    /// server; once they don't, nothing saved is changed. `refreshLock` serializes refreshes with other coordinators on the
     /// same Keychain. After the server refuses a refresh token, the coordinator re-reads the vault once per
     /// `rotationSettleDelays` entry (nanoseconds) before it ends the session, because a writer outside this lock (a
     /// coordinator built without it, or another process on the Keychain) that won the rotation may still be writing.
@@ -88,6 +90,7 @@ public actor RefreshCoordinator {
         refresh: @escaping OAuthRefreshOperation,
         alternateClientID: @escaping @Sendable (AuthSession) -> String? = { _ in nil },
         serverBaseURL: URL? = nil,
+        isChosenServer: @escaping @Sendable () -> Bool = { true },
         refreshLock: RefreshLock? = nil,
         rotationSettleDelays: [UInt64] = [150_000_000, 350_000_000],
         sleep: (@Sendable (UInt64) async throws -> Void)? = nil
@@ -96,6 +99,7 @@ public actor RefreshCoordinator {
         self.refresh = refresh
         self.alternateClientID = alternateClientID
         self.serverBaseURL = serverBaseURL
+        self.isChosenServer = isChosenServer
         self.refreshLock = refreshLock
         self.rotationSettleDelays = rotationSettleDelays
         self.sleep = sleep
@@ -117,12 +121,29 @@ public actor RefreshCoordinator {
         return session
     }
 
-    /// The person has chosen another server since and signed in there, so what is stored isn't this server's to change.
-    func vaultHoldsAnotherServersSession() async -> Bool {
-        guard let serverBaseURL, let session = try? await vault.loadSession() else {
+    /// False once the person has chosen another server, or signed in there: what is stored isn't this server's to clear.
+    /// The choice is checked last, because it is made well before the new server's session can be saved.
+    private func mayClearSession() async -> Bool {
+        if let serverBaseURL, let session = try? await vault.loadSession(), session.wasIssued(elsewhereThan: serverBaseURL) {
             return false
         }
-        return session.wasIssued(elsewhereThan: serverBaseURL)
+        return isChosenServer()
+    }
+
+    enum Replacement { case allowed, signedOut, notOurs }
+
+    /// Whether a session made from the one with `refreshToken` may replace what is stored. Siri, another window or another
+    /// server's sign-in may have changed it since that one was read.
+    func replacement(ofSessionWith refreshToken: String) async -> Replacement {
+        do {
+            guard let stored = try await vault.loadSession() else {
+                return .signedOut
+            }
+            return stored.refreshToken == refreshToken && isChosenServer() ? .allowed : .notOurs
+        } catch {
+            // The server has used the old token up, so not saving the new one would end the session.
+            return isChosenServer() ? .allowed : .notOurs
+        }
     }
 
     public func sessionState(at date: Date) async throws -> AuthSessionState {
@@ -196,7 +217,7 @@ public actor RefreshCoordinator {
         inFlightRefresh = nil
         inFlightRefreshToken = ""
         inFlightRefreshID += 1
-        guard await !vaultHoldsAnotherServersSession() else {
+        guard await mayClearSession() else {
             return
         }
         try await vault.clearSession()
@@ -244,7 +265,7 @@ public actor RefreshCoordinator {
             // Store before releasing the lock, so the next coordinator to take it reads the rotated session.
             return try await refreshLock.withLock {
                 let refreshed = try await send()
-                try await self.store(refreshed, generation: generation)
+                try await self.store(refreshed, replacing: session.refreshToken, generation: generation)
                 return RefreshedSession(session: refreshed, isStored: true)
             }
         }
@@ -261,16 +282,22 @@ public actor RefreshCoordinator {
             // newer one), by a coordinator that held the lock before this one, or by this refresh under the lock.
             return outcome.session
         }
-        try await store(outcome.session, generation: generation)
+        try await store(outcome.session, replacing: session.refreshToken, generation: generation)
         return outcome.session
     }
 
-    private func store(_ session: AuthSession, generation: Int) async throws {
+    private func store(_ session: AuthSession, replacing refreshToken: String, generation: Int) async throws {
         try ensureCurrentRefreshGeneration(generation)
-        // The person signed in to another server meanwhile, so this session is only good for the work under way.
-        guard await !vaultHoldsAnotherServersSession() else {
+        switch await replacement(ofSessionWith: refreshToken) {
+        case .allowed:
+            break
+        case .signedOut:
+            throw TokenRefreshError.missingSession
+        case .notOurs:
+            // Someone signed in again or moved to another server, so this session is only good for the work under way.
             return
         }
+        try ensureCurrentRefreshGeneration(generation)
         try await vault.saveClientID(session.clientID)
         try ensureCurrentRefreshGeneration(generation)
         try await vault.saveSession(session)
