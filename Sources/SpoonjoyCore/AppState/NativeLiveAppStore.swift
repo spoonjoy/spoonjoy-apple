@@ -1896,11 +1896,16 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public var syncTriggerCoordinator: NativeSyncTriggerCoordinator {
+        syncTriggerCoordinator(holdingNewMeals: false)
+    }
+
+    private func syncTriggerCoordinator(holdingNewMeals holdsNewMeals: Bool) -> NativeSyncTriggerCoordinator {
         dependencies.syncTriggerCoordinator.scoped(
             configuration: configuration,
             scope: NativeSyncExecutionScope(
                 expectedAccountID: trustedAccountID(for: currentContentState.authSessionState),
-                environment: cacheEnvironment
+                environment: cacheEnvironment,
+                holdsNewMeals: holdsNewMeals
             )
         )
     }
@@ -1967,6 +1972,16 @@ public final class NativeLiveAppStore: ObservableObject {
     /// full sync and a cook-only sync never send for the same recipe at the same time.
     private var cookExchangeTail: Task<Void, Never>?
 
+    /// The one task that reads the meal plan after a sync. The sync doesn't wait for it, so a slow answer holds up no
+    /// change waiting to be sent.
+    private var activePlanRead: Task<Void, Never>?
+    /// Counts the syncs that asked for the plan; the read goes again only when this changed while it was running.
+    private var planReadVersion = 0
+    /// Meals planned before the plan was ever read wait for one try at reading it (`NativeSyncExecutionScope.holdsNewMeals`).
+    private var newMealsWaitForPlanRead = false
+    /// The plan was asked for while they waited. Whatever came of it, the next sync sends them.
+    private var hasTriedReadingPlan = false
+
     /// Asks the store to sync and drain the queue. If a sync is already running, this request joins it. The run
     /// goes once more if an edit was queued while it ran, so that edit is still sent. Views call this
     /// and never run the network work themselves. Await the returned task only to wait for the result;
@@ -1995,6 +2010,10 @@ public final class NativeLiveAppStore: ObservableObject {
     public func waitForSync() async {
         await activeSync?.value
         await activeCookSync?.value
+        await activePlanRead?.value
+        // Meals that waited for the plan to be read are being sent now.
+        await activeSync?.value
+        await activePlanRead?.value
     }
 
     /// Asks the store to exchange cook progress with the server and nothing else: no recipe, shopping or
@@ -2657,16 +2676,40 @@ public final class NativeLiveAppStore: ObservableObject {
         }
     }
 
-    /// A meal planned before the plan was ever read is sent only after trying to read it. If the answer is then lost,
-    /// the server's copy can be told from meals that were already there.
-    private func readMealPlanBeforeFirstAdd() async {
-        guard dependencies.mealPlanTransport != nil,
-              let snapshot = try? await dependencies.syncStore.loadSnapshot(),
-              snapshot.queue.mutations.contains(where: { $0.queueableKind == .planAddEntry }),
-              MealPlanSync.savedPlan(in: snapshot)?.cursor == nil else {
+    /// True when a meal was planned before the plan was ever read. It is sent only after trying to read the plan: if its
+    /// answer is then lost, the server's copy can be told from meals that were already there. Everything else goes
+    /// without waiting.
+    private func newMealsShouldWait() async -> Bool {
+        guard dependencies.mealPlanTransport != nil, !hasTriedReadingPlan,
+              let snapshot = try? await dependencies.syncStore.loadSnapshot() else {
+            return false
+        }
+        return snapshot.queue.mutations.contains(where: \.isNewMeal) && MealPlanSync.savedPlan(in: snapshot)?.cursor == nil
+    }
+
+    /// Reads the plan on its own, after a sync. A failed read leaves the saved plan on screen; the next sync asks again
+    /// from the same place.
+    private func requestPlanRead() {
+        planReadVersion += 1
+        guard activePlanRead == nil else {
             return
         }
-        try? await refreshMealPlan()
+        activePlanRead = Task { @MainActor [self] in
+            var versionAtStart: Int
+            repeat {
+                versionAtStart = planReadVersion
+                await Self.$syncPassAuthGeneration.withValue(authGeneration) {
+                    try? await refreshMealPlan()
+                }
+            } while planReadVersion != versionAtStart
+            activePlanRead = nil
+            if newMealsWaitForPlanRead {
+                newMealsWaitForPlanRead = false
+                hasTriedReadingPlan = true
+                queueVersion += 1
+                requestSync()
+            }
+        }
     }
 
     /// Takes a meal off the plan. One the server refused was never on it, so its add is dropped instead, with every
@@ -4207,8 +4250,10 @@ public final class NativeLiveAppStore: ObservableObject {
         trigger: NativeSyncTriggerEvent
     ) async throws {
         do {
-        await readMealPlanBeforeFirstAdd()
-        let report = try await syncTriggerCoordinator.handle(trigger)
+        let holdsNewMeals = await newMealsShouldWait()
+        let report = try await syncTriggerCoordinator(holdingNewMeals: holdsNewMeals).handle(trigger)
+        newMealsWaitForPlanRead = holdsNewMeals
+        hasTriedReadingPlan = false
         for request in report.shoppingEntityPurgeRequests {
             await purgeShoppingEntityIdentifiers(
                 request.identifiers,
@@ -4314,18 +4359,14 @@ public final class NativeLiveAppStore: ObservableObject {
             settingsRefreshCanReportFailure = true
         }
 
+        requestPlanRead()
         // The kitchen is on screen. Cook progress and the settings page refresh now, side by side, and each
         // updates what is shown when it answers; a settings failure still surfaces as a sync failure.
         let cookExchange = Task { @MainActor [self] in
             await runCookExchange(session: session)
         }
-        let mealPlanRefresh = Task { @MainActor [self] in
-            // A failed read leaves the saved plan on screen; the next sync asks again from the same place.
-            try? await refreshMealPlan()
-        }
         await refreshSettingsAfterSync(authSessionState: boundAuthState, canReportFailure: settingsRefreshCanReportFailure)
         await cookExchange.value
-        await mealPlanRefresh.value
         if report.drainedMutations.contains(where: { $0.queueableKind == .planShop }) {
             // The server put the planned meals' ingredients on the shopping list after this sync had read the list.
             try await bootstrapFromLiveAPI(session: session, trigger: trigger)
