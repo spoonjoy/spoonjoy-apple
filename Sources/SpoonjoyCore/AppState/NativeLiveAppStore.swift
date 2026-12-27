@@ -3867,6 +3867,15 @@ public final class NativeLiveAppStore: ObservableObject {
         )
     }
 
+    /// Takes a logged cook out of the saved draft, and returns what is left for the form to show.
+    @discardableResult
+    public func finishSpoonCookLogDraft(_ logged: SpoonCookLogDraftState?, forRecipeID recipeID: String) -> SpoonCookLogDraftState? {
+        let saved = currentContentState.spoonCookLogDraft(recipeID: recipeID)
+        let rest = logged.map { saved?.removing($0) } ?? saved
+        recordSpoonCookLogDraft(rest, forRecipeID: recipeID)
+        return rest
+    }
+
     public func recordSpoonCookLogDraft(_ draft: SpoonCookLogDraftState?, forRecipeID recipeID: String) {
         let trimmedRecipeID = recipeID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedRecipeID.isEmpty else {
@@ -4179,6 +4188,20 @@ public final class NativeLiveAppStore: ObservableObject {
         ))
     }
 
+    /// Whose session it is stays known even when their saved kitchen can't be read. Their name and their joined work are
+    /// shown together: a change saved under their name from a screen without that work would replace it.
+    private func showWhoseSessionThisIs(_ authSessionState: NativeAuthSessionState) {
+        currentContentState = currentContentState.copy(authSessionState: authSessionState)
+        if let saved = loadAppSnapshot(authSessionState: authSessionState, savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())) {
+            currentContentState = currentContentState.copy(
+                captureDraft: .some(saved.captureDraft),
+                waitingCaptureCount: saved.waitingCaptures.count,
+                cookProgressByRecipeID: saved.cookProgressByRecipeID,
+                spoonCookLogDraftsByRecipeID: saved.spoonCookLogDraftsByRecipeID
+            )
+        }
+    }
+
     private func bootstrapFromLiveAPI(
         session: AuthSession,
         trigger: NativeSyncTriggerEvent
@@ -4228,22 +4251,29 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations)
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
-        if !isStaleSyncPass, currentContentState.authSessionState == .authenticated(session) {
-            // Whose session it is stays known even if their saved kitchen can't be read below.
-            currentContentState = currentContentState.copy(authSessionState: boundAuthState)
+        // The work this sign-in saved before the sync named it is still under its own name: `loadAppSnapshot` gives it
+        // to the account just before the screen shows that account, so nothing written in between is added twice.
+        for owner in Self.uniquePreservingOrder([session.savedWorkOwner, accountID(for: boundAuthState)]) {
+            clearDrainedCaptureImports(
+                Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
+                savedFor: owner
+            )
         }
-        giveUnnamedWorkToItsAccount(boundAuthState)
-        clearDrainedCaptureImports(
-            Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
-            authSessionState: boundAuthState
-        )
         let drainedOverlayMutations = report.drainedMutations.filter {
             !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesMealPlan
         }
-        let restoredContent = try await restoreFromCache(
-            authSessionState: boundAuthState,
-            optimisticMutations: drainedOverlayMutations
-        )
+        let restoredContent: NativeShellContentState
+        do {
+            restoredContent = try await restoreFromCache(
+                authSessionState: boundAuthState,
+                optimisticMutations: drainedOverlayMutations
+            )
+        } catch {
+            if !isStaleSyncPass, currentContentState.authSessionState == .authenticated(session) {
+                showWhoseSessionThisIs(boundAuthState)
+            }
+            throw error
+        }
         NativeSyncReadDiagnostics.shared.recordKitchenShown(restoredContent)
         let shouldPreserveRestoredBlocker: Bool
         if case .blocker = restoredContent.offlineIndicatorState.display {
@@ -4483,7 +4513,7 @@ public final class NativeLiveAppStore: ObservableObject {
         ), configuration)
     }
 
-    private func clearDrainedCaptureImports(_ clientMutationIDs: Set<String>, authSessionState: NativeAuthSessionState) {
+    private func clearDrainedCaptureImports(_ clientMutationIDs: Set<String>, savedFor owner: String) {
         guard !clientMutationIDs.isEmpty,
               let appStateStore = dependencies.appStateStoreProvider() else {
             return
@@ -4491,10 +4521,9 @@ public final class NativeLiveAppStore: ObservableObject {
 
         do {
             let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
-            let scopedAccountID = accountID(for: authSessionState)
             let fallback = NativeAppSnapshot.bootstrap(
                 shoppingList: currentContentState.shoppingList,
-                accountID: scopedAccountID,
+                accountID: owner,
                 environment: cacheEnvironment,
                 savedAt: savedAt
             )

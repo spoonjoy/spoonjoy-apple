@@ -248,7 +248,7 @@ public struct CookModeProgress: Codable, Equatable {
         return CookModeProgress(
             recipeID: recipeID,
             stepIDs: later.stepIDs,
-            activeStepIndex: later.activeStepIndex == 0 ? activeStepIndex : later.activeStepIndex,
+            activeStepIndex: later.activeStepIndex == 0 ? currentStepID.flatMap(later.stepIDs.firstIndex(of:)) ?? 0 : later.activeStepIndex,
             completedStepIDs: completedStepIDs + later.completedStepIDs,
             ingredientIDs: later.ingredientIDs,
             stepOutputUseIDs: later.stepOutputUseIDs,
@@ -258,6 +258,20 @@ public struct CookModeProgress: Codable, Equatable {
             startedAt: startedAt,
             updatedAt: later.updatedAt,
             autoStartedStepIDs: autoStartedStepIDs + later.autoStartedStepIDs
+        )
+    }
+
+    /// This cook, open on screen, with progress that reached the store another way: from another device, or from a cook
+    /// saved earlier that the first sync joined to it. A change made here is already in the store, so it is no news.
+    public func following(_ incoming: CookModeProgress) -> CookModeProgress {
+        let moved = incoming.syncProgress.isSame(as: syncProgress) ? self : applyingSyncProgress(
+            incoming.syncProgress,
+            updatedAt: incoming.updatedAt,
+            cleared: incoming.clearedStepID != nil
+        )
+        return moved.copy(
+            completedStepIDs: moved.completedStepIDs + incoming.completedStepIDs,
+            autoStartedStepIDs: moved.autoStartedStepIDs + incoming.autoStartedStepIDs
         )
     }
 
