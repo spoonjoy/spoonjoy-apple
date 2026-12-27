@@ -40,3 +40,10 @@ public enum MealPlanReadFailure: Error, Equatable, Sendable {
         }
     }
 }
+
+/// Siri and Shortcuts say this when an action that reads the plan stops.
+extension MealPlanReadFailure: CustomLocalizedStringResourceConvertible {
+    public var localizedStringResource: LocalizedStringResource {
+        "\(message)"
+    }
+}
