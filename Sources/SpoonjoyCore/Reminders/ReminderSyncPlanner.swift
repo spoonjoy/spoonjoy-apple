@@ -169,9 +169,9 @@ public enum ReminderSyncPlanner {
 
             var shares = notes.shares
             if shares.isEmpty {
-                let typed = ReminderIngredientText.parse(match.title).quantity
-                if typed.value != nil {
-                    shares = [Share(source: .existingListEntry, quantities: [typed])]
+                let typed = ReminderIngredientText.parse(match.title).quantities
+                if !typed.isEmpty {
+                    shares = [Share(source: .existingListEntry, quantities: typed)]
                 }
             }
             let newShare = Share(source: source, quantities: group.quantities)
@@ -227,7 +227,8 @@ public enum ReminderSyncPlanner {
                 ordered.append(Group(key: key, displayName: display, quantities: []))
                 index = ordered.count - 1
             }
-            if quantity.value != nil {
+            // "salt, to taste" says it already, and its number is only the recipe's placeholder.
+            if RecipeQuantityFormatter.judgedAmount(unit: ingredient.unit, name: ingredient.name) != "" {
                 ordered[index].quantities.append(quantity)
             }
         }
@@ -296,23 +297,27 @@ public enum ReminderSyncPlanner {
                 larger[quantity.unit] = max(larger[quantity.unit] ?? 0, value)
             }
         }
-        let aggregate = order.map { ReminderQuantity(value: larger[$0], unit: $0) }
+        let aggregate = order.map { ReminderQuantity(value: larger[$0], unit: $0) } + (listTotal + recipeTotal).filter(\.isJudged)
         let total = combine(typed.flatMap(\.quantities) + aggregate).map(\.displayText).joined(separator: " + ")
         return total.isEmpty ? name : "\(name) (\(total))"
     }
 
     /// Adds quantities that share a unit. Different units stay separate because Spoonjoy does not convert between them.
+    /// An amount the cook judges can't be added to anything, so it is said once, after the measured ones.
     private static func combine(_ quantities: [ReminderQuantity]) -> [ReminderQuantity] {
         var order: [String?] = []
         var totals: [String?: Double] = [:]
+        var judged: [ReminderQuantity] = []
         for quantity in quantities {
             if let value = quantity.value {
                 if totals[quantity.unit] == nil {
                     order.append(quantity.unit)
                 }
                 totals[quantity.unit, default: 0] += value
+            } else if quantity.isJudged, !judged.contains(quantity) {
+                judged.append(quantity)
             }
         }
-        return order.map { ReminderQuantity(value: totals[$0], unit: $0) }
+        return order.map { ReminderQuantity(value: totals[$0], unit: $0) } + judged
     }
 }
