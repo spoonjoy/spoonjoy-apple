@@ -34,7 +34,7 @@ struct MealPlanSync {
                 return
             }
             let saved = Self.savedPlan(in: snapshot)
-            var plan = MealPlan.unread
+            var plan = saved?.forgettingDays() ?? .unread
             var isCursorKnown = true
             if let saved, let cursor = saved.cursor {
                 do {
@@ -52,7 +52,6 @@ struct MealPlanSync {
             if snapshot.queue.mutations.contains(where: \.mayBeOnServer) {
                 plan = plan.askingAgain(from: isCursorKnown ? saved?.cursor : nil)
             }
-            plan = plan.keepingServerIDs(of: saved)
             // Someone else may have signed in while the server answered.
             guard plan != saved, isOurs(try await store.loadSnapshot()) else {
                 return

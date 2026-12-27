@@ -249,7 +249,8 @@ public struct MealPlan: Codable, Equatable, Sendable {
     public private(set) var cursor: MealPlanCursor?
 
     /// What the server calls the meals planned on this device, by the id each had here until then, for a page that was
-    /// already open and a change it makes.
+    /// already open and a change it makes. Kept until the server says the meal is gone, also when it leaves this copy
+    /// for a day nobody has read.
     private(set) var serverIDs: [String: String] = [:]
 
     /// Before anything was read. A meal planned offline still has somewhere to be.
@@ -309,18 +310,25 @@ public struct MealPlan: Codable, Equatable, Sendable {
     /// This copy with `days` as the server just answered them. The cursor stays the one this copy already has.
     func reading(_ days: MealPlanDays, from data: MealPlanReadData) -> MealPlan {
         let readIDs = Set(data.entries.map(\.id))
-        return MealPlan(
-            firstDayOfWeek: data.firstDayOfWeek,
-            loadedDays: Self.joined(loadedDays + [days]),
-            entries: entries.filter { !days.contains($0.date) && !readIDs.contains($0.id) } + data.entries,
-            cursor: cursor ?? data.syncCursor
-        )
+        var copy = self
+        copy.firstDayOfWeek = data.firstDayOfWeek
+        copy.loadedDays = Self.joined(loadedDays + [days])
+        copy.entries = entries.filter { !days.contains($0.date) && !readIDs.contains($0.id) } + data.entries
+        copy.cursor = cursor ?? data.syncCursor
+        return copy
     }
 
     /// This copy, to be synced from `cursor` next time: read afresh when it is nil.
     func askingAgain(from cursor: MealPlanCursor?) -> MealPlan {
         var copy = self
         copy.cursor = cursor
+        return copy
+    }
+
+    /// Nothing read, but still knowing what the server calls the meals planned here.
+    func forgettingDays() -> MealPlan {
+        var copy = MealPlan.unread
+        copy.serverIDs = serverIDs
         return copy
     }
 
@@ -331,19 +339,15 @@ public struct MealPlan: Codable, Equatable, Sendable {
         return copy
     }
 
-    /// This copy with the names `saved` knew, for the meals it still has.
-    func keepingServerIDs(of saved: MealPlan?) -> MealPlan {
-        var copy = self
-        copy.serverIDs = (saved?.serverIDs ?? [:]).filter { entry(id: $0.value) != nil }
-        return copy
-    }
-
     /// This copy with one page of changes. A meal that went to a day this copy hasn't read leaves it: that day would
     /// otherwise look read, with only that meal on it.
     func applying(_ page: MealPlanSyncData) -> MealPlan {
         var copy = self
         for change in page.changes {
             copy.entries.removeAll { $0.id == change.id }
+            if change.entry == nil {
+                copy.serverIDs = copy.serverIDs.filter { $0.value != change.id }
+            }
             if let entry = change.entry, loadedDays.contains(where: { $0.contains(entry.date) }) {
                 copy.entries.append(entry)
             }
