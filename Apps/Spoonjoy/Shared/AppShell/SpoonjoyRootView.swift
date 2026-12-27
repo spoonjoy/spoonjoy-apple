@@ -1006,7 +1006,7 @@ struct SpoonjoyRootView: View {
             },
             reusesSavedClientID: Self.reusesSavedOAuthClientID(environment: environment),
             serverBaseURL: configuration.baseURL,
-            isChosenServer: { Self.defaultAPIConfiguration(environment: environment).baseURL == configuration.baseURL },
+            isChosenServer: { SpoonjoyAppServer.configuration(environment: environment).baseURL == configuration.baseURL },
             refreshLock: .keychain,
             onPendingAppleLinkEvent: { event in
                 // Diagnostic only: never hold a sign-in request back for the telemetry round trip.

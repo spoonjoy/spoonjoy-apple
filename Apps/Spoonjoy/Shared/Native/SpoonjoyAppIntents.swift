@@ -1860,6 +1860,7 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
                 )
             },
             serverBaseURL: baseURL,
+            isChosenServer: { SpoonjoyAppServer.configuration().baseURL == baseURL },
             refreshLock: .keychain
         )
     }
@@ -2536,8 +2537,8 @@ private struct SpoonjoyIntentStateWriter {
         }
         // Signing out can wait on the server, and the person may choose another one and sign in there meanwhile.
         let session = SpoonjoyIntentAPIRefresher(vault: authVault)
-        await stopDeviceNotifications()
         try await purgePrivateEntityIndexesForCurrentScope()
+        await stopDeviceNotifications()
         switch operation {
         case .logout, .signOutLocally:
             try await session.signOutLocally()

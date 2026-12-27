@@ -3964,10 +3964,16 @@ if domain == "profile-settings-intents"
     "performSettingsSessionOperation" => {
       pattern: /\bfunc\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)\s+async\s+throws\b/,
       required: [
-        "OAuthRequests.revoke",
-        "clearClientID()"
+        "SpoonjoyIntentAPIRefresher(vault: authVault)",
+        "session.signOutLocally()",
+        "session.revokeAndSignOut()"
       ],
-      forbidden: ["case .logout, .revokeAndLogout:\n            try await authVault.clearSession()"]
+      forbidden: ["authVault.clearSession()", "authVault.clearClientID()", "case .logout, .revokeAndLogout:"]
+    },
+    "revokeAndSignOut" => {
+      pattern: /\bfunc\s+revokeAndSignOut\(\)\s+async\s+throws\b/,
+      required: ["refreshCoordinator.signOut", "OAuthRequests.revoke"],
+      forbidden: ["SpoonjoyAppServer.configuration()"]
     }
   }.each do |label, contract|
     require_body_tokens(app_intents, label, contract.fetch(:pattern), contract.fetch(:required), failures)
