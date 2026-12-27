@@ -248,11 +248,39 @@ struct RecipeOrganizeSendTests {
         #expect(await server.bodies.last == OrganizerServer.Body(clientMutationId: "cm_organize-v2", baseVersion: "r9", tags: ["Lunch", "Spicy", "weeknight"]))
 
         let busy = OrganizerServer(states: [Fixture.kitchen, moved], answers: [.conflict, .conflict])
-        guard case .retry = try await Self.send(Self.mutation(added: [lunch]), to: busy) else {
-            Issue.record("Expected the change to wait for the next sync")
+        #expect(try await Self.send(Self.mutation(added: [lunch]), to: busy) == .retry(
+            afterSeconds: 5, message: "This recipe's tags, categories and tools are changing somewhere else."
+        ))
+        #expect(await busy.bodies.map(\.clientMutationId) == ["cm_organize-v1", "cm_organize-v2"])
+        #expect(await busy.paths.count == 4, "two reads and two writes, then it waits")
+
+        let refused = OrganizerServer(states: [Fixture.kitchen, moved], answers: [.conflict, .refused])
+        #expect(try await Self.send(Self.mutation(added: [lunch]), to: refused) == .conflict(kind: .validation, serverRevision: nil, message: "That name isn't allowed."))
+    }
+
+    @Test("without an answer, to the read or the write, the change waits and is tried again", arguments: [OrganizerServer.Answer.offline, .unavailable])
+    func waitsForTheServer(answer: OrganizerServer.Answer) async throws {
+        let lunch = try #require(Organizer(typed: "Lunch", kind: .tag))
+        let read = OrganizerServer(states: [Fixture.kitchen], reads: [answer])
+        guard case .retry(5, _) = try await Self.send(Self.mutation(added: [lunch]), to: read) else {
+            Issue.record("A read without an answer should wait 5 seconds")
             return
         }
-        #expect(await busy.bodies.count == 2)
+        #expect(await read.paths == ["/api/v1/organizers"], "nothing is written without a read")
+
+        let write = OrganizerServer(states: [Fixture.kitchen], answers: [answer])
+        guard case .retry(5, _) = try await Self.send(Self.mutation(added: [lunch]), to: write) else {
+            Issue.record("A write without an answer should wait 5 seconds")
+            return
+        }
+        #expect(await write.bodies.count == 1)
+    }
+
+    @Test("a signed-out read asks to sign in, and a refused one is held")
+    func refusedRead() async throws {
+        let lunch = try #require(Organizer(typed: "Lunch", kind: .tag))
+        #expect(try await Self.send(Self.mutation(added: [lunch]), to: OrganizerServer(states: [Fixture.kitchen], reads: [.signedOut])) == .authFailure(message: "Sign in again."))
+        #expect(try await Self.send(Self.mutation(added: [lunch]), to: OrganizerServer(states: [Fixture.kitchen], reads: [.refused])) == .conflict(kind: .validation, serverRevision: nil, message: "That name isn't allowed."))
     }
 
     @Test("a name the server refuses is held with its reason")
@@ -262,7 +290,7 @@ struct RecipeOrganizeSendTests {
         #expect(try await Self.send(Self.mutation(added: [name]), to: server) == .conflict(kind: .validation, serverRevision: nil, message: "That name isn't allowed."))
     }
 
-    @Test("a saved change that lost what it changes isn't sent as something else")
+    @Test("a saved change that lost what it changes is held, and the changes behind it still go")
     func damagedChange() async throws {
         let saved = try JSONEncoder().encode(Self.mutation(added: [Fixture.weeknight]))
         var fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
@@ -271,10 +299,35 @@ struct RecipeOrganizeSendTests {
         fields["kind"] = values
         let damaged = try JSONDecoder().decode(NativeQueuedMutation.self, from: JSONSerialization.data(withJSONObject: fields))
         let server = OrganizerServer(states: [Fixture.kitchen])
-        await #expect(throws: NativeQueuedMutationRequestError.missingField("organizerChange")) {
-            try await Self.send(damaged, to: server)
-        }
-        #expect(await server.paths.isEmpty)
+        let behind = try NativeQueuedMutation.recipeOrganize(
+            recipeID: "toast", clientMutationID: "cm_behind", change: RecipeOrganizerChange(added: [Fixture.soup], removed: []), createdAt: "2026-12-26T00:00:01.000Z"
+        )
+        let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: try NativeMutationQueue(mutations: [damaged, behind]))
+        let report = try await Self.drain(OrganizerDrain(server), store)
+        #expect(report.conflicts.map(\.clientMutationID) == ["cm_organize"])
+        #expect(report.drainedClientMutationIDs == ["cm_behind"])
+        #expect(await server.paths == ["/api/v1/organizers", "/api/v1/recipes/toast/organizers"])
+        let left = try await store.loadQueue().mutations
+        #expect(left.map(\.clientMutationID) == ["cm_organize"])
+        #expect(left.first?.lastError == "This change can't be read. Discard it, then organize the recipe again.")
+    }
+
+    @Test("organizing a recipe the server has just made uses the server's id for it")
+    func followsNewRecipeID() async throws {
+        let create = try NativeQueuedMutation.recipeCreate(clientMutationID: "cm_create", title: "Toast", description: nil, servings: nil, steps: [], createdAt: "2026-12-26T00:00:00.000Z")
+        let localID = try #require(create.optimisticRecipeID)
+        let organize = try Self.mutation(added: [Fixture.soup], recipeID: localID)
+        let server = OrganizerServer(states: [Fixture.kitchen])
+        let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: try NativeMutationQueue(mutations: [create, organize]))
+        let report = try await Self.drain(OrganizerDrain(server, newID: NativeSyncIDRemap(localID: localID, serverID: "toast")), store)
+        #expect(report.drainedClientMutationIDs == ["cm_create", "cm_organize"])
+        #expect(await server.paths.last == "/api/v1/recipes/toast/organizers")
+    }
+
+    static func drain(_ transport: OrganizerDrain, _ store: any NativeSyncStore) async throws -> NativeSyncReport {
+        try await NativeSyncEngine(store: store, transport: transport).bootstrapAndDrain(
+            configuration: configuration, trigger: .foreground, scope: NativeSyncExecutionScope(expectedAccountID: "chef_ari", environment: .production)
+        )
     }
 
     @Test("the change has no request of its own, because one is built from what the server has")
@@ -322,9 +375,28 @@ private struct ServerWithoutOrganizers: NativeSyncTransport {
     func send(_: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult { .success(serverRevision: nil) }
 }
 
-/// `GET /organizers` answers each of `states` in turn and then the last; `PUT` answers `answers` in turn and then OK.
+/// Sends organizing to `server`, and takes every other change, giving a new recipe `newID`.
+struct OrganizerDrain: NativeSyncTransport {
+    private let sender: URLSessionNativeSyncTransport
+    private let newID: NativeSyncIDRemap?
+
+    init(_ server: OrganizerServer, newID: NativeSyncIDRemap? = nil) {
+        sender = URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: server))
+        self.newID = newID
+    }
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult { .success(cursor: nil, tombstones: []) }
+    func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        guard mutation.queueableKind == .recipeOrganize else {
+            return .success(serverRevision: nil, idRemaps: newID.map { [$0] } ?? [])
+        }
+        return try await sender.send(mutation, configuration: configuration)
+    }
+}
+
+/// `reads` answers `GET /organizers` in turn, and then it answers each of `states` in turn and then the last; `PUT` answers `answers` in turn and then OK.
 actor OrganizerServer: URLSessionPerforming {
-    enum Answer { case ok, conflict, refused }
+    enum Answer { case ok, conflict, refused, offline, unavailable, signedOut }
 
     struct Body: Decodable, Equatable, Sendable {
         var clientMutationId: String
@@ -336,11 +408,13 @@ actor OrganizerServer: URLSessionPerforming {
 
     private var states: [KitchenOrganizers]
     private var answers: [Answer]
+    private var reads: [Answer]
     private(set) var bodies: [Body] = []
     private(set) var paths: [String] = []
 
-    init(states: [KitchenOrganizers], answers: [Answer] = []) {
+    init(states: [KitchenOrganizers], answers: [Answer] = [], reads: [Answer] = []) {
         self.states = states
+        self.reads = reads
         self.answers = answers
     }
 
@@ -350,7 +424,26 @@ actor OrganizerServer: URLSessionPerforming {
         func respond(_ status: Int, _ body: [String: Any]) throws -> (Data, URLResponse) {
             (try JSONSerialization.data(withJSONObject: body), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!)
         }
+        func answer(_ answer: Answer) throws -> (Data, URLResponse) {
+            switch answer {
+            case .ok:
+                return try respond(200, ["ok": true, "requestId": "req_2", "data": [String: Any]()])
+            case .conflict:
+                return try respond(409, ["ok": false, "requestId": "req_3", "error": ["code": "edit_conflict", "message": "Changed.", "status": 409, "details": ["recipe": ["id": "tom-yum"]]]])
+            case .refused:
+                return try respond(400, ["ok": false, "requestId": "req_4", "error": ["code": "validation_error", "message": "That name isn't allowed.", "status": 400]])
+            case .offline:
+                throw URLError(.notConnectedToInternet)
+            case .unavailable:
+                return try respond(503, ["ok": false, "requestId": "req_5", "error": ["code": "unavailable", "message": "Try again.", "status": 503]])
+            case .signedOut:
+                return try respond(401, ["ok": false, "requestId": "req_6", "error": ["code": "invalid_token", "message": "Sign in again.", "status": 401]])
+            }
+        }
         if request.httpMethod == "GET" {
+            if !reads.isEmpty {
+                return try answer(reads.removeFirst())
+            }
             let state = states.count > 1 ? states.removeFirst() : states[0]
             let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state))
             var data = try #require(json as? [String: Any])
@@ -359,13 +452,6 @@ actor OrganizerServer: URLSessionPerforming {
         }
         let body = try #require(request.httpBody)
         bodies.append(try JSONDecoder().decode(Body.self, from: body))
-        switch answers.isEmpty ? .ok : answers.removeFirst() {
-        case .ok:
-            return try respond(200, ["ok": true, "requestId": "req_2", "data": [String: Any]()])
-        case .conflict:
-            return try respond(409, ["ok": false, "requestId": "req_3", "error": ["code": "edit_conflict", "message": "Changed.", "status": 409, "details": ["recipe": ["id": "tom-yum"]]]])
-        case .refused:
-            return try respond(400, ["ok": false, "requestId": "req_4", "error": ["code": "validation_error", "message": "That name isn't allowed.", "status": 400]])
-        }
+        return try answer(answers.isEmpty ? .ok : answers.removeFirst())
     }
 }
