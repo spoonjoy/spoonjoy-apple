@@ -117,11 +117,19 @@ final class StoreScenesUITests: XCTestCase {
             XCTAssertTrue(page.waitForExistence(timeout: Self.networkTimeout), "Cook mode did not open.")
             // Clear progress keeps the step a reviewer left; the shot shows the first.
             let back = element("cook.previous").exists ? element("cook.previous") : element("cookSpread.back")
+            var turnedBack = false
             for _ in 0..<20 where back.exists && back.isEnabled && back.isHittable {
                 back.tap()
+                turnedBack = true
             }
             settleAndShoot(scene)
             closeCookMode()
+            if turnedBack {
+                // Turning a page lists the recipe in Cooking now again; clearing a check takes it off.
+                element("recipeDetail.ingredient").tap()
+                XCTAssertTrue(clear.waitForExistence(timeout: 10), "Checking an ingredient showed no Clear progress.")
+                clear.tap()
+            }
             return
         default:
             return
@@ -166,6 +174,10 @@ final class StoreScenesUITests: XCTestCase {
             guard let comma = label.range(of: ", ", options: .backwards) else { return }
             openRecipe(String(label[..<comma.lowerBound]))
             let clear = element("recipeDetail.clearProgress")
+            // A cook that only turned pages has nothing to clear until something is checked.
+            if !clear.waitForExistence(timeout: 5) {
+                element("recipeDetail.ingredient").tap()
+            }
             for _ in 0..<10 where !(clear.exists && clear.isHittable) {
                 app.swipeUp()
             }
