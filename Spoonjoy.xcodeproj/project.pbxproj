@@ -8,58 +8,57 @@
 
 /* Begin PBXBuildFile section */
 		000599FB1CAD82C797203C239DC1281D /* SpoonjoyCaptureDraftEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06FA3123F8E36EE4837F701A3E4012B9 /* SpoonjoyCaptureDraftEntities.swift */; };
-		00A681D9568489DA7390442EFE385D81 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */; };
-		00C3B7FEB2C728FA5AE5FBE9D8BF0FCA /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */; };
+		00A681D9568489DA7390442EFE385D81 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
+		00C3B7FEB2C728FA5AE5FBE9D8BF0FCA /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
 		01FC4C1EB252F7FFB2C4B374B01ADD38 /* KitchenSectionHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3658798667E99B6459C087F774933598 /* KitchenSectionHeader.swift */; };
 		02A7219FF9BA4C8EC550278B3429F5B9 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 744E99B41B8383B8C1770B0C017614DB /* SettingsView.swift */; };
 		03E9B191B25CC4629119F08AFA261F0F /* SpoonjoyRecipeCookbookEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28BD9FB20FF29EC119A2588BA48DAC87 /* SpoonjoyRecipeCookbookEntities.swift */; };
 		05124DEB5EBFEE506BB34851A4085119 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1E0FCBAF8564D1702779C46E44B2E34E /* PrivacyInfo.xcprivacy */; };
-		051768FEA9E64BBD6CDBE509DEF75915 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */; };
-		05386CCFE1D15E65836676AD9D809407 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */; };
+		051768FEA9E64BBD6CDBE509DEF75915 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */; };
+		05386CCFE1D15E65836676AD9D809407 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */; };
 		0673D8A9382235303D33CFE61D2773E6 /* PlatformNavigationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3613FC0483AF71CF3BF10A2A461750 /* PlatformNavigationView.swift */; };
 		4823C2FE907A68E3F1046B5558C17F5B /* GuestPagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5899BC47BE80F1475EAD6DFA43964B6 /* GuestPagesView.swift */; };
 		075F785ACF2E3F631FD5CD2566DC47D3 /* SpoonjoyRemindersIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6F011998489A51BCDE302AA3E4C0F80 /* SpoonjoyRemindersIntent.swift */; };
 		0884517F535EC977925C56A9E5FBB3F1 /* DoubledContentUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B192DBBBDADB8B8298B4412B21802276 /* DoubledContentUITests.swift */; };
 		08A43B4F188C683A18408E3C9F5406F2 /* NativeAppleSignInTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1102BCE3E5E2FE3DA98C9EEF863ED60D /* NativeAppleSignInTelemetry.swift */; };
-		09256D278A183D5B656E31AEEE4A25E9 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */; };
+		09256D278A183D5B656E31AEEE4A25E9 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */; };
 		094F5B3A65066BDB1323E4DE84DC9A22 /* ThirdPartyAIConsentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CDF1C461247EE988D133B3E3572CA3C /* ThirdPartyAIConsentSheet.swift */; };
 		09770A47D333A69F8A05C681092D83D7 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2902A78CAF278AE3FAECC1F0E3C281B9 /* ProfileView.swift */; };
-		0AE112E07F1AF32BB4F3BD7AB34314F0 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */; };
+		0AE112E07F1AF32BB4F3BD7AB34314F0 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */; };
 		0B05280B0CA28A37EB21B0D6279F04BA /* ServerPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19BA81B1648B4499A83D309427DF3A83 /* ServerPickerSheet.swift */; };
-		0B9A9ED05D1B3AC9B11BF553BFD3287F /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = C3783383FCFBE84F277332AA3284B1B3 /* OuroHX */; };
-		0C0005A907241816C5D4374981537C59 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */; };
+		0B9A9ED05D1B3AC9B11BF553BFD3287F /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = E8AE995B47A09D47163AA59FD786C719 /* OuroHX */; };
+		0C0005A907241816C5D4374981537C59 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */; };
 		0C33068B4BCEB7DCF610A945D5A1CBB2 /* RecipeCoverImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445C9F7983760BC06F3FFD1F7DC086A9 /* RecipeCoverImage.swift */; };
 		0D88EFA8135B9104F24F8E0804D81453 /* ReceiptListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE62DEB527EE039A5A8CAF2F8B2E12F8 /* ReceiptListView.swift */; };
 		0E8E3D8A1B3B6BE72AACA308B27CA649 /* SpoonjoySpotlightIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E38D03D0C08ED962CBBA48DEEE7B25 /* SpoonjoySpotlightIndexer.swift */; };
 		0ED068B79893C7F83A07720BECEA9A6B /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 65AB883A2590E9AFFC68CBF5C5CAE55C /* SpoonjoyCore */; };
 		0EE03E088E2BD2DACCE3A8F49543C80C /* KitchenTableTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72865D89AEE1526199CF2F5D839161C4 /* KitchenTableTheme.swift */; };
-		0F32B8F5DA19028CCC2D6C99A64BD952 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */; };
+		0F32B8F5DA19028CCC2D6C99A64BD952 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */; };
 		0FF322B6D1B3A9F3DA469E9557515A37 /* RecipeIndexRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE307B242AD8A9DD3E901C1FA3E56CC7 /* RecipeIndexRow.swift */; };
 		0FFC2D8DD0006A3516575D0C82431C4F /* SpoonjoyFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1BACDB9B28C8FFCC19C27B3884A9AB /* SpoonjoyFonts.swift */; };
 		10249DACAEEC18C6E0A1001E552E4128 /* CookMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 344EC2D0A6A87824A173740A8EA8D04B /* CookMotionUITests.swift */; };
 		102D2322769AA58201B2211AFE4490F7 /* NotificationAPNsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EDFC8E86044073B1FE7BD18246605E1 /* NotificationAPNsSettingsView.swift */; };
-		10825DAEAE89A6DCF3753DDE5A128B85 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */; };
+		10825DAEAE89A6DCF3753DDE5A128B85 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */; };
 		119469977C029D33248A37243EBD406F /* SpoonDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B6DB8286A3CF19B6DE771546BC69DDD /* SpoonDock.swift */; };
-		121D5CCCB6765E470C5BBB9B062A811E /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */; };
-		12EE8D5805254069A135DFFA5A46DBA0 /* CookSyncJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89EEEFB5CE1681ECEBCC9FFEAE374665 /* CookSyncJourney.swift */; };
-		12F286998B52DB264AF8841C8790476D /* DuoFoldKeepsPlaceJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */; };
-		138BF81F4E1D7E588F8868BFFEA6AA32 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */; };
+		121D5CCCB6765E470C5BBB9B062A811E /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
+		12EE8D5805254069A135DFFA5A46DBA0 /* CookSyncJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 712822F737D04D598CC36C4CE5D5A722 /* CookSyncJourney.swift */; };
+		138BF81F4E1D7E588F8868BFFEA6AA32 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
 		13E5744EB744018B50AD7F42BF479B30 /* SpoonjoyDiagnosticsReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8F52E757841F804BA0906EB4581A1C /* SpoonjoyDiagnosticsReporter.swift */; };
 		156BF8F29E9C2E37FE19A3A2A620A986 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = E9FEEAA0E1F48455053DC5B43740214A /* SpoonjoyCore */; };
-		15A21519411E523DC19027D1D3E467BA /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */; };
+		15A21519411E523DC19027D1D3E467BA /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */; };
 		17B380861AC198DA8A97B35C7EA47D10 /* KitchenIngredientAddToList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F164449BC1B0511A0BE5F47ECB5499F /* KitchenIngredientAddToList.swift */; };
 		19D82AB4A846EF9477C2A024CED699D2 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 68043871DCC29E02ECC495202270A7F0 /* SpoonjoyCore */; };
-		19E6AE116A3C90A45DB0B6C41289E1B9 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */; };
-		1B9BFDFB6EFD4F72FF97EC244FA81E5D /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */; };
+		19E6AE116A3C90A45DB0B6C41289E1B9 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */; };
+		1B9BFDFB6EFD4F72FF97EC244FA81E5D /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */; };
 		1C1455BA64CC8890741948DAE89DA124 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0E8EE825F064616611D39FE7BCC363A6 /* SpoonjoyCore */; };
 		1F45E4E4D85DE98B3D69506B722E87A2 /* CookbooksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D135FCB6F79775119F1B26140E1CAFD /* CookbooksView.swift */; };
 		207CA1CCEE9F5E72034950A47FA029FE /* KitchenCheckMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = C155355124E50E78966AF4FDB748F8B9 /* KitchenCheckMark.swift */; };
-		20CDFA3CA6F98D40F9283267D6E1EB99 /* SignInJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1637D64D13D7DDDA51C3251C9459C0E /* SignInJourney.swift */; };
-		211944EC5EEDB16B4BA039CF03704F03 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */; };
+		20CDFA3CA6F98D40F9283267D6E1EB99 /* SignInJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99693F82F4048B40E8D7D425DF4A2D25 /* SignInJourney.swift */; };
+		211944EC5EEDB16B4BA039CF03704F03 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */; };
 		213BBBB82B6794F76354FF5F4778F8A8 /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7ADE62AD29B1003106F64B0CEF072A /* LayoutAuditCollector.swift */; };
 		2173DEEEE64AC301EEEC1A983D0D0E3E /* CookModeComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3913298CCC72A91E70F4AA7CD456B5 /* CookModeComponents.swift */; };
 		21E85546CD36C39E52A324A5565F7CF9 /* CookingNowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4AC571EFC20E7159EA7BE6BFEDBF61C /* CookingNowViews.swift */; };
-		228C4C3AD573B86793ADB3465BA26C92 /* RecipesJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C0110DC8B5732BEAFE41FFB873E61E8 /* RecipesJourney.swift */; };
+		228C4C3AD573B86793ADB3465BA26C92 /* RecipesJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB127ACA7085933599B5FB749A68921 /* RecipesJourney.swift */; };
 		228F74704E304CC8B8513D350D766F0E /* NotificationAPNsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EDFC8E86044073B1FE7BD18246605E1 /* NotificationAPNsSettingsView.swift */; };
 		22ADE3710018B2C217A298EB5E9A2D17 /* KitchenTableTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72865D89AEE1526199CF2F5D839161C4 /* KitchenTableTheme.swift */; };
 		231342E0017F3D4D4B371D2024F486A2 /* JourneyQuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFC50FEBC68A0E547027703ADE83C8C1 /* JourneyQuietMode.swift */; };
@@ -67,18 +66,18 @@
 		24B54665369A791B6B0F67DB37575D80 /* KitchenIngredientAddToList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F164449BC1B0511A0BE5F47ECB5499F /* KitchenIngredientAddToList.swift */; };
 		2610866B2A3B0DA226BCD453C788F805 /* SpoonjoyRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FAD8AAAD50E3462DA0B6435A81F3731 /* SpoonjoyRootView.swift */; };
 		26D6424CBE774BF984F56CA12CE5AA4B /* IBMPlexSansCondensed-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 96186DC279611A497B877555F841EAAA /* IBMPlexSansCondensed-Medium.ttf */; };
-		2754924812DC2E6B7E96E2896BB22AB6 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */; };
+		2754924812DC2E6B7E96E2896BB22AB6 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
 		284935A383E4CA64E522B863F04AF8AF /* RecipesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F1D3F550C982F9AA2ECA2B8E013046C /* RecipesView.swift */; };
 		2855B00C2732F8664C6BCE69654780E3 /* SpoonjoyGoBackCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A4C194940CE31F65C6ABCFF39610EA0 /* SpoonjoyGoBackCommands.swift */; };
-		2951150CF2A0094D95ED8D2F0E50586B /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */; };
-		2A3D77C8F7275BE52943DF06632D4A06 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */; };
-		2C840F4A5F5605C6BC62AE7E26EB56F0 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */; };
+		2951150CF2A0094D95ED8D2F0E50586B /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
+		2A3D77C8F7275BE52943DF06632D4A06 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */; };
+		2C840F4A5F5605C6BC62AE7E26EB56F0 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */; };
 		2F1B86D13070015FDF52E8D09C35DCDF /* SpoonjoyCookSessionLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3EC000D22E41CDADD1B6974E92167F3 /* SpoonjoyCookSessionLiveActivity.swift */; };
-		312EA21E24A565B53B783121185DA1A5 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */; };
+		312EA21E24A565B53B783121185DA1A5 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */; };
 		3130D79293C890E94871E1DFBBD926B4 /* KitchenTypeRole.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2F5585B41BCD336BFC5FAC1713CB71C /* KitchenTypeRole.swift */; };
 		31758BCD6B81ED70C48F7D6A939752FC /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2D5CA25A9FF7D0FE2EACB939DFA9562B /* SpoonjoyCore */; };
-		326E7A3F39719D179A61D02B08E4EE7D /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */; };
-		32FEC68FA1D2B6F7137A58333A865B7F /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */; };
+		326E7A3F39719D179A61D02B08E4EE7D /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */; };
+		32FEC68FA1D2B6F7137A58333A865B7F /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */; };
 		3473C6BFFF59182F74373B3DC851D132 /* KitchenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534283CBDD20A11F34B8C60BA4919CF4 /* KitchenView.swift */; };
 		34F2CD28D60314B8E44AF111CB862C1E /* SpoonjoyToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F42051E5D7B6CC5F692A711FF73ED1 /* SpoonjoyToolbar.swift */; };
 		351358DC1765B34AF46E3AEB08C7CBEA /* OverlayDismissalUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF395D7463960AB0A23828FF670B8088 /* OverlayDismissalUITests.swift */; };
@@ -89,34 +88,35 @@
 		3836C95500A8ED2B96D016C0083FDA25 /* SpoonjoyWebAuthenticationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D04C5E7E8DD6CA8079CDAFAAFB62CF /* SpoonjoyWebAuthenticationSession.swift */; };
 		38A910D86D1F0DB8D2761BBCB85555A1 /* SpoonjoyChefProfileEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = A825D9E256B4C7343F981E0D4B0D9106 /* SpoonjoyChefProfileEntities.swift */; };
 		38F0664EBC86C6CD1B0FA26ABC282558 /* PendingCoverUploadBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AB46E46C50EABB97D98E4300A4B5745 /* PendingCoverUploadBanner.swift */; };
+		39530778606D2FF7E196356D542E32D6 /* DuoJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06D655937B3D5387AA2E2D72D3735F2A /* DuoJourney.swift */; };
 		3A871D539CD904F0B64CFE709E892B12 /* ShoppingRecipeSourcesPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48B4D849C779BF536D94F5DBF213EA5B /* ShoppingRecipeSourcesPane.swift */; };
 		3AC3DACDB5F061AA5C76F9D9B6113550 /* SpoonjoyCookTimerActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 129D1030DFAD6445801B8F24E8ECAF4D /* SpoonjoyCookTimerActivity.swift */; };
-		3C811467E083CF1E3E68523FED096FB0 /* SelfHostedServerJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B93082559577BE1945DDE9B5666A84A /* SelfHostedServerJourney.swift */; };
+		3C811467E083CF1E3E68523FED096FB0 /* SelfHostedServerJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FAAFCA26B1A40A9B4AD192A8F17048D /* SelfHostedServerJourney.swift */; };
 		3CE5321F3D373EE1BC91EAFB4A2CD812 /* LayoutAuditFixtureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D26CDC27CA6E475A24C946F98C8EA37 /* LayoutAuditFixtureView.swift */; };
-		3D469F2CA2BE98C5E90D35A62FC24395 /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */; };
+		3D469F2CA2BE98C5E90D35A62FC24395 /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */; };
 		3DF0DDA71F0A5EC99F2B3ADB22777C1A /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1C18BD4BEAD04E7990748E85FD4294F /* SpoonjoyCore */; };
 		3E9A012D8B23D98ADADCD4CD83EB82FA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 744E99B41B8383B8C1770B0C017614DB /* SettingsView.swift */; };
-		3F2606031EA30F30E0A7FC07F64E4750 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */; };
+		3F2606031EA30F30E0A7FC07F64E4750 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
 		3FC9AA3BECA73D6D8AD9ABA89681693B /* KeepScreenAwake.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A238BD7BB27655B3D08C644017BD87 /* KeepScreenAwake.swift */; };
-		40385E1AAA68471758D8BBE55AE66CE6 /* WindowWidthJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 180F7025DF3F11B1DFD4AEE70799F966 /* WindowWidthJourney.swift */; };
+		40385E1AAA68471758D8BBE55AE66CE6 /* WindowWidthJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CD79362FB191D762B595382114E3F41 /* WindowWidthJourney.swift */; };
 		421022EAF23EE13181E1266F1AD42C82 /* CookingNowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4AC571EFC20E7159EA7BE6BFEDBF61C /* CookingNowViews.swift */; };
-		4244C1E97B14C76BF331D5A165B1D964 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */; };
+		4244C1E97B14C76BF331D5A165B1D964 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
 		42F0B94D8C86B2CF036E894E4F442C92 /* IBMPlexSansCondensed-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 09CA1A1927B0C0240C2DFFAA8FD0E2DB /* IBMPlexSansCondensed-Bold.ttf */; };
 		43BBADEB796164FD48DB329092618741 /* RecipeEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E2D239E38615F756AC8B9D8CD378BC /* RecipeEditorView.swift */; };
 		43F39403D24D34822A38E53663F69B95 /* PullToRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A548063481D7157E65E5301ECA779E50 /* PullToRefresh.swift */; };
-		445FE9946CC94A4AC054B68C0B8676B5 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */; };
+		445FE9946CC94A4AC054B68C0B8676B5 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */; };
 		44904914AE746DEF045437AA2D62D13A /* ModerationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FF3ED6863D329B7C5A59A06BD308C85 /* ModerationViews.swift */; };
-		45374D84E63E3942D97AABF1AF1DAD0E /* TabletopJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65248CC7CCB7D36A0B759E295EC46A99 /* TabletopJourney.swift */; };
+		45374D84E63E3942D97AABF1AF1DAD0E /* TabletopJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A68C3ADC085EBE875B0E4949BB0630E /* TabletopJourney.swift */; };
 		4540F42B9BC9D199C943C731FC9EAB92 /* CookModeComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3913298CCC72A91E70F4AA7CD456B5 /* CookModeComponents.swift */; };
 		4546C611F6AA106ECAD3B36F3C0914DA /* OFL-SourceSerif4.txt in Resources */ = {isa = PBXBuildFile; fileRef = FEB19164562DF94F5314E778C4D45DD1 /* OFL-SourceSerif4.txt */; };
-		456EEEECDE7A577F9B9FAB44361CC396 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */; };
+		456EEEECDE7A577F9B9FAB44361CC396 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */; };
 		46394053810B5AC5D67F53CB92D33C61 /* SpoonjoyCookTimerWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92681BBC0235C50231CC7A15593C9F97 /* SpoonjoyCookTimerWidgetBundle.swift */; };
-		46BCFDD314093AC60F15D6EA1A3BEE65 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */; };
-		47963B7D205D58FC2B8AA0461A16B942 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */; };
+		46BCFDD314093AC60F15D6EA1A3BEE65 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
+		47963B7D205D58FC2B8AA0461A16B942 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
 		4873EEF5143A2C5DB9C98D3FF5644730 /* HeldChangeBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9985C3227DF6397E283FF34E3F9A34A /* HeldChangeBanner.swift */; };
 		4A9DB995BB859C8878620E8FB9C40282 /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7ADE62AD29B1003106F64B0CEF072A /* LayoutAuditCollector.swift */; };
 		4B8F3161DB4025C575978323EA506477 /* ThirdPartyAIConsentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CDF1C461247EE988D133B3E3572CA3C /* ThirdPartyAIConsentSheet.swift */; };
-		4CE0A310E972F0A88EC8DD4BADF150E5 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */; };
+		4CE0A310E972F0A88EC8DD4BADF150E5 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */; };
 		4D1615235255308E549128598EBCD594 /* RecipeIndexRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE307B242AD8A9DD3E901C1FA3E56CC7 /* RecipeIndexRow.swift */; };
 		4D9E9D93D8FAC44E02DB3D6091CF29E6 /* ChefHandle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56F2C202AC685C8002748EDE7DC828BC /* ChefHandle.swift */; };
 		4DA7B1B571794E2B02AB835D713E4BE2 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2902A78CAF278AE3FAECC1F0E3C281B9 /* ProfileView.swift */; };
@@ -127,81 +127,82 @@
 		4E4FA47A609559F4341E597771FEC7DD /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7ADE62AD29B1003106F64B0CEF072A /* LayoutAuditCollector.swift */; };
 		4EB37F1451B1576906F4D05D6739F236 /* SignedOutSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4361D5DCC9FC49178FEFF6C24B6833A /* SignedOutSetupView.swift */; };
 		4FE054F5E27B72F430BF70301D6E0B09 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 96F018718DAF21A3CD2A46A7D06D8476 /* SpoonjoyCore */; };
-		503BB1C88568E4F64971144F677E868A /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */; };
-		5044BBA55172C8BB69E28F04C0CFBBCA /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */; };
+		503BB1C88568E4F64971144F677E868A /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */; };
+		5044BBA55172C8BB69E28F04C0CFBBCA /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */; };
 		50D5515098905CAEB96B772C2B69D267 /* LayoutAuditUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3527925894D9B12E0F44EC84B7C6E5E5 /* LayoutAuditUITests.swift */; };
 		5188281BD07B073DE4A9A93F8180F856 /* IngredientPasteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 031C5FE647355D2DCE15D9300F2CE7EC /* IngredientPasteSheet.swift */; };
 		51F4F775AF102ED5CCB199AE4B0837E8 /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7ADE62AD29B1003106F64B0CEF072A /* LayoutAuditCollector.swift */; };
 		52019B583F50F50E83246F27E9BC9B41 /* ReceiptListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE62DEB527EE039A5A8CAF2F8B2E12F8 /* ReceiptListView.swift */; };
-		52A141B5346F84A68402CB3FCEF9F4A1 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */; };
+		52A141B5346F84A68402CB3FCEF9F4A1 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */; };
 		574EE8169A01BA1E1BFECE778A6230B3 /* ShoppingListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94973AFEF1FCDA4AA43968F9DB99EE0 /* ShoppingListView.swift */; };
-		57B3BC38A1F22EF937A7C451B7F7894F /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */; };
+		57B3BC38A1F22EF937A7C451B7F7894F /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */; };
 		58BC4A36BAFFB2F26AB56EC11BD5E510 /* JourneyAppearanceOverride.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA5A7539D1106337ACA05F49E2A8C3A /* JourneyAppearanceOverride.swift */; };
 		5A53CEBB3656811CF1E0A459BCA76B4F /* KeepScreenAwake.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A238BD7BB27655B3D08C644017BD87 /* KeepScreenAwake.swift */; };
 		5B7BBFA788BEE80B92DE938DFCED3764 /* Skills.skillsbundle in Resources */ = {isa = PBXBuildFile; fileRef = 9612C1A64CE09A9D059D94CC6F667698 /* Skills.skillsbundle */; };
-		5C354AE59B71815EFC25877AE86EA69B /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */; };
+		5C354AE59B71815EFC25877AE86EA69B /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
+		12F286998B52DB264AF8841C8790476D /* DuoFoldKeepsPlaceJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */; };
+		5C647F72994D4C5D283553BDC8D9D193 /* DuoFoldKeepsWorkJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 693B482CEBF22DA18F0554A04C6EBDEB /* DuoFoldKeepsWorkJourney.swift */; };
 		5D56C6B094F39B98879395481BE0FD2B /* NativeAppleSignInTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1102BCE3E5E2FE3DA98C9EEF863ED60D /* NativeAppleSignInTelemetry.swift */; };
-		5DE256101B099EE2C3C10B9F10207E58 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */; };
+		5DE256101B099EE2C3C10B9F10207E58 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */; };
 		5E16B82BA5AF61EC86C0BCD4C0CAF3C9 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = BA608801AEC5EC55675BBD3057579E3C /* SpoonjoyCore */; };
 		5E79FEEEB1FB058B7D8A0FBA20AB9CDE /* IBMPlexSansCondensed-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = CAC295452CA0DBBCE40F64F669B7BEC7 /* IBMPlexSansCondensed-Regular.ttf */; };
 		5F153FD93D721A8E53154E04F820F814 /* SourceSerif4[opsz,wght].ttf in Resources */ = {isa = PBXBuildFile; fileRef = D2DDF5820CEFB227189DD58ED4F7FF05 /* SourceSerif4[opsz,wght].ttf */; };
-		5F3F015A47D60D36BFC73FADF4B4372B /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */; };
-		5F8D0C1C87B64636B0CF01A603EF5796 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */; };
-		6080310FAC4FEB776F9C409FE0A47D27 /* OuroHXTesting in Frameworks */ = {isa = PBXBuildFile; productRef = C4D8EEEC6433973A9F7867F7C497AEBE /* OuroHXTesting */; };
+		5F3F015A47D60D36BFC73FADF4B4372B /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */; };
+		5F8D0C1C87B64636B0CF01A603EF5796 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
+		6048AE44456317A386CB61F6E82C112F /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7ADE62AD29B1003106F64B0CEF072A /* LayoutAuditCollector.swift */; };
+		6080310FAC4FEB776F9C409FE0A47D27 /* OuroHXTesting in Frameworks */ = {isa = PBXBuildFile; productRef = AE7137C5518A3BB6CB0BA73440D90405 /* OuroHXTesting */; };
 		618B6C5A8EC6004FBE2496CDBAE2838F /* Fraunces[SOFT,WONK,opsz,wght].ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0D7E9B97DAE2B8561422B5FC5631A70B /* Fraunces[SOFT,WONK,opsz,wght].ttf */; };
 		619E9C961D8ABACCA29C2723FC00C755 /* SpoonjoyCookSessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E764E086EF179B52632C28CC104ACD9 /* SpoonjoyCookSessionActivity.swift */; };
-		61F118E828AB94E7588C1C5A86E0BFD0 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */; };
-		62C2058E08660847564A30120F8C032E /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = 828565729C801561AED3973E67D3CB6F /* OuroHX */; };
-		63449AD47F03FECE47B979C86DF36125 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */; };
+		61F118E828AB94E7588C1C5A86E0BFD0 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
+		62C2058E08660847564A30120F8C032E /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = D95DFDEAAA8369A09ACEA70F0E93E21E /* OuroHX */; };
+		63449AD47F03FECE47B979C86DF36125 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
 		640D12AC35D192E7AD714400E50A9A08 /* IBMPlexSansCondensed-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9604F5E6D63DFA9F2D45486DD5F11EE9 /* IBMPlexSansCondensed-SemiBold.ttf */; };
 		6457674B4EB637A76A1AD58FA72FECC0 /* CookModeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE82BDE498E73D3CC897E553ADB87683 /* CookModeView.swift */; };
 		674E164AB96F913EE47745FE08B6EEE8 /* SpoonjoyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 586D6AB21A56B0EEF6EF964883248C6B /* SpoonjoyApp.swift */; };
 		67785B4558F7E8F8741C78CF41D6B504 /* OfflineStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF1BA51D061F030A78ACCA68572EA8EB /* OfflineStatusView.swift */; };
 		681EE097DDCE62FB1C59FA7E16895D04 /* ShareActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B401AEB76CA55F426A7E3BA4008BAD4D /* ShareActions.swift */; };
-		692DACB396A859AE840CF271970F6BE3 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */; };
-		6993E253611D0B70E3E264DC800DDE7D /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */; };
+		692DACB396A859AE840CF271970F6BE3 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
+		6993E253611D0B70E3E264DC800DDE7D /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */; };
 		6A75CA123F9262453C6826B2ABE83173 /* SpoonjoyCookStepEntity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E78C62F3323D8BCC8466B2425EB29BD /* SpoonjoyCookStepEntity.swift */; };
-		6B0A546420715B89F37257F4BB59F052 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */; };
-		6B2031597EEB2B71F7B13AF8BA3ED142 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */; };
-		6BC556E2FF7952BAC3BC78F3138C65BF /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */; };
+		6B0A546420715B89F37257F4BB59F052 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */; };
+		6B2031597EEB2B71F7B13AF8BA3ED142 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */; };
+		6BC556E2FF7952BAC3BC78F3138C65BF /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */; };
 		6C367D2D2EAE8A58DFFA720E3A038DE7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7A7898AB8F93D3866F53830383ABF384 /* Assets.xcassets */; };
-		6C54F50946881247C0129C4057B87C3C /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */; };
+		6C54F50946881247C0129C4057B87C3C /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */; };
 		6C64ECE3A316D5AC06DD62BEEDCEF0D1 /* AccountDeletionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC567F252156B087A542AF8211C7A575 /* AccountDeletionSheet.swift */; };
-		6CD4AAC36021DFAC6ACE3A9437E5CFF2 /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7ADE62AD29B1003106F64B0CEF072A /* LayoutAuditCollector.swift */; };
-		6D8530E2F3550A51566670A01B33C1B3 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */; };
+		6D8530E2F3550A51566670A01B33C1B3 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */; };
 		6E35D04A145E8B5D4E31E5AA72020EF7 /* CookSessionSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE77D5F911F0DFD984965082293FCF92 /* CookSessionSnapshot.swift */; };
-		6EE57B5C800908C895EEF7BAE3AF3420 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */; };
-		6F35665BE9F55A00B5548250D1D84C89 /* CookbooksJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DDBC4CB2D362030DF980F1ADF32859B /* CookbooksJourney.swift */; };
-		707CEF39888ACB10023A0D0EA8E4D9AC /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */; };
-		728407C304050B2D9E55D19470EAE5D6 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = A8A360C2B306FBAE5B5E8580D710514A /* SpoonjoyCore */; };
-		73372FE70E9B1EB72DBEC3FBE009DEFF /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */; };
+		6EE57B5C800908C895EEF7BAE3AF3420 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
+		6F35665BE9F55A00B5548250D1D84C89 /* CookbooksJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BC0DDC0ED9FF8256E425C0F94EA9ED5 /* CookbooksJourney.swift */; };
+		707CEF39888ACB10023A0D0EA8E4D9AC /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */; };
+		72BB89A6AAE7B57A74031C4DE4299CCD /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = B0F3FFA0B89CA2BB198024077713857C /* SpoonjoyCore */; };
+		73372FE70E9B1EB72DBEC3FBE009DEFF /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
 		74C45B8B3B3F6AF35E966EC56494AB53 /* HeldChangeBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9985C3227DF6397E283FF34E3F9A34A /* HeldChangeBanner.swift */; };
-		7580E6F1FD925D058130AE77E037F977 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */; };
+		7580E6F1FD925D058130AE77E037F977 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */; };
 		761B64D22280230C8783A16538C10087 /* KitchenTableSpread.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BBDE31C9908175AFC9C81A63D4C7460 /* KitchenTableSpread.swift */; };
-		76FA16029F9E2F628AC48BDA51543BFE /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */; };
+		76FA16029F9E2F628AC48BDA51543BFE /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
 		7796C2D4E0BAE122BA24C744199B386A /* ShoppingListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94973AFEF1FCDA4AA43968F9DB99EE0 /* ShoppingListView.swift */; };
 		779836E4970E1F7BD55B88834BCAF64F /* CookModeSessionCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 023F59631A2743BD2AFC848B2FCA422A /* CookModeSessionCenter.swift */; };
-		7975611BB0FC81B272478C5A0DA90272 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */; };
+		7975611BB0FC81B272478C5A0DA90272 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */; };
 		7AA2F4E203A224FC1372B77048157995 /* SpoonjoyWebAuthenticationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D04C5E7E8DD6CA8079CDAFAAFB62CF /* SpoonjoyWebAuthenticationSession.swift */; };
-		7BC11CD037B8DBFAE5FA8B1A160ECCA2 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */; };
+		7BC11CD037B8DBFAE5FA8B1A160ECCA2 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
 		7C09022CC4D7331177BAD932A181F325 /* IBMPlexSansCondensed-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9604F5E6D63DFA9F2D45486DD5F11EE9 /* IBMPlexSansCondensed-SemiBold.ttf */; };
-		7C548D05B6EC77C0FF4CBB0F65239F01 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */; };
+		7C548D05B6EC77C0FF4CBB0F65239F01 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */; };
 		7D3A0A8627900B7E229C31289F6D1292 /* NotificationAPNsDeviceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CA6388EA22E2B195BBA0EE336A63379 /* NotificationAPNsDeviceBridge.swift */; };
 		7D3B0DE02C61ADACD4BE3E366502794F /* PullToRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A548063481D7157E65E5301ECA779E50 /* PullToRefresh.swift */; };
-		818B7008067BD6EC8DC48550ECD3A7E2 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */; };
-		81ACD5E7A7D53F5C5F545FF34B19C72E /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */; };
-		824A3F0B04B8B2971DE49D5DA7AD2DB5 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */; };
+		818B7008067BD6EC8DC48550ECD3A7E2 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */; };
+		81ACD5E7A7D53F5C5F545FF34B19C72E /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */; };
+		824A3F0B04B8B2971DE49D5DA7AD2DB5 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */; };
 		8377F01358EB3C15B023D45DD49E85EE /* StoreScenesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17848DB24917A38211A97ACF51D9FD91 /* StoreScenesUITests.swift */; };
-		8493BBD9753983A50C2F565D33D998C9 /* DuoJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D08D4751BD9142DE7B9CBF5E77319CC /* DuoJourney.swift */; };
-		84AA9A8259A8069972984D68F78ABFEC /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */; };
+		84AA9A8259A8069972984D68F78ABFEC /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */; };
 		84D76BF7827F812B10E5FFFA3D398640 /* IBMPlexSansCondensed-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = CAC295452CA0DBBCE40F64F669B7BEC7 /* IBMPlexSansCondensed-Regular.ttf */; };
-		85274BA2047332CBAE0A8B609B2D0621 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */; };
-		85331666DE445BAE8A6DF6A855125105 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */; };
-		85B308B578E25522A6B9A41006218277 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */; };
+		85274BA2047332CBAE0A8B609B2D0621 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */; };
+		85331666DE445BAE8A6DF6A855125105 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */; };
+		85B308B578E25522A6B9A41006218277 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */; };
 		89561B6BC50F1A4B43B2DB33628533E1 /* SpoonjoyGoBackCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A4C194940CE31F65C6ABCFF39610EA0 /* SpoonjoyGoBackCommands.swift */; };
 		8B14D01795B00858E5408A558692141D /* SpoonjoyRemindersStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130227AC085A045D8D348699AB443118 /* SpoonjoyRemindersStore.swift */; };
 		8B94796673D7F1740BDEAADE6C50CEA8 /* ModerationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51AF4BB8F9054F490441939D92EBB8E3 /* ModerationController.swift */; };
-		8DBB6EBDDF6CED2F2DEF9F64D59E43B2 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */; };
+		8DBB6EBDDF6CED2F2DEF9F64D59E43B2 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */; };
 		8F06FD6C254B969A5371D364B18ED501 /* CookSessionIslandLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4042A6D33FA8DA0EB21A80090194DA41 /* CookSessionIslandLayout.swift */; };
 		8F6793FC161D87BE85883D5EF1BB243B /* SourceSerif4[opsz,wght].ttf in Resources */ = {isa = PBXBuildFile; fileRef = D2DDF5820CEFB227189DD58ED4F7FF05 /* SourceSerif4[opsz,wght].ttf */; };
 		8FBD85FA9F0E2139BB5F94CA37562D83 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC50A46EF081473455FFEFC1018AAB0E /* SearchView.swift */; };
@@ -209,27 +210,27 @@
 		90A2555D0CD13670651F692A4D31DA4B /* CookModeSessionCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 023F59631A2743BD2AFC848B2FCA422A /* CookModeSessionCenter.swift */; };
 		9122718083C3F8B30059C55D686C0482 /* KitchenFontFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33325D1F6A6AB2541AF456FEE97820DA /* KitchenFontFiles.swift */; };
 		914C3243C7F8922B01D478383CC0FF0F /* IBMPlexSansCondensed-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 96186DC279611A497B877555F841EAAA /* IBMPlexSansCondensed-Medium.ttf */; };
-		91FA42C7C9FA083D4942578D1F10E696 /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */; };
+		91FA42C7C9FA083D4942578D1F10E696 /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */; };
 		922582B6415B118189C46BB43B1370F4 /* SpoonjoySiriToolIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDAB48031037B9AB8F54BCEB40F6F005 /* SpoonjoySiriToolIntents.swift */; };
-		939DF3D594C4628618DAC70264DD0E59 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */; };
-		94DAA39C88BFBCA46411DE2C82989496 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */; };
-		951F7E0EC53A5E080DEDED3DEAB308EB /* JourneyIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 468033702881376515F27842AB02E811 /* JourneyIntents.swift */; };
+		939DF3D594C4628618DAC70264DD0E59 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
+		94DAA39C88BFBCA46411DE2C82989496 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */; };
+		951F7E0EC53A5E080DEDED3DEAB308EB /* JourneyIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A81948BAE586632AB142C624D063B522 /* JourneyIntents.swift */; };
 		96853FDED78A2FC3380E7B2953ED580E /* SpoonjoyAppTokenVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6DC0A44C90B92A6986D53ACDA881CCE /* SpoonjoyAppTokenVault.swift */; };
 		9702D4BADA7B49A3E635105274D8D8BB /* ShoppingRecipeSourcesPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48B4D849C779BF536D94F5DBF213EA5B /* ShoppingRecipeSourcesPane.swift */; };
 		97182FB89BC5FBD910BA353D83D5E9BA /* CookbooksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D135FCB6F79775119F1B26140E1CAFD /* CookbooksView.swift */; };
-		975C0EB9466E97FC81124A93BAFB1103 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */; };
-		98BE7F16EDD36ACE779D2DC16FBF1ED5 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */; };
+		975C0EB9466E97FC81124A93BAFB1103 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
+		98BE7F16EDD36ACE779D2DC16FBF1ED5 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
 		9A68B71E14B8864119F8086D7D204A8C /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 94737E55C3FE01A8BF41C1E482F634FC /* SpoonjoyCore */; };
 		9AC6D0627222F5EC6E1CA899F0129C0C /* SceneWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444F2759D948D6E8A8DF3C04A30F957 /* SceneWindows.swift */; };
-		9BDD4B56E1C72B5EF13EB992B2FC6798 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */; };
+		9BDD4B56E1C72B5EF13EB992B2FC6798 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */; };
 		9C97E32CFF2E1E6AF9177D3F911DEACB /* OuroActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12EB11CD116E9886271DA2FA7DA8C3CA /* OuroActions.swift */; };
-		9CD6B00E5B311A9210745F2DB64EC1E5 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */; };
+		9CD6B00E5B311A9210745F2DB64EC1E5 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */; };
 		9DA8B27C3154C9ECF6E4E10AB260568D /* ScreenshotAccessibilityProofWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F8E217C26056C8106C9F2249275558C /* ScreenshotAccessibilityProofWriter.swift */; };
 		9E996C9DF9A7C59F123ED76100FE7E2B /* PlatformNavigationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3613FC0483AF71CF3BF10A2A461750 /* PlatformNavigationView.swift */; };
 		D18A27B1CE19CABF3B9C711DC17440EF /* GuestPagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5899BC47BE80F1475EAD6DFA43964B6 /* GuestPagesView.swift */; };
 		9EA336A301BA7ED4152433CABB7B0B9D /* NotificationAPNsDeviceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CA6388EA22E2B195BBA0EE336A63379 /* NotificationAPNsDeviceBridge.swift */; };
 		9ED05C2834C0F1753D0ADA20D02FA241 /* IBMPlexSansCondensed-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 09CA1A1927B0C0240C2DFFAA8FD0E2DB /* IBMPlexSansCondensed-Bold.ttf */; };
-		9F3A376B6F8B6C83F693A3DB27CEF69F /* SpreadJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC76CA97AB1E98A23D7D3F7BF7C70A76 /* SpreadJourney.swift */; };
+		9F3A376B6F8B6C83F693A3DB27CEF69F /* SpreadJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6052561C2EF3DBBD0178CFEE4D36F99E /* SpreadJourney.swift */; };
 		9F631AA7DDA6060C5DB667BD7B84ED42 /* SpoonjoyRemindersStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130227AC085A045D8D348699AB443118 /* SpoonjoyRemindersStore.swift */; };
 		A0C8F31DBB0D1844745340A135EC0588 /* SpoonjoySpotlightIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E38D03D0C08ED962CBBA48DEEE7B25 /* SpoonjoySpotlightIndexer.swift */; };
 		A145B87FDD1CF77F036C304ADDF11376 /* SpoonjoyShoppingEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B6579CA7DED7EFD3B99C96B217C5DFC /* SpoonjoyShoppingEntities.swift */; };
@@ -239,62 +240,63 @@
 		A5E489BFA3FD05A6F483FFF7EAF4CF90 /* SpoonjoyCookStepEntity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E78C62F3323D8BCC8466B2425EB29BD /* SpoonjoyCookStepEntity.swift */; };
 		A5E775C50488CBF1E4697C0B39FBEA82 /* SignedOutSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4361D5DCC9FC49178FEFF6C24B6833A /* SignedOutSetupView.swift */; };
 		A637CCE82BFD2E6759C0471221A30D8F /* IBMPlexSansCondensed-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 96186DC279611A497B877555F841EAAA /* IBMPlexSansCondensed-Medium.ttf */; };
-		A7D7808EF0A6F280F4AA2C2825EECFC3 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */; };
+		A7D7808EF0A6F280F4AA2C2825EECFC3 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */; };
 		A895D1EB64C37E53A086744BE2DE6877 /* OFL-Fraunces.txt in Resources */ = {isa = PBXBuildFile; fileRef = 650343EE32EA367A0C9C9B61470F8276 /* OFL-Fraunces.txt */; };
 		A89D0E7854F62648AC1BFACFA5DE543A /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC50A46EF081473455FFEFC1018AAB0E /* SearchView.swift */; };
-		A8A949A4BE8036B131DAD75A4D25D4F2 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */; };
-		A8B72FFE41E49A5E1ACAFFADACFC4EB0 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */; };
+		A8A949A4BE8036B131DAD75A4D25D4F2 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */; };
+		A8B72FFE41E49A5E1ACAFFADACFC4EB0 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */; };
 		A934FA294B7494744E1BDCFFB6074447 /* SceneWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444F2759D948D6E8A8DF3C04A30F957 /* SceneWindows.swift */; };
 		A93AFA56655F221BE3581B3BAC09739E /* SpoonjoyAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23CC981FD66D5132F129BE15BBCD2D1B /* SpoonjoyAppIntents.swift */; };
 		A9A110C48E581611E6844CEDBAC646A8 /* SpoonCookLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1234CBC83289AE816802FCE915E30E51 /* SpoonCookLogView.swift */; };
 		A9FB03A142D7A774EFA7433E11C489B3 /* Skills.skillsbundle in Resources */ = {isa = PBXBuildFile; fileRef = 9612C1A64CE09A9D059D94CC6F667698 /* Skills.skillsbundle */; };
 		AA2D6814062FEA04F0947818303F2288 /* IngredientPasteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 031C5FE647355D2DCE15D9300F2CE7EC /* IngredientPasteSheet.swift */; };
-		AA5F5B393BE20AEC95509786947D5277 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */; };
+		AA5F5B393BE20AEC95509786947D5277 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */; };
 		AC4A3EC31838E7A4FB01298F754AE7D3 /* CookTimerBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 443BB21108ADB84DA1BDE621E12A9F00 /* CookTimerBoard.swift */; };
-		AC5022074767C26EAC1D7F7B954B64F1 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */; };
+		AC5022074767C26EAC1D7F7B954B64F1 /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */; };
 		AD4CBF17AB8521C9F0424B03DEC9523B /* LaunchSafeModeGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B376FBFF6F3B50C0B67D91A8F665FEED /* LaunchSafeModeGate.swift */; };
 		AE81FF555512384F74552ACD07AD8F11 /* ShareActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B401AEB76CA55F426A7E3BA4008BAD4D /* ShareActions.swift */; };
 		AEB05E5E10B8015EBF409F2256A4348D /* KitchenSafeControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13AFC15994D3FCAFFEB0AA23A2B8D9C3 /* KitchenSafeControls.swift */; };
 		AECFCCAC49FE642C755710301976727D /* CookVoiceListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32B3303A56A368CB280A9E280061E271 /* CookVoiceListener.swift */; };
 		AEF04DA7E37D21385C719342240D785D /* SpoonjoyMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AF13A0865CACCA177263660302F7DF5 /* SpoonjoyMacApp.swift */; };
 		AF806483F058EE0D6690912C09057AE3 /* ModerationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FF3ED6863D329B7C5A59A06BD308C85 /* ModerationViews.swift */; };
-		B07AD085F65147BB5E14C39942F5C684 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */; };
-		B0C5512623BF98A8501E9A0AC4273CAE /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */; };
-		B0E9662AF9A72F7A6440598E3E94FCFB /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */; };
-		B2E91656F718E036D460CB7607CE3AC3 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */; };
+		B07AD085F65147BB5E14C39942F5C684 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */; };
+		B0C5512623BF98A8501E9A0AC4273CAE /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */; };
+		B0E9662AF9A72F7A6440598E3E94FCFB /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
+		B2E91656F718E036D460CB7607CE3AC3 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
 		B303D2A0259767CE88B3CB2D6876FBEA /* ServerPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19BA81B1648B4499A83D309427DF3A83 /* ServerPickerSheet.swift */; };
 		B354033FC814E23F8C9A77894A53EF07 /* SpoonjoySettingsEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547830156B99A5959CDB6EDDBFE324F4 /* SpoonjoySettingsEntities.swift */; };
-		B3DCFFC40C6BE36DB6FA568F0ACFAFF2 /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */; };
+		B3DCFFC40C6BE36DB6FA568F0ACFAFF2 /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */; };
 		B3F8F921888F486890B924BAC26A7A23 /* BackNavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1FAA5760E194BC2F89420C7D8B7A3B /* BackNavigationUITests.swift */; };
-		B40133E5C02B2173D538F6ED39F80DD0 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */; };
-		B4D094F7417E2828111DD564785919DE /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */; };
+		B40133E5C02B2173D538F6ED39F80DD0 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */; };
+		B4D094F7417E2828111DD564785919DE /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */; };
 		B539A95670D082BDE86372BBA106F166 /* SpoonjoyFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1BACDB9B28C8FFCC19C27B3884A9AB /* SpoonjoyFonts.swift */; };
-		B555AEB5A0B7A57099548864E1B7EC74 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = ABC65A1EB65B0AF0816E7E27D9271B65 /* OuroHX */; };
+		B555AEB5A0B7A57099548864E1B7EC74 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = 2B2E37D19D4CDF4EE30D864DEAC290FA /* OuroHX */; };
 		B59DF1260A8F6DED71398DBF9D58023F /* OFL-IBMPlexSansCondensed.txt in Resources */ = {isa = PBXBuildFile; fileRef = 829A6BAFDA2AE62A402ECEF7C2E38289 /* OFL-IBMPlexSansCondensed.txt */; };
 		B5B2580DA6DD8A4924E7DE47A12E36D3 /* RecipeDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F2C8D2F43679569292CADB6AA407665 /* RecipeDetailView.swift */; };
-		B6114E8780501761193CCA477AB9DF78 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */; };
+		B6114E8780501761193CCA477AB9DF78 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
 		B639D7D0146B4B82AAF86584F43AD1BD /* RecipeCoverControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C43B6F19AA4E21C921E7C3CCD4D7CD8 /* RecipeCoverControlsView.swift */; };
 		B688C6BD2E8AD0AEE8C93FFD2234BC44 /* KitchenIngredientText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECBC781FB4B1CA56EA92E43790A7AAB /* KitchenIngredientText.swift */; };
 		B6AA83E97DC20D32093C248795163042 /* OuroActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12EB11CD116E9886271DA2FA7DA8C3CA /* OuroActions.swift */; };
-		B75FE3BAE625884756BA2162BDEC9FA3 /* VoiceJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90B86D44B6721868BEA4DDB2D2D0E3E2 /* VoiceJourney.swift */; };
-		B7991AC1DD7438576EAFFC63CA7F95C6 /* TwoPhonesJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5864CCEE62FE5C071E05FD6E994063BE /* TwoPhonesJourney.swift */; };
-		B8870B1F30AFEA18AAC74293F1ADF5D0 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */; };
-		B8891BB67AD6DD2C36884F7F59D0133D /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */; };
+		B75FE3BAE625884756BA2162BDEC9FA3 /* VoiceJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2EA75264C870C3E01AC45FF8542C99 /* VoiceJourney.swift */; };
+		B7991AC1DD7438576EAFFC63CA7F95C6 /* TwoPhonesJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 701913E9604129FBFCDC57646B4C826E /* TwoPhonesJourney.swift */; };
+		B8870B1F30AFEA18AAC74293F1ADF5D0 /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */; };
+		B8891BB67AD6DD2C36884F7F59D0133D /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */; };
 		B962C271B4E047F8358C7ABF6689B583 /* RecipesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F1D3F550C982F9AA2ECA2B8E013046C /* RecipesView.swift */; };
 		B964A96AF01C09974B2D1302E179DF49 /* OFL-Fraunces.txt in Resources */ = {isa = PBXBuildFile; fileRef = 650343EE32EA367A0C9C9B61470F8276 /* OFL-Fraunces.txt */; };
-		BA372169E9310E73DF88EDA28D07DE74 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */; };
+		BA372169E9310E73DF88EDA28D07DE74 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */; };
 		BC61CA28BA5BB430761F3108786AFE66 /* CookVoiceListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32B3303A56A368CB280A9E280061E271 /* CookVoiceListener.swift */; };
 		BD86516CA7FEF7B5202BECD69D40721F /* SpoonjoyiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C38B9149F9B29C1BD711B83020CED56 /* SpoonjoyiOSApp.swift */; };
 		BE521EA35CB822A2C49C5721D9C7DDE9 /* SpoonjoyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 586D6AB21A56B0EEF6EF964883248C6B /* SpoonjoyApp.swift */; };
-		BEC23674EAD97C6F03A692BF2239391B /* RemindersJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 243EE430544ED64D7FF8AB7C0A54B32D /* RemindersJourney.swift */; };
+		BEC23674EAD97C6F03A692BF2239391B /* RemindersJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5719F9FE8E67351290F5A78E43AE841 /* RemindersJourney.swift */; };
 		BFF1E7DD6BC673F5DE88397A6D4DAC7E /* KitchenMotion+SwiftUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3F7745305E0F9C328FF206AC591EFC7 /* KitchenMotion+SwiftUI.swift */; };
-		C01B66112718D75BC9F4E524E10FF9FE /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */; };
-		C05473B0D25B8F675A1A9A43679A580B /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */; };
-		C06126769EBCA8B93ED7898A7215FDFE /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */; };
+		C01B66112718D75BC9F4E524E10FF9FE /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
+		C05473B0D25B8F675A1A9A43679A580B /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */; };
+		C06126769EBCA8B93ED7898A7215FDFE /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */; };
 		C06200A3708369473A1D49B5C7B94437 /* SpoonjoyAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23CC981FD66D5132F129BE15BBCD2D1B /* SpoonjoyAppIntents.swift */; };
+		C0BE22676F17CA7C0802E7C181EE43BB /* DuoCanonicalScreensJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 371296CC57031F52AE03A5FEB6896A26 /* DuoCanonicalScreensJourney.swift */; };
 		C1DDA1F74AB6C3BAE9BED2047F5E6452 /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7ADE62AD29B1003106F64B0CEF072A /* LayoutAuditCollector.swift */; };
 		C1ED1CDDE35F065FBD8D9D3CF6794D37 /* IBMPlexSansCondensed-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 9604F5E6D63DFA9F2D45486DD5F11EE9 /* IBMPlexSansCondensed-SemiBold.ttf */; };
-		C28874638146532D627DFE03F5535F4A /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */; };
+		C28874638146532D627DFE03F5535F4A /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
 		C2A0B68515E56E735E963231FB5470A7 /* OFL-SourceSerif4.txt in Resources */ = {isa = PBXBuildFile; fileRef = FEB19164562DF94F5314E778C4D45DD1 /* OFL-SourceSerif4.txt */; };
 		C495FF6DD6DD648A4B8C754EFCEFE8CF /* CaptureDraftView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9FB79C93228A69A74E2E1BA72E5E137 /* CaptureDraftView.swift */; };
 		C4A230052521E6176CD1FB41C2401ED1 /* SpoonDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B6DB8286A3CF19B6DE771546BC69DDD /* SpoonDock.swift */; };
@@ -302,52 +304,51 @@
 		C53FACFE8CDBDDA277A4648BA8B9BC3B /* KitchenTableLoadingStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A430CF0E2B7264325ACCC6552E4CD7D /* KitchenTableLoadingStateView.swift */; };
 		C5456CC489A4E3EA5A061FC0E07CBF1B /* SourceSerif4[opsz,wght].ttf in Resources */ = {isa = PBXBuildFile; fileRef = D2DDF5820CEFB227189DD58ED4F7FF05 /* SourceSerif4[opsz,wght].ttf */; };
 		C604FB66C8591D1D3BA8237CC295D84A /* SpoonjoyAppTokenVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6DC0A44C90B92A6986D53ACDA881CCE /* SpoonjoyAppTokenVault.swift */; };
-		C67B40FE668668D81B6F854349B2BDF2 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */; };
+		C67B40FE668668D81B6F854349B2BDF2 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */; };
 		C7517F9218430F29ACC1D2D55E22EAD5 /* AccountDeletionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC567F252156B087A542AF8211C7A575 /* AccountDeletionSheet.swift */; };
-		C7CD8E3AC50C7282BC04F0F7D1B6DC60 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */; };
-		C97739534A8AD877B9020F787649F873 /* OuroFeel in Frameworks */ = {isa = PBXBuildFile; productRef = 38176883F743D9397F32C1B651A74358 /* OuroFeel */; };
-		CAEF5FE86D956DEEDEFFB0105124A14E /* EditorJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBBBC94047CD39E3B366A760652DD41B /* EditorJourney.swift */; };
-		CAF5D97666DC0357CFC47118F88B1B28 /* DuoFoldKeepsWorkJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9A56B67B94E15C9F18341A1DD28A17 /* DuoFoldKeepsWorkJourney.swift */; };
-		CB2282B0933CD95C3B26F4B84D1E7782 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */; };
+		C7CD8E3AC50C7282BC04F0F7D1B6DC60 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */; };
+		C97739534A8AD877B9020F787649F873 /* OuroFeel in Frameworks */ = {isa = PBXBuildFile; productRef = 6D25F9D2241387AF15538512C299AB41 /* OuroFeel */; };
+		CAEF5FE86D956DEEDEFFB0105124A14E /* EditorJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8E3AFAF24571756BFBD2B293D70008C /* EditorJourney.swift */; };
+		CB2282B0933CD95C3B26F4B84D1E7782 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */; };
 		CBE9D289C92D98B891B968AAC7FCE973 /* ScreenshotAccessibilityProofWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F8E217C26056C8106C9F2249275558C /* ScreenshotAccessibilityProofWriter.swift */; };
-		CC28ACB89EECDA052EB0C7CCD5E26C5E /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */; };
+		CC28ACB89EECDA052EB0C7CCD5E26C5E /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */; };
 		CE24A56466DE5E3C733F5E051D511EBD /* SpoonjoySpoonEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7943128130BEDD7CE534ECE6567EE42 /* SpoonjoySpoonEntities.swift */; };
 		CF411FFB66F452BB3CE0C8795520EAC0 /* CachedAsyncImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F1C57ED26043B35E60780BE06C1A625 /* CachedAsyncImage.swift */; };
 		D04F72DD32B787425297534C05232671 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 698F2ACAC718B98E163E543F5D8589C0 /* SpoonjoyCore */; };
-		D0B63D653A8FE2DF9CC55EFA2C11A2E7 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */; };
-		D0CEA6A329886E3929AAF6BF34C9BDFD /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */; };
+		D0B63D653A8FE2DF9CC55EFA2C11A2E7 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */; };
+		D0CEA6A329886E3929AAF6BF34C9BDFD /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */; };
 		D2F0FEF9861030898A8A24A7A1836F7C /* OFL-IBMPlexSansCondensed.txt in Resources */ = {isa = PBXBuildFile; fileRef = 829A6BAFDA2AE62A402ECEF7C2E38289 /* OFL-IBMPlexSansCondensed.txt */; };
-		D44D82302929189E8C3FF5222A5CFE9B /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */; };
+		D44D82302929189E8C3FF5222A5CFE9B /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */; };
 		D47051C07E35F4FA7D8F35538869A12D /* BrowserSignInCallbackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7155F7EC74983A66231F7354CEFC560 /* BrowserSignInCallbackUITests.swift */; };
 		D48BC37CFA978A6EEAFAC114F7563B0E /* SpoonCookLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1234CBC83289AE816802FCE915E30E51 /* SpoonCookLogView.swift */; };
-		D5184591D039878E3739F7BC780C1452 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */; };
-		D688A7210C1FFC67A770A9893D739B63 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */; };
+		D5184591D039878E3739F7BC780C1452 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */; };
+		D688A7210C1FFC67A770A9893D739B63 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */; };
 		D86C2964773C2B8AB9811E62E9641F64 /* IBMPlexSansCondensed-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = CAC295452CA0DBBCE40F64F669B7BEC7 /* IBMPlexSansCondensed-Regular.ttf */; };
 		D8BBE4D5A6386517FAA6A2FF7E6745C2 /* JourneyQuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFC50FEBC68A0E547027703ADE83C8C1 /* JourneyQuietMode.swift */; };
-		D9225E1DFE2F6FA33396F94C19D9CFAB /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */; };
+		D9225E1DFE2F6FA33396F94C19D9CFAB /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */; };
 		DA5619AFB342E890BDB27CD29E1DA3F7 /* RecipeCoverControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C43B6F19AA4E21C921E7C3CCD4D7CD8 /* RecipeCoverControlsView.swift */; };
 		DA5F05F239CE29676991C94C5B5FCAE2 /* SpoonjoyToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F42051E5D7B6CC5F692A711FF73ED1 /* SpoonjoyToolbar.swift */; };
-		DA9E5A1683CA8A927704CBE8D07762BA /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */; };
+		DA9E5A1683CA8A927704CBE8D07762BA /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */; };
 		DAB541D2500FD4E92725C393E626CBFD /* KitchenMotion+SwiftUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3F7745305E0F9C328FF206AC591EFC7 /* KitchenMotion+SwiftUI.swift */; };
 		DBDE62CBE6AF2CCDF3E50031FA39B7C9 /* OFL-Fraunces.txt in Resources */ = {isa = PBXBuildFile; fileRef = 650343EE32EA367A0C9C9B61470F8276 /* OFL-Fraunces.txt */; };
 		DBE6FBFE470B85514EBA550EE7819110 /* SpoonjoyRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FAD8AAAD50E3462DA0B6435A81F3731 /* SpoonjoyRootView.swift */; };
 		DC3B26D176F422C0391A3CBAEB7A6BE4 /* SpoonjoyShoppingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E214784AC2E87075DDD5E992584B50CB /* SpoonjoyShoppingUITests.swift */; };
-		DC49FF4895CE9054F7C317FA6E9156F6 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */; };
+		DC49FF4895CE9054F7C317FA6E9156F6 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */; };
 		DD07736BB6B1D7D94678B83D6C0DABC8 /* LayoutAuditFixtureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D26CDC27CA6E475A24C946F98C8EA37 /* LayoutAuditFixtureView.swift */; };
 		DD0DCF4D27D5D2AEF560EBB9D45885B6 /* CaptureDraftView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9FB79C93228A69A74E2E1BA72E5E137 /* CaptureDraftView.swift */; };
 		DD2B6DE631A73F67371EF887C6275BD8 /* SpoonjoyShoppingEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B6579CA7DED7EFD3B99C96B217C5DFC /* SpoonjoyShoppingEntities.swift */; };
 		DDDC1B10C9717D76D346D9503D31050D /* ShellNavigationDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9FF49402382EA7819BA895DBF6623C /* ShellNavigationDriver.swift */; };
 		DEDF4AE385207A7439BD3682426BA95E /* AddRecipeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 906B1CB8C42D30A0D12E857BC166724E /* AddRecipeSheet.swift */; };
 		DF5FE2DA0329873788B8AD47447E34B8 /* KitchenTableLoadingStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A430CF0E2B7264325ACCC6552E4CD7D /* KitchenTableLoadingStateView.swift */; };
-		DF6B17800DFAC46636E8995F9D4281C8 /* ParityJourneys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9342DC7C8102E170EB328AE1E863878A /* ParityJourneys.swift */; };
+		DF6B17800DFAC46636E8995F9D4281C8 /* ParityJourneys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49F00059581E6473D7B0C31152B02EC0 /* ParityJourneys.swift */; };
 		DF8BB773810C27245A09865F5FA93759 /* SpoonjoyCookTimerWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F5816F7756590A0F5423BE9985769037 /* SpoonjoyCookTimerWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		DFEABB0B3273160E6BF47E84F0AD4F42 /* CookModeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE82BDE498E73D3CC897E553ADB87683 /* CookModeView.swift */; };
-		E13C036EC29E7F7F613869C9B9E2A2D8 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */; };
+		E13C036EC29E7F7F613869C9B9E2A2D8 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */; };
 		E1F2527CCB51E0043FB2287D8510F7DA /* OfflineStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF1BA51D061F030A78ACCA68572EA8EB /* OfflineStatusView.swift */; };
 		E24690D5F414615303C59E8934413D8A /* RecipeCoverImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445C9F7983760BC06F3FFD1F7DC086A9 /* RecipeCoverImage.swift */; };
-		E31C6F6F33E5FFE56C806FF8DAF8C7E0 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */; };
-		E346D0F187C5D0976BE5458774AEF464 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */; };
-		E7CB740E13C8B2C772A8A2C958F60ABA /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */; };
+		E31C6F6F33E5FFE56C806FF8DAF8C7E0 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
+		E346D0F187C5D0976BE5458774AEF464 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */; };
+		E7CB740E13C8B2C772A8A2C958F60ABA /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
 		E8483E9ECEB024AEC6614C8C589F31C3 /* RecipeDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F2C8D2F43679569292CADB6AA407665 /* RecipeDetailView.swift */; };
 		E88656878E1D09501004FDF971E5811A /* SpoonjoyCaptureDraftEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06FA3123F8E36EE4837F701A3E4012B9 /* SpoonjoyCaptureDraftEntities.swift */; };
 		E8E36A227A05FD88E5C53E8FFCB718EE /* ModerationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51AF4BB8F9054F490441939D92EBB8E3 /* ModerationController.swift */; };
@@ -355,28 +356,27 @@
 		EA001A1C3CAAFC7EEDD98A7662E94ABB /* SpoonjoyRemindersSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 267078331A0A8BF0DEA2D696DFBE0E68 /* SpoonjoyRemindersSender.swift */; };
 		EA3892D6C019031DB55E14AADD649B39 /* SpoonjoySiriToolIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDAB48031037B9AB8F54BCEB40F6F005 /* SpoonjoySiriToolIntents.swift */; };
 		EB2E1A605CE930E10A2B0AB6CAD7E712 /* SpoonjoyCookSessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E764E086EF179B52632C28CC104ACD9 /* SpoonjoyCookSessionActivity.swift */; };
-		EB53D89E1B019E45669C22A5A59900DC /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */; };
+		EB53D89E1B019E45669C22A5A59900DC /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */; };
 		EC0A8988729097845D12BBDD5F7CBBD1 /* SpoonjoySettingsEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547830156B99A5959CDB6EDDBFE324F4 /* SpoonjoySettingsEntities.swift */; };
 		EC8D1E6F7C819881009E5E1D1376F7B9 /* KitchenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534283CBDD20A11F34B8C60BA4919CF4 /* KitchenView.swift */; };
 		ECCB9CA7E06FFAD9EE4A3197B881D6C8 /* ReviewDemoLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D61DF720D7FCE4E6CE0DFFA2E822E00 /* ReviewDemoLaunchUITests.swift */; };
-		ED059EB60089FE2CB7951B379933D7E7 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */; };
-		EDFCD47834DBDF037CB2283C686DB6DE /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */; };
-		EE53F1863AE021204EF12EFE7D92B0D6 /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */; };
+		ED059EB60089FE2CB7951B379933D7E7 /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */; };
+		EDFCD47834DBDF037CB2283C686DB6DE /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */; };
+		EE53F1863AE021204EF12EFE7D92B0D6 /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */; };
 		EF7060B8F1EDF89B34C1B542B2F1667B /* SpoonjoyFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1BACDB9B28C8FFCC19C27B3884A9AB /* SpoonjoyFonts.swift */; };
-		EFB3AD763F63A2378215C689CEE04785 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */; };
+		EFB3AD763F63A2378215C689CEE04785 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
 		F076D8DE28D246048250BDE19CBB494B /* IBMPlexSansCondensed-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 09CA1A1927B0C0240C2DFFAA8FD0E2DB /* IBMPlexSansCondensed-Bold.ttf */; };
-		F1231C3777701FBAE94B01D763EB119F /* OuroFeelRecorderInjectable in Frameworks */ = {isa = PBXBuildFile; productRef = 19F90F8B33F752C4BC84E2E10699E32A /* OuroFeelRecorderInjectable */; };
+		F1231C3777701FBAE94B01D763EB119F /* OuroFeelRecorderInjectable in Frameworks */ = {isa = PBXBuildFile; productRef = C1C63F8195F223867BC95CDA82CD3242 /* OuroFeelRecorderInjectable */; };
 		F177EBE669A1F22CFE7ADF891C83E71A /* RecipeEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E2D239E38615F756AC8B9D8CD378BC /* RecipeEditorView.swift */; };
-		F1DE09EEBC1341E58A9BF69EBFFBA1C0 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */; };
+		F1DE09EEBC1341E58A9BF69EBFFBA1C0 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */; };
 		F2BB912513BC0318AA5B0DB4E60E81F6 /* KitchenIngredientText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECBC781FB4B1CA56EA92E43790A7AAB /* KitchenIngredientText.swift */; };
-		F2F2AEA3C18EFA601F9F98B07D658158 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */; };
-		F31A3A0B9F182AF2ED56D0CAB32EB4BE /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */; };
+		F2F2AEA3C18EFA601F9F98B07D658158 /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */; };
+		F31A3A0B9F182AF2ED56D0CAB32EB4BE /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */; };
 		F32CA3A3F276FD5EA6FDF85EF3ED9379 /* CachedAsyncImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F1C57ED26043B35E60780BE06C1A625 /* CachedAsyncImage.swift */; };
 		F4296F4DF603E89BB4985D77FBFF5972 /* KitchenTableTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72865D89AEE1526199CF2F5D839161C4 /* KitchenTableTheme.swift */; };
-		F462A6283D57701209286E20DAA1D396 /* SiriJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE895FDA47420C85B9BDF2C371A74827 /* SiriJourney.swift */; };
-		F4A12C7AE2811AE3A74ECD98E002759B /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */; };
+		F462A6283D57701209286E20DAA1D396 /* SiriJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2E95B4232EF2C1500B763AA9318CC6 /* SiriJourney.swift */; };
+		F4A12C7AE2811AE3A74ECD98E002759B /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */; };
 		F5EEA5AB7E37E5FEE3FA205C8009E804 /* Fraunces[SOFT,WONK,opsz,wght].ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0D7E9B97DAE2B8561422B5FC5631A70B /* Fraunces[SOFT,WONK,opsz,wght].ttf */; };
-		F669E988EF5A9C2518473461CBDD9DCA /* DuoCanonicalScreensJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 312AD5A4D2483AF90CD105F62855582F /* DuoCanonicalScreensJourney.swift */; };
 		F68F49BE907D9326FBEB74DC1D14D1E3 /* Fraunces[SOFT,WONK,opsz,wght].ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0D7E9B97DAE2B8561422B5FC5631A70B /* Fraunces[SOFT,WONK,opsz,wght].ttf */; };
 		F74CDCDFFAFD000955A90DDED0193AF7 /* SpoonjoyServerScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFD3887C8C85413A0AC68384255E4AC /* SpoonjoyServerScope.swift */; };
 		F7D36E065127F41E1128F9032B4B09DA /* OFL-IBMPlexSansCondensed.txt in Resources */ = {isa = PBXBuildFile; fileRef = 829A6BAFDA2AE62A402ECEF7C2E38289 /* OFL-IBMPlexSansCondensed.txt */; };
@@ -384,17 +384,17 @@
 		F84C580461FD08B10C2BE1A3F8865FB6 /* KitchenCheckMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = C155355124E50E78966AF4FDB748F8B9 /* KitchenCheckMark.swift */; };
 		F882D09361A3F705C3772010D110826C /* SpoonjoySpoonEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7943128130BEDD7CE534ECE6567EE42 /* SpoonjoySpoonEntities.swift */; };
 		F8D265965F0FC8321C6A41C4C00A1628 /* FeelUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 374BEB7BBAA354DF9CA98A5AE58095CC /* FeelUITests.swift */; };
-		F987985FD869EEBED77199AA3F3BC12B /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */; };
+		F987985FD869EEBED77199AA3F3BC12B /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
 		FA655AD9C6B382DC50F7E7A494C6F905 /* SpoonjoyDiagnosticsReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8F52E757841F804BA0906EB4581A1C /* SpoonjoyDiagnosticsReporter.swift */; };
 		FB7C70B0D3F51E4E24E2626F2F11C4AD /* KitchenSafeControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13AFC15994D3FCAFFEB0AA23A2B8D9C3 /* KitchenSafeControls.swift */; };
 		FC026EE5B58C504F107D018C650A75B4 /* SpoonjoyCookTimerLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 104AE678257406FA71BDA32BFEECD3BE /* SpoonjoyCookTimerLiveActivity.swift */; };
 		FC191B0712A69B07362C2569060B0852 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7A7898AB8F93D3866F53830383ABF384 /* Assets.xcassets */; };
 		FCCE8C7480D9220113CBA61731F96D4A /* CookTimerLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBBC15B1CF8DBDE7B480FB7F4052D955 /* CookTimerLiveActivityController.swift */; };
-		FDD8010BF9E79AA38FDF57DEF8EE6F52 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */; };
-		FEC6B0F08440C5C6DC958B5AFFA67E3F /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */; };
+		FDD8010BF9E79AA38FDF57DEF8EE6F52 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
+		FEC6B0F08440C5C6DC958B5AFFA67E3F /* JourneyID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */; };
 		FF113BCCF3EEE600E98B7644A3149D8A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1E0FCBAF8564D1702779C46E44B2E34E /* PrivacyInfo.xcprivacy */; };
-		FF12B4B7132DDE7CC5E579FA7FF22B9D /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */; };
-		FF61F90489210F0C1E9BCD6F801DE5E4 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */; };
+		FF12B4B7132DDE7CC5E579FA7FF22B9D /* JourneyQAClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */; };
+		FF61F90489210F0C1E9BCD6F801DE5E4 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -486,8 +486,8 @@
 
 /* Begin PBXFileReference section */
 		023F59631A2743BD2AFC848B2FCA422A /* CookModeSessionCenter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookModeSessionCenter.swift; sourceTree = "<group>"; };
-		02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyTestCase.swift; sourceTree = "<group>"; };
 		031C5FE647355D2DCE15D9300F2CE7EC /* IngredientPasteSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IngredientPasteSheet.swift; sourceTree = "<group>"; };
+		06D655937B3D5387AA2E2D72D3735F2A /* DuoJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoJourney.swift; sourceTree = "<group>"; };
 		06FA3123F8E36EE4837F701A3E4012B9 /* SpoonjoyCaptureDraftEntities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCaptureDraftEntities.swift; sourceTree = "<group>"; };
 		07D04C5E7E8DD6CA8079CDAFAAFB62CF /* SpoonjoyWebAuthenticationSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyWebAuthenticationSession.swift; sourceTree = "<group>"; };
 		09CA1A1927B0C0240C2DFFAA8FD0E2DB /* IBMPlexSansCondensed-Bold.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "IBMPlexSansCondensed-Bold.ttf"; sourceTree = "<group>"; };
@@ -497,6 +497,7 @@
 		0D7E9B97DAE2B8561422B5FC5631A70B /* Fraunces[SOFT,WONK,opsz,wght].ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "Fraunces[SOFT,WONK,opsz,wght].ttf"; sourceTree = "<group>"; };
 		0E764E086EF179B52632C28CC104ACD9 /* SpoonjoyCookSessionActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookSessionActivity.swift; sourceTree = "<group>"; };
 		0F2C8D2F43679569292CADB6AA407665 /* RecipeDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipeDetailView.swift; sourceTree = "<group>"; };
+		0FAAFCA26B1A40A9B4AD192A8F17048D /* SelfHostedServerJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SelfHostedServerJourney.swift; sourceTree = "<group>"; };
 		104AE678257406FA71BDA32BFEECD3BE /* SpoonjoyCookTimerLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookTimerLiveActivity.swift; sourceTree = "<group>"; };
 		1102BCE3E5E2FE3DA98C9EEF863ED60D /* NativeAppleSignInTelemetry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeAppleSignInTelemetry.swift; sourceTree = "<group>"; };
 		1234CBC83289AE816802FCE915E30E51 /* SpoonCookLogView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonCookLogView.swift; sourceTree = "<group>"; };
@@ -504,106 +505,106 @@
 		12EB11CD116E9886271DA2FA7DA8C3CA /* OuroActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OuroActions.swift; sourceTree = "<group>"; };
 		130227AC085A045D8D348699AB443118 /* SpoonjoyRemindersStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyRemindersStore.swift; sourceTree = "<group>"; };
 		13AFC15994D3FCAFFEB0AA23A2B8D9C3 /* KitchenSafeControls.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenSafeControls.swift; sourceTree = "<group>"; };
-		141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyWindows.swift; sourceTree = "<group>"; };
 		17848DB24917A38211A97ACF51D9FD91 /* StoreScenesUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StoreScenesUITests.swift; sourceTree = "<group>"; };
-		180F7025DF3F11B1DFD4AEE70799F966 /* WindowWidthJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowWidthJourney.swift; sourceTree = "<group>"; };
+		196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyQAClient.swift; sourceTree = "<group>"; };
 		19BA81B1648B4499A83D309427DF3A83 /* ServerPickerSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ServerPickerSheet.swift; sourceTree = "<group>"; };
 		1E0FCBAF8564D1702779C46E44B2E34E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		2370FDCEDEDEC1256A8F5BDE906C99DB /* Spoonjoy macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Spoonjoy macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		23CC981FD66D5132F129BE15BBCD2D1B /* SpoonjoyAppIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyAppIntents.swift; sourceTree = "<group>"; };
-		243EE430544ED64D7FF8AB7C0A54B32D /* RemindersJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RemindersJourney.swift; sourceTree = "<group>"; };
 		246F4C3DABDEEA36CCDE41426FF21341 /* Spoonjoy iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Spoonjoy iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		267078331A0A8BF0DEA2D696DFBE0E68 /* SpoonjoyRemindersSender.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyRemindersSender.swift; sourceTree = "<group>"; };
 		27F42051E5D7B6CC5F692A711FF73ED1 /* SpoonjoyToolbar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyToolbar.swift; sourceTree = "<group>"; };
+		2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyApp.swift; sourceTree = "<group>"; };
 		28BD9FB20FF29EC119A2588BA48DAC87 /* SpoonjoyRecipeCookbookEntities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyRecipeCookbookEntities.swift; sourceTree = "<group>"; };
 		2902A78CAF278AE3FAECC1F0E3C281B9 /* ProfileView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
+		2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyTestCase.swift; sourceTree = "<group>"; };
 		2BBDE31C9908175AFC9C81A63D4C7460 /* KitchenTableSpread.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenTableSpread.swift; sourceTree = "<group>"; };
 		2CA6388EA22E2B195BBA0EE336A63379 /* NotificationAPNsDeviceBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationAPNsDeviceBridge.swift; sourceTree = "<group>"; };
-		2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyID.swift; sourceTree = "<group>"; };
 		2F1C57ED26043B35E60780BE06C1A625 /* CachedAsyncImage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CachedAsyncImage.swift; sourceTree = "<group>"; };
 		2F8F52E757841F804BA0906EB4581A1C /* SpoonjoyDiagnosticsReporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyDiagnosticsReporter.swift; sourceTree = "<group>"; };
-		312AD5A4D2483AF90CD105F62855582F /* DuoCanonicalScreensJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoCanonicalScreensJourney.swift; sourceTree = "<group>"; };
-		3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyTruncation.swift; sourceTree = "<group>"; };
+		3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyQA.swift; sourceTree = "<group>"; };
+		324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyLayoutChange.swift; sourceTree = "<group>"; };
 		32B3303A56A368CB280A9E280061E271 /* CookVoiceListener.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookVoiceListener.swift; sourceTree = "<group>"; };
 		33325D1F6A6AB2541AF456FEE97820DA /* KitchenFontFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenFontFiles.swift; sourceTree = "<group>"; };
 		344EC2D0A6A87824A173740A8EA8D04B /* CookMotionUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookMotionUITests.swift; sourceTree = "<group>"; };
 		3527925894D9B12E0F44EC84B7C6E5E5 /* LayoutAuditUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LayoutAuditUITests.swift; sourceTree = "<group>"; };
 		3658798667E99B6459C087F774933598 /* KitchenSectionHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenSectionHeader.swift; sourceTree = "<group>"; };
+		371296CC57031F52AE03A5FEB6896A26 /* DuoCanonicalScreensJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoCanonicalScreensJourney.swift; sourceTree = "<group>"; };
 		374BEB7BBAA354DF9CA98A5AE58095CC /* FeelUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeelUITests.swift; sourceTree = "<group>"; };
 		38E38D03D0C08ED962CBBA48DEEE7B25 /* SpoonjoySpotlightIndexer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoySpotlightIndexer.swift; sourceTree = "<group>"; };
+		3A68C3ADC085EBE875B0E4949BB0630E /* TabletopJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TabletopJourney.swift; sourceTree = "<group>"; };
+		3AB127ACA7085933599B5FB749A68921 /* RecipesJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipesJourney.swift; sourceTree = "<group>"; };
 		3D61DF720D7FCE4E6CE0DFFA2E822E00 /* ReviewDemoLaunchUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewDemoLaunchUITests.swift; sourceTree = "<group>"; };
 		3EC586817043257267BD48CFDD53C065 /* SpoonjoyShoppingUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyShoppingUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3EDFC8E86044073B1FE7BD18246605E1 /* NotificationAPNsSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationAPNsSettingsView.swift; sourceTree = "<group>"; };
 		3F1D3F550C982F9AA2ECA2B8E013046C /* RecipesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipesView.swift; sourceTree = "<group>"; };
 		4042A6D33FA8DA0EB21A80090194DA41 /* CookSessionIslandLayout.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookSessionIslandLayout.swift; sourceTree = "<group>"; };
-		43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VerifyAfterRelaunch.swift; sourceTree = "<group>"; };
 		443BB21108ADB84DA1BDE621E12A9F00 /* CookTimerBoard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookTimerBoard.swift; sourceTree = "<group>"; };
 		4444F2759D948D6E8A8DF3C04A30F957 /* SceneWindows.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SceneWindows.swift; sourceTree = "<group>"; };
 		445C9F7983760BC06F3FFD1F7DC086A9 /* RecipeCoverImage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipeCoverImage.swift; sourceTree = "<group>"; };
-		468033702881376515F27842AB02E811 /* JourneyIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyIntents.swift; sourceTree = "<group>"; };
 		48B4D849C779BF536D94F5DBF213EA5B /* ShoppingRecipeSourcesPane.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShoppingRecipeSourcesPane.swift; sourceTree = "<group>"; };
 		49EB3DAF5371EC05E87262157AE03792 /* SpoonjoySiriJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoySiriJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		4B93082559577BE1945DDE9B5666A84A /* SelfHostedServerJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SelfHostedServerJourney.swift; sourceTree = "<group>"; };
-		4C0110DC8B5732BEAFE41FFB873E61E8 /* RecipesJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipesJourney.swift; sourceTree = "<group>"; };
-		4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyCopy.swift; sourceTree = "<group>"; };
-		4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoHinge.swift; sourceTree = "<group>"; };
-		51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoFoldKeepsPlaceJourney.swift; sourceTree = "<group>"; };
+		49F00059581E6473D7B0C31152B02EC0 /* ParityJourneys.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ParityJourneys.swift; sourceTree = "<group>"; };
 		51AF4BB8F9054F490441939D92EBB8E3 /* ModerationController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModerationController.swift; sourceTree = "<group>"; };
-		531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ParityCapture.swift; sourceTree = "<group>"; };
 		534283CBDD20A11F34B8C60BA4919CF4 /* KitchenView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenView.swift; sourceTree = "<group>"; };
-		5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyLayoutChange.swift; sourceTree = "<group>"; };
 		547830156B99A5959CDB6EDDBFE324F4 /* SpoonjoySettingsEntities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoySettingsEntities.swift; sourceTree = "<group>"; };
 		56F2C202AC685C8002748EDE7DC828BC /* ChefHandle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChefHandle.swift; sourceTree = "<group>"; };
-		5864CCEE62FE5C071E05FD6E994063BE /* TwoPhonesJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TwoPhonesJourney.swift; sourceTree = "<group>"; };
 		586D6AB21A56B0EEF6EF964883248C6B /* SpoonjoyApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyApp.swift; sourceTree = "<group>"; };
+		5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VerifyAfterRelaunch.swift; sourceTree = "<group>"; };
 		5B6579CA7DED7EFD3B99C96B217C5DFC /* SpoonjoyShoppingEntities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyShoppingEntities.swift; sourceTree = "<group>"; };
 		5B6DB8286A3CF19B6DE771546BC69DDD /* SpoonDock.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonDock.swift; sourceTree = "<group>"; };
-		5D08D4751BD9142DE7B9CBF5E77319CC /* DuoJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoJourney.swift; sourceTree = "<group>"; };
+		5CD79362FB191D762B595382114E3F41 /* WindowWidthJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowWidthJourney.swift; sourceTree = "<group>"; };
 		5F60E145C316A820D8DA84D3181DB325 /* SpoonjoyTwoPhonesJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyTwoPhonesJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		6052561C2EF3DBBD0178CFEE4D36F99E /* SpreadJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpreadJourney.swift; sourceTree = "<group>"; };
 		650343EE32EA367A0C9C9B61470F8276 /* OFL-Fraunces.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = "OFL-Fraunces.txt"; sourceTree = "<group>"; };
-		65248CC7CCB7D36A0B759E295EC46A99 /* TabletopJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TabletopJourney.swift; sourceTree = "<group>"; };
-		6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneySelfHostedServer.swift; sourceTree = "<group>"; };
+		51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoFoldKeepsPlaceJourney.swift; sourceTree = "<group>"; };
+		693B482CEBF22DA18F0554A04C6EBDEB /* DuoFoldKeepsWorkJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoFoldKeepsWorkJourney.swift; sourceTree = "<group>"; };
 		6AFD3887C8C85413A0AC68384255E4AC /* SpoonjoyServerScope.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyServerScope.swift; sourceTree = "<group>"; };
-		6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyAccounts.swift; sourceTree = "<group>"; };
 		6D135FCB6F79775119F1B26140E1CAFD /* CookbooksView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookbooksView.swift; sourceTree = "<group>"; };
 		6D7ADE62AD29B1003106F64B0CEF072A /* LayoutAuditCollector.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LayoutAuditCollector.swift; sourceTree = "<group>"; };
 		6F164449BC1B0511A0BE5F47ECB5499F /* KitchenIngredientAddToList.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenIngredientAddToList.swift; sourceTree = "<group>"; };
 		6FAD8AAAD50E3462DA0B6435A81F3731 /* SpoonjoyRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyRootView.swift; sourceTree = "<group>"; };
+		701913E9604129FBFCDC57646B4C826E /* TwoPhonesJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TwoPhonesJourney.swift; sourceTree = "<group>"; };
+		712822F737D04D598CC36C4CE5D5A722 /* CookSyncJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookSyncJourney.swift; sourceTree = "<group>"; };
 		72865D89AEE1526199CF2F5D839161C4 /* KitchenTableTheme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenTableTheme.swift; sourceTree = "<group>"; };
 		744E99B41B8383B8C1770B0C017614DB /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		792FA5C01FD81BF053AE3F7E8FF42A5C /* SpoonjoyWideJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyWideJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A7898AB8F93D3866F53830383ABF384 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7C38B9149F9B29C1BD711B83020CED56 /* SpoonjoyiOSApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyiOSApp.swift; sourceTree = "<group>"; };
 		7D26CDC27CA6E475A24C946F98C8EA37 /* LayoutAuditFixtureView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LayoutAuditFixtureView.swift; sourceTree = "<group>"; };
-		7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyRecipes.swift; sourceTree = "<group>"; };
 		7F2D7793A1CB1082BA934A4A2CD1C75C /* SpoonjoyDuoJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyDuoJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7F8E217C26056C8106C9F2249275558C /* ScreenshotAccessibilityProofWriter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScreenshotAccessibilityProofWriter.swift; sourceTree = "<group>"; };
 		829A6BAFDA2AE62A402ECEF7C2E38289 /* OFL-IBMPlexSansCondensed.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = "OFL-IBMPlexSansCondensed.txt"; sourceTree = "<group>"; };
+		864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoHinge.swift; sourceTree = "<group>"; };
 		885892A5EDDD8FC8A4B05F693758C874 /* SpoonjoyJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		89EEEFB5CE1681ECEBCC9FFEAE374665 /* CookSyncJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookSyncJourney.swift; sourceTree = "<group>"; };
 		8A4C194940CE31F65C6ABCFF39610EA0 /* SpoonjoyGoBackCommands.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyGoBackCommands.swift; sourceTree = "<group>"; };
 		8A5E072CC5E8101C8C6A6FBCFA046679 /* SpoonjoyParityJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyParityJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8AF13A0865CACCA177263660302F7DF5 /* SpoonjoyMacApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyMacApp.swift; sourceTree = "<group>"; };
+		8BC0DDC0ED9FF8256E425C0F94EA9ED5 /* CookbooksJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookbooksJourney.swift; sourceTree = "<group>"; };
 		8CDF1C461247EE988D133B3E3572CA3C /* ThirdPartyAIConsentSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ThirdPartyAIConsentSheet.swift; sourceTree = "<group>"; };
 		8E78C62F3323D8BCC8466B2425EB29BD /* SpoonjoyCookStepEntity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookStepEntity.swift; sourceTree = "<group>"; };
+		9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyWindows.swift; sourceTree = "<group>"; };
 		906B1CB8C42D30A0D12E857BC166724E /* AddRecipeSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddRecipeSheet.swift; sourceTree = "<group>"; };
-		90B86D44B6721868BEA4DDB2D2D0E3E2 /* VoiceJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoiceJourney.swift; sourceTree = "<group>"; };
 		92681BBC0235C50231CC7A15593C9F97 /* SpoonjoyCookTimerWidgetBundle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookTimerWidgetBundle.swift; sourceTree = "<group>"; };
-		9342DC7C8102E170EB328AE1E863878A /* ParityJourneys.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ParityJourneys.swift; sourceTree = "<group>"; };
 		9604F5E6D63DFA9F2D45486DD5F11EE9 /* IBMPlexSansCondensed-SemiBold.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "IBMPlexSansCondensed-SemiBold.ttf"; sourceTree = "<group>"; };
 		9612C1A64CE09A9D059D94CC6F667698 /* Skills.skillsbundle */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder; path = Skills.skillsbundle; sourceTree = "<group>"; };
 		96186DC279611A497B877555F841EAAA /* IBMPlexSansCondensed-Medium.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "IBMPlexSansCondensed-Medium.ttf"; sourceTree = "<group>"; };
+		99693F82F4048B40E8D7D425DF4A2D25 /* SignInJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignInJourney.swift; sourceTree = "<group>"; };
 		9C43B6F19AA4E21C921E7C3CCD4D7CD8 /* RecipeCoverControlsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipeCoverControlsView.swift; sourceTree = "<group>"; };
-		9DDBC4CB2D362030DF980F1ADF32859B /* CookbooksJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookbooksJourney.swift; sourceTree = "<group>"; };
 		9E9D2F9A48A7EF915BD5243666C2FE2F /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		9FF3ED6863D329B7C5A59A06BD308C85 /* ModerationViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModerationViews.swift; sourceTree = "<group>"; };
-		A1637D64D13D7DDDA51C3251C9459C0E /* SignInJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignInJourney.swift; sourceTree = "<group>"; };
 		A3F7745305E0F9C328FF206AC591EFC7 /* KitchenMotion+SwiftUI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "KitchenMotion+SwiftUI.swift"; sourceTree = "<group>"; };
+		A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ParityCapture.swift; sourceTree = "<group>"; };
 		A548063481D7157E65E5301ECA779E50 /* PullToRefresh.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PullToRefresh.swift; sourceTree = "<group>"; };
+		A5719F9FE8E67351290F5A78E43AE841 /* RemindersJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RemindersJourney.swift; sourceTree = "<group>"; };
 		A7155F7EC74983A66231F7354CEFC560 /* BrowserSignInCallbackUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserSignInCallbackUITests.swift; sourceTree = "<group>"; };
+		A81948BAE586632AB142C624D063B522 /* JourneyIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyIntents.swift; sourceTree = "<group>"; };
 		A825D9E256B4C7343F981E0D4B0D9106 /* SpoonjoyChefProfileEntities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyChefProfileEntities.swift; sourceTree = "<group>"; };
 		A94973AFEF1FCDA4AA43968F9DB99EE0 /* ShoppingListView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShoppingListView.swift; sourceTree = "<group>"; };
+		A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyTruncation.swift; sourceTree = "<group>"; };
+		AA2E95B4232EF2C1500B763AA9318CC6 /* SiriJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiriJourney.swift; sourceTree = "<group>"; };
 		AC50A46EF081473455FFEFC1018AAB0E /* SearchView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
+		AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyRecipes.swift; sourceTree = "<group>"; };
 		AF395D7463960AB0A23828FF670B8088 /* OverlayDismissalUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OverlayDismissalUITests.swift; sourceTree = "<group>"; };
 		B192DBBBDADB8B8298B4412B21802276 /* DoubledContentUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DoubledContentUITests.swift; sourceTree = "<group>"; };
 		B2F5585B41BCD336BFC5FAC1713CB71C /* KitchenTypeRole.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenTypeRole.swift; sourceTree = "<group>"; };
@@ -618,27 +619,25 @@
 		ED8FE976CB48BF67E7EDD79F2A5C366E /* SettingsAfterFailedSyncUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsAfterFailedSyncUITests.swift; sourceTree = "<group>"; };
 		BD1FAA5760E194BC2F89420C7D8B7A3B /* BackNavigationUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BackNavigationUITests.swift; sourceTree = "<group>"; };
 		BE307B242AD8A9DD3E901C1FA3E56CC7 /* RecipeIndexRow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipeIndexRow.swift; sourceTree = "<group>"; };
-		BE895FDA47420C85B9BDF2C371A74827 /* SiriJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiriJourney.swift; sourceTree = "<group>"; };
-		BF9A56B67B94E15C9F18341A1DD28A17 /* DuoFoldKeepsWorkJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoFoldKeepsWorkJourney.swift; sourceTree = "<group>"; };
 		C155355124E50E78966AF4FDB748F8B9 /* KitchenCheckMark.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenCheckMark.swift; sourceTree = "<group>"; };
+		C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyID.swift; sourceTree = "<group>"; };
 		C3EC000D22E41CDADD1B6974E92167F3 /* SpoonjoyCookSessionLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookSessionLiveActivity.swift; sourceTree = "<group>"; };
 		C4361D5DCC9FC49178FEFF6C24B6833A /* SignedOutSetupView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SignedOutSetupView.swift; sourceTree = "<group>"; };
 		C7A238BD7BB27655B3D08C644017BD87 /* KeepScreenAwake.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeepScreenAwake.swift; sourceTree = "<group>"; };
 		C831E6E1CDDB744797A5F1FB5B062379 /* SpoonjoyWindowJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyWindowJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C9FB79C93228A69A74E2E1BA72E5E137 /* CaptureDraftView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptureDraftView.swift; sourceTree = "<group>"; };
 		CAC295452CA0DBBCE40F64F669B7BEC7 /* IBMPlexSansCondensed-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "IBMPlexSansCondensed-Regular.ttf"; sourceTree = "<group>"; };
-		CBBBC94047CD39E3B366A760652DD41B /* EditorJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EditorJourney.swift; sourceTree = "<group>"; };
+		CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneySelfHostedServer.swift; sourceTree = "<group>"; };
 		CE82BDE498E73D3CC897E553ADB87683 /* CookModeView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookModeView.swift; sourceTree = "<group>"; };
 		CFC50FEBC68A0E547027703ADE83C8C1 /* JourneyQuietMode.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyQuietMode.swift; sourceTree = "<group>"; };
 		D2DDF5820CEFB227189DD58ED4F7FF05 /* SourceSerif4[opsz,wght].ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "SourceSerif4[opsz,wght].ttf"; sourceTree = "<group>"; };
-		D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyQAClient.swift; sourceTree = "<group>"; };
 		DE77D5F911F0DFD984965082293FCF92 /* CookSessionSnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookSessionSnapshot.swift; sourceTree = "<group>"; };
 		DECBC781FB4B1CA56EA92E43790A7AAB /* KitchenIngredientText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenIngredientText.swift; sourceTree = "<group>"; };
 		DF3613FC0483AF71CF3BF10A2A461750 /* PlatformNavigationView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlatformNavigationView.swift; sourceTree = "<group>"; };
 		C5899BC47BE80F1475EAD6DFA43964B6 /* GuestPagesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GuestPagesView.swift; sourceTree = "<group>"; };
 		E214784AC2E87075DDD5E992584B50CB /* SpoonjoyShoppingUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyShoppingUITests.swift; sourceTree = "<group>"; };
 		E3663BA622B5BA400C41ACC127375790 /* SpoonjoySelfHostedJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoySelfHostedJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyQA.swift; sourceTree = "<group>"; };
+		E8E3AFAF24571756BFBD2B293D70008C /* EditorJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EditorJourney.swift; sourceTree = "<group>"; };
 		EA1BACDB9B28C8FFCC19C27B3884A9AB /* SpoonjoyFonts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyFonts.swift; sourceTree = "<group>"; };
 		EBBC15B1CF8DBDE7B480FB7F4052D955 /* CookTimerLiveActivityController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookTimerLiveActivityController.swift; sourceTree = "<group>"; };
 		EC567F252156B087A542AF8211C7A575 /* AccountDeletionSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountDeletionSheet.swift; sourceTree = "<group>"; };
@@ -650,8 +649,9 @@
 		F952AB73542926D7BD226D1ADB49F041 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F9985C3227DF6397E283FF34E3F9A34A /* HeldChangeBanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HeldChangeBanner.swift; sourceTree = "<group>"; };
 		FAA5A7539D1106337ACA05F49E2A8C3A /* JourneyAppearanceOverride.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyAppearanceOverride.swift; sourceTree = "<group>"; };
-		FC76CA97AB1E98A23D7D3F7BF7C70A76 /* SpreadJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpreadJourney.swift; sourceTree = "<group>"; };
-		FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyApp.swift; sourceTree = "<group>"; };
+		FB2EA75264C870C3E01AC45FF8542C99 /* VoiceJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoiceJourney.swift; sourceTree = "<group>"; };
+		FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyCopy.swift; sourceTree = "<group>"; };
+		FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyAccounts.swift; sourceTree = "<group>"; };
 		FDAB48031037B9AB8F54BCEB40F6F005 /* SpoonjoySiriToolIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoySiriToolIntents.swift; sourceTree = "<group>"; };
 		FE62DEB527EE039A5A8CAF2F8B2E12F8 /* ReceiptListView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReceiptListView.swift; sourceTree = "<group>"; };
 		FEB19164562DF94F5314E778C4D45DD1 /* OFL-SourceSerif4.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = "OFL-SourceSerif4.txt"; sourceTree = "<group>"; };
@@ -751,11 +751,11 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		F65938701305661155FFBF5502BD281B /* Frameworks */ = {
+		E2C9B81E701D6C397CDA03FFB2E692CA /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				728407C304050B2D9E55D19470EAE5D6 /* SpoonjoyCore in Frameworks */,
+				72BB89A6AAE7B57A74031C4DE4299CCD /* SpoonjoyCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -784,6 +784,15 @@
 			path = CookMode;
 			sourceTree = "<group>";
 		};
+		16F7FC22A20DD7087C2DCCB61BA4E9D5 /* Wide */ = {
+			isa = PBXGroup;
+			children = (
+				6052561C2EF3DBBD0178CFEE4D36F99E /* SpreadJourney.swift */,
+			);
+			name = Wide;
+			path = Wide;
+			sourceTree = "<group>";
+		};
 		186DFD53487DA9B6407A842F47CF6DC0 /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -807,7 +816,7 @@
 			isa = PBXGroup;
 			children = (
 				A2D4CDF1B0E2C046E28A53E7D440632D /* iOS */,
-				7BE9E47BA8D7E29E62BA2FE88C0AAE98 /* Journeys */,
+				B2E8165564CFD6C7D3033F21B0A6FE8C /* Journeys */,
 				EE8B0E714D715876662172CE13C20397 /* LiveActivity */,
 				AEC98D78A1F37C10112256DA8ABA96D7 /* macOS */,
 				7E32AC9D8534C37A830C6152CC3CF29A /* Shared */,
@@ -815,43 +824,6 @@
 			);
 			name = Spoonjoy;
 			path = Spoonjoy;
-			sourceTree = "<group>";
-		};
-		3029D592EB2570257A68F230F546DE95 /* Window */ = {
-			isa = PBXGroup;
-			children = (
-				180F7025DF3F11B1DFD4AEE70799F966 /* WindowWidthJourney.swift */,
-			);
-			name = Window;
-			path = Window;
-			sourceTree = "<group>";
-		};
-		3067C7DB3B43F5C3A4A3F2251390889A /* Siri */ = {
-			isa = PBXGroup;
-			children = (
-				BE895FDA47420C85B9BDF2C371A74827 /* SiriJourney.swift */,
-				B457A605DDA28683708C3B2398301986 /* Support */,
-			);
-			name = Siri;
-			path = Siri;
-			sourceTree = "<group>";
-		};
-		370217DEC31DF454327C9AA3BC406BCC /* TwoPhones */ = {
-			isa = PBXGroup;
-			children = (
-				5864CCEE62FE5C071E05FD6E994063BE /* TwoPhonesJourney.swift */,
-			);
-			name = TwoPhones;
-			path = TwoPhones;
-			sourceTree = "<group>";
-		};
-		3ECB7A27D60DB32A5A087D5627696E5D /* SelfHosted */ = {
-			isa = PBXGroup;
-			children = (
-				4B93082559577BE1945DDE9B5666A84A /* SelfHostedServerJourney.swift */,
-			);
-			name = SelfHosted;
-			path = SelfHosted;
 			sourceTree = "<group>";
 		};
 		40D0B7D6D9ADFA50EC91CC39530DE52D /* Views */ = {
@@ -882,15 +854,6 @@
 			);
 			name = Views;
 			path = Views;
-			sourceTree = "<group>";
-		};
-		493C2CC185791CB3A7ED0E3A0DD8BEA9 /* Parity */ = {
-			isa = PBXGroup;
-			children = (
-				9342DC7C8102E170EB328AE1E863878A /* ParityJourneys.swift */,
-			);
-			name = Parity;
-			path = Parity;
 			sourceTree = "<group>";
 		};
 		4DBF241CF873523D3C61E5E4CEA37FFE /* generated */ = {
@@ -928,29 +891,6 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
-		5852847040BC9C41CFE1AC9C2F62A44D /* Support */ = {
-			isa = PBXGroup;
-			children = (
-				4E9E10029F28031D3D8192D081E70140 /* DuoHinge.swift */,
-				6B9E4A708FE37F36BF7E259C6C166D2C /* JourneyAccounts.swift */,
-				FCB5BB9A879C546DC19E2CF8E7F5DF53 /* JourneyApp.swift */,
-				4D6CD2B750FE05E9653092FA91B9177C /* JourneyCopy.swift */,
-				2EFDD21E39123089AB4206EB670DCE58 /* JourneyID.swift */,
-				5469C651382A25AF5DF23C9B2B4CF234 /* JourneyLayoutChange.swift */,
-				E7AEF6292F1C8DBE9FB8B87A03B87E87 /* JourneyQA.swift */,
-				D98289C9860D66F207B45008F1F8D11E /* JourneyQAClient.swift */,
-				7D5470E44148998E20FED43F94F80D69 /* JourneyRecipes.swift */,
-				6A32E956FF5D9F7702A5AD427FA81403 /* JourneySelfHostedServer.swift */,
-				02BE9386DC3C5EE2E6CE318CF3585CE0 /* JourneyTestCase.swift */,
-				3272FAB9FE356B6B62A01192233B9DFB /* JourneyTruncation.swift */,
-				141F188A889242CB5CD975CC8C586DD4 /* JourneyWindows.swift */,
-				531545F48A3A7D49FA341237FB98B861 /* ParityCapture.swift */,
-				43DF83F765FF4431823739F19D2506F6 /* VerifyAfterRelaunch.swift */,
-			);
-			name = Support;
-			path = Support;
-			sourceTree = "<group>";
-		};
 		5CEC7907A1E07F8B138170C59A17A93B = {
 			isa = PBXGroup;
 			children = (
@@ -969,6 +909,15 @@
 			);
 			name = Auth;
 			path = Auth;
+			sourceTree = "<group>";
+		};
+		6EDD668EB8A500D673C0271C7FB0DF67 /* Parity */ = {
+			isa = PBXGroup;
+			children = (
+				49F00059581E6473D7B0C31152B02EC0 /* ParityJourneys.swift */,
+			);
+			name = Parity;
+			path = Parity;
 			sourceTree = "<group>";
 		};
 		6F7238DF3231586EDED1A169C62988FA /* Sources */ = {
@@ -1002,28 +951,25 @@
 			path = UITests;
 			sourceTree = "<group>";
 		};
-		7BE9E47BA8D7E29E62BA2FE88C0AAE98 /* Journeys */ = {
+		75596CFA1002A19D3F760F7196FC0EAF /* Window */ = {
 			isa = PBXGroup;
 			children = (
-				9DDBC4CB2D362030DF980F1ADF32859B /* CookbooksJourney.swift */,
-				89EEEFB5CE1681ECEBCC9FFEAE374665 /* CookSyncJourney.swift */,
-				FB564527937BF583D609EB5693E5B8F0 /* Duo */,
-				CBBBC94047CD39E3B366A760652DD41B /* EditorJourney.swift */,
-				493C2CC185791CB3A7ED0E3A0DD8BEA9 /* Parity */,
-				4C0110DC8B5732BEAFE41FFB873E61E8 /* RecipesJourney.swift */,
-				243EE430544ED64D7FF8AB7C0A54B32D /* RemindersJourney.swift */,
-				3ECB7A27D60DB32A5A087D5627696E5D /* SelfHosted */,
-				A1637D64D13D7DDDA51C3251C9459C0E /* SignInJourney.swift */,
-				3067C7DB3B43F5C3A4A3F2251390889A /* Siri */,
-				5852847040BC9C41CFE1AC9C2F62A44D /* Support */,
-				65248CC7CCB7D36A0B759E295EC46A99 /* TabletopJourney.swift */,
-				370217DEC31DF454327C9AA3BC406BCC /* TwoPhones */,
-				90B86D44B6721868BEA4DDB2D2D0E3E2 /* VoiceJourney.swift */,
-				B54967D3B7AEE04F33A8E39E5EC9B6DD /* Wide */,
-				3029D592EB2570257A68F230F546DE95 /* Window */,
+				5CD79362FB191D762B595382114E3F41 /* WindowWidthJourney.swift */,
 			);
-			name = Journeys;
-			path = Journeys;
+			name = Window;
+			path = Window;
+			sourceTree = "<group>";
+		};
+		7A8B9E1055DCE4283295714AB0ED2958 /* Duo */ = {
+			isa = PBXGroup;
+			children = (
+				371296CC57031F52AE03A5FEB6896A26 /* DuoCanonicalScreensJourney.swift */,
+				51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */,
+				693B482CEBF22DA18F0554A04C6EBDEB /* DuoFoldKeepsWorkJourney.swift */,
+				06D655937B3D5387AA2E2D72D3735F2A /* DuoJourney.swift */,
+			);
+			name = Duo;
+			path = Duo;
 			sourceTree = "<group>";
 		};
 		7E32AC9D8534C37A830C6152CC3CF29A /* Shared */ = {
@@ -1135,6 +1081,15 @@
 			path = iOS;
 			sourceTree = "<group>";
 		};
+		AB7BCDE33D49ACFBC12A17FC98783FC0 /* TwoPhones */ = {
+			isa = PBXGroup;
+			children = (
+				701913E9604129FBFCDC57646B4C826E /* TwoPhonesJourney.swift */,
+			);
+			name = TwoPhones;
+			path = TwoPhones;
+			sourceTree = "<group>";
+		};
 		AEC98D78A1F37C10112256DA8ABA96D7 /* macOS */ = {
 			isa = PBXGroup;
 			children = (
@@ -1154,22 +1109,28 @@
 			path = Apps;
 			sourceTree = "<group>";
 		};
-		B457A605DDA28683708C3B2398301986 /* Support */ = {
+		B2E8165564CFD6C7D3033F21B0A6FE8C /* Journeys */ = {
 			isa = PBXGroup;
 			children = (
-				468033702881376515F27842AB02E811 /* JourneyIntents.swift */,
+				8BC0DDC0ED9FF8256E425C0F94EA9ED5 /* CookbooksJourney.swift */,
+				712822F737D04D598CC36C4CE5D5A722 /* CookSyncJourney.swift */,
+				7A8B9E1055DCE4283295714AB0ED2958 /* Duo */,
+				E8E3AFAF24571756BFBD2B293D70008C /* EditorJourney.swift */,
+				6EDD668EB8A500D673C0271C7FB0DF67 /* Parity */,
+				3AB127ACA7085933599B5FB749A68921 /* RecipesJourney.swift */,
+				A5719F9FE8E67351290F5A78E43AE841 /* RemindersJourney.swift */,
+				F52B448D5EFC1CF722C1D34E92A13D11 /* SelfHosted */,
+				99693F82F4048B40E8D7D425DF4A2D25 /* SignInJourney.swift */,
+				D94CFCA86CB00B9F1D9E26A531AA390D /* Siri */,
+				DA2FD8C32491405F06F106EAC34AC348 /* Support */,
+				3A68C3ADC085EBE875B0E4949BB0630E /* TabletopJourney.swift */,
+				AB7BCDE33D49ACFBC12A17FC98783FC0 /* TwoPhones */,
+				FB2EA75264C870C3E01AC45FF8542C99 /* VoiceJourney.swift */,
+				16F7FC22A20DD7087C2DCCB61BA4E9D5 /* Wide */,
+				75596CFA1002A19D3F760F7196FC0EAF /* Window */,
 			);
-			name = Support;
-			path = Support;
-			sourceTree = "<group>";
-		};
-		B54967D3B7AEE04F33A8E39E5EC9B6DD /* Wide */ = {
-			isa = PBXGroup;
-			children = (
-				FC76CA97AB1E98A23D7D3F7BF7C70A76 /* SpreadJourney.swift */,
-			);
-			name = Wide;
-			path = Wide;
+			name = Journeys;
+			path = Journeys;
 			sourceTree = "<group>";
 		};
 		C83879F8A1EBBB25B1085C6DE5FF1516 /* Shared */ = {
@@ -1180,6 +1141,39 @@
 			);
 			name = Shared;
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		D94CFCA86CB00B9F1D9E26A531AA390D /* Siri */ = {
+			isa = PBXGroup;
+			children = (
+				AA2E95B4232EF2C1500B763AA9318CC6 /* SiriJourney.swift */,
+				F33E81150AD2DB078A54F549FE626748 /* Support */,
+			);
+			name = Siri;
+			path = Siri;
+			sourceTree = "<group>";
+		};
+		DA2FD8C32491405F06F106EAC34AC348 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				864867568BEA90A853E4DD4E7C4B44B5 /* DuoHinge.swift */,
+				FCAED90E7BC5D7EFDEEF64BE185FC870 /* JourneyAccounts.swift */,
+				2827F220F21A2CD0377DA97DC4AEE1D0 /* JourneyApp.swift */,
+				FB651DA2AA8830F5DF3B506EB1585060 /* JourneyCopy.swift */,
+				C32DAC3A7021FE0E26728AEB222F9D37 /* JourneyID.swift */,
+				324C93CF6FF1F978B154B3EC2FF47989 /* JourneyLayoutChange.swift */,
+				3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */,
+				196550C68F46C32CDB318CE5B29B60E4 /* JourneyQAClient.swift */,
+				AD7C6D7BF57170BC093F8F81B4F872F8 /* JourneyRecipes.swift */,
+				CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */,
+				2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */,
+				A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */,
+				9032BB4712C23FB6DD7AB438932E9A99 /* JourneyWindows.swift */,
+				A44CEC241B3D09412A95A516BE534921 /* ParityCapture.swift */,
+				5AE836B98E2FC346EB69CDF8E70206AA /* VerifyAfterRelaunch.swift */,
+			);
+			name = Support;
+			path = Support;
 			sourceTree = "<group>";
 		};
 		E9991EA5F1CBC51053106B578811EACB /* Fonts */ = {
@@ -1244,6 +1238,24 @@
 			path = Widget;
 			sourceTree = "<group>";
 		};
+		F33E81150AD2DB078A54F549FE626748 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				A81948BAE586632AB142C624D063B522 /* JourneyIntents.swift */,
+			);
+			name = Support;
+			path = Support;
+			sourceTree = "<group>";
+		};
+		F52B448D5EFC1CF722C1D34E92A13D11 /* SelfHosted */ = {
+			isa = PBXGroup;
+			children = (
+				0FAAFCA26B1A40A9B4AD192A8F17048D /* SelfHostedServerJourney.swift */,
+			);
+			name = SelfHosted;
+			path = SelfHosted;
+			sourceTree = "<group>";
+		};
 		F6946BF02E0AB2ACE1E6070F842A4AD7 /* Design */ = {
 			isa = PBXGroup;
 			children = (
@@ -1255,18 +1267,6 @@
 			);
 			name = Design;
 			path = Design;
-			sourceTree = "<group>";
-		};
-		FB564527937BF583D609EB5693E5B8F0 /* Duo */ = {
-			isa = PBXGroup;
-			children = (
-				312AD5A4D2483AF90CD105F62855582F /* DuoCanonicalScreensJourney.swift */,
-				51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */,
-				BF9A56B67B94E15C9F18341A1DD28A17 /* DuoFoldKeepsWorkJourney.swift */,
-				5D08D4751BD9142DE7B9CBF5E77319CC /* DuoJourney.swift */,
-			);
-			name = Duo;
-			path = Duo;
 			sourceTree = "<group>";
 		};
 		FBAD343370458B05620D50AB380BEF8A /* OS X */ = {
@@ -1293,7 +1293,7 @@
 			);
 			name = "Spoonjoy macOS";
 			packageProductDependencies = (
-				828565729C801561AED3973E67D3CB6F /* OuroHX */,
+				D95DFDEAAA8369A09ACEA70F0E93E21E /* OuroHX */,
 				65AB883A2590E9AFFC68CBF5C5CAE55C /* SpoonjoyCore */,
 			);
 			productName = "Spoonjoy macOS";
@@ -1314,7 +1314,7 @@
 			);
 			name = SpoonjoyCookTimerWidget;
 			packageProductDependencies = (
-				ABC65A1EB65B0AF0816E7E27D9271B65 /* OuroHX */,
+				2B2E37D19D4CDF4EE30D864DEAC290FA /* OuroHX */,
 			);
 			productName = SpoonjoyCookTimerWidget;
 			productReference = F5816F7756590A0F5423BE9985769037 /* SpoonjoyCookTimerWidget.appex */;
@@ -1356,21 +1356,21 @@
 			);
 			name = SpoonjoyShoppingUITests;
 			packageProductDependencies = (
-				38176883F743D9397F32C1B651A74358 /* OuroFeel */,
-				19F90F8B33F752C4BC84E2E10699E32A /* OuroFeelRecorderInjectable */,
+				6D25F9D2241387AF15538512C299AB41 /* OuroFeel */,
+				C1C63F8195F223867BC95CDA82CD3242 /* OuroFeelRecorderInjectable */,
 				96F018718DAF21A3CD2A46A7D06D8476 /* SpoonjoyCore */,
 			);
 			productName = SpoonjoyShoppingUITests;
 			productReference = 3EC586817043257267BD48CFDD53C065 /* SpoonjoyShoppingUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
-		6ECE5D6D3BF2B25905DDE43E0DE8654E /* SpoonjoyDuoJourneys */ = {
+		88329C9FBE23D05E6240483972E21A5A /* SpoonjoyDuoJourneys */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 9DCDA1604133A4EDD12040BBCA6C0239 /* Build configuration list for PBXNativeTarget "SpoonjoyDuoJourneys" */;
+			buildConfigurationList = 8686941D1FD88D4770CB062C24CE589C /* Build configuration list for PBXNativeTarget "SpoonjoyDuoJourneys" */;
 			buildPhases = (
-				F786DE90A6DA379B58C1C60F49E37456 /* Sources */,
-				F65938701305661155FFBF5502BD281B /* Frameworks */,
-				978211322CAE2269FAC34C682FF71A57 /* Resources */,
+				49DF23F882C947559EEADB619BC3B0AE /* Sources */,
+				E2C9B81E701D6C397CDA03FFB2E692CA /* Frameworks */,
+				CEF65CDC89E99051F54E6681C94FA80C /* Resources */,
 			);
 			buildRules = (
 			);
@@ -1379,7 +1379,7 @@
 			);
 			name = SpoonjoyDuoJourneys;
 			packageProductDependencies = (
-				A8A360C2B306FBAE5B5E8580D710514A /* SpoonjoyCore */,
+				B0F3FFA0B89CA2BB198024077713857C /* SpoonjoyCore */,
 			);
 			productName = SpoonjoyDuoJourneys;
 			productReference = 7F2D7793A1CB1082BA934A4A2CD1C75C /* SpoonjoyDuoJourneys.xctest */;
@@ -1443,7 +1443,7 @@
 			);
 			name = "Spoonjoy iOS";
 			packageProductDependencies = (
-				C3783383FCFBE84F277332AA3284B1B3 /* OuroHX */,
+				E8AE995B47A09D47163AA59FD786C719 /* OuroHX */,
 				E9FEEAA0E1F48455053DC5B43740214A /* SpoonjoyCore */,
 			);
 			productName = "Spoonjoy iOS";
@@ -1486,7 +1486,7 @@
 			);
 			name = SpoonjoyTwoPhonesJourneys;
 			packageProductDependencies = (
-				C4D8EEEC6433973A9F7867F7C497AEBE /* OuroHXTesting */,
+				AE7137C5518A3BB6CB0BA73440D90405 /* OuroHXTesting */,
 				F1C18BD4BEAD04E7990748E85FD4294F /* SpoonjoyCore */,
 			);
 			productName = SpoonjoyTwoPhonesJourneys;
@@ -1556,7 +1556,7 @@
 			minimizedProjectReferenceProxies = 0;
 			packageReferences = (
 				C69F5D0E78DB5B4B52CB311BEE826AC6 /* XCLocalSwiftPackageReference "." */,
-				F54CBD0B184A6F5D09FC419D22024CDC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */,
+				4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 186DFD53487DA9B6407A842F47CF6DC0 /* Products */;
@@ -1566,7 +1566,7 @@
 				B0ACE73F173DD44A4AD975E29A4E9C94 /* Spoonjoy iOS */,
 				05E90DF421AB89183CA74B96668E3D60 /* Spoonjoy macOS */,
 				1C5FA16753F190303D0152379879585B /* SpoonjoyCookTimerWidget */,
-				6ECE5D6D3BF2B25905DDE43E0DE8654E /* SpoonjoyDuoJourneys */,
+				88329C9FBE23D05E6240483972E21A5A /* SpoonjoyDuoJourneys */,
 				8E947ECF5B65562C95D81E0246DBD9D7 /* SpoonjoyJourneys */,
 				AF61CF423906954DD171F1CBD0B0016F /* SpoonjoyParityJourneys */,
 				59DA94E4704E82388E4D4889F6DE21C2 /* SpoonjoySelfHostedJourneys */,
@@ -1669,14 +1669,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		978211322CAE2269FAC34C682FF71A57 /* Resources */ = {
+		B638A17A59C89C996860A467888485F2 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B638A17A59C89C996860A467888485F2 /* Resources */ = {
+		CEF65CDC89E99051F54E6681C94FA80C /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -1808,6 +1808,33 @@
 				FC026EE5B58C504F107D018C650A75B4 /* SpoonjoyCookTimerLiveActivity.swift in Sources */,
 				46394053810B5AC5D67F53CB92D33C61 /* SpoonjoyCookTimerWidgetBundle.swift in Sources */,
 				0FFC2D8DD0006A3516575D0C82431C4F /* SpoonjoyFonts.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		49DF23F882C947559EEADB619BC3B0AE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C0BE22676F17CA7C0802E7C181EE43BB /* DuoCanonicalScreensJourney.swift in Sources */,
+				12F286998B52DB264AF8841C8790476D /* DuoFoldKeepsPlaceJourney.swift in Sources */,
+				5C647F72994D4C5D283553BDC8D9D193 /* DuoFoldKeepsWorkJourney.swift in Sources */,
+				B07AD085F65147BB5E14C39942F5C684 /* DuoHinge.swift in Sources */,
+				39530778606D2FF7E196356D542E32D6 /* DuoJourney.swift in Sources */,
+				0AE112E07F1AF32BB4F3BD7AB34314F0 /* JourneyAccounts.swift in Sources */,
+				5044BBA55172C8BB69E28F04C0CFBBCA /* JourneyApp.swift in Sources */,
+				2C840F4A5F5605C6BC62AE7E26EB56F0 /* JourneyCopy.swift in Sources */,
+				445FE9946CC94A4AC054B68C0B8676B5 /* JourneyID.swift in Sources */,
+				EDFCD47834DBDF037CB2283C686DB6DE /* JourneyLayoutChange.swift in Sources */,
+				939DF3D594C4628618DAC70264DD0E59 /* JourneyQA.swift in Sources */,
+				1B9BFDFB6EFD4F72FF97EC244FA81E5D /* JourneyQAClient.swift in Sources */,
+				CB2282B0933CD95C3B26F4B84D1E7782 /* JourneyRecipes.swift in Sources */,
+				4244C1E97B14C76BF331D5A165B1D964 /* JourneySelfHostedServer.swift in Sources */,
+				121D5CCCB6765E470C5BBB9B062A811E /* JourneyTestCase.swift in Sources */,
+				C28874638146532D627DFE03F5535F4A /* JourneyTruncation.swift in Sources */,
+				D688A7210C1FFC67A770A9893D739B63 /* JourneyWindows.swift in Sources */,
+				6048AE44456317A386CB61F6E82C112F /* LayoutAuditCollector.swift in Sources */,
+				C05473B0D25B8F675A1A9A43679A580B /* ParityCapture.swift in Sources */,
+				6993E253611D0B70E3E264DC800DDE7D /* VerifyAfterRelaunch.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2095,33 +2122,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		F786DE90A6DA379B58C1C60F49E37456 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				F669E988EF5A9C2518473461CBDD9DCA /* DuoCanonicalScreensJourney.swift in Sources */,
-				12F286998B52DB264AF8841C8790476D /* DuoFoldKeepsPlaceJourney.swift in Sources */,
-				CAF5D97666DC0357CFC47118F88B1B28 /* DuoFoldKeepsWorkJourney.swift in Sources */,
-				B07AD085F65147BB5E14C39942F5C684 /* DuoHinge.swift in Sources */,
-				8493BBD9753983A50C2F565D33D998C9 /* DuoJourney.swift in Sources */,
-				0AE112E07F1AF32BB4F3BD7AB34314F0 /* JourneyAccounts.swift in Sources */,
-				5044BBA55172C8BB69E28F04C0CFBBCA /* JourneyApp.swift in Sources */,
-				2C840F4A5F5605C6BC62AE7E26EB56F0 /* JourneyCopy.swift in Sources */,
-				445FE9946CC94A4AC054B68C0B8676B5 /* JourneyID.swift in Sources */,
-				EDFCD47834DBDF037CB2283C686DB6DE /* JourneyLayoutChange.swift in Sources */,
-				939DF3D594C4628618DAC70264DD0E59 /* JourneyQA.swift in Sources */,
-				1B9BFDFB6EFD4F72FF97EC244FA81E5D /* JourneyQAClient.swift in Sources */,
-				CB2282B0933CD95C3B26F4B84D1E7782 /* JourneyRecipes.swift in Sources */,
-				4244C1E97B14C76BF331D5A165B1D964 /* JourneySelfHostedServer.swift in Sources */,
-				121D5CCCB6765E470C5BBB9B062A811E /* JourneyTestCase.swift in Sources */,
-				C28874638146532D627DFE03F5535F4A /* JourneyTruncation.swift in Sources */,
-				D688A7210C1FFC67A770A9893D739B63 /* JourneyWindows.swift in Sources */,
-				6CD4AAC36021DFAC6ACE3A9437E5CFF2 /* LayoutAuditCollector.swift in Sources */,
-				C05473B0D25B8F675A1A9A43679A580B /* ParityCapture.swift in Sources */,
-				6993E253611D0B70E3E264DC800DDE7D /* VerifyAfterRelaunch.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -2310,6 +2310,24 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
+		};
+		20A2D79C9DFAFE64AE18C0ADCE5B3BFE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.spoonjoy.duo-journeys";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TEST_TARGET_NAME = "Spoonjoy iOS";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
 		};
 		220F35E74C106D06476DCDF05583F0DF /* BootstrapDebug */ = {
 			isa = XCBuildConfiguration;
@@ -2576,24 +2594,6 @@
 			};
 			name = Debug;
 		};
-		6C1185697F807C7BB1B9CDDE248FC61A /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CLANG_ENABLE_OBJC_WEAK = NO;
-				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = "app.spoonjoy.duo-journeys";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
-				SWIFT_VERSION = 6.0;
-				TEST_TARGET_NAME = "Spoonjoy iOS";
-				VALIDATE_PRODUCT = YES;
-			};
-			name = Release;
-		};
 		76066B32FA44440BF2E7AB70C64823B2 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -2698,23 +2698,6 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = "app.spoonjoy.wide-journeys";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
-				SWIFT_VERSION = 6.0;
-				TEST_TARGET_NAME = "Spoonjoy iOS";
-			};
-			name = BootstrapDebug;
-		};
-		8EC828FB866E4FEA45B891B21262A323 /* BootstrapDebug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CLANG_ENABLE_OBJC_WEAK = NO;
-				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = "app.spoonjoy.duo-journeys";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
@@ -2835,23 +2818,6 @@
 			};
 			name = BootstrapDebug;
 		};
-		9CA3B9290A98BFCD0C7D4FDF66606765 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CLANG_ENABLE_OBJC_WEAK = NO;
-				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
-				LM_SKIP_METADATA_EXTRACTION = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = "app.spoonjoy.duo-journeys";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
-				SWIFT_VERSION = 6.0;
-				TEST_TARGET_NAME = "Spoonjoy iOS";
-			};
-			name = Debug;
-		};
 		A4BD6DE7251C7B8DCB76D1943A6D25CC /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -2869,6 +2835,23 @@
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
+		};
+		A5BB2522E50A789557EB96EC79563CAE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.spoonjoy.duo-journeys";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TEST_TARGET_NAME = "Spoonjoy iOS";
+			};
+			name = Debug;
 		};
 		A90C7DBAB0663DE3B38DFD48DB004EF3 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -2956,6 +2939,23 @@
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
+		};
+		B933160630B47AA71C7CB8DAA248AAD4 /* BootstrapDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.spoonjoy.duo-journeys";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TEST_TARGET_NAME = "Spoonjoy iOS";
+			};
+			name = BootstrapDebug;
 		};
 		C49FEAC82357AC998A2B00CD667449CA /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -3152,6 +3152,16 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		8686941D1FD88D4770CB062C24CE589C /* Build configuration list for PBXNativeTarget "SpoonjoyDuoJourneys" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B933160630B47AA71C7CB8DAA248AAD4 /* BootstrapDebug */,
+				A5BB2522E50A789557EB96EC79563CAE /* Debug */,
+				20A2D79C9DFAFE64AE18C0ADCE5B3BFE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		92F4928959FCBBF87E6F17B3B5968302 /* Build configuration list for PBXNativeTarget "Spoonjoy iOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -3168,16 +3178,6 @@
 				CFA2540581064AA2362AD76F404081A8 /* BootstrapDebug */,
 				FBB3340AEADD6E4FD58724B5F35558E9 /* Debug */,
 				316A4221FD7BABC8594327C73B67FB3E /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		9DCDA1604133A4EDD12040BBCA6C0239 /* Build configuration list for PBXNativeTarget "SpoonjoyDuoJourneys" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				8EC828FB866E4FEA45B891B21262A323 /* BootstrapDebug */,
-				9CA3B9290A98BFCD0C7D4FDF66606765 /* Debug */,
-				6C1185697F807C7BB1B9CDDE248FC61A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -3252,7 +3252,7 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		F54CBD0B184A6F5D09FC419D22024CDC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */ = {
+		4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/ourostack/ouro-ui-apple.git";
 			requirement = {
@@ -3268,20 +3268,15 @@
 			package = C69F5D0E78DB5B4B52CB311BEE826AC6 /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
 		};
-		19F90F8B33F752C4BC84E2E10699E32A /* OuroFeelRecorderInjectable */ = {
+		2B2E37D19D4CDF4EE30D864DEAC290FA /* OuroHX */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F54CBD0B184A6F5D09FC419D22024CDC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
-			productName = OuroFeelRecorderInjectable;
+			package = 4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroHX;
 		};
 		2D5CA25A9FF7D0FE2EACB939DFA9562B /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = C69F5D0E78DB5B4B52CB311BEE826AC6 /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
-		};
-		38176883F743D9397F32C1B651A74358 /* OuroFeel */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = F54CBD0B184A6F5D09FC419D22024CDC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
-			productName = OuroFeel;
 		};
 		65AB883A2590E9AFFC68CBF5C5CAE55C /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -3298,10 +3293,10 @@
 			package = C69F5D0E78DB5B4B52CB311BEE826AC6 /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
 		};
-		828565729C801561AED3973E67D3CB6F /* OuroHX */ = {
+		6D25F9D2241387AF15538512C299AB41 /* OuroFeel */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F54CBD0B184A6F5D09FC419D22024CDC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
-			productName = OuroHX;
+			package = 4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroFeel;
 		};
 		94737E55C3FE01A8BF41C1E482F634FC /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -3313,30 +3308,35 @@
 			package = C69F5D0E78DB5B4B52CB311BEE826AC6 /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
 		};
-		A8A360C2B306FBAE5B5E8580D710514A /* SpoonjoyCore */ = {
+		AE7137C5518A3BB6CB0BA73440D90405 /* OuroHXTesting */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroHXTesting;
+		};
+		B0F3FFA0B89CA2BB198024077713857C /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = C69F5D0E78DB5B4B52CB311BEE826AC6 /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
-		};
-		ABC65A1EB65B0AF0816E7E27D9271B65 /* OuroHX */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = F54CBD0B184A6F5D09FC419D22024CDC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
-			productName = OuroHX;
 		};
 		BA608801AEC5EC55675BBD3057579E3C /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = C69F5D0E78DB5B4B52CB311BEE826AC6 /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
 		};
-		C3783383FCFBE84F277332AA3284B1B3 /* OuroHX */ = {
+		C1C63F8195F223867BC95CDA82CD3242 /* OuroFeelRecorderInjectable */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F54CBD0B184A6F5D09FC419D22024CDC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			package = 4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroFeelRecorderInjectable;
+		};
+		D95DFDEAAA8369A09ACEA70F0E93E21E /* OuroHX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
 			productName = OuroHX;
 		};
-		C4D8EEEC6433973A9F7867F7C497AEBE /* OuroHXTesting */ = {
+		E8AE995B47A09D47163AA59FD786C719 /* OuroHX */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F54CBD0B184A6F5D09FC419D22024CDC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
-			productName = OuroHXTesting;
+			package = 4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroHX;
 		};
 		E9FEEAA0E1F48455053DC5B43740214A /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
