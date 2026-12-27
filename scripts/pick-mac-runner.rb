@@ -12,7 +12,7 @@
 # 15 minutes here (run 52056359957), so the next run's App bundle can still wait.
 #
 # On a push to main it first asks whether the merge queue already passed every required check on this very commit, as it had
-# for all 59 pushes from 24 to 27 December 2026. Then it answers "tested" and the Mac jobs skip: repeating them took 15 hours of
+# for all 74 pushes from 24 to 27 December 2026. Then it answers "tested" and the Mac jobs skip: repeating them took 15 hours of
 # hosted Macs a day and held each TestFlight build back 53 minutes at the median. Any doubt runs them.
 #
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
