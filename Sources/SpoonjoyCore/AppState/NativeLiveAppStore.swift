@@ -2204,7 +2204,7 @@ public final class NativeLiveAppStore: ObservableObject {
             // A failed first load has nothing to keep on screen: it shows the sync-failed screen with a retry,
             // and that retry shows the loading screen as feedback. A failure after content loaded keeps it.
             let content = currentContentState
-            return !content.recipes.isEmpty || !content.cookbooks.isEmpty || !(content.shoppingList?.items.isEmpty ?? true)
+            return !content.recipes.isEmpty || !content.cookbooks.isEmpty || !(content.shoppingList?.items.isEmpty ?? true) || content.households?.all.isEmpty == false
         default:
             return true
         }
@@ -2418,7 +2418,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func hasKitchenContent(_ content: NativeShellContentState) -> Bool {
-        !content.recipes.isEmpty || !content.cookbooks.isEmpty || !(content.shoppingList?.activeItems.isEmpty ?? true)
+        !content.recipes.isEmpty || !content.cookbooks.isEmpty || !(content.shoppingList?.activeItems.isEmpty ?? true) || content.households?.all.isEmpty == false
     }
 
     /// Shows the kitchen saved for the restored account when nothing is on screen yet. Returns true when it did.
@@ -2447,7 +2447,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     return false
                 }
                 let cached = try await restoreFromCache(authSessionState: restoredAuthState)
-                guard !cached.recipes.isEmpty || !cached.cookbooks.isEmpty || !(cached.shoppingList?.items.isEmpty ?? true) else {
+                guard !cached.recipes.isEmpty || !cached.cookbooks.isEmpty || !(cached.shoppingList?.items.isEmpty ?? true) || cached.households?.all.isEmpty == false else {
                     return false
                 }
                 apply(Self.cachedLaunchState(for: cached))
@@ -2749,7 +2749,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 organizers: currentContentState.organizers.map { $0.applying(mutations) },
                 shoppingList: optimisticShoppingList,
                 mealPlan: mutations.reduce(currentContentState.mealPlan) { plan, mutation in mutation.applying(to: plan) },
-                households: mutations.compactMap(\.householdChange).reduce(currentContentState.households) { $0?.applying($1) },
+                households: mutations.reduce(currentContentState.households) { households, mutation in households?.applying(mutation) },
                 queuedMutations: nextQueue.mutations,
                 offlineIndicatorState: indicator
             )))
@@ -2971,7 +2971,10 @@ public final class NativeLiveAppStore: ObservableObject {
             )),
             configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken),
             accountID: accountID,
-            environment: cacheEnvironment
+            environment: cacheEnvironment,
+            isSignedIn: { @MainActor [self] in
+                (try? await dependencies.authSessionRepository.restoreState()).flatMap(trustedAccountID(for:)) == accountID
+            }
         )
     }
 
@@ -2987,8 +2990,12 @@ public final class NativeLiveAppStore: ObservableObject {
         guard snapshot.accountID == trustedAccountID(for: currentContentState.authSessionState) else {
             return
         }
+        let households = HouseholdSync.shown(in: snapshot)
+        guard households != currentContentState.households || snapshot.queue.mutations != queuedBefore else {
+            return
+        }
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
-            households: HouseholdSync.shown(in: snapshot),
+            households: households,
             queuedMutations: snapshot.queue.mutations
         )))
         let waiting = { (queue: [NativeQueuedMutation]) in queue.filter { $0.householdChange != nil } }
@@ -3418,6 +3425,8 @@ public final class NativeLiveAppStore: ObservableObject {
                 currentContentState = contentLeaving
             }
             await purgeLocalAccountData()
+            // They hold what other people wrote. After the session is gone, so a read still on its way saves nothing.
+            try? await HouseholdSync.forget(on: dependencies.syncStore)
             if let failure {
                 throw failure
             }
