@@ -229,7 +229,7 @@ public struct KitchenOrganizers: Codable, Equatable, Sendable {
     /// The API takes each kind's whole list, by name. Only the kinds that change are sent. The key names the version the
     /// request was built from: a retry after a lost answer finds the change made and sends nothing, and one built from
     /// another version is another request to the server.
-    func request(making change: RecipeOrganizerChange, on recipeID: String, clientMutationID: String) throws -> APIRequestBuilder? {
+    public func request(making change: RecipeOrganizerChange, on recipeID: String, clientMutationID: String) throws -> APIRequestBuilder? {
         let before = organizers(on: recipeID)
         let after = applying(change, to: recipeID).organizers(on: recipeID)
         let changedKinds = OrganizerKind.allCases.filter { kind in

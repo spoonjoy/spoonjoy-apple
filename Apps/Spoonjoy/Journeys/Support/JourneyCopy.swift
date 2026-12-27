@@ -2,6 +2,8 @@ import SpoonjoyCore
 
 /// User-visible copy that journeys assert. Anything else is found by `JourneyID`.
 enum JourneyCopy {
+    /// The page's status while one change hasn't been sent (OfflineStatusView).
+    static let oneChangeWaiting = "1 change waiting to sync"
     /// The confirmation dialog button that signs out.
     static let signOutConfirm = "Sign Out"
     /// The sign-in screen's welcome (`SignedOutSetupView`), which the Duo's fold check must read.
