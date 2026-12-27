@@ -153,14 +153,20 @@ public enum CookingNowBoard {
     }
 
     /// This device's cook progress as rows, for recipes the kitchen knows. Progress that never left the first step
-    /// with nothing checked or done is not cooking yet, and a finished cook is over. A row counts the step outputs the
+    /// with nothing checked or done is not cooking yet, unless one of its timers was started (`timedCooks`), and a
+    /// finished cook is over. Starting a timer touches the cook, as a check does. A row counts the step outputs the
     /// recipe uses along with its ingredients, as the server does, so everything is checked only when both are.
-    public static func localEntries(progress: [String: CookModeProgress], recipes: [Recipe]) -> [CookingNowEntry] {
+    public static func localEntries(
+        progress: [String: CookModeProgress],
+        recipes: [Recipe],
+        timedCooks: [String: Date] = [:]
+    ) -> [CookingNowEntry] {
         let recipesByID = Dictionary(recipes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return progress.values.compactMap { progress -> CookingNowEntry? in
+            let timedAt = timedCooks[progress.recipeID]
             guard let recipe = recipesByID[progress.recipeID],
                   let touchedAt = date(progress.updatedAt) ?? date(progress.startedAt),
-                  progress.hasStarted, !progress.isFinished else {
+                  progress.hasStarted || timedAt != nil, !progress.isFinished else {
                 return nil
             }
             return CookingNowEntry(
@@ -172,7 +178,7 @@ public enum CookingNowBoard {
                 stepCount: progress.stepIDs.count,
                 checkedCount: progress.checkedIngredientIDs.count + progress.checkedStepOutputUseIDs.count,
                 totalCount: progress.ingredientIDs.count + progress.stepOutputUseIDs.count,
-                lastTouchedAt: touchedAt
+                lastTouchedAt: max(touchedAt, timedAt ?? touchedAt)
             )
         }
     }
@@ -201,12 +207,14 @@ public enum CookingNowBoard {
     /// The rows to show, newest first. For a recipe both lists hold, the one touched last wins and keeps any timers the
     /// server reported. A row only this device has is kept unless a server list read after it was touched left it out,
     /// which means the server cleared it (Clear progress, a logged cook, or another device's rules). A server row last
-    /// touched before the cook ended here is the ended cook, read before the server heard.
+    /// touched before the cook ended here is the ended cook, read before the server heard. The server is never told of
+    /// timers, so its list says nothing about a cook that is only a started timer, and that row stays.
     public static func merge(
         server: [CookingNowEntry],
         serverFetchedAt: Date?,
         local: [CookingNowEntry],
         ended: [String: Date] = [:],
+        timedCooks: [String: Date] = [:],
         now: Date
     ) -> [CookingNowEntry] {
         let server = server.filter { row in
@@ -218,6 +226,8 @@ public enum CookingNowBoard {
         for entry in local {
             if let known = byRecipe[entry.recipeID] {
                 byRecipe[entry.recipeID] = entry.lastTouchedAt >= known.lastTouchedAt ? entry.carryingTimers(from: known) : known.showingCover(entry.coverURL)
+            } else if timedCooks[entry.recipeID] != nil && entry.stepIndex == 0 && entry.checkedCount == 0 {
+                byRecipe[entry.recipeID] = entry
             } else if serverFetchedAt.map({ entry.lastTouchedAt > $0.addingTimeInterval(-pushAllowance) }) ?? true {
                 byRecipe[entry.recipeID] = entry
             }

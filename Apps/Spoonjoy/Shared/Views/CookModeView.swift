@@ -1253,20 +1253,28 @@ struct CookModeView: View {
 
     /// Sets the step's system alarm unless one already runs for it, so a second tap or a Siri request never sets a second alarm.
     @MainActor private func scheduleSystemTimer(_ timer: CookModeSystemTimerViewModel, step: RecipeStep) async throws -> CookStepTimerStartOutcome {
-        try await CookStepTimers.start(
+        let owner = CookModeSessionCenter.shared.owner
+        let cook = progress.startedAt
+        let outcome = try await CookStepTimers.start(
             timer,
             recipe: recipe,
             step: step,
             owner: CookModeSessionCenter.shared.owner,
+            cook: cook,
             registry: CookModeSessionCenter.shared.stepTimers,
             alarms: CookModeSessionCenter.alarms,
             now: Date.init,
             updateClock: CookModeSessionCenter.shared.updateTimerClock
         )
+        // The timer may be the cook's first touch, so the cook it was started in is saved with it.
+        if case .started = outcome, CookModeSessionCenter.shared.owner == owner, progress.startedAt == cook {
+            progressDidChange(progress)
+        }
+        return outcome
     }
 
     @MainActor private func cancelSystemTimer(step: RecipeStep) throws {
-        try CookStepTimers.cancel(recipe: recipe, step: step, owner: CookModeSessionCenter.shared.owner, registry: CookModeSessionCenter.shared.stepTimers, alarms: CookModeSessionCenter.alarms)
+        try CookStepTimers.cancel(recipe: recipe, step: step, owner: CookModeSessionCenter.shared.owner, registry: CookModeSessionCenter.shared.stepTimers, alarms: CookModeSessionCenter.alarms, now: Date.init, updateClock: CookModeSessionCenter.shared.updateTimerClock)
     }
 
     /// Lets Siri, Shortcuts and the Live Activity drive this screen while it is open.
