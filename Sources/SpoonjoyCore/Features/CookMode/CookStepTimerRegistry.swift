@@ -128,28 +128,26 @@ public final class CookStepTimerRegistry: ObservableObject {
         }
     }
 
-    /// The cook of one recipe signed in: the timers they started before that are theirs under the account. A step the
-    /// account already times keeps that timer.
-    public func transfer(recipeID: String, from: String, to: String) {
-        let steps = runningStepIDs(forRecipe: recipeID, owner: from)
-        update { map in
-            for step in steps {
-                let key = Self.stepKey(owner: to, recipeID: recipeID, stepID: step)
-                if map[key] == nil {
-                    map[key] = map.removeValue(forKey: Self.stepKey(owner: from, recipeID: recipeID, stepID: step))
-                }
-            }
+    /// Gives every timer of `from`'s to `to`, whatever recipe it is for, so whoever is at the device can see it and stop it.
+    /// A step `to` already times keeps that timer, the one set first, and the other alarm is cancelled: a step shows one
+    /// timer, so a second would ring with nothing to stop it. An alarm the system won't cancel stays `from`'s, for the
+    /// next call to try again.
+    public func takeOver(from: String, to: String, cancelAlarm: (UUID) throws -> Void) {
+        let theirs = "\(Self.ownedPrefix)\(Self.encoded(from))/"
+        let taken = "\(Self.ownedPrefix)\(Self.encoded(to))/"
+        guard theirs != taken else {
+            return
         }
-    }
-
-    /// Takes `owner`'s timers out of reach of whoever has that name next: they still ring, but no one sees or stops them here.
-    public func retire(owner: String) {
-        let prefix = "\(Self.ownedPrefix)\(Self.encoded(owner))/"
-        let retired = "\(Self.ownedPrefix)\(Self.encoded("\(owner) \(UUID().uuidString)"))/"
         update { map in
-            map = Dictionary(uniqueKeysWithValues: map.map { key, alarm in
-                (key.hasPrefix(prefix) ? retired + key.dropFirst(prefix.count) : key, alarm)
-            })
+            for (key, alarmID) in map where key.hasPrefix(theirs) {
+                let next = taken + key.dropFirst(theirs.count)
+                if map[next] == nil {
+                    map[next] = alarmID
+                } else if (try? cancelAlarm(alarmID)) == nil {
+                    continue
+                }
+                map[key] = nil
+            }
         }
     }
 
