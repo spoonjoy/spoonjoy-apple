@@ -40,6 +40,10 @@ struct AppStateTests {
         #expect(navigation.selectedRecipeID == "recipe_lemon_pantry_pasta")
         #expect(navigation.isCookModeActive)
 
+        navigation.navigate(to: .plan(week: MealPlanDay(number: 20_000)))
+        #expect(navigation.sidebarSelection == .plan)
+        #expect(!navigation.isCookModeActive)
+
         navigation.navigate(to: .shoppingList)
         #expect(navigation.sidebarSelection == .shoppingList)
         #expect(navigation.selectedRecipeID == nil)
