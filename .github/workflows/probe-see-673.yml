@@ -1,7 +1,7 @@
 name: See the released fixes working (throwaway probe)
 
 # spoonjoy-apple#673. Each release is built from its exact commit on a Mac of its own, and only test files are laid over
-# it. At most two Macs at once. Results are read by a person: nothing here gates anything.
+# it. The jobs take turns in lane c with main's optional checks, so the merge queue's Macs stay free. Results are read by a person: nothing here gates anything.
 on:
   push:
     branches: ['probe/see-673-fixes*']
@@ -17,10 +17,13 @@ jobs:
   see:
     name: ${{ matrix.build }}
     runs-on: xcode-27
+    # Lane c: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-c3
+      queue: max
     timeout-minutes: 290
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         include:
           - build: 272, with every fix
