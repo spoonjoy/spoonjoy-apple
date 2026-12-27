@@ -172,13 +172,13 @@ module Changelog
     fit.zero? && bodies.any? ? bodies.first[0, WHATS_NEW_LIMIT].sub(/\s+\S*\z/, "") : bodies.first(fit).join("\n\n")
   end
 
-  # TestFlight's What to Test, one note for the iPhone and Mac builds of a commit. Tales added by this build come
+  # TestFlight's What to Test for a platform's build, or for both when no platform is given. Tales this build adds come
   # first; the other waiting tales follow (the ones not yet live on every platform they are for), so a tester who
   # skipped a build still sees everything new.
-  def self.testflight_notes(fragments, added_slugs:, subject:)
-    tales = sorted(fragments.select { |f| f.kind == "tale" })
+  def self.testflight_notes(fragments, added_slugs:, subject:, platform: nil)
+    tales = sorted(fragments.select { |f| f.kind == "tale" && (platform.nil? || f.for?(platform)) })
     fresh, earlier = tales.partition { |f| added_slugs.include?(f.slug) }
-    line = ->(f) { "• #{f.testflight}#{f.platforms == PLATFORMS ? '' : " (#{f.platforms.map { |p| p == 'ios' ? 'iPhone and iPad' : 'Mac' }.join(', ')} only)"}" }
+    line = ->(f) { "• #{f.testflight}#{platform || f.platforms == PLATFORMS ? '' : " (#{f.platforms.map { |p| p == 'ios' ? 'iPhone and iPad' : 'Mac' }.join(', ')} only)"}" }
     out = []
     if fresh.empty?
       out << "No change you can see in this build: #{subject.strip}"
@@ -197,6 +197,13 @@ module Changelog
 
   def self.app_path?(path)
     APP_PATHS.any? { |prefix| prefix.end_with?("/") ? path.start_with?(prefix) : path == prefix }
+  end
+
+  # The fragments added or changed, from git diff --name-status --no-renames.
+  def self.added_slugs(name_status)
+    name_status.lines.map { |line| line.chomp.split("\t", 2) }
+               .select { |status, path| %w[A M].include?(status) && fragment_path?(path) }
+               .map { |_, path| File.basename(path, ".md") }
   end
 
   def self.fragment_path?(path)

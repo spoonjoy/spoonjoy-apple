@@ -34,16 +34,16 @@ module TestflightBuilds
   end
 
   # [[platform, build, sha]] of the recorded builds, in the order given (GitHub lists the newest first), skipping any
-  # deployment that isn't one.
+  # deployment that isn't one. No filter_map: the Swift tests run this with macOS's own Ruby 2.6.
   def builds(deployments)
-    deployments.filter_map do |deployment|
+    deployments.map do |deployment|
       payload = deployment["payload"]
       payload = parse(payload) if payload.is_a?(String)
       next unless payload.is_a?(Hash) && deployment["task"] == TASK
 
       platform, build, sha = payload["platform"], payload["build"], deployment["sha"].to_s
       [platform, build, sha] if PLATFORMS.include?(platform) && build.is_a?(Integer) && build.positive? && sha.match?(SHA)
-    end
+    end.compact
   end
 
   # [tags to make as [tag, sha], warnings], given the recorded builds and the clone's tags as { tag => sha }.
