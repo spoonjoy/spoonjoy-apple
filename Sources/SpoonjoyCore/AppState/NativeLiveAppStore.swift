@@ -1077,6 +1077,12 @@ public struct NativeShellContentState {
         spoonCookLogDraftsByRecipeID[recipeID]
     }
 
+    /// This content with `held` first, then the held changes it already has, since a sync reports only the ones it reached.
+    func showing(_ held: [NativeSyncConflict]) -> NativeShellContentState {
+        let ids = Set(held.map(\.clientMutationID))
+        return copy(syncConflicts: held + syncConflicts.filter { !ids.contains($0.clientMutationID) })
+    }
+
     func copy(
         recipes: [Recipe]? = nil,
         cookbooks: [Cookbook]? = nil,
@@ -2561,8 +2567,8 @@ public final class NativeLiveAppStore: ObservableObject {
         )
 
         let restoredContent = try await restoreFromCache(authSessionState: currentContentState.authSessionState)
-        let remainingConflicts = existingConflicts.filter { !clientMutationIDsToDiscard.contains($0.clientMutationID) }
-        let content = restoredContent.copy(syncConflicts: remainingConflicts)
+        let content = restoredContent.showing(existingConflicts.filter { !clientMutationIDsToDiscard.contains($0.clientMutationID) })
+        let remainingConflicts = content.syncConflicts
         if let conflict = remainingConflicts.first {
             apply(.conflict(content.copy(
                 offlineIndicatorState: OfflineIndicatorState(display: .conflict(recordID: conflict.clientMutationID, mutationID: conflict.clientMutationID), dismissal: nil)
@@ -3898,8 +3904,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let queuedClientMutationIDs = Set(content.queuedMutations.map(\.clientMutationID))
         let conflicts = report.conflicts.filter { queuedClientMutationIDs.contains($0.clientMutationID) }
         if let conflict = conflicts.first {
-            apply(.conflict(content.copy(
-                syncConflicts: conflicts,
+            apply(.conflict(content.showing(conflicts).copy(
                 offlineIndicatorState: OfflineIndicatorState(display: .conflict(recordID: conflict.clientMutationID, mutationID: conflict.clientMutationID), dismissal: nil)
             )))
         } else if case .authRequired? = report.pausedReason {
