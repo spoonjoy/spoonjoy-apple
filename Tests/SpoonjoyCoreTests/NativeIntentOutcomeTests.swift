@@ -170,6 +170,7 @@ struct NativeIntentOutcomeTests {
         #expect(NativeIntentDialog.failureMessage(for: CancellationError()) == nil)
         #expect(NativeIntentDialog.failureMessage(for: NativeIntentActionError.authRequired) == "Sign in to Spoonjoy first. Nothing was changed.")
         #expect(NativeIntentDialog.failureMessage(for: NativeIntentActionError.emptyShoppingItem) == "Shopping item name must be non-empty.")
+        #expect(NativeIntentDialog.failureMessage(for: ShoppingMutationCoordinatorError.unsaved) == "It's on your shopping list but not saved yet. Open the list and choose Retry before you close Spoonjoy.")
         #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.missingSession) == NativeIntentDialog.signInRequired)
         #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.sessionExpired) == NativeIntentDialog.signInRequired)
         #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.sessionRevoked) == NativeIntentDialog.signInRequired)

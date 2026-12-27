@@ -474,6 +474,7 @@ public final class ShoppingMutationCoordinator {
         baselineShoppingList = nil
         pendingPersistenceBatch = []
         pendingPersistenceIdentity = nil
+        // The next person's changes don't wait for a save of the last person's.
         endSaving()
         pendingRecoveries = []
         signalRecoveryChange()
@@ -643,8 +644,8 @@ public final class ShoppingMutationCoordinator {
 
     public func retryPendingPersistence() async throws -> ShoppingSurfaceMutationOutcome {
         guard !pendingPersistenceBatch.isEmpty else { return .synced }
-        defer { publishCurrentFeedback() }
         try await save([])
+        publishCurrentFeedback()
         return .queuedForSync
     }
 
@@ -742,14 +743,36 @@ public final class ShoppingMutationCoordinator {
         await persist(Array(entries.prefix { $0.plan.queuedMutation != nil && !depends($0.plan, on: recoveriesNotSaved) }))
     }
 
-    /// A change waiting on a recovery that has no copy to save keeps waiting: the item it is for may never be made.
     private func persistOfflineRemainder(error: Error) async {
-        let ready = Array(entries.prefix { !depends($0.plan, on: recoveriesNotSaved) })
+        let ready = entriesReadyToSave()
         guard ready.allSatisfy({ $0.plan.savedForLater != nil }) else {
             await rejectDefinite(entries[0], error: error)
             return
         }
         await persist(ready)
+    }
+
+    /// Every change but the ones waiting on a recovery with no copy to save, whose item may never be made, and those that would come out
+    /// differently if they were sent before them: a change to the same product, or a clear and all that follows it.
+    private func entriesReadyToSave() -> [Entry] {
+        let unsettled = recoveriesNotSaved.reduce(into: Set<ProductKey>()) { $0.formUnion(affectedProductKeys(for: $1.plan)) }
+        var isHolding = false
+        var holdsTheRest = false
+        return entries.filter { entry in
+            if holdsTheRest { return false }
+            if depends(entry.plan, on: recoveriesNotSaved) {
+                isHolding = true
+                return false
+            }
+            guard isHolding else { return true }
+            switch entry.plan.action {
+            case .clearCompleted, .clearAll:
+                holdsTheRest = true
+                return false
+            default:
+                return affectedProductKeys(for: entry.plan).isDisjoint(with: unsettled)
+            }
+        }
     }
 
     /// Saves `ready` for the next sync, after the earlier changes that still need sending: the ones whose answer was

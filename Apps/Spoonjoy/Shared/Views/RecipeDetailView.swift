@@ -1701,7 +1701,7 @@ struct RecipeDetailView: View {
                 }
             } catch {
                 actionStatusMessage = nil
-                actionErrorMessage = "Could not update shopping list."
+                actionErrorMessage = ShoppingChangeFailure.awayFromList(error)
             }
         }
     }
