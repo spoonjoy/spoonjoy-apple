@@ -135,8 +135,8 @@ struct KitchenTableSpreadPage<Content: View>: View {
             .spreadPagePadding(side, top: 20, bottom: bottomReserve)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // The right page holds what the one column scrolls through, so it takes that column's place when the phone is
-        // folded or opened, and gives it back (`KitchenTablePage`).
+        // The right page holds most of what the one column scrolls through, so it takes about that column's place when the
+        // phone is folded or opened, and gives it back (`KitchenTablePage`).
         .ouroKeepsScroll(side == .trailing ? "page" : "page.leading")
         .background(KitchenTableTheme.page.ignoresSafeArea())
         .paperTopEdge()
@@ -153,7 +153,10 @@ struct FoldLayoutReader<Content: View>: View {
         Group {
             if let division {
                 GeometryReader { proxy in
-                    content(BookSpreadLayout.atFold(width: Double(proxy.size.width), height: Double(proxy.size.height), division: division))
+                    let layout = BookSpreadLayout.atFold(width: Double(proxy.size.width), height: Double(proxy.size.height), division: division)
+                    content(layout)
+                        // A sidebar can leave too little room for two pages, which is a change of layout too.
+                        .ouroKeepsState(layout: layout.isSpread)
                 }
             } else {
                 content(.singlePage)

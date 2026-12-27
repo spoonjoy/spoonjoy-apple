@@ -1675,7 +1675,7 @@ struct PlatformNavigationView: View {
                     navigation.navigate(to: routeSearch.route)
                 }
                 // A search that opens with its words already in shows its results; the keyboard would cover them.
-                if shouldAutoFocusSearchField && !routeSearch.hasQuery {
+                if shouldAutoFocusSearchField && !routeSearch.hasQuery && !searchPageDrawsItsField {
                     isSearchFieldFocused = true
                 }
             }
@@ -2018,6 +2018,16 @@ struct PlatformNavigationView: View {
             search.route == state.route &&
             navigation.route == state.route &&
             !Task.isCancelled
+    }
+
+    /// On a screen with a vertical fold the Search page draws its own field and focuses it (`SearchView.spread`), so the
+    /// shell's field in the bar must not take the keyboard.
+    private var searchPageDrawsItsField: Bool {
+#if os(iOS)
+        shellHingeDivision != nil
+#else
+        false
+#endif
     }
 
     private func routeKeepsSearchFocus(_ route: AppRoute) -> Bool {
