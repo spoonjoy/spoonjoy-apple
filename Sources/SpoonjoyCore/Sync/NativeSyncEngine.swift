@@ -4587,30 +4587,39 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
         guard let recipeID = mutation.recipeID, let change = mutation.organizerChange else {
             throw NativeQueuedMutationRequestError.missingField(NativeQueuedMutation.organizerChangeKey)
         }
-        var mayReadAgain = true
-        while true {
-            let answer = try await apiTransport.send(KitchenOrganizers.readRequest(), configuration: configuration, decode: KitchenOrganizers.self)
-            guard let request = try answer.data.request(making: change, on: recipeID, clientMutationID: mutation.clientMutationID) else {
+        for _ in 1...2 {
+            if try await makeOrganizerChange(change, on: recipeID, for: mutation, configuration: configuration) {
                 return .success(serverRevision: nil)
             }
-            let label = Self.diagnosticLabel(for: request)
-            do {
-                _ = try await apiTransport.send(request, configuration: configuration, decode: JSONValue.self)
-                NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: "ok")
-                return .success(serverRevision: nil)
-            } catch let error as APITransportError {
-                NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: Self.diagnosticOutcome(for: error))
-                guard error.isRecipeEditConflict else {
-                    throw error
-                }
-                guard mayReadAgain else {
-                    return .retry(
-                        afterSeconds: NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: mutation.retryCount),
-                        message: "This recipe's tags, categories and tools are changing somewhere else."
-                    )
-                }
-                mayReadAgain = false
+        }
+        return .retry(
+            afterSeconds: NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: mutation.retryCount),
+            message: "This recipe's tags, categories and tools are changing somewhere else."
+        )
+    }
+
+    /// Reads what the server has and makes the change on top of it. False when the recipe's list changed in between.
+    private func makeOrganizerChange(
+        _ change: RecipeOrganizerChange,
+        on recipeID: String,
+        for mutation: NativeQueuedMutation,
+        configuration: APIClientConfiguration
+    ) async throws -> Bool {
+        let answer = try await apiTransport.send(KitchenOrganizers.readRequest(), configuration: configuration, decode: KitchenOrganizers.self)
+        guard let request = try answer.data.request(making: change, on: recipeID, clientMutationID: mutation.clientMutationID) else {
+            return true
+        }
+        let label = Self.diagnosticLabel(for: request)
+        do {
+            _ = try await apiTransport.send(request, configuration: configuration, decode: JSONValue.self)
+            NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: "ok")
+            return true
+        } catch let error as APITransportError {
+            NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: Self.diagnosticOutcome(for: error))
+            guard error.isRecipeEditConflict else {
+                throw error
             }
+            return false
         }
     }
 
