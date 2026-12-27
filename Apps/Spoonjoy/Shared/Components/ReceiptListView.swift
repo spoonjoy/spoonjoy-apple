@@ -2,11 +2,15 @@ import OuroHX
 import SpoonjoyCore
 import SwiftUI
 
-struct ReceiptListView: View {
+struct ReceiptListView<FailureBanner: View>: View {
     let sections: [ShoppingPresentationSection]
     let pendingItemIDs: Set<String>
     let setChecked: (ShoppingListItem, Bool) -> Void
     let deleteItem: (ShoppingListItem) -> Void
+    /// The item whose change failed. Its banner opens above the row, where the row just was, so it is on screen even
+    /// when the row is the last one showing.
+    let failedItemID: String?
+    let failureBanner: () -> FailureBanner
     /// The list's measured content height. The page scrolls the list, so the list is as tall as its rows and never
     /// scrolls inside itself, where its last rows sat under the dock out of the page's reach. Until the first layout
     /// reports a height, `estimatedHeight` stands in.
@@ -16,12 +20,16 @@ struct ReceiptListView: View {
         sections: [ShoppingPresentationSection],
         pendingItemIDs: Set<String> = [],
         setChecked: @escaping (ShoppingListItem, Bool) -> Void,
-        deleteItem: @escaping (ShoppingListItem) -> Void = { _ in }
+        deleteItem: @escaping (ShoppingListItem) -> Void = { _ in },
+        failedItemID: String? = nil,
+        @ViewBuilder failureBanner: @escaping () -> FailureBanner
     ) {
         self.sections = sections
         self.pendingItemIDs = pendingItemIDs
         self.setChecked = setChecked
         self.deleteItem = deleteItem
+        self.failedItemID = failedItemID
+        self.failureBanner = failureBanner
     }
 
     var body: some View {
@@ -30,6 +38,12 @@ struct ReceiptListView: View {
                 Section {
                     ForEach(section.items) { presentationItem in
                         let item = presentationItem.item
+                        if item.id == failedItemID {
+                            failureBanner()
+                                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(KitchenTableTheme.page)
+                        }
                         Toggle(isOn: checkedBinding(for: item)) {
                             ShoppingReceiptRow(
                                 item: presentationItem,

@@ -248,6 +248,19 @@ enum JourneyID {
     /// A cookbook page's "Search this cookbook" field and its no-match message.
     static let cookbookSearchField = "cookbook.search.field"
     static let cookbookSearchEmpty = "cookbook.search.empty"
+    /// A cookbook owner's tools, each recipe row's Remove, the button that confirms a removal or deletion, and the
+    /// message under whichever was turned down.
+    static let cookbookOwnerTools = "CookbookOwnerToolsDisclosure"
+    static let cookbookTitleField = "cookbook.title"
+    static let cookbookRename = "cookbook.rename"
+    static let cookbookAdd = "cookbook.add"
+    static let cookbookDelete = "cookbook.delete"
+    static let cookbookRemove = "cookbook.recipe.remove"
+    static let cookbookConfirm = "cookbook.confirm"
+    static let cookbookFailure = "cookbook.failure"
+    /// An item on the shopping list, and the message about a change to it that was turned down.
+    static func shoppingItem(_ id: String) -> String { "shopping.item.\(id)" }
+    static let shoppingFailure = "shopping.failure"
 
     /// Report and block on someone else's recipe: the menu items, a report reason, Send, the thanks line and
     /// Done, the block confirmation, and the page that replaces hidden content.
