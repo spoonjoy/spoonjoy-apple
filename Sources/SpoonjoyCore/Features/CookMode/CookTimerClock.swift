@@ -112,7 +112,7 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         })
     }
 
-    /// `owner` logged a cook of the recipe, so the cook their timers were started in is over. Timers still running go on
+    /// `owner` logged a cook of the recipe, or ended it on another device, so the cook their timers were started in is over. Timers still running go on
     /// counting down, and one started after this counts again.
     public mutating func cookLogged(recipeID: String, owner: String) {
         cookStarts = cookStarts.filter { $0.value.recipeID != recipeID || $0.value.owner != owner }

@@ -90,10 +90,28 @@ final class CookingNowCenter {
         lastFetch = "\(fetched.count) from the server"
 #endif
         let fetchedAt = Date()
+        endTimedCooks(missingFrom: fetched, fetchedAt: fetchedAt)
         server = fetched
         serverFetchedAt = fetchedAt
         cacheStore.save(CookingNowCache(scope: scope, fetchedAt: fetchedAt, entries: fetched))
         publish()
+    }
+
+    /// A cook ended on another device ends here too, so its timers stop keeping the recipe on the stove.
+    private func endTimedCooks(missingFrom fetched: [CookingNowEntry], fetchedAt: Date) {
+        guard let accountID else {
+            return
+        }
+        let ended = CookingNowBoard.endedElsewhere(
+            previous: server, fetched: fetched, fetchedAt: fetchedAt,
+            local: CookingNowBoard.localEntries(progress: progress, recipes: recipes), progress: progress
+        )
+        CookModeSessionCenter.shared.updateTimerClock { clock in
+            for recipeID in ended {
+                clock.cookLogged(recipeID: recipeID, owner: accountID)
+            }
+        }
+        timerClock = CookModeSessionCenter.shared.timerClock
     }
 
     private func publish() {
