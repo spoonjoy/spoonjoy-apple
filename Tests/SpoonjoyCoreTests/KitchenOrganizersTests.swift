@@ -1,0 +1,303 @@
+import Foundation
+@testable import SpoonjoyCore
+import Testing
+
+@Suite("Tags, categories and tools")
+struct KitchenOrganizersTests {
+    static let soup = Organizer(id: "org_soup", kind: .category, name: "Soup", slug: "soup")
+    static let weeknight = Organizer(id: "org_weeknight", kind: .tag, name: "weeknight", slug: "weeknight")
+    static let spicy = Organizer(id: "org_spicy", kind: .tag, name: "Spicy", slug: "spicy")
+    static let pot = Organizer(id: "org_pot", kind: .tool, name: "Dutch oven", slug: "dutch-oven")
+
+    static let kitchen = KitchenOrganizers(version: "v1", organizers: [soup, weeknight, spicy, pot], recipes: [
+        .init(recipeID: "minestrone", version: "r1", organizerIDs: ["org_soup", "org_weeknight"]),
+        .init(recipeID: "tom-yum", version: "r2", organizerIDs: ["org_soup", "org_spicy"]),
+    ])
+
+    // MARK: Names
+
+    /// The expected values are the web's own: spoonjoy-v2 test/domains/kitchen/organizer.test.ts and its slug rule.
+    @Test("a name's slug is the server's", arguments: [
+        ("Quick", "quick"), ("quick!", "quick"), ("  Dutch   oven ", "dutch-oven"), ("Crème brûlée", "creme-brulee"),
+        ("½ sheet", "1-2-sheet"), ("スープ", "スープ"), ("ジャム", "ジャム"), ("汤", "汤"), ("🌶️", "u1f336-fe0f"), ("!!", "u21-21"),
+    ])
+    func slugs(name: String, slug: String) {
+        #expect(OrganizerName.slug(name) == slug)
+    }
+
+    @Test("a name is trimmed with single spaces, and one that is empty or over 60 characters isn't a name")
+    func names() {
+        #expect(OrganizerName.normalized("  Dutch \n oven ") == "Dutch oven")
+        #expect(OrganizerName.normalized("   ") == nil)
+        #expect(OrganizerName.normalized(String(repeating: "a", count: 60)) != nil)
+        #expect(OrganizerName.normalized(String(repeating: "a", count: 61)) == nil)
+    }
+
+    // MARK: Reading
+
+    @Test("the server's answer is read, and a kind this version doesn't know is left out")
+    func decodes() throws {
+        let answer = try JSONDecoder().decode(KitchenOrganizersAnswer.self, from: Data("""
+        {"changed":true,"version":"v9","organizers":[
+          {"id":"a","version":"1","kind":"tag","name":"weeknight","slug":"weeknight"},
+          {"id":"b","version":"1","kind":"season","name":"Winter","slug":"winter"}],
+         "recipes":[{"recipeId":"r","version":"x","organizerIds":["a","b"]}],"smartCookbooks":[]}
+        """.utf8))
+        guard case .changed(let organizers) = answer else {
+            Issue.record("Expected organizers")
+            return
+        }
+        #expect(organizers.version == "v9")
+        #expect(organizers.organizers(on: "r").map(\.name) == ["weeknight"])
+        #expect(try JSONDecoder().decode(KitchenOrganizersAnswer.self, from: Data(#"{"changed":false,"version":"v9"}"#.utf8)) == .unchanged)
+    }
+
+    // MARK: Organize
+
+    @Test("the Organize sheet lists what the recipe has first, and saving sends only what changed")
+    func organizeForm() throws {
+        var form = RecipeOrganizeForm(recipeID: "tom-yum", organizers: Self.kitchen)
+        #expect(form.choices[.tag]?.map(\.name) == ["Spicy", "weeknight"])
+        #expect(!form.hasChanges)
+
+        form.toggle(Self.spicy)
+        form.typed[.tag] = "Weeknight, Lunch"
+        form.addTyped(.tag)
+        #expect(form.choices[.tag]?.map(\.name) == ["Lunch", "Spicy", "weeknight"], "a name the cook already has checks its row")
+        #expect(form.typed[.tag] == "")
+        // Typed and not added: Save adds it.
+        form.typed[.tool] = "wok"
+
+        let change = try #require(form.change())
+        #expect(change.added.map(\.name) == ["Lunch", "weeknight", "wok"])
+        #expect(change.removed.map(\.name) == ["Spicy"])
+        #expect(Self.kitchen.applying(change, to: "tom-yum").organizers(on: "tom-yum").map(\.name) == ["Lunch", "weeknight", "Soup", "wok"])
+    }
+
+    @Test("a name that is too long stays in its field with the reason, and Save waits")
+    func organizeFormLongName() {
+        var form = RecipeOrganizeForm(recipeID: "tom-yum", organizers: Self.kitchen)
+        form.typed[.tag] = String(repeating: "a", count: 61)
+        form.addTyped(.tag)
+        #expect(form.problem(.tag) == "Use 60 characters or fewer.")
+        #expect(form.change() == nil)
+        #expect(form.hasChanges)
+    }
+
+    @Test("unchecking and checking a row again is no change")
+    func organizeFormNoChange() {
+        var form = RecipeOrganizeForm(recipeID: "tom-yum", organizers: Self.kitchen)
+        form.toggle(Self.spicy)
+        #expect(form.hasChanges)
+        form.toggle(Self.spicy)
+        #expect(!form.hasChanges)
+    }
+
+    // MARK: Filter
+
+    static func summary(_ id: String) throws -> RecipeSummary {
+        let url = "https://spoonjoy.app/recipes/\(id)"
+        return try JSONDecoder().decode(RecipeSummary.self, from: JSONSerialization.data(withJSONObject: [
+            "id": id, "title": id, "chef": ["id": "chef_ari", "username": "ari"], "href": "/recipes/\(id)", "canonicalUrl": url,
+            "attribution": ["creditText": "ari", "canonicalUrl": url], "createdAt": "2026-06-01T00:00:00.000Z", "updatedAt": "2026-06-01T00:00:00.000Z",
+        ] as [String: Any]))
+    }
+
+    @Test("a filter keeps recipes with every one asked for and none left out, and says so")
+    func filters() throws {
+        var filtering = MyRecipesFiltering(organizers: Self.kitchen, recipes: try ["minestrone", "tom-yum", "toast"].map(Self.summary), filter: OrganizerFilter())
+        #expect(filtering.filteredIDs == ["minestrone", "tom-yum", "toast"])
+        #expect(filtering.summary == nil)
+        #expect(filtering.sections.map(\.kind) == [.tag, .category], "a kind on no recipe has no section")
+        #expect(filtering.sections.flatMap(\.rows).map(\.countLabel) == ["1 recipe", "1 recipe", "2 recipes"])
+
+        filtering.filter.toggle(.has, Self.soup.key)
+        #expect(filtering.filteredIDs == ["minestrone", "tom-yum"])
+        #expect(filtering.showLabel(query: "tom") == "Show 1 recipe", "a typed search counts too")
+
+        filtering.filter.toggle(.leavesOut, Self.spicy.key)
+        #expect(filtering.filteredIDs == ["minestrone"])
+        #expect(filtering.subtitle(countLabel: "1 recipe") == "1 recipe with Soup, without Spicy")
+
+        filtering.filter.toggle(.has, Self.spicy.key)
+        #expect(filtering.filteredIDs == ["tom-yum"], "a row is either had or left out")
+        filtering.filter.toggle(.has, Self.weeknight.key)
+        #expect(filtering.filteredIDs.isEmpty)
+        #expect(filtering.showLabel(query: "") == "No recipes match")
+        #expect(filtering.emptyState(query: "")?.message == "Try fewer filters.")
+
+        filtering.filter.toggle(.has, Self.weeknight.key)
+        filtering.filter.toggle(.has, Self.spicy.key)
+        #expect(filtering.filteredIDs == ["minestrone", "tom-yum"], "choosing a chosen row clears it")
+    }
+
+    @Test("a name that is gone from every recipe stops filtering")
+    func filterDropsGoneNames() throws {
+        var filter = OrganizerFilter()
+        filter.toggle(.has, Self.pot.key)
+        let filtering = MyRecipesFiltering(organizers: Self.kitchen, recipes: try [Self.summary("minestrone")], filter: filter)
+        #expect(filtering.filteredIDs == ["minestrone"])
+        #expect(filtering.summary == nil)
+        #expect(filtering.emptyState(query: "") == nil)
+    }
+
+    @Test("a tag and a tool of one name are told apart")
+    func filterNamesKinds() {
+        let tag = Organizer(id: "t", kind: .tag, name: "Grill", slug: "grill")
+        let tool = Organizer(id: "u", kind: .tool, name: "Grill", slug: "grill")
+        let organizers = KitchenOrganizers(version: "v", organizers: [tag, tool], recipes: [.init(recipeID: "r", version: "1", organizerIDs: ["t", "u"])])
+        var filter = OrganizerFilter()
+        filter.toggle(.has, tag.key)
+        filter.toggle(.has, tool.key)
+        #expect(filter.summary(organizers, recipeIDs: ["r"]) == "with Grill (tag) and Grill (tool)")
+    }
+}
+
+// MARK: - Sending
+
+@Suite("Sending a recipe's tags, categories and tools")
+struct RecipeOrganizeSendTests {
+    typealias Fixture = KitchenOrganizersTests
+
+    static func mutation(added: [Organizer] = [], removed: [Organizer] = [], recipeID: String = "tom-yum") throws -> NativeQueuedMutation {
+        try .recipeOrganize(recipeID: recipeID, clientMutationID: "cm_organize", change: RecipeOrganizerChange(added: added, removed: removed), createdAt: "2026-12-26T00:00:00.000Z")
+    }
+
+    static func send(_ mutation: NativeQueuedMutation, to server: OrganizerServer) async throws -> NativeSyncMutationResult {
+        try await URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: server))
+            .send(mutation, configuration: APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_access"))
+    }
+
+    @Test("only the kinds that changed are sent, whole and by name, based on the version just read")
+    func sendsChangedKinds() async throws {
+        let server = OrganizerServer(states: [Fixture.kitchen])
+        let lunch = try #require(Organizer(typed: "Lunch", kind: .tag))
+        #expect(try await Self.send(Self.mutation(added: [lunch], removed: [Fixture.spicy]), to: server) == .success(serverRevision: nil))
+        let body = await server.bodies.first
+        #expect(await server.paths.last == "/api/v1/recipes/tom-yum/organizers")
+        #expect(body == OrganizerServer.Body(clientMutationId: "cm_organize-v1", baseVersion: "r2", tags: ["Lunch"]))
+    }
+
+    @Test("a recipe with none is based on none, and taking the last one off sends an empty list")
+    func emptyLists() async throws {
+        let first = OrganizerServer(states: [Fixture.kitchen])
+        _ = try await Self.send(Self.mutation(added: [Fixture.soup], recipeID: "toast"), to: first)
+        #expect(await first.bodies.first == OrganizerServer.Body(clientMutationId: "cm_organize-v1", baseVersion: "none", categories: ["Soup"]))
+
+        let last = OrganizerServer(states: [Fixture.kitchen])
+        _ = try await Self.send(Self.mutation(removed: [Fixture.soup]), to: last)
+        #expect(await last.bodies.first == OrganizerServer.Body(clientMutationId: "cm_organize-v1", baseVersion: "r2", categories: []))
+    }
+
+    @Test("a rename made on the web while the change waited stands")
+    func renameElsewhereStands() async throws {
+        let renamed = Organizer(id: "org_soup", kind: .category, name: "Soups & stews", slug: "soups-stews")
+        let server = OrganizerServer(states: [KitchenOrganizers(version: "v2", organizers: [renamed, Fixture.weeknight, Fixture.spicy], recipes: Fixture.kitchen.recipes)])
+        let lunch = try #require(Organizer(typed: "Lunch", kind: .category))
+        _ = try await Self.send(Self.mutation(added: [lunch]), to: server)
+        #expect(await server.bodies.first?.categories == ["Lunch", "Soups & stews"])
+
+        // Taking off the renamed one takes it off, whatever it is called now.
+        let removing = OrganizerServer(states: [KitchenOrganizers(version: "v2", organizers: [renamed, Fixture.spicy], recipes: Fixture.kitchen.recipes)])
+        _ = try await Self.send(Self.mutation(removed: [Fixture.soup]), to: removing)
+        #expect(await removing.bodies.first?.categories == [])
+    }
+
+    @Test("a change the server already has sends nothing, so a retry after a lost answer is done")
+    func alreadyMade() async throws {
+        let server = OrganizerServer(states: [Fixture.kitchen])
+        #expect(try await Self.send(Self.mutation(added: [Fixture.spicy]), to: server) == .success(serverRevision: nil))
+        #expect(await server.bodies.isEmpty)
+    }
+
+    @Test("a recipe organized elsewhere between the read and the write is read again and keeps both changes")
+    func conflictReadsAgain() async throws {
+        let moved = KitchenOrganizers(version: "v2", organizers: Fixture.kitchen.organizers, recipes: [.init(recipeID: "tom-yum", version: "r9", organizerIDs: ["org_soup", "org_spicy", "org_weeknight"])])
+        let server = OrganizerServer(states: [Fixture.kitchen, moved], answers: [.conflict, .ok])
+        let lunch = try #require(Organizer(typed: "Lunch", kind: .tag))
+        #expect(try await Self.send(Self.mutation(added: [lunch]), to: server) == .success(serverRevision: nil))
+        #expect(await server.bodies.last == OrganizerServer.Body(clientMutationId: "cm_organize-v2", baseVersion: "r9", tags: ["Lunch", "Spicy", "weeknight"]))
+
+        let busy = OrganizerServer(states: [Fixture.kitchen, moved], answers: [.conflict, .conflict])
+        guard case .retry = try await Self.send(Self.mutation(added: [lunch]), to: busy) else {
+            Issue.record("Expected the change to wait for the next sync")
+            return
+        }
+        #expect(await busy.bodies.count == 2)
+    }
+
+    @Test("a name the server refuses is held with its reason")
+    func refusedName() async throws {
+        let server = OrganizerServer(states: [Fixture.kitchen], answers: [.refused])
+        let name = try #require(Organizer(typed: "Refused", kind: .tag))
+        #expect(try await Self.send(Self.mutation(added: [name]), to: server) == .conflict(kind: .validation, serverRevision: nil, message: "That name isn't allowed."))
+    }
+
+    // MARK: The saved copy
+
+    static func engine(_ server: OrganizerServer, _ store: any NativeSyncStore) -> NativeSyncEngine {
+        NativeSyncEngine(store: store, transport: URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: server)))
+    }
+
+    static let configuration = APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_access")
+
+    @Test("a read is saved with waiting changes shown on top, for this account only")
+    func refresh() async throws {
+        let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: try NativeMutationQueue(mutations: [Self.mutation(removed: [Fixture.spicy])]))
+        let shown = try await Self.engine(OrganizerServer(states: [Fixture.kitchen]), store).refreshOrganizers(configuration: Self.configuration, accountID: "chef_ari", environment: .production)
+        #expect(shown?.organizers(on: "tom-yum").map(\.name) == ["Soup"])
+        let saved = try await KitchenOrganizers.cached(in: store.loadSnapshot().cachedRecords)
+        #expect(saved == Fixture.kitchen, "the saved copy is the server's, so its version can be asked about")
+
+        let other = try await Self.engine(OrganizerServer(states: [Fixture.kitchen]), store).refreshOrganizers(configuration: Self.configuration, accountID: "chef_other", environment: .production)
+        #expect(other == nil)
+    }
+}
+
+/// `GET /organizers` answers each of `states` in turn and then the last; `PUT` answers `answers` in turn and then OK.
+actor OrganizerServer: URLSessionPerforming {
+    enum Answer { case ok, conflict, refused }
+
+    struct Body: Decodable, Equatable, Sendable {
+        var clientMutationId: String
+        var baseVersion: String
+        var tags: [String]?
+        var categories: [String]?
+        var tools: [String]?
+    }
+
+    private var states: [KitchenOrganizers]
+    private var answers: [Answer]
+    private(set) var bodies: [Body] = []
+    private(set) var paths: [String] = []
+
+    init(states: [KitchenOrganizers], answers: [Answer] = []) {
+        self.states = states
+        self.answers = answers
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        paths.append(url.path)
+        func respond(_ status: Int, _ body: [String: Any]) throws -> (Data, URLResponse) {
+            (try JSONSerialization.data(withJSONObject: body), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!)
+        }
+        if request.httpMethod == "GET" {
+            let state = states.count > 1 ? states.removeFirst() : states[0]
+            let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state))
+            var data = try #require(json as? [String: Any])
+            data["changed"] = true
+            return try respond(200, ["ok": true, "requestId": "req_1", "data": data])
+        }
+        let body = try #require(request.httpBody)
+        bodies.append(try JSONDecoder().decode(Body.self, from: body))
+        switch answers.isEmpty ? .ok : answers.removeFirst() {
+        case .ok:
+            return try respond(200, ["ok": true, "requestId": "req_2", "data": [String: Any]()])
+        case .conflict:
+            return try respond(409, ["ok": false, "requestId": "req_3", "error": ["code": "edit_conflict", "message": "Changed.", "status": 409, "details": ["recipe": ["id": "tom-yum"]]]])
+        case .refused:
+            return try respond(400, ["ok": false, "requestId": "req_4", "error": ["code": "validation_error", "message": "That name isn't allowed.", "status": 400]])
+        }
+    }
+}
