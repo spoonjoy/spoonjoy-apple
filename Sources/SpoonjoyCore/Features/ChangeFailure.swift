@@ -18,7 +18,7 @@ struct ChangeFailure: Equatable, Sendable {
         canRetry = known == nil
     }
 
-    private static func isGone(_ error: (any Error)?) -> Bool {
+    static func isGone(_ error: (any Error)?) -> Bool {
         if case .itemNotFound? = error as? KitchenStateError { return true }
         return (error as? APITransportError)?.statusCode == 404
     }
@@ -68,8 +68,8 @@ public struct CookbookChangeFailure: Equatable, Sendable {
 extension CookbookDetailViewModel {
     /// Why a change to this cookbook wasn't made. `reason` is why the plan was turned down; `error` is what came back.
     public func failure(of action: CookbookSurfaceAction, reason: String? = nil, error: (any Error)? = nil) -> CookbookChangeFailure {
-        let cookbookGone = "This cookbook is no longer there."
-        let eitherGone = "The recipe or the cookbook is no longer there."
+        let cookbookGone = "This cookbook is no longer there. Go back to see your cookbooks."
+        let eitherGone = "The recipe or the cookbook is no longer there. Go back and open the cookbook again."
         switch action {
         case .create(let newTitle, _):
             return CookbookChangeFailure(creating: newTitle, reason: reason, error: error)
@@ -95,6 +95,9 @@ public struct ShoppingChangeFailure: Equatable, Sendable {
     public let message: String
     /// Whether making the same change again could work.
     public let canRetry: Bool
+    public let clientMutationID: String
+    /// What was to be done, such as "add Limes".
+    let change: String
 
     /// `list` names the item. `recipeTitle` names the recipe whose ingredients were being added, where it is known.
     public init(
@@ -104,34 +107,33 @@ public struct ShoppingChangeFailure: Equatable, Sendable {
         reason: String? = nil,
         error: (any Error)? = nil
     ) {
-        let what: String
-        var gone: String? = "It's no longer on your list."
+        var gone: String? = "It's no longer on your list. Add it again if you still need it."
         switch action {
-        case .addItem(let name, _, _, _, _, _):
+        case .addItem(let name, _, _, _, _, let mutationID):
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            (itemID, what, gone) = (nil, "add \(name.isEmpty ? "the item" : name)", nil)
-        case .setItemChecked(let id, let checked, _):
+            (clientMutationID, itemID, change, gone) = (mutationID, nil, "add \(name.isEmpty ? "the item" : name)", nil)
+        case .setItemChecked(let id, let checked, let mutationID):
             let name = list?.item(id: id)?.name ?? "the item"
-            (itemID, what) = (id, checked ? "move \(name) to Basket" : "move \(name) back to Need")
-        case .deleteItem(let id, _, _):
-            (itemID, what) = (id, "remove \(list?.item(id: id)?.name ?? "the item")")
-        case .addRecipeIngredients:
-            (itemID, what) = (nil, "add \(recipeTitle ?? "the recipe") to your list")
-            gone = "The recipe was deleted or is no longer shared with you."
-        case .clearCompleted:
-            (itemID, what, gone) = (nil, "clear the checked items", nil)
-        case .clearAll:
-            (itemID, what, gone) = (nil, "clear your list", nil)
+            (clientMutationID, itemID, change) = (mutationID, id, checked ? "move \(name) to Basket" : "move \(name) back to Need")
+        case .deleteItem(let id, let mutationID, _):
+            (clientMutationID, itemID, change) = (mutationID, id, "remove \(list?.item(id: id)?.name ?? "the item")")
+        case .addRecipeIngredients(_, _, _, let mutationID):
+            (clientMutationID, itemID, change) = (mutationID, nil, "add \(recipeTitle ?? "the recipe") to your list")
+            gone = "The recipe was deleted or is no longer shared with you. Choose another recipe."
+        case .clearCompleted(let mutationID, _):
+            (clientMutationID, itemID, change, gone) = (mutationID, nil, "clear the checked items", nil)
+        case .clearAll(let mutationID, _):
+            (clientMutationID, itemID, change, gone) = (mutationID, nil, "clear your list", nil)
         }
         var reason = reason
         if case .blocked(let blocked)? = error as? ShoppingMutationCoordinatorError { reason = blocked }
-        let failure = ChangeFailure("Couldn't \(what)", reason: reason, error: error, gone: gone)
+        let failure = ChangeFailure("Couldn't \(change)", reason: reason, error: error, gone: gone)
         (title, message, canRetry) = (failure.title, failure.message, failure.canRetry)
     }
 }
 
-/// The one failure the shopping list shows, and what its Retry does.
-public struct ShoppingFailureNotice: Equatable, Sendable {
+/// A failure the shopping list shows, and what its Retry does.
+public struct ShoppingFailureNotice: Equatable, Identifiable, Sendable {
     public enum Retry: Equatable, Sendable {
         case none
         /// Makes the change that failed again.
@@ -140,6 +142,9 @@ public struct ShoppingFailureNotice: Equatable, Sendable {
         case recovery
     }
 
+    /// The change it is about.
+    public let id: String
+    /// The item it was for, or nil for an add or a clear.
     public let itemID: String?
     public let title: String
     public let message: String
@@ -147,21 +152,32 @@ public struct ShoppingFailureNotice: Equatable, Sendable {
     /// The change may have been made; nothing says it failed.
     public let isUnconfirmed: Bool
 
-    /// `failure` is this list's own last change. `feedback` can be older, or about a change made elsewhere, so it waits
-    /// while a change is under way; but changes that are shown and not saved come before a failure retrying would
-    /// make twice.
-    public init?(failure: ShoppingChangeFailure?, feedback: ShoppingMutationFeedback?, isChanging: Bool) {
-        let isUnsaved = feedback?.state == .failed && feedback?.isFinishedByRecovery == true
-        if let failure, !(isUnsaved && failure.canRetry) {
-            (itemID, title, message) = (failure.itemID, failure.title, failure.message)
-            retry = failure.canRetry ? .sameChange : .none
-            isUnconfirmed = false
-        } else if let feedback, failure != nil || !isChanging {
-            (itemID, title, message) = (feedback.identity?.itemID, feedback.title, feedback.message)
-            retry = feedback.isFinishedByRecovery ? .recovery : .none
-            isUnconfirmed = feedback.state == .recovering
-        } else {
-            return nil
-        }
+    /// Everything the list has to say. `failures` are changes made on this list; `feedback` may be about one of them, or
+    /// about a change made elsewhere. A change waiting on Retry is always said, since nothing else finishes it. One
+    /// turned down elsewhere waits until this list has nothing of its own to say or do.
+    public static func notices(
+        failures: [ShoppingChangeFailure],
+        feedback: ShoppingMutationFeedback?,
+        isChanging: Bool
+    ) -> [ShoppingFailureNotice] {
+        var unsaved: [String] = []
+        if case .persistAlreadyAppliedBatch(let changes)? = feedback?.retryIntent { unsaved = changes }
+        // An unsaved change is on the list already: making it again would add it twice.
+        let own = failures.filter { !unsaved.contains($0.clientMutationID) }.map(ShoppingFailureNotice.init)
+        guard let feedback, feedback.isFinishedByRecovery || own.isEmpty && !isChanging else { return own }
+        return [ShoppingFailureNotice(feedback)] + own
+    }
+
+    private init(_ failure: ShoppingChangeFailure) {
+        (id, itemID, title, message) = (failure.clientMutationID, failure.itemID, failure.title, failure.message)
+        retry = failure.canRetry ? .sameChange : .none
+        isUnconfirmed = false
+    }
+
+    private init(_ feedback: ShoppingMutationFeedback) {
+        (id, itemID) = (feedback.identity?.clientMutationID ?? "feedback", feedback.identity?.itemID)
+        (title, message) = (feedback.title, feedback.message)
+        retry = feedback.isFinishedByRecovery ? .recovery : .none
+        isUnconfirmed = feedback.state == .recovering
     }
 }
