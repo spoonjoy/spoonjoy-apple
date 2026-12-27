@@ -426,7 +426,6 @@ struct SpoonjoyRootView: View {
         guard !liveStore.bootstrapState.isGuest else {
             return
         }
-        guest.handOver(to: liveStore, timers: CookModeSessionCenter.shared.stepTimers)
         guestPages = GuestPages()
         rememberWindowPage(navigation.route)
     }
@@ -435,12 +434,12 @@ struct SpoonjoyRootView: View {
         if liveStore.bootstrapState.contentState.trustedAccountID != nil {
             hasShownAccount = true
             guestPages = GuestPages()
-            // After a first sync that failed, the account appears with a later one; the cook left waiting goes then.
-            Task {
-                await liveStore.waitForSync()
-                guest.handOver(to: liveStore, timers: CookModeSessionCenter.shared.stepTimers)
-            }
+            // At once, so the recipe page opens in the account with the cook on it; after a first sync that failed, when a
+            // later one finds the account.
+            guest.handOver(to: liveStore, timers: CookModeSessionCenter.shared.stepTimers)
         } else if liveStore.bootstrapState.isGuest {
+            // A sign-in that came to nothing: whoever signs in next says for themselves where from.
+            guest.signingIn(from: nil)
             if hasShownAccount {
                 hasShownAccount = false
                 guestPages = GuestPages()
