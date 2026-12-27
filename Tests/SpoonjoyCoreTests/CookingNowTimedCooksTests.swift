@@ -103,6 +103,70 @@ struct CookingNowTimedCooksTests {
         #expect(CookingNowBoard.timerOnlyCooks(timed, progress: [:]).isEmpty)
     }
 
+    @Test("the last timer of the chef's current cook says when it rings, running, paused or rung")
+    func whenTheLastTimerRings() throws {
+        let progress = try Self.progress()
+        let id = UUID()
+        var clock = CookTimerClock()
+        func start(_ alarmID: UUID, owner: String = "me", cook: String = Self.started, minutes: Double) {
+            clock.start(alarmID: alarmID, duration: minutes * 60, now: Self.now, startedIn: .init(owner: owner, recipeID: "pasta", cook: cook, at: Self.now))
+        }
+        func ring(owner: String? = "me", _ progress: CookModeProgress? = progress, at minutes: Double = 0) -> Double? {
+            CookingNowBoard.lastRings(clock: clock, owner: owner, progress: progress.map { ["pasta": $0] } ?? [:], now: Self.now.addingTimeInterval(minutes * 60))["pasta"]
+                .map { $0.timeIntervalSince(Self.now) / 60 }
+        }
+        start(UUID(), minutes: 10)
+        start(id, minutes: 40)
+        start(UUID(), owner: "you", minutes: 90)
+        start(UUID(), cook: "an earlier cook", minutes: 95)
+        #expect(ring() == 40)
+        #expect(ring(owner: "you") == 90)
+        #expect(ring(owner: nil) == nil)
+        #expect(ring(nil) == nil)
+        #expect(ring(progress.finishing(at: Self.started)) == nil, "a finished cook waits for its timer")
+
+        // Paused with 30 minutes left, it rings 30 minutes after whenever it is read.
+        clock.pause(alarmID: id, now: Self.now.addingTimeInterval(600))
+        #expect(ring(at: 25) == 55)
+        clock.resume(alarmID: id, now: Self.now.addingTimeInterval(1500))
+        #expect(ring(at: 25) == 55)
+
+        // Rung and dismissed, also after a relaunch, it is remembered; cancelled, it isn't.
+        clock.end(alarmID: id, now: Self.now.addingTimeInterval(3300))
+        clock = try JSONDecoder().decode(CookTimerClock.self, from: JSONEncoder().encode(clock))
+        #expect(ring(at: 60) == 55)
+        let cancelled = UUID()
+        start(cancelled, minutes: 80)
+        #expect(ring() == 80)
+        clock.end(alarmID: cancelled, now: Self.now)
+        #expect(ring() == 55)
+    }
+
+    @Test("everything checked, a recipe stays until 30 minutes after its last timer rings, whatever the server's list says")
+    func aCheckedRecipeWaitsForItsTimer() throws {
+        let touched = Self.now.addingTimeInterval(-45 * 60)
+        func row(checked: Int = 1, touched: Date = touched, expiresAt: Date? = nil) -> CookingNowEntry {
+            CookingNowEntry(recipeID: "pasta", title: "Pasta", stepIndex: 1, stepCount: 2, checkedCount: checked, totalCount: 1, lastTouchedAt: touched, expiresAt: expiresAt)
+        }
+        func shown(server: [CookingNowEntry] = [], local: [CookingNowEntry] = [], ringIn minutes: Double?) -> Bool {
+            !CookingNowBoard.merge(
+                server: server, serverFetchedAt: Self.now, local: local,
+                lastRings: minutes.map { ["pasta": Self.now.addingTimeInterval($0 * 60)] } ?? [:], now: Self.now
+            ).isEmpty
+        }
+        #expect(!shown(local: [row()], ringIn: nil))
+        #expect(shown(local: [row()], ringIn: 40), "the recipe left while its timer runs")
+        #expect(shown(local: [row()], ringIn: -29), "the recipe left just after its timer rang")
+        #expect(!shown(local: [row()], ringIn: -30))
+        // With something unchecked the server still lists the cook, so its absence means it was cleared.
+        #expect(!shown(local: [row(checked: 0)], ringIn: 40))
+        // The server's own row, saved before it expired there.
+        let expired = row(expiresAt: Self.now.addingTimeInterval(-900))
+        #expect(!shown(server: [expired], ringIn: nil))
+        #expect(shown(server: [expired], ringIn: 40))
+        #expect(!shown(local: [row(touched: Self.now.addingTimeInterval(-CookingNowBoard.staleInterval))], ringIn: 40), "a timer keeps a recipe past three days")
+    }
+
     @Test("the main card resumes the cook touched last, a started timer included")
     func theCounterFollowsTheTimer() throws {
         let progress = ["pasta": try Self.progress(), "soup": try Self.progress("soup", active: 1, updatedAt: "2026-10-24T10:00:00Z")]

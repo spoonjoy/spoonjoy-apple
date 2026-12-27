@@ -134,6 +134,38 @@ struct CookTimerCountsAsCookingJourneyTests {
         }
     }
 
+    /// #731: with everything checked, the recipe stays while its timer runs and for 30 minutes after it rings.
+    @Test func testAFullyCheckedRecipeStaysWhileItsTimerRunsJourney() async throws {
+        try await headless {
+            let clock = SpoonjoyReinsClock()
+            let roast = "recipe_timed_roast"
+            let app = try await HeadlessApp.launch(SpoonjoyJourneyKitchen(recipes: [
+                .init(roast, "Journey Roast", steps: [
+                    .init("step_roast", title: "Roast", "Roast until golden.", minutes: 70, ingredients: [.init("ing_squash", "squash", 1, "whole")]),
+                ]),
+            ]), fixtures: SpoonjoyReinsFixtures(now: clock.now))
+            try await startCooking(app, roast)
+            try await startTimer(app)
+            _ = await app.session.perform("checkIngredient", input: ["id": "ing_squash", "checked": true])
+            await app.shell.cook.settle()
+            try await closeCook(app)
+            #expect(cooking(app) == [roast])
+
+            clock.advance(by: 40 * 60)
+            try await app.relaunch()
+            #expect(cooking(app) == [roast], "the recipe left the kitchen with 30 minutes left on its timer")
+
+            // It rings at 70 minutes. The food still has to come out, so the 30 minutes start there.
+            clock.advance(by: 31 * 60)
+            app.shell.cook.dismissEndedAlarms()
+            try await app.relaunch()
+            #expect(cooking(app) == [roast], "the recipe left the kitchen as its timer rang")
+            clock.advance(by: 30 * 60)
+            try await app.relaunch()
+            #expect(cooking(app).isEmpty, "the recipe is still cooking half an hour after its timer rang")
+        }
+    }
+
     @Test func testAnotherChefsTimerIsNotMyCookingJourney() async throws {
         try await headless {
             let clock = SpoonjoyReinsClock()
