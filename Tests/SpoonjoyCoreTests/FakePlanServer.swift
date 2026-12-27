@@ -67,6 +67,11 @@ actor FakePlanServer: URLSessionPerforming {
         put(id, ["kind": "recipe", "date": date, "mealType": mealType, "recipeId": "recipe_\(id)"])
     }
 
+    /// Someone plans a recipe this device may be planning too, from another device.
+    func planAgain(_ id: String, recipe: String, scaleFactor: Double, on date: String) {
+        put(id, ["kind": "recipe", "date": date, "mealType": "dinner", "recipeId": recipe, "scaleFactor": scaleFactor])
+    }
+
     /// Someone moves this from another device.
     func move(_ id: String, to date: String) {
         entries[id]!["date"] = date
@@ -180,10 +185,12 @@ actor FakePlanServer: URLSessionPerforming {
 
     private func put(_ id: String, _ body: [String: Any]) {
         let recipeID = body["recipeId"] as? String
+        // What JavaScript's trim takes, of the characters the tests send.
+        let trimmed = { (key: String) in (body[key] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " \n\u{FEFF}")) }
         entries[id] = [
             "id": id, "date": body["date"]!, "mealType": body["mealType"]!, "position": 0, "kind": body["kind"]!,
             "recipe": recipeID.map { ["id": $0, "title": "Server \($0)", "coverImageUrl": NSNull(), "state": "available"] } as Any? ?? NSNull(),
-            "title": body["title"] ?? "", "note": body["note"] ?? "", "scaleFactor": body["scaleFactor"] ?? 1, "onShoppingList": false
+            "title": trimmed("title"), "note": trimmed("note"), "scaleFactor": body["scaleFactor"] ?? 1, "onShoppingList": false
         ]
         log.append(id)
     }
