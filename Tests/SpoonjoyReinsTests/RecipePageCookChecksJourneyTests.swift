@@ -61,8 +61,8 @@ struct RecipePageCookChecksJourneyTests {
         }
     }
 
-    private func startCooking(_ app: HeadlessApp) async throws {
-        try await app.journey.do("startCooking", until: { $0.focus == "cook" && $0.state["step"] == "Step 1 of 2" })
+    private func startCooking(_ app: HeadlessApp, opensOn step: String = "Step 1 of 2") async throws {
+        try await app.journey.do("startCooking", until: { $0.focus == "cook" && $0.state["step"] == .string(step) })
     }
 
     @Test func testCookModeOpensOnThePagesChecksJourney() async throws {
@@ -148,8 +148,8 @@ struct RecipePageCookChecksJourneyTests {
             try await app.relaunch()
             try await app.journey.do("openRecipe", ["id": .string(Self.recipe)], until: { $0.focus == "recipe" })
             #expect(app.shell.content.cookProgress(for: Self.recipe)?.scaleFactor == scale, "the servings did not survive a relaunch")
-            try await startCooking(app)
-            #expect(app.screen.state["step"] == "Step 2 of 2", "Clear progress sent the cook back to the first step")
+            // Clear progress leaves the cook on the step it was on, not the first.
+            try await startCooking(app, opensOn: "Step 2 of 2")
         }
     }
 
