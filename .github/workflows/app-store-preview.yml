@@ -1,0 +1,69 @@
+name: App Store preview
+
+# Shows what listing.json and the screenshots on main would change on each platform's App Store page, with Apple's side
+# and ours next to each other. It only reads: scripts/lib/app_store_preview.rb refuses anything else, and this workflow
+# can't write to GitHub. It needs no build. It ends green when things differ, and red only when something can't be read.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Finds the photographs that Store scenes kept.
+  actions: read
+
+concurrency:
+  group: app-store-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Compare the listing with the App Store
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: internal-testflight
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+      # A platform whose pictures can't be made has no folder, and the comparison then says so and ends red.
+      - name: Make the screenshots
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          failed=0
+          make() {
+            jq "$2" distribution/app-store/listing.json > "$RUNNER_TEMP/$1.json" &&
+              node scripts/store-frames/release-pictures.mjs find --rev "$GITHUB_SHA" --listing "$RUNNER_TEMP/$1.json" > "$RUNNER_TEMP/$1.pictures" &&
+              node scripts/store-frames/release-pictures.mjs make --rev "$GITHUB_SHA" --listing "$RUNNER_TEMP/$1.json" \
+                --run "$(sed -n 's/^run=//p' "$RUNNER_TEMP/$1.pictures")" --out "$RUNNER_TEMP/store-pictures/$1" || failed=1
+          }
+          make mac .mac
+          make ios .
+          exit "$failed"
+      - name: Compare with App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          SPOONJOY_REVIEW_DEMO_USERNAME: ${{ secrets.SPOONJOY_REVIEW_DEMO_USERNAME }}
+          SPOONJOY_REVIEW_DEMO_PASSWORD: ${{ secrets.SPOONJOY_REVIEW_DEMO_PASSWORD }}
+          APP_REVIEW_CONTACT_PHONE: ${{ secrets.APP_REVIEW_CONTACT_PHONE }}
+        run: ruby scripts/app-store-preview.rb --pictures "$RUNNER_TEMP/store-pictures" --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/preview"
+      - name: Show it on the run's page
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/preview/preview.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep it, with both sides of any picture that differs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: app-store-preview
+          path: ${{ runner.temp }}/preview
+          if-no-files-found: error
