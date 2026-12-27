@@ -12,8 +12,6 @@ runs:
           export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           echo /opt/homebrew/opt/ruby@3.3/bin >> "$GITHUB_PATH"
-          # Unlimited, the tests took the load to 187, and pick-mac-runner.rb sends the next build away above 60. It has 10 cores.
-          echo SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8 >> "$GITHUB_ENV"
         else
           # Pick the highest stable Xcode_26.<minor>.app; the image keeps 26.0 through the newest 26.x side by side.
           pick="$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | grep -Ev 'beta|Beta|RC|rc' | sort -V | tail -1)"
