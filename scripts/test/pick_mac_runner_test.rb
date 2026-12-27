@@ -89,6 +89,8 @@ class PickMacRunnerTest < Minitest::Test
     calls = steps.scan(/xcodebuild -project[^\n]*/)
     refute_empty calls
     calls.each { |call| assert_includes call, "-derivedDataPath \"$RUNNER_TEMP/DerivedData\"" }
+    assert calls.any? { |call| call.include?("$BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys 2>&1") },
+           "the merge queue may be the only build before merging, so it compiles the live journeys too"
   end
 
   def trusted?(event, ref = "refs/pull/1/merge", head: "o/r", author: "arimendelow", sender: "arimendelow", action: "synchronize")

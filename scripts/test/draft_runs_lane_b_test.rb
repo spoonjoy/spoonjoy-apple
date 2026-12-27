@@ -2,9 +2,8 @@
 
 # Run: ruby scripts/test/draft_runs_lane_b_test.rb
 #
-# A draft pull request runs only the short required checks (no App bundle). App bundle waits until
-# the pull request is marked ready, which reruns Native on the same commit. So five drafts never
-# fill the App bundle lane ahead of a pull request that is ready, and no ready pull request lacks an App bundle result.
+# A draft pull request runs only the short required checks (no App bundle), so drafts never hold a Mac ahead of a pull
+# request that is ready. Marking it ready reruns nothing: the merge queue builds App bundle before it merges.
 require "minitest/autorun"
 require "yaml"
 
@@ -20,9 +19,10 @@ class DraftRunsLaneBTest < Minitest::Test
     native.fetch("jobs")
   end
 
-  def test_marking_a_draft_ready_reruns_native
+  def test_marking_a_draft_ready_repeats_no_check_and_the_merge_queue_builds_it
     types = native.fetch(true).fetch("pull_request").fetch("types")
-    assert_equal %w[opened synchronize reopened ready_for_review], types
+    assert_equal %w[opened synchronize reopened], types
+    assert native.fetch(true).key?("merge_group")
   end
 
   def test_a_draft_skips_app_bundle_only

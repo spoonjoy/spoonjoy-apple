@@ -150,14 +150,18 @@ class OptionalChecksWaitTest < Minitest::Test
   end
 
   # Runs the gate's script with a fake gh that answers with the given earlier runs of this commit, and returns
-  # whether the script let the checks go on, and whether it cancelled its own run.
-  def gate(earlier)
+  # whether the script let the checks go on, and whether it cancelled its own run. The TestFlight run that started it
+  # ended as `testflight`, and `testflights` are the statuses of TestFlight's runs.
+  def gate(earlier, testflight: "success", testflights: [])
     script = workflow("after-testflight.yml").dig("jobs", "commit", "steps", 0, "run")
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, "runs.json"), JSON.generate("workflow_runs" => earlier))
+      File.write(File.join(dir, "testflight.json"),
+                 JSON.generate("workflow_runs" => testflights.map { |status| { "status" => status, "html_url" => "https://example.com/t" } }))
       File.write(File.join(dir, "gh"), <<~SH)
         #!/bin/bash
         if [[ "$1" == api ]]; then
+          [[ "$2" == *"/testflight.yml/runs?event=workflow_run&"* ]] && exec jq -r "$4" "#{dir}/testflight.json"
           [[ "$2" == *"head_sha=abc&status=success&"* ]] || exit 1
           exec jq -r "$4" "#{dir}/runs.json"
         fi
@@ -165,7 +169,8 @@ class OptionalChecksWaitTest < Minitest::Test
       SH
       File.write(File.join(dir, "sleep"), "#!/bin/bash\n")
       %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
-      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "GH_REPO" => "o/r", "GITHUB_SHA" => "abc", "GITHUB_RUN_ID" => "9" }
+      env = { "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "GH_REPO" => "o/r", "GITHUB_SHA" => "abc", "GITHUB_RUN_ID" => "9",
+              "TESTFLIGHT" => testflight }
       _, status = Open3.capture2e(env, "bash", "-c", script)
       cancelled = File.join(dir, "cancelled")
       [status.success?, File.exist?(cancelled) ? File.read(cancelled).strip : nil]
@@ -177,6 +182,23 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal [true, nil], gate([])
     assert_equal [true, nil], gate([run.(9)]), "its own earlier attempt"
     assert_equal [false, "run cancel 9"], gate([run.(8)])
+  end
+
+  # A red Native's TestFlight run publishes nothing and ends at once, even while a build is waiting for its Macs (#739).
+  def test_a_skipped_testflight_run_starts_no_optional_checks_beside_a_build
+    assert_equal [false, "run cancel 9"], gate([], testflight: "skipped", testflights: %w[completed queued])
+    assert_equal [true, nil], gate([], testflight: "skipped", testflights: %w[completed]), "a red Native still gets its checks"
+    assert_equal [true, nil], gate([], testflight: "success", testflights: %w[completed queued]), "else a busy day would never test main"
+  end
+
+  # Every run able to publish shares one line. The release gate skips the rest, which would cancel the build waiting in it.
+  def test_only_testflight_runs_that_publish_nothing_leave_its_line
+    assert_equal({ "group" => "spoonjoy-testflight-internal${{ github.event_name == 'workflow_run' && " \
+                              "github.event.workflow_run.conclusion != 'success' && " \
+                              "format('-nothing-to-publish-{0}', github.run_id) || '' }}",
+                   "cancel-in-progress" => false }, workflow("testflight.yml").fetch("concurrency"))
+    gate = workflow("testflight.yml").fetch("jobs").fetch("release-gate").fetch("if").split.join(" ")
+    assert_includes gate, "(github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' &&"
   end
 
   # The phones take hours and TestFlight runs one at a time, so inside it they held up the next build, and a red phone
