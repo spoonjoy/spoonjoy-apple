@@ -4,9 +4,9 @@ import SpoonjoyCore
 @testable import SpoonjoyReins
 import Testing
 
-/// Planning a week headless, offline throughout: a recipe and a note are planned, moved and removed, the week goes on
-/// the shopping list once the app is online, a planned recipe opens at its planned servings, and all of it is still
-/// there after a relaunch.
+/// Planning a week headless, offline throughout: a recipe and a note are planned, the week waits to go on the shopping
+/// list, the note is removed and the recipe moved, and each of these is still so after a relaunch. A planned recipe opens
+/// at its planned servings. What the server makes of it is proved by the live PlanJourney.
 @MainActor
 @Suite("PlanJourney", .serialized)
 struct PlanJourney {
@@ -41,7 +41,7 @@ struct PlanJourney {
             #expect(app.screen.state["shopping"] == "Add 1 meal to your shopping list")
 
             // Shopping offline waits, and says so on the meal and in place of the button.
-            try await app.journey.do("shop", until: { $0.state["shopping"] == "These meals go on your list when you're online" })
+            try await app.journey.do("shop", until: { $0.state["shopping"] == "These meals are waiting to go on your list" })
             #expect(meals(app.screen, on: today.text)[0]["onList"] == "queued")
 
             // A note for tonight, which is nothing to shop for.
@@ -50,19 +50,29 @@ struct PlanJourney {
                 meals(screen, on: today.text).map { $0["title"] } == ["Leftovers", "Journey Stew"]
             })
 
-            // The plan is there after a relaunch, and the note comes off.
+            // The plan is there after a relaunch, with the stew still waiting to go on the list, and the note comes off.
             try await app.relaunch()
             try await app.journey.do("selectTab", ["tab": "plan"], until: { meals($0, on: today.text).count == 2 })
+            #expect(meals(app.screen, on: today.text)[1]["onList"] == "queued")
             let note = try #require(meals(app.screen, on: today.text)[0]["id"])
             try await app.journey.do("removeMeal", ["id": note], until: { meals($0, on: today.text).map { $0["title"] } == ["Journey Stew"] })
 
-            // Moving the stew to tomorrow keeps it once, on its new day.
+            try await app.relaunch()
+            try await app.journey.do("selectTab", ["tab": "plan"], until: { meals($0, on: today.text).map { $0["title"] } == ["Journey Stew"] })
+
+            // Moving the stew to tomorrow keeps it once, on its new day, after a relaunch too.
             let stew = try #require(meals(app.screen, on: today.text)[0]["id"])
             try await app.journey.do("moveMeal", ["id": stew], until: { $0.focus == "moveMeal" })
             try await app.journey.do("move", ["day": .string(tomorrow.text), "meal": "lunch"], until: { $0.focus == "plan" })
             app.shell.navigate(to: .plan(week: tomorrow))
             #expect(meals(app.screen, on: tomorrow.text).map { $0["meal"] } == ["Lunch"])
             #expect(meals(app.screen, on: today.text).isEmpty)
+            try await app.relaunch()
+            app.shell.navigate(to: .plan(week: today))
+            #expect(meals(app.screen, on: today.text).isEmpty)
+            app.shell.navigate(to: .plan(week: tomorrow))
+            #expect(meals(app.screen, on: tomorrow.text).map { $0["title"] } == ["Journey Stew"])
+            #expect(meals(app.screen, on: tomorrow.text).map { $0["meal"] } == ["Lunch"])
         }
     }
 
