@@ -225,6 +225,17 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         XCTAssertTrue(unconfirmed.waitForNonExistence(timeout: 3), "The message outlived the change it was about. \(app.debugDescription)")
         app.terminate()
 
+        // On the list but not saved: one message, and Retry doesn't make the change again.
+        app = launchShopping(variant: "normal", outcome: "unsaved")
+        tapLemons(in: app)
+        let unsaved = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Couldn't save your shopping changes")).firstMatch
+        XCTAssertTrue(unsaved.waitForExistence(timeout: 3), "Nothing says the change isn't saved. \(app.debugDescription)")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Retry")).count, 1, "The change is also said to have failed. \(app.debugDescription)")
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(unsaved.waitForNonExistence(timeout: 3), "The message outlived the save. \(app.debugDescription)")
+        XCTAssertFalse(app.buttons["Retry"].exists, "A saved change is said to have failed. \(app.debugDescription)")
+        app.terminate()
+
         app = launchShopping(variant: "normal", outcome: "failed")
         tapLemons(in: app)
         let retry = app.buttons["Retry"]
