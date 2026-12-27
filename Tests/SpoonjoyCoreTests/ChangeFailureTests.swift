@@ -63,19 +63,19 @@ struct ChangeFailureTests {
         let add = detail.failure(of: .addRecipe(recipeID: outside.id, clientMutationID: "b"), error: Self.gone)
         #expect(add.place == .addRecipe)
         #expect(add.title == "Couldn't add \(outside.title)")
-        #expect(add.message == "The recipe or the cookbook is no longer there.")
+        #expect(add.message == "The recipe or the cookbook is no longer there. Go back and open the cookbook again.")
         #expect(detail.failure(of: .addRecipe(recipeID: "missing", clientMutationID: "b")).title == "Couldn't add the recipe")
 
         let remove = detail.failure(of: .removeRecipe(recipeID: inside.id, clientMutationID: "c", confirmation: .confirmed), error: Self.gone)
         #expect(remove.place == .recipe(id: inside.id))
         #expect(remove.title == "Couldn't remove \(inside.title)")
-        #expect(remove.message == "The recipe or the cookbook is no longer there.")
+        #expect(remove.message == "The recipe or the cookbook is no longer there. Go back and open the cookbook again.")
         #expect(detail.failure(of: .removeRecipe(recipeID: "missing", clientMutationID: "c", confirmation: .confirmed)).title == "Couldn't remove the recipe")
 
         let delete = detail.failure(of: .deleteCookbook(clientMutationID: "d", confirmation: .confirmed), error: Self.gone)
         #expect(delete.place == .delete)
         #expect(delete.title == "Couldn't delete \(detail.title)")
-        #expect(delete.message == "This cookbook is no longer there.")
+        #expect(delete.message == "This cookbook is no longer there. Go back to see your cookbooks.")
 
         #expect(detail.failure(of: .create(title: "Brunch", clientMutationID: "e")) == CookbookChangeFailure(creating: "Brunch"))
     }
@@ -116,11 +116,11 @@ struct ChangeFailureTests {
 
         let uncheck = ShoppingChangeFailure(.setItemChecked(itemID: "item_lemons", checked: false, clientMutationID: "a"), in: list, error: Self.gone)
         #expect(uncheck.title == "Couldn't move lemons back to Need")
-        #expect(uncheck.message == "It's no longer on your list.")
+        #expect(uncheck.message == "It's no longer on your list. Add it again if you still need it.")
         #expect(!uncheck.canRetry)
         let missing = ShoppingChangeFailure(.setItemChecked(itemID: "x", checked: true, clientMutationID: "a"), in: list, error: KitchenStateError.itemNotFound("x"))
         #expect(missing.title == "Couldn't move the item to Basket")
-        #expect(missing.message == "It's no longer on your list.")
+        #expect(missing.message == "It's no longer on your list. Add it again if you still need it.")
 
         let delete = ShoppingChangeFailure(.deleteItem(itemID: "item_lemons", clientMutationID: "b", confirmation: .confirmed), in: list)
         #expect(delete.itemID == "item_lemons")
@@ -132,7 +132,7 @@ struct ChangeFailureTests {
         let deletedRecipe = ShoppingChangeFailure(recipe, in: list, error: Self.gone)
         #expect(deletedRecipe.itemID == nil)
         #expect(deletedRecipe.title == "Couldn't add the recipe to your list")
-        #expect(deletedRecipe.message == "The recipe was deleted or is no longer shared with you.")
+        #expect(deletedRecipe.message == "The recipe was deleted or is no longer shared with you. Choose another recipe.")
 
         #expect(ShoppingChangeFailure(.clearCompleted(clientMutationID: "d", confirmation: .confirmed), in: list).title == "Couldn't clear the checked items")
         let clear = ShoppingChangeFailure(.clearAll(clientMutationID: "e", confirmation: .confirmed), in: list, error: Self.gone)
@@ -159,34 +159,41 @@ struct ChangeFailureTests {
         )
     }
 
-    @Test("the shopping list shows the newest failure, and Retry only does what that failure needs")
-    func shoppingNotice() throws {
-        let failure = ShoppingChangeFailure(.clearAll(clientMutationID: "b", confirmation: .confirmed), in: nil)
-        let blocked = ShoppingChangeFailure(.clearAll(clientMutationID: "b", confirmation: .confirmed), in: nil, reason: "No.")
+    @Test("the shopping list says every change that failed, and Retry only does what each needs")
+    func shoppingNotices() throws {
+        func clear(_ id: String, reason: String? = nil) -> ShoppingChangeFailure {
+            ShoppingChangeFailure(.clearAll(clientMutationID: id, confirmation: .confirmed), in: nil, reason: reason)
+        }
+        func retries(_ failures: [ShoppingChangeFailure], _ feedback: ShoppingMutationFeedback?, isChanging: Bool = false) -> [ShoppingFailureNotice.Retry] {
+            ShoppingFailureNotice.notices(failures: failures, feedback: feedback, isChanging: isChanging).map(\.retry)
+        }
         let refused = Self.feedback(.resubmitWithNewID(nil))
         let unsaved = Self.feedback(.persistAlreadyAppliedBatch(["a"]))
+        let unconfirmed = Self.feedback(.reconcileOnly(nil), state: .recovering)
 
-        #expect(ShoppingFailureNotice(failure: nil, feedback: nil, isChanging: false) == nil)
-        let own = try #require(ShoppingFailureNotice(failure: failure, feedback: refused, isChanging: true))
-        #expect(own.title == "Couldn't clear your list")
-        #expect(own.message == "Try again in a moment.")
-        #expect(own.itemID == nil)
-        #expect(own.retry == .sameChange)
-        #expect(!own.isUnconfirmed)
-        #expect(ShoppingFailureNotice(failure: blocked, feedback: nil, isChanging: false)?.retry == ShoppingFailureNotice.Retry.none)
+        #expect(retries([], nil).isEmpty)
+        let two = ShoppingFailureNotice.notices(failures: [clear("b"), clear("c", reason: "No.")], feedback: refused, isChanging: true)
+        #expect(two.map(\.id) == ["b", "c"])
+        #expect(two.map(\.title) == ["Couldn't clear your list", "Couldn't clear your list"])
+        #expect(two.map(\.message) == ["Try again in a moment.", "No."])
+        #expect(two.map(\.retry) == [.sameChange, .none])
+        #expect(two.allSatisfy { $0.itemID == nil && !$0.isUnconfirmed })
 
         // Refused while another screen, or Siri, made the change: this list has nothing to make again.
-        let elsewhere = try #require(ShoppingFailureNotice(failure: nil, feedback: refused, isChanging: false))
+        let elsewhere = try #require(ShoppingFailureNotice.notices(failures: [], feedback: refused, isChanging: false).first)
         #expect(elsewhere.title == "Feedback")
         #expect(elsewhere.message == "Why.")
         #expect(elsewhere.itemID == "item_lemons")
         #expect(elsewhere.retry == .none)
+        #expect(retries([], refused, isChanging: true).isEmpty)
 
-        // Changes already on the list but not saved: making the last one again would add it twice.
-        #expect(ShoppingFailureNotice(failure: failure, feedback: unsaved, isChanging: false)?.retry == .recovery)
-        #expect(ShoppingFailureNotice(failure: failure, feedback: unsaved, isChanging: true)?.retry == .recovery)
-        #expect(ShoppingFailureNotice(failure: blocked, feedback: unsaved, isChanging: false)?.message == "No.")
-        #expect(ShoppingFailureNotice(failure: nil, feedback: unsaved, isChanging: true) == nil)
-        #expect(ShoppingFailureNotice(failure: nil, feedback: Self.feedback(.reconcileOnly(nil), state: .recovering), isChanging: false)?.isUnconfirmed == true)
+        // Already on the list but not saved: making it again would add it twice. Another change's failure stays.
+        #expect(retries([clear("a")], unsaved) == [.recovery])
+        #expect(retries([clear("a"), clear("b")], unsaved) == [.recovery, .sameChange])
+
+        // A change waiting on Retry holds up the ones that depend on it, so it is said while they are under way.
+        #expect(retries([], unsaved, isChanging: true) == [.recovery])
+        #expect(retries([], unconfirmed, isChanging: true) == [.recovery])
+        #expect(ShoppingFailureNotice.notices(failures: [], feedback: unconfirmed, isChanging: false).first?.isUnconfirmed == true)
     }
 }
