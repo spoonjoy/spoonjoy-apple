@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Usage: ruby scripts/parity-sheet.rb --web-run <spoonjoy-v2 Journeys run id> --native-run <spoonjoy-apple run id> --out <dir>
-#        (the native run is the After TestFlight run on main, or the Native run on a pull request; both call Journeys)
+#        (the native run is the After TestFlight run on main, or a Journeys run started by hand on a branch)
 #        ruby scripts/parity-sheet.rb --web-dir <dir> --native-dir <dir> --out <dir>
 #        add --strict to fail on a side missing with no known reason or a known gap that has closed (GAPS), and
 #        --no-images to classify the shots without composing the sheet (no ImageMagick needed)
