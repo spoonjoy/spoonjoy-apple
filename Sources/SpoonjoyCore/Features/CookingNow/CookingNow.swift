@@ -135,21 +135,35 @@ public struct CookingNowEntry: Codable, Hashable, Sendable, Identifiable {
 public enum CookingNowBoard {
     /// A recipe leaves the list three days after it was last touched.
     public static let staleInterval: TimeInterval = 3 * 24 * 60 * 60
-    /// A recipe with everything checked leaves the list 30 minutes after its last touch.
+    /// A recipe with everything checked leaves the list 30 minutes after its last touch, or after its last timer rings
+    /// when that is later.
     public static let finishedInterval: TimeInterval = 30 * 60
     /// A server list read at `fetchedAt` speaks for progress touched before it, less this allowance for a cook-session
     /// push that had not reached the server yet.
     public static let pushAllowance: TimeInterval = 2 * 60
 
-    public static func isCurrent(_ entry: CookingNowEntry, now: Date) -> Bool {
-        if let expiresAt = entry.expiresAt, expiresAt <= now {
-            return false
-        }
+    /// `lastRing` is when the last timer started here for the recipe rings, or rang (`lastRings`).
+    public static func isCurrent(_ entry: CookingNowEntry, lastRing: Date? = nil, now: Date) -> Bool {
         let age = now.timeIntervalSince(entry.lastTouchedAt)
         guard age < staleInterval else {
             return false
         }
+        if waitsForTimer(entry, lastRing: lastRing, now: now) {
+            return true
+        }
+        if let expiresAt = entry.expiresAt, expiresAt <= now {
+            return false
+        }
         return !(entry.isEverythingChecked && age >= finishedInterval)
+    }
+
+    /// Everything is checked, but a timer started here still runs or rang less than 30 minutes ago. The server isn't told
+    /// of timers, so it may have dropped the recipe already.
+    private static func waitsForTimer(_ entry: CookingNowEntry, lastRing: Date?, now: Date) -> Bool {
+        guard entry.isEverythingChecked, let lastRing else {
+            return false
+        }
+        return now.timeIntervalSince(lastRing) < finishedInterval
     }
 
     /// This device's cook progress as rows, for recipes the kitchen knows. Progress that never left the first step
@@ -206,13 +220,15 @@ public enum CookingNowBoard {
     /// server reported. A row only this device has is kept unless a server list read after it was touched left it out,
     /// which means the server cleared it (Clear progress, a logged cook, or another device's rules). A server row last
     /// touched before the cook ended here is the ended cook, read before the server heard. The server is never told of
-    /// timers, so its list says nothing about a cook that is only a started timer (`timerOnly`), and that row stays.
+    /// timers, so its list says nothing about a cook that is only a started timer (`timerOnly`) or one with everything
+    /// checked that waits for its timer (`lastRings`), and those rows stay.
     public static func merge(
         server: [CookingNowEntry],
         serverFetchedAt: Date?,
         local: [CookingNowEntry],
         ended: [String: Date] = [:],
         timerOnly: Set<String> = [],
+        lastRings: [String: Date] = [:],
         now: Date
     ) -> [CookingNowEntry] {
         let server = server.filter { row in
@@ -224,14 +240,14 @@ public enum CookingNowBoard {
         for entry in local {
             if let known = byRecipe[entry.recipeID] {
                 byRecipe[entry.recipeID] = entry.lastTouchedAt >= known.lastTouchedAt ? entry.carryingTimers(from: known) : known.showingCover(entry.coverURL)
-            } else if timerOnly.contains(entry.recipeID) {
+            } else if timerOnly.contains(entry.recipeID) || waitsForTimer(entry, lastRing: lastRings[entry.recipeID], now: now) {
                 byRecipe[entry.recipeID] = entry
             } else if serverFetchedAt.map({ entry.lastTouchedAt > $0.addingTimeInterval(-pushAllowance) }) ?? true {
                 byRecipe[entry.recipeID] = entry
             }
         }
         return byRecipe.values
-            .filter { isCurrent($0, now: now) }
+            .filter { isCurrent($0, lastRing: lastRings[$0.recipeID], now: now) }
             .sorted { lhs, rhs in
                 lhs.lastTouchedAt == rhs.lastTouchedAt ? lhs.recipeID < rhs.recipeID : lhs.lastTouchedAt > rhs.lastTouchedAt
             }

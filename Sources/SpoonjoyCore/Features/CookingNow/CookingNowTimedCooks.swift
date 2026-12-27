@@ -17,6 +17,23 @@ extension CookingNowBoard {
         return Dictionary(starts.map { ($0.recipeID, $0.at) }, uniquingKeysWith: max)
     }
 
+    /// When the last timer `owner` started in each recipe's current cook rings, or rang. A recipe with everything checked
+    /// waits for it (`isCurrent`), since what the timer is for is still cooking.
+    public static func lastRings(
+        clock: CookTimerClock,
+        owner: String?,
+        progress: [String: CookModeProgress],
+        now: Date
+    ) -> [String: Date] {
+        let rings = clock.cookStarts.compactMap { alarmID, start -> (String, Date)? in
+            guard start.owner == owner, let cook = progress[start.recipeID], cook.startedAt == start.cook, !cook.isFinished else {
+                return nil
+            }
+            return clock.ringsAt(alarmID: alarmID, now: now).map { (start.recipeID, $0) }
+        }
+        return Dictionary(rings, uniquingKeysWith: max)
+    }
+
     /// The timed cooks the server has nothing to list for: it lists a cook once something is checked or its step is past
     /// the first, and knows neither its timers nor its done marks.
     public static func timerOnlyCooks(_ timedCooks: [String: Date], progress: [String: CookModeProgress]) -> Set<String> {
