@@ -19,6 +19,7 @@ public enum AppSection: Hashable, Sendable {
     case savedRecipes
     case everyoneRecipes
     case cookbooks
+    case plan
     case shoppingList
     case chefs
     case search
@@ -39,6 +40,8 @@ public enum AppRoute: Hashable, Sendable {
     case chefs
     case profile(identifier: String)
     case profileGraph(identifier: String, direction: ProfileGraphDirection, page: Int)
+    /// The meal plan, on the week that holds this day; nil is this week.
+    case plan(week: MealPlanDay?)
     case shoppingList
     case search(query: String, scope: SearchScope)
     case capture
@@ -59,6 +62,8 @@ public enum AppRoute: Hashable, Sendable {
             .cookbooks
         case .chefs, .profile, .profileGraph:
             .chefs
+        case .plan:
+            .plan
         case .shoppingList:
             .shoppingList
         case .search:
@@ -120,6 +125,8 @@ public enum AppRoute: Hashable, Sendable {
             "profile:\(Self.encodedProfileIdentifier(identifier))"
         case .profileGraph(let identifier, let direction, let page):
             "profile-graph:\(Self.encodedProfileIdentifier(identifier)):\(direction.rawValue):\(page)"
+        case .plan(let week):
+            week.map { "plan:\($0.text)" } ?? "plan"
         case .shoppingList:
             "shopping-list"
         case .search(let query, let scope):
@@ -145,7 +152,7 @@ public enum AppRoute: Hashable, Sendable {
         case .recipeEditor, .recipeCoverControls, .unknownLink:
             nil
         case .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .cookbooks, .chefs, .profile, .profileGraph,
-             .shoppingList, .search, .capture, .settings:
+             .plan, .shoppingList, .search, .capture, .settings:
             self
         }
     }
@@ -186,6 +193,10 @@ public enum AppRoute: Hashable, Sendable {
                   let page = Int(parts[3]),
                   page > 0 {
             self = .profileGraph(identifier: identifier, direction: direction, page: page)
+        } else if parts == ["plan"] {
+            self = .plan(week: nil)
+        } else if parts.count == 2, parts[0] == "plan", let week = MealPlanDay(parts[1]) {
+            self = .plan(week: week)
         } else if parts == ["shopping-list"] {
             self = .shoppingList
         } else if parts.count >= 3, parts[0] == "search" {

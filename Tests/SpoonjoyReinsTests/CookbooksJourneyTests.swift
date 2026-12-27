@@ -28,7 +28,8 @@ struct CookbooksJourney {
             let app = try await HeadlessApp.launch(Self.kitchen)
 
             // The cookbook shelf lists the new cookbook; its row opens the cookbook page.
-            try await app.journey.do("selectTab", ["tab": "cookbooks"], until: { screen in
+            try await app.journey.do("selectTab", ["tab": "recipes"], until: { $0.focus == "recipes" })
+            try await app.journey.do("chooseScope", ["scope": "cookbooks"], until: { screen in
                 screen.focus == "cookbooks" && screen.state["rows"]?.arrayValue?.contains { $0["title"] == "Journey Shelf J5" } == true
             })
             try await app.journey.do("openCookbook", ["id": "cookbook_j5_shelf"], until: { $0.focus == "cookbook" })

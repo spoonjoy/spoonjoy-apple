@@ -43,11 +43,11 @@ extension SpoonjoyReinsShell {
                 ]
             }),
             "empty": list.emptyState.map { .string(String(describing: $0)) } ?? .null,
-        ], actions: ids.isEmpty ? [] : [
+        ], actions: [chooseScope] + (ids.isEmpty ? [] : [
             ReinsAction("openCookbook", "Open a cookbook", input: CookbookIDInput.self) { [unowned self] in
                 self.page.cookbookQuery = ""
                 self.openCookbook($0.id)
             }.narrowed(.object(properties: ["id": .oneOf(ids)], required: ["id"])),
-        ])
+        ]))
     }
 }
