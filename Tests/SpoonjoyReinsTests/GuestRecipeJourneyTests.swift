@@ -171,6 +171,80 @@ struct GuestRecipeJourneyTests {
         }
     }
 
+    /// A new session, whose account the server names only in a first sync, and that sync fails.
+    private func launchWithAFailingFirstSync() async throws -> Guest {
+        let api = SpoonjoyFakeAPI(recipes: try Self.kitchen.recipeValues())
+        await api.setSyncFailing(true)
+        var fixtures = SpoonjoyReinsFixtures.online(api, base: SpoonjoyReinsFixtures(vault: .signedOut(), restoresPages: true))
+        fixtures.signInSession = try AuthSession(
+            clientID: "cm_new",
+            accessToken: "new_access",
+            refreshToken: "new_refresh",
+            tokenType: "Bearer",
+            expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
+            scope: NativeAuthSession.defaultScope,
+            accountID: nil
+        )
+        return Guest(app: try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures), api: api)
+    }
+
+    @Test func testARunningTimerCanBeStoppedAfterARelaunchBeforeTheAccountIsKnown() async throws {
+        try await headless {
+            let app = try await launchWithAFailingFirstSync().app
+            try await openRecipe(app)
+            try await cookHalfway(app)
+            try await app.journey.do("goBack", until: { $0.focus == "recipe" })
+            try await app.journey.do("goBack", until: { $0.focus == "signIn" })
+            try await app.journey.do("signIn", until: { $0.focus == "syncFailed" })
+            #expect(app.shell.reinsNode.state["timers"] == ["step_chop"])
+
+            try await app.relaunch()
+            try await app.journey.expect("syncFailed", describing: "the account is still not known")
+            #expect(app.shell.reinsNode.state["timers"] == ["step_chop"], "a timer kept running where no one can stop it")
+            try await app.journey.do("cancelTimer", ["step": "step_chop"], until: { !$0.actionNames.contains("cancelTimer") })
+            #expect(app.shell.cook.registry.alarmIDsByStep.isEmpty)
+        }
+    }
+
+    @Test func testThePageTheySignedInFromIsTheirsAfterARetry() async throws {
+        try await headless {
+            let guest = try await launchWithAFailingFirstSync()
+            let app = guest.app
+            try await openRecipe(app)
+            try await app.journey.do("signIn", until: { $0.focus == "signIn" })
+            try await app.journey.do("signIn", until: { $0.focus == "syncFailed" })
+            await guest.api.setSyncFailing(false)
+            try await app.journey.do("trySyncAgain", until: { $0.focus == "recipe" && !$0.actionNames.contains("signIn") })
+            #expect(app.shell.content.trustedAccountID == SpoonjoyFixtureKitchen.accountID)
+
+            try await app.relaunch()
+            try await app.journey.expect("recipe", describing: "the account reopens on the recipe they signed in from")
+        }
+    }
+
+    /// Signing in from the sign-in screen, the account goes back to the page it was on. The kitchen, on show until the
+    /// retry finds the account, must not be saved over it.
+    @Test func testTheAccountsSavedPageSurvivesARetry() async throws {
+        try await headless {
+            let guest = try await launchWithAFailingFirstSync()
+            let app = guest.app
+            let state = app.directory.appendingPathComponent("native-app-state.json")
+            var saved = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: state)) as? [String: Any])
+            saved["accountID"] = SpoonjoyFixtureKitchen.accountID
+            saved["lastOpenedRoute"] = AppRoute.recipeDetail(id: Self.other, presentation: .detail).stateIdentifier
+            try JSONSerialization.data(withJSONObject: saved).write(to: state)
+            try await app.relaunch()
+
+            try await app.journey.do("signIn", until: { $0.focus == "syncFailed" })
+            await guest.api.setSyncFailing(false)
+            // The app's own retry, as when the network comes back: no button that would go back to the page by itself.
+            await app.shell.store.bootstrap()
+            try await app.journey.expect("recipe", describing: "back on the account's page", until: { $0.state["title"] == "Journey Guest Bread" })
+            try await app.relaunch()
+            try await app.journey.expect("recipe", describing: "the kitchen was saved over the page", until: { $0.state["title"] == "Journey Guest Bread" })
+        }
+    }
+
     @Test func testSigningInKeepsACookTheAccountAlreadyHas() async throws {
         try await headless {
             var kitchen = Self.kitchen
