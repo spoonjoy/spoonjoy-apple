@@ -989,6 +989,50 @@ struct NativeSessionExpiryStoreTests {
         #expect(missing.store.restoredRoute == nil)
     }
 
+    /// A guest's cook goes only into the account they signed in to from that recipe, and never over a cook it has.
+    @MainActor
+    @Test("signing in from a recipe takes its unfinished cook into the account, unless the account has its own")
+    func guestCookGoesWithTheAccount() async throws {
+        let fixture = try await Self.fixture(outcomes: [.success])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let stamp = ISO8601DateFormatter().string(from: Self.now)
+        func cook(_ id: String, on step: String) throws -> CookModeProgress {
+            try CookModeProgress(recipeID: id, stepIDs: ["one", "two", "three"], startedAt: stamp).selectingStep(id: step, updatedAt: stamp)
+        }
+        let guest = GuestRecipeStore(directory: nil, server: URL(string: "https://spoonjoy.app")!)
+        let soup = try cook("soup", on: "two")
+        guest.record(soup)
+        guest.signingIn(from: "soup")
+        guest.handOver(to: fixture.store)
+        #expect(guest.progress(for: "soup") == soup, "it waits until the account is open")
+
+        await fixture.store.bootstrap()
+        func theirs(_ id: String) -> CookModeProgress? {
+            fixture.store.bootstrapState.contentState.cookProgress(for: id)
+        }
+        guest.handOver(to: fixture.store)
+        #expect(theirs("soup") == soup)
+        #expect(guest.progress(for: "soup") == nil)
+
+        // Signed in from the sign-in screen, nothing goes.
+        guest.record(try cook("bread", on: "two"))
+        guest.signingIn(from: nil)
+        guest.handOver(to: fixture.store)
+        #expect(theirs("bread") == nil)
+
+        // The account is already cooking the soup.
+        guest.record(try cook("soup", on: "three"))
+        guest.signingIn(from: "soup")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("soup") == soup)
+
+        // A finished cook is over, so there is nothing to take.
+        guest.record(try cook("stock", on: "two").finishing(at: stamp))
+        guest.signingIn(from: "stock")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("stock") == nil)
+    }
+
     // A link that cold-launches the app (a Live Activity tap, a Siri result, a universal link) records its route
     // before the launch has read the stored session. That write used to replace the chef's saved state with an
     // empty signed-out snapshot, so cook mode reopened on step 1 with nothing checked.
