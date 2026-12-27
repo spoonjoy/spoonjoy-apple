@@ -1868,6 +1868,7 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
                 )
             },
             serverBaseURL: baseURL,
+            isChosenServer: { SpoonjoyAppServer.configuration().baseURL == baseURL },
             refreshLock: .keychain,
             // Siri can answer before the refresh ends, and iOS may then suspend the app before the new token is stored.
             keepRunning: { refresh in
@@ -2548,9 +2549,9 @@ private struct SpoonjoyIntentStateWriter {
         }
         // Signing out can wait on the server, and the person may choose another one and sign in there meanwhile.
         let session = SpoonjoyIntentAPIRefresher(vault: authVault)
-        await stopDeviceNotifications()
         let syncSnapshot = try await syncStore.loadSnapshot()
         let scope = try await trustedIntentScope(from: syncSnapshot)
+        await stopDeviceNotifications()
         var failure: (any Error)?
         do {
             switch operation {
