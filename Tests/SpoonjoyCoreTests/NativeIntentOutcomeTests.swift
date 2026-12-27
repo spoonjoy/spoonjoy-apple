@@ -57,7 +57,7 @@ struct NativeIntentOutcomeTests {
             "SetShoppingListItemCheckedIntent", "RemoveShoppingListItemIntent",
             "AddRecipeIngredientsToShoppingListIntent", "ClearCompletedShoppingItemsIntent", "ClearShoppingListIntent",
             "LogCookIntent", "EditCookLogIntent", "DeleteCookLogIntent", "CreateCoverFromSpoonIntent",
-            "CaptureRecipeIntent", "SubmitCaptureImportIntent", "DiscardCaptureDraftIntent", "PlanRecipeIntent", "ShopForWeekIntent"
+            "CaptureRecipeIntent", "SubmitCaptureImportIntent", "DiscardCaptureDraftIntent"
         ]
         let settingsWrites = [
             "UpdateNotificationPreferencesIntent", "UpdateProfileDisplayIntent", "UpdateProfilePhotoIntent",
@@ -73,12 +73,27 @@ struct NativeIntentOutcomeTests {
             #expect(body.contains("try SpoonjoyIntentOutcome.failed(error)"), "\(name) answers a failure with a dialog")
             #expect(body.contains("return .result(dialog:"), "\(name) returns a dialog")
         }
+        // These two may have a change waiting from before to send instead, so they say what came of either.
+        for name in ["PlanRecipeIntent", "ShopForWeekIntent"] {
+            let body = try #require(bodies[name])
+            #expect(body.contains("try await SpoonjoyIntentOutcome.sent(step, savedAt: createdAt)"), "\(name) queues and sends through the shared store")
+            #expect(body.contains("wasWaiting: sent.wasWaiting, sync: sent.sync"), "\(name) says what came of it")
+            #expect(body.contains("try SpoonjoyIntentOutcome.failed(error)"), "\(name) answers a failure with a dialog")
+        }
         for name in settingsWrites {
             let body = try #require(bodies[name])
             #expect(NativeIntentResultCatalog.modes[name] == .finishesInPlace)
             #expect(body.contains("try SpoonjoyIntentOutcome.failed(error)"), "\(name) answers a failure with a dialog")
             #expect(body.contains("return .result(dialog:"), "\(name) returns a dialog")
         }
+    }
+
+    @Test("a plan that couldn't be read ends the action with an error, never with text a shortcut could pass on")
+    func readingThePlanFails() throws {
+        let body = try #require(try Self.intentBodies()["ReadMealPlanIntent"])
+        #expect(body.contains("throw MealPlanReadFailure(error) ?? error"))
+        #expect(!body.contains("failureMessage"))
+        #expect(body.components(separatedBy: "return .result(value:").count == 2)
     }
 
     @Test("the intent writer returns the edits it queued, and sends them with the app's sync engine")
@@ -113,6 +128,15 @@ struct NativeIntentOutcomeTests {
             NativeSyncConflict(clientMutationID: "cm_eggs", kind: .validation, serverRevision: nil, message: "Name is too long.")
         ])
         #expect(NativeIntentWriteSync.outcome(clientMutationIDs: ["cm_eggs"], report: refused) == .rejected(message: "Name is too long."))
+    }
+
+    @Test("what the server put on the shopping list comes back with the edit that asked for it")
+    func outcomeCarriesTheShoppingAnswer() {
+        let answer = MealPlanShopAnswer(added: 2, missing: 1)
+        let report = Self.report(drained: ["cm_eggs", "cm_shop"], conflicts: [], answers: ["cm_shop": answer])
+        #expect(NativeIntentWriteSync.outcome(clientMutationIDs: ["cm_shop"], report: report) == .shopped(answer))
+        #expect(NativeIntentWriteSync.outcome(clientMutationIDs: ["cm_eggs"], report: report) == .synced)
+        #expect(NativeIntentDialog.confirmation("Done.", sync: .shopped(answer)) == "Done.")
     }
 
     @Test("draining reports a finished sync")
@@ -171,6 +195,7 @@ struct NativeIntentOutcomeTests {
     @Test("failures get a clear sentence, and a cancelled intent gets none")
     func failureDialog() {
         #expect(NativeIntentDialog.failureMessage(for: CancellationError()) == nil)
+        #expect(NativeIntentDialog.failureMessage(for: MealPlanReadFailure.noPlanner) == "This server has no meal planner.")
         #expect(NativeIntentDialog.failureMessage(for: NativeIntentActionError.authRequired) == "Sign in to Spoonjoy first. Nothing was changed.")
         #expect(NativeIntentDialog.failureMessage(for: NativeIntentActionError.emptyShoppingItem) == "Shopping item name must be non-empty.")
         #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.missingSession) == NativeIntentDialog.signInRequired)
@@ -214,11 +239,12 @@ struct NativeIntentOutcomeTests {
 
     // MARK: Helpers
 
-    private static func report(drained: [String], conflicts: [NativeSyncConflict]) -> NativeSyncReport {
+    private static func report(drained: [String], conflicts: [NativeSyncConflict], answers: [String: MealPlanShopAnswer] = [:]) -> NativeSyncReport {
         NativeSyncReport(
             trigger: .foreground,
             bootstrapCursor: nil,
             drainedClientMutationIDs: drained,
+            planShopAnswers: answers,
             conflicts: conflicts,
             pausedReason: nil,
             retryAfterSeconds: nil
