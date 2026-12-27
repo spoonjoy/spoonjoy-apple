@@ -27,14 +27,14 @@ class V2CopiesTest < Minitest::Test
   end
 
   # Copies whose comparisons fail for the scripts in `differ`. Yields them, the calls they made and the commit file.
-  def copies(differ: [], commit: COMMIT)
+  def copies(differ: [], broken: nil, commit: COMMIT)
     Dir.mktmpdir do |dir|
       file = File.join(dir, "commit.txt")
       File.write(file, "#{commit}\n")
       calls = []
       run = lambda do |script, *args|
         calls << [script, *args]
-        differ.include?(script) ? ["#{script} differs", false] : ["ok", true]
+        [script == broken ? "a backtrace" : "#{script} differs```", script == broken ? 1 : (differ.include?(script) ? 3 : 0)]
       end
       capture_io { yield V2Copies.new(run: run, commit_file: file), calls, file }
     end
@@ -57,6 +57,23 @@ class V2CopiesTest < Minitest::Test
     end
   end
 
+  def test_a_comparison_that_breaks_is_not_a_difference
+    copies(broken: "check-v2-kitchen-counter.rb") do |copies, _, _|
+      issues = FakeIssues.new(true)
+      assert_raises(RuntimeError) { copies.news(source: "v2", main: NEWER, issues: issues) }
+      assert_empty issues.log
+      assert_raises(RuntimeError) { copies.check }
+    end
+  end
+
+  def test_restore_puts_the_copies_back_without_moving_the_commit
+    copies do |copies, calls, file|
+      copies.restore
+      assert_equal V2Copies::COPIES.keys.map { |script| [script, "--update", "--ref", COMMIT] } + [["generate-ingredient-aisles.rb"]], calls
+      assert_equal "#{COMMIT}\n", File.read(file)
+    end
+  end
+
   def test_a_commit_that_can_move_is_refused
     ["main", "abc123", ""].each do |text|
       copies(commit: text) { |copies, _, _| assert_raises(RuntimeError) { copies.check } }
@@ -69,7 +86,7 @@ class V2CopiesTest < Minitest::Test
       assert_equal V2Copies::COPIES.keys.map { |script| [script, "--update", "--ref", NEWER] } + [["generate-ingredient-aisles.rb"]], calls
       assert_equal "#{NEWER}\n", File.read(file)
     end
-    copies(differ: ["check-v2-cook-auto-timer.rb"]) do |copies, _, file|
+    copies(broken: "check-v2-cook-auto-timer.rb") do |copies, _, file|
       assert_raises(RuntimeError) { copies.update(NEWER) }
       assert_equal "#{COMMIT}\n", File.read(file), "a half-done update must not name the new commit"
     end
@@ -81,6 +98,7 @@ class V2CopiesTest < Minitest::Test
     assert_equal [[:create, V2Copies::TITLE]], opened.map { |entry| entry.first(2) }
     assert_includes opened.first.last, "check-v2-api-recordings.rb differs"
     assert_includes opened.first.last, NEWER
+    assert_equal 2, opened.first.last.scan("```").size, "a name from spoonjoy-v2 can't end the block it is in"
     assert_equal [:update], news(differ: ["check-v2-api-recordings.rb"], open: true).map(&:first), "no second issue, no comment"
     assert_equal [[:comment, 7], [:update, 7]], news(open: true).map { |entry| entry.first(2) }
     assert_equal({ "state" => "closed" }, news(open: true).last.last)
@@ -100,6 +118,8 @@ class V2CopiesTest < Minitest::Test
       File.write(File.join(File.dirname(index), "brand-new.json"), "{}")
       out, = capture_io { refute V2Copies.new.check(source: v2) }
       assert_includes out, "missing here: brand-new.json"
+      FileUtils.rm(File.join(v2, "test/fixtures/native-contracts/kitchen-counter.json"))
+      assert_raises(RuntimeError) { V2Copies.new.check(source: v2) }
     end
   end
 
