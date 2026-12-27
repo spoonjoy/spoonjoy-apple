@@ -718,6 +718,117 @@ struct NativeRefreshClientIDTests {
         #expect(try await qa.validSession(at: Self.now) == qaSession)
     }
 
+    /// The person chose another server and signed in there, while work for the old server was still finishing.
+    private static func vaultMovedToQA(expiresIn: TimeInterval) async throws -> (vault: InMemoryTokenVault, session: AuthSession) {
+        let vault = InMemoryTokenVault()
+        let session = try AuthSession(
+            clientID: "cm_qa",
+            accessToken: "sj_access_qa",
+            refreshToken: "sj_refresh_qa",
+            tokenType: "Bearer",
+            expiresAt: now.addingTimeInterval(expiresIn),
+            scope: NativeAuthSession.defaultScope,
+            accountID: "chef_qa",
+            serverOrigin: NativeAuthSession.canonicalOrigin(of: qaURL)
+        )
+        try await vault.saveClientID("cm_qa")
+        try await vault.saveSession(session)
+        return (vault, session)
+    }
+
+    @Test("the app's repository for one server never uses, refreshes or changes another server's session", arguments: [900.0, -60.0])
+    func repositoryIgnoresASessionFromAnotherServer(expiresIn: TimeInterval) async throws {
+        let (vault, qaSession) = try await Self.vaultMovedToQA(expiresIn: expiresIn)
+        let sent = ClientIDLog()
+        let production = Self.repository(vault: vault, serverBaseURL: Self.productionURL) { clientID, refreshToken in
+            await sent.record(clientID: clientID, refreshToken: refreshToken)
+            return Self.response()
+        }
+
+        await #expect(throws: TokenRefreshError.missingSession) { try await production.validSession() }
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await production.sessionAfterRejecting(accessToken: "sj_access_qa")
+        }
+        await #expect(throws: TokenRefreshError.missingSession) { try await production.bindAccountID("chef_ari") }
+
+        #expect(await sent.entries.isEmpty)
+        #expect(try await vault.loadSession() == qaSession)
+    }
+
+    @Test("signing out of one server neither sends nor deletes another server's session")
+    func signingOutLeavesAnotherServersSession() async throws {
+        let (vault, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
+        let sent = ClientIDLog()
+        let production = NativeAuthSessionRepository(
+            vault: vault,
+            clientName: "Spoonjoy Apple Tests",
+            registerClient: { _, _ in "cm_registered" },
+            exchangeCode: { _, _, _, _ in Self.response() },
+            refresh: { _, _ in Self.response() },
+            revoke: { refreshToken, clientID in await sent.record(clientID: clientID, refreshToken: refreshToken) },
+            serverBaseURL: Self.productionURL,
+            now: { Self.now }
+        )
+
+        try await production.clearLocalSession()
+        try await production.revokeAndLogout()
+
+        #expect(await sent.entries.isEmpty)
+        #expect(try await vault.loadSession() == qaSession)
+        #expect(try await vault.loadClientID() == "cm_qa")
+    }
+
+    @Test("a refresh that finishes after the person signed in to another server doesn't replace that session", arguments: [nil, RefreshLock()])
+    func lateRefreshLeavesAnotherServersSession(lock: RefreshLock?) async throws {
+        let (_, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        let coordinator = RefreshCoordinator(
+            vault: vault,
+            refresh: { _, _ in
+                try await vault.saveSession(qaSession)
+                return Self.response()
+            },
+            serverBaseURL: Self.productionURL,
+            refreshLock: lock
+        )
+
+        // The work already under way can finish on the old server.
+        #expect(try await coordinator.validSession(at: Self.now).accessToken == "sj_access_new")
+        #expect(try await vault.loadSession() == qaSession)
+    }
+
+    @Test("a sync that learns whose session it was doesn't write that over a new sign-in to another server")
+    func lateBindingLeavesAnotherServersSession() async throws {
+        let (_, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        let production = Self.repository(vault: vault, serverBaseURL: Self.productionURL) { _, _ in
+            try await vault.saveSession(qaSession)
+            return Self.response()
+        }
+
+        await #expect(throws: TokenRefreshError.missingSession) { try await production.bindAccountID("chef_ari") }
+        #expect(try await vault.loadSession() == qaSession)
+    }
+
+    @Test("a repository that had its own server's session leaves a newer one from another server, but a fresh one forgets it")
+    func restoreLeavesTheNewServersSession() async throws {
+        let (_, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        let production = Self.repository(vault: vault, serverBaseURL: Self.productionURL)
+        _ = try await production.restoreState()
+
+        try await vault.saveSession(qaSession)
+        #expect(try await production.restoreState() == .signedOut)
+        #expect(try await vault.loadSession() == qaSession)
+
+        // A launch pointed at another server finds an old session, which nobody is using any more.
+        #expect(try await Self.repository(vault: vault, serverBaseURL: Self.productionURL).restoreState() == .signedOut)
+        #expect(try await vault.loadSession() == nil)
+    }
+
     @Test("adopting a session another process stored never writes to the vault")
     func adoptedSessionIsNotWrittenBack() async throws {
         let inner = InMemoryTokenVault()

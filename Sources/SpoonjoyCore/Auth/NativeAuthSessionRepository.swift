@@ -62,6 +62,8 @@ public actor NativeAuthSessionRepository {
     private var pendingAppleLinkGeneration = 0
     /// True when the last sign-in's server answer said Apple is now connected to the account.
     private var appleConnectedOnLastSignIn = false
+    /// Once this repository has had its own server's session, one from another server is newer: the person moved there.
+    private var hasRestoredOwnSession = false
 
     public init(
         vault: any TokenVault,
@@ -115,6 +117,7 @@ public actor NativeAuthSessionRepository {
                 }
                 return derivedClientID
             },
+            serverBaseURL: serverBaseURL,
             refreshLock: refreshLock
         )
     }
@@ -346,17 +349,21 @@ public actor NativeAuthSessionRepository {
         serverBaseURL.map(NativeAuthSession.canonicalOrigin(of:))
     }
 
-    /// The stored session, or signed out. A session another server issued is forgotten, client id included, so its
-    /// tokens never reach this server: a build pointed at production must not send a QA token, or the reverse.
+    /// The stored session, or signed out. At launch, a session another server issued is forgotten, client id included, so
+    /// its tokens never reach this server: a build pointed at production must not send a QA token, or the reverse. Later
+    /// on it is left alone, because the person chose that server while this one's work was finishing.
     public func restoreState() async throws -> NativeAuthSessionState {
         guard let session = try await vault.loadSession() else {
             return .signedOut
         }
         if let serverBaseURL, session.wasIssued(elsewhereThan: serverBaseURL) {
-            try await vault.clearSession()
-            try await vault.clearClientID()
+            if !hasRestoredOwnSession {
+                try await vault.clearSession()
+                try await vault.clearClientID()
+            }
             return .signedOut
         }
+        hasRestoredOwnSession = true
 
         if case .authenticated = session.state(at: now()) {
             return .authenticated(session)
@@ -367,11 +374,7 @@ public actor NativeAuthSessionRepository {
 
     /// The stored session, unless another server issued it. Unlike `restoreState`, this never deletes anything.
     func storedSession() async throws -> AuthSession? {
-        let session = try await vault.loadSession()
-        if let serverBaseURL, session?.wasIssued(elsewhereThan: serverBaseURL) == true {
-            return nil
-        }
-        return session
+        try await refreshCoordinator.storedSession()
     }
 
     public func validSession() async throws -> AuthSession {
@@ -405,11 +408,11 @@ public actor NativeAuthSessionRepository {
     /// Signs this device out. The local session and saved client ID are always
     /// cleared, even when the server revoke fails (offline, outage, or a client ID
     /// the server no longer recognises), so a shared device can always be signed out.
-    /// The server revoke is best-effort.
+    /// The server revoke is best-effort. A session another server issued is neither sent nor cleared.
     public func revokeAndLogout() async throws {
         pendingAppleLink = nil
         appleConnectedOnLastSignIn = false
-        if let session = try? await vault.loadSession() {
+        if let session = try? await storedSession() {
             do {
                 _ = try OAuthRequests.revoke(refreshToken: session.refreshToken, clientID: session.clientID)
                 try await revoke(session.refreshToken, session.clientID)
