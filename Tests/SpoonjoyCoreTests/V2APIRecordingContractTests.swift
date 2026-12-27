@@ -636,18 +636,18 @@ struct V2APIRecordingContractTests {
         #expect(try await Self.drainPlan(store, add: "plan-entry-add-removed-replayed").conflicts.isEmpty)
         #expect(try await Self.readPlan(store, sync)?.entries.map(\.id) == ["uuid_023"])
         // The cursor the empty plan gave, a plain time, was kept until the answer came, and then moved on.
-        #expect(MealPlanSync.savedPlan(in: try await store.loadSnapshot())?.cursor?.rawValue == "cursor_003")
+        #expect(MealPlanSync.savedPlan(in: await store.loadSnapshot())?.cursor?.rawValue == "cursor_003")
     }
 
     @Test("the plan recordings name a new meal, say when one is gone, and refuse one whose recipe is gone")
     func planAnswerRecordings() async throws {
         let added = try Self.leftovers()
         #expect(try await Self.drainPlan(added, add: "plan-entry-add").drainedMutations.map(\.plannedEntryID) == ["uuid_023"])
-        #expect(MealPlanSync.savedPlan(in: try await added.loadSnapshot())?.entries.map(\.id) == ["uuid_023"])
+        #expect(MealPlanSync.savedPlan(in: await added.loadSnapshot())?.entries.map(\.id) == ["uuid_023"])
 
         let removed = try Self.leftovers()
         #expect(try await Self.drainPlan(removed, add: "plan-entry-add-removed").drainedMutations.count == 1)
-        #expect(MealPlanSync.savedPlan(in: try await removed.loadSnapshot()) == nil)
+        #expect(MealPlanSync.savedPlan(in: await removed.loadSnapshot()) == nil)
 
         let refused = try Self.leftovers()
         _ = try await Self.drainPlan(refused, add: "plan-entry-add-recipe-unavailable")
