@@ -664,11 +664,18 @@ final class JourneyApp {
     }
 
     /// Swipes up until `element` can be tapped, for rows below the first screen. Stops after a few swipes either way.
+    /// On one `page` of a spread, short in a low window, it swipes slowly so as not to fly past, and until the element's
+    /// middle shows, where a drag takes hold.
     func swipeUpUntilHittable(_ element: XCUIElement, on page: XCUIElement? = nil, swipesLeft: Int = 6) {
-        guard !element.isHittable, swipesLeft > 0 else {
+        let shows = element.isHittable && (page.map { $0.frame.intersection(app.frame).contains(CGPoint(x: element.frame.midX, y: element.frame.midY)) } ?? true)
+        guard !shows, swipesLeft > 0 else {
             return
         }
-        (page ?? app).swipeUp()
+        if let page {
+            page.swipeUp(velocity: .slow)
+        } else {
+            app.swipeUp()
+        }
         swipeUpUntilHittable(element, on: page, swipesLeft: swipesLeft - 1)
     }
 
