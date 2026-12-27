@@ -565,6 +565,7 @@ public struct CookbookDetailViewModel: Sendable {
                 offline: NativeQueuedMutation.cookbookAddRecipe(
                     cookbookID: cookbook.id,
                     recipeID: recipeID,
+                    recipe: recipe,
                     clientMutationID: clientMutationID,
                     createdAt: timestamp()
                 ),
