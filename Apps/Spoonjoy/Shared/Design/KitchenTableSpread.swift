@@ -137,7 +137,7 @@ struct KitchenTableSpreadPage<Content: View>: View {
         }
         // The right page holds most of what the one column scrolls through, so it takes that column's place when the phone
         // is folded or opened, and gives it back (`KitchenTablePage`): to the row where the page marks its rows
-        // (`ouroScrollMark`), and to about as far down where it doesn't.
+        // (`marksPlace`), and to about as far down where it doesn't.
         .ouroKeepsScroll(side == .trailing ? "page" : "page.leading")
         .background(KitchenTableTheme.page.ignoresSafeArea())
         .paperTopEdge()
@@ -168,7 +168,53 @@ struct FoldLayoutReader<Content: View>: View {
     }
 }
 
+/// A row's or a list's place on the page, for `ouroKeepsScroll`. On iPhone alone: iPad and Mac keep how far down the page is.
+private struct PlaceMark<ID: Hashable & Sendable>: ViewModifier {
+    let start: ID
+    let end: ID?
+    @State private var isShown = false
+
+    private static var isOnPhone: Bool {
+#if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+#else
+        false
+#endif
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background(alignment: .top) { mark(start) }
+            .background(alignment: .bottom) {
+                if let end { mark(end) }
+            }
+            .onAppear { isShown = Self.isOnPhone }
+            .onDisappear { isShown = false }
+    }
+
+    /// Drawn again each time the row is. Ouro forgets a mark as its page goes under another, and learns it again only when
+    /// it moves, so one that stayed would be missing after Back until the cook scrolled.
+    @ViewBuilder private func mark(_ id: ID) -> some View {
+        if isShown {
+            Color.clear
+                .frame(height: 0)
+                .ouroScrollMark(id)
+        }
+    }
+}
+
 extension View {
+    /// Marks this row, so the page comes back to it when the phone is folded or opened.
+    func marksPlace(_ id: String) -> some View {
+        modifier(PlaceMark(start: id, end: nil))
+    }
+
+    /// Marks where a list starts and ends. A lazy list drops the rows out of sight, so without these a place above or below
+    /// it would be measured from whichever row happened to be there.
+    func marksList(_ name: String) -> some View {
+        modifier(PlaceMark(start: "\(name).start", end: "\(name).end"))
+    }
+
     /// Pads one page of a spread: a wider margin on the gutter side keeps text and tap targets off the fold.
     func spreadPagePadding(_ side: SpreadPageSide, top: CGFloat = 24, bottom: CGFloat = 40) -> some View {
         let insets = BookSpreadLayout.pageInsets(for: side)

@@ -22,7 +22,7 @@ struct PlatformNavigationView: View {
 #endif
     @FocusState private var isSearchFieldFocused: Bool
     /// Whether the Search tab's field has the caret. The Search page hands it to the wide layout's field when a Duo opens,
-    /// and gives it back when the Duo shuts; nothing else sets it, as selecting the tab focuses the field by itself.
+    /// and gives it back when the Duo shuts. Selecting the tab focuses the field by itself, without this.
     @FocusState private var isSearchTabFieldFocused: Bool
     @State private var compactTabs: CompactTabNavigation
     // One cover-zoom namespace per tab stack: a cover tapped in a tab zooms into the recipe that tab pushes.
@@ -449,6 +449,8 @@ struct PlatformNavigationView: View {
             }
         }
         .readingHingeDivision($shellHingeDivision)
+        // The Search tab's field went with the tab bar. A flag still true would keep the caret from it when the Duo shuts.
+        .onAppear { isSearchTabFieldFocused = false }
         .onChange(of: hidesLibrarySidebarForSpread, initial: true) { _, hides in
             spreadSidebarHiddenAt = hides ? Date() : nil
             splitColumnVisibility = hides ? .detailOnly : .automatic
@@ -1509,9 +1511,14 @@ struct PlatformNavigationView: View {
             .ouroKeptPage("\((tab ?? currentShell.compactTabs.selectedTab).rawValue).\(pageIdentity(for: route))")
     }
 
-    /// An editor's page is one visit to it; any other page is its route.
+    /// An editor's page is one visit to it; any other page is its route. Search is one page whatever it looks for: its
+    /// route changes as the cook types, and a page that changed its name would lose the caret as the phone folds.
     private func pageIdentity(for route: AppRoute) -> String {
-        if case .recipeEditor = route { navigation.editorIdentity(for: route) } else { route.stateIdentifier }
+        switch route {
+        case .recipeEditor: navigation.editorIdentity(for: route)
+        case .search: "search"
+        default: route.stateIdentifier
+        }
     }
 
     @ViewBuilder private func destinationRoute(for route: AppRoute, tab: CompactTab?) -> some View {
@@ -1677,6 +1684,7 @@ struct PlatformNavigationView: View {
                 },
                 focusesFieldOnOpen: !routeSearch.hasQuery,
                 searchTabFieldFocus: $isSearchTabFieldFocused,
+                isOnFold: searchPageDrawsItsField,
                 searchTask: performSearch,
                 onDismissOfflineIndicator: dismissOfflineIndicator
             )
@@ -2033,7 +2041,8 @@ struct PlatformNavigationView: View {
     }
 
     /// On a screen with a vertical fold the Search page draws its own field and focuses it (`SearchView.spread`), so the
-    /// shell's field in the bar must not take the keyboard.
+    /// shell doesn't focus the one in the bar. Where the sidebar leaves room for one page only, the bar's field is the one
+    /// there is, and `SearchView` focuses it.
     private var searchPageDrawsItsField: Bool {
 #if os(iOS)
         shellHingeDivision != nil
