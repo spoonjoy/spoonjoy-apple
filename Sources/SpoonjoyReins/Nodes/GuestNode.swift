@@ -34,7 +34,7 @@ extension SpoonjoyReinsShell {
     /// and a page that comes on show loads its recipe, as RecipeDetailRouteView's `.task` does.
     func guestPagesChanged(from old: GuestPages) {
         if isGuest, guestPages.route != old.route {
-            guest.showing(guestPages.route)
+            if let route = guestPages.route { guest.showing(route) } else { guest.closed(old.route) }
             navigate(to: guestPages.shellRoute(replacing: old, on: navigation.route))
         }
         for page in guestPages.path where !old.path.contains(page) {
@@ -118,12 +118,10 @@ extension SpoonjoyReinsShell {
             return []
         }
         return [ReinsAction("signIn", "Sign in") { [unowned self] in
-            let recipeID = self.guestPages.recipeSigningInFrom
+            self.guest.signingIn(from: self.guestPages.recipeSigningInFrom)
             try await vault.saveSession(session)
             await self.store.bootstrap()
-            if let recipeID {
-                self.guest.handOver(recipeID, to: self.store, timers: self.cook.registry)
-            }
+            self.guest.handOver(to: self.store, timers: self.cook.registry)
             if !self.isGuest { self.guestPages = GuestPages() }
         }]
     }
