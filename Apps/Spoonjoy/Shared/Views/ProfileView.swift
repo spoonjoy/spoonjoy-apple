@@ -312,6 +312,7 @@ private struct ProfileRecipeShelf: View {
                         ) {
                             openRoute(recipe.openRoute)
                         }
+                        .ouroScrollMark(recipe.id)
                     }
                 }
             }

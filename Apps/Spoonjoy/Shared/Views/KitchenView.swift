@@ -629,6 +629,7 @@ struct RecipeIndex: View {
                         openRecipe(recipe.id)
                     }
                     .accessibilityIdentifier("kitchen.recipe")
+                    .ouroScrollMark(recipe.id)
                 }
             }
         } accessory: {
