@@ -79,18 +79,32 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
             text: [ParityCapture.searchResultsLine, ParityCapture.recipeTitle],
             controls: [JourneyID.searchField, JourneyID.searchResult]
         ))
-        // UI: opened without a query, Search puts the caret in the left page's field, as it does everywhere else; what is
-        // typed there brings its results on the right.
+        // UI: opened from another page without a query, Search has one field, the page's own, with the caret in it.
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://kitchen")))
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRecipeCook).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The Kitchen did not open from Search. Screen: \(journey.screen)"
+        )
         journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://search")))
         XCTAssertTrue(
             journey.focusedField(JourneyID.searchField).waitForExistence(timeout: JourneyApp.interactionTimeout),
             "Search opened without a query did not put the caret in its field. Screen: \(journey.screen)"
         )
+        XCTAssertFalse(
+            journey.app.searchFields.firstMatch.exists,
+            "Search shows the system's field as well as its own. Screen: \(journey.screen)"
+        )
+        // UI: what is typed on the left page brings its results on the right.
         journey.replaceText(in: JourneyID.searchField, with: ParityCapture.soupTitle)
+        let soup = journey.element(JourneyID.searchResult, labelContaining: ParityCapture.soupTitle)
         XCTAssertTrue(
-            journey.element(JourneyID.searchResult, labelContaining: ParityCapture.soupTitle)
-                .waitForExistence(timeout: JourneyApp.networkTimeout),
-            "Typing \"\(ParityCapture.soupTitle)\" on the left page did not list it on the right. Screen: \(journey.screen)"
+            soup.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Typing \"\(ParityCapture.soupTitle)\" did not list it. Screen: \(journey.screen)"
+        )
+        XCTAssertGreaterThan(
+            soup.frame.minX,
+            journey.element(JourneyID.searchField).frame.maxX,
+            "Search's results are not on the page to the right of its field. Screen: \(journey.screen)"
         )
         try capture.addToListSheet(kitchen)
         // A relaunch closes the Reminders sheet; cook mode comes last, as it puts the recipe under Cooking now.
