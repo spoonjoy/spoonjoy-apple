@@ -1293,7 +1293,7 @@ public struct NativeShellContentState {
         return NativeShellContentState(
             recipes: recipes,
             cookbooks: cookbooks,
-            savedRecipes: syncSnapshot.savedRecipes?.applying(optimisticMutations + syncSnapshot.queue.mutations),
+            savedRecipes: syncSnapshot.savedRecipes?.applying(optimisticMutations + syncSnapshot.queue.mutations, known: recipes),
             cachedProfiles: cachedProfiles,
             organizers: KitchenOrganizers.cached(in: syncSnapshot.cachedRecords)?.applying(syncSnapshot.queue.mutations),
             kitchen: restoredKitchen(
@@ -2709,7 +2709,7 @@ public final class NativeLiveAppStore: ObservableObject {
             apply(.queuedWork(currentContentState.copy(
                 recipes: optimisticRecipes,
                 cookbooks: optimisticCookbooks,
-                savedRecipes: currentContentState.savedRecipes?.applying(mutations),
+                savedRecipes: currentContentState.savedRecipes?.applying(mutations, known: optimisticRecipes),
                 organizers: currentContentState.organizers.map { $0.applying(mutations) },
                 shoppingList: optimisticShoppingList,
                 mealPlan: mutations.reduce(currentContentState.mealPlan) { plan, mutation in mutation.applying(to: plan) },
@@ -2953,7 +2953,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
             recipes: recipes,
-            savedRecipes: currentContentState.savedRecipes?.applying(changes)
+            savedRecipes: currentContentState.savedRecipes?.applying(changes, known: recipes)
         )))
     }
 
@@ -4659,11 +4659,22 @@ public final class NativeLiveAppStore: ObservableObject {
             let saved = try await dependencies.syncStore.loadSnapshot().savedRecipes
             if currentQueueScope() == scope {
                 apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
-                    savedRecipes: .some(saved?.applying(currentContentState.queuedMutations))
+                    savedRecipes: .some(saved?.applying(currentContentState.queuedMutations, known: currentContentState.recipes))
                 )))
             }
         } catch {
-            return
+            // Being offline is no news. Anything else would keep an old list without a word.
+            guard (error as? APITransportError)?.urlErrorCode == nil, !(error is CancellationError) else {
+                return
+            }
+            await reportNativeTelemetry(
+                name: .syncFailed,
+                stage: "savedRecipes",
+                error: error,
+                authState: currentContentState.authSessionState,
+                route: restoredRoute,
+                contentState: currentContentState
+            )
         }
     }
 
