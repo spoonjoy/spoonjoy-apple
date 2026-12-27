@@ -2701,11 +2701,7 @@ private struct SpoonjoyIntentStateWriter {
             environment: scope.environment,
             savedAt: savedAt
         )
-        guard let record = try? store.loadOrCreate(fallback: fallback),
-              record.value.isScoped(accountID: scope.accountID, environment: scope.environment) else {
-            return nil
-        }
-        return record.value
+        return try? store.loadOwn(fallback: fallback)
     }
 
     private func loadScopedCacheSnapshot(scope: (accountID: String, environment: NativeCacheEnvironment)) -> NativeDurableCacheSnapshot? {
@@ -2860,8 +2856,7 @@ private struct SpoonjoyIntentStateWriter {
                 savedAt: savedAt
             )
             .completingFirstRun(savedAt: savedAt)
-        let snapshot = try store.loadOrCreate(fallback: fallback).value
-        return snapshot.isScoped(accountID: scope.accountID, environment: scope.environment) ? snapshot : fallback
+        return try store.loadOwn(fallback: fallback)
     }
 
     private func trustedIntentScope(from syncSnapshot: NativeSyncSnapshot) async throws -> (accountID: String, environment: NativeCacheEnvironment) {

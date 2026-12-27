@@ -14,6 +14,7 @@ struct CaptureDraftView: View {
     @OuroKeptState private var aiConsentRequest: ThirdPartyAIConsentRequest? = nil
 
     private let inputDraft: CaptureDraft?
+    private let waitingCount: Int
     private let importViewModel: CaptureImportViewModel?
     private let shellOfflineIndicatorState: OfflineIndicatorState?
     private let draftDidChange: @MainActor (CaptureDraft) -> Void
@@ -38,6 +39,7 @@ struct CaptureDraftView: View {
 
     init(
         viewModel: CaptureDraftViewModel?,
+        waitingCount: Int = 0,
         importViewModel: CaptureImportViewModel?,
         shellOfflineIndicatorState: OfflineIndicatorState? = nil,
         draftDidChange: @escaping @MainActor (CaptureDraft) -> Void,
@@ -48,6 +50,7 @@ struct CaptureDraftView: View {
         let draft = viewModel?.draft
         _currentDraft = State(initialValue: draft)
         self.inputDraft = draft
+        self.waitingCount = waitingCount
         self.importViewModel = importViewModel
         self.shellOfflineIndicatorState = shellOfflineIndicatorState
         self.draftDidChange = draftDidChange
@@ -170,6 +173,11 @@ struct CaptureDraftView: View {
                     .font(KitchenTableTheme.uiLabel)
                     .foregroundStyle(KitchenTableTheme.ink2)
             }
+            if waitingCount > 0 {
+                Label(waitingCount == 1 ? "1 more capture waiting" : "\(waitingCount) more captures waiting", systemImage: "tray.full")
+                    .font(KitchenTableTheme.uiLabel)
+                    .foregroundStyle(KitchenTableTheme.ink2)
+            }
             HStack(alignment: .center, spacing: 10) {
                 Button {
                     // Imports send the captured text to an AI service, so the person consents first.
@@ -223,7 +231,10 @@ struct CaptureDraftView: View {
 
         do {
             try await draftDidDiscard(draft)
-            currentDraft = nil
+            // The next capture may already have taken its place.
+            if currentDraft == draft {
+                currentDraft = nil
+            }
             statusMessage = nil
             actionErrorMessage = nil
         } catch {
@@ -244,7 +255,9 @@ struct CaptureDraftView: View {
             } else {
                 statusMessage = plan.userFacingMessage
             }
-            currentDraft = plan.captureDraftAfterCompletion
+            if currentDraft == draft {
+                currentDraft = plan.captureDraftAfterCompletion
+            }
         } catch let error as CaptureDraftImportError where error == .needsTextRecognition {
             actionErrorMessage = "Shortcuts import needs text recognition before submission."
         } catch {
