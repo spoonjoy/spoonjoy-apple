@@ -121,6 +121,21 @@ struct MealPlanWeekTests {
         #expect(Self.week(Self.plan([Self.meal("a", on: 3)]), showing: MealPlanDay("2026-05-27")).shopping == .nothing, "a week that is over")
     }
 
+    @Test("a trip to the list shows on the week it was for, while it is sent and once it is over, and on no other")
+    func shopTripKeepsToItsWeek() {
+        let (this, next) = (Self.today.week(startingOn: 1), Self.today.adding(days: 7).week(startingOn: 1))
+        var trip = MealPlanShopTrip(id: "cm_shop", week: this, label: "Add 2 meals")
+        #expect(trip.adding(on: this) == "Add 2 meals")
+        #expect(trip.adding(on: next) == nil)
+        #expect(trip.outcome(on: this) == nil)
+        for outcome in [MealPlanShopTrip.Outcome.sent("Added 2 meals."), .failed("Couldn't add them.")] {
+            trip.outcome = outcome
+            #expect(trip.adding(on: this) == nil)
+            #expect(trip.outcome(on: this) == outcome)
+            #expect(trip.outcome(on: next) == nil)
+        }
+    }
+
     @Test("a trip to the list made offline covers the meals planned before it, and offers again for one planned or moved since")
     func queuedShopping() {
         let plan = Self.plan([Self.meal("a", on: 3), Self.meal("b", on: 4)])

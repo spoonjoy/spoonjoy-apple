@@ -143,6 +143,37 @@ public struct MealPlanShopAnswer: Equatable, Sendable {
     }
 }
 
+/// One tap on the shopping button, kept with the week it was for: the cook can turn to another week while it is sent.
+public struct MealPlanShopTrip: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable {
+        case sent(String)
+        case failed(String)
+    }
+
+    public let id: String
+    public let week: MealPlanDays
+    private let label: String
+    /// Nil while it is being sent.
+    public var outcome: Outcome?
+
+    /// `label` is what the button said when it was tapped.
+    public init(id: String, week: MealPlanDays, label: String) {
+        self.id = id
+        self.week = week
+        self.label = label
+    }
+
+    /// What the button keeps saying on `week` while this is being sent.
+    public func adding(on week: MealPlanDays) -> String? {
+        week == self.week && outcome == nil ? label : nil
+    }
+
+    /// What it came to, for `week` alone.
+    public func outcome(on week: MealPlanDays) -> Outcome? {
+        week == self.week ? outcome : nil
+    }
+}
+
 /// The servings a recipe opened from the plan was planned at, until its page has used them or the cook has said no.
 public struct PlannedServings: Equatable, Sendable {
     public let recipeID: String
