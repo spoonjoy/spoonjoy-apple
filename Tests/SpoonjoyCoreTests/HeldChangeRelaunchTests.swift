@@ -75,6 +75,16 @@ struct HeldChangeRelaunchTests {
         #expect(try await phone.saved().map(\.recipeEdit) == [rebased])
     }
 
+    @Test("a saved recipe the phone can't read doesn't stop the changes behind an edit the server already saved")
+    func unreadableRecipe() async throws {
+        let phone = try HeldChangePhone([Self.changes[0], Self.organize("cm_later")])
+        defer { phone.erase() }
+        var transport = HeldChangeTransport(Self.recipe, result: .success(serverRevision: nil, savedAt: "2026-12-26T01:00:00.000Z"))
+        transport.payload = .object(["title": .string("Soup")])
+        _ = try await phone.launch(transport)
+        #expect(try await phone.saved().isEmpty)
+    }
+
     @Test("once the server takes it, nothing says it was turned down")
     func acceptedLater() async throws {
         let phone = try HeldChangePhone([Self.changes[0]])
@@ -238,6 +248,8 @@ struct HeldChangeTransport: NativeSyncTransport {
     let recipe: Recipe
     /// The recipe as the server has it now, when that changes during the test.
     var current: (@Sendable () async -> Recipe)?
+    /// What the phone gets in place of the recipe.
+    var payload: JSONValue?
     let answer: (@Sendable (NativeQueuedMutation) async throws -> NativeSyncMutationResult)?
 
     init(_ recipe: Recipe, answer: @escaping @Sendable (NativeQueuedMutation) async throws -> NativeSyncMutationResult) {
@@ -264,7 +276,7 @@ struct HeldChangeTransport: NativeSyncTransport {
                 accountID: "chef_ari", environment: .production, schemaVersion: 1, sourceEndpoint: "/api/v1/me/sync",
                 generatedAt: "2026-12-26T00:00:00.000Z", lastValidatedAt: "2026-12-26T00:00:00.000Z"
             ),
-            entries: [NativeSyncEntry(action: .upsert, kind: .recipe, resourceID: recipe.id, updatedAt: recipe.updatedAt, payload: try JSONValue.encoded(recipe), tombstone: nil)],
+            entries: [NativeSyncEntry(action: .upsert, kind: .recipe, resourceID: recipe.id, updatedAt: recipe.updatedAt, payload: try payload ?? JSONValue.encoded(recipe), tombstone: nil)],
             nextCursor: nil,
             hasMore: false
         ))
