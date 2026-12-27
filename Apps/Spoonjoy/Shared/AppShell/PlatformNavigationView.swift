@@ -82,6 +82,7 @@ struct PlatformNavigationView: View {
     private let queueMutation: @Sendable (NativeQueuedMutation) async throws -> Void
     private let queueMutations: @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult
     private let discardQueuedMutation: @Sendable (String) async throws -> Void
+    private let serverHasMealPlanner: Bool
     private let refreshMealPlan: @MainActor @Sendable (MealPlanDays) async throws -> Void
     private let removeFromMealPlan: @MainActor @Sendable (String, String) async throws -> Void
     private let retryHeldChanges: @Sendable () async -> Void
@@ -135,6 +136,7 @@ struct PlatformNavigationView: View {
         queueMutation: @escaping @Sendable (NativeQueuedMutation) async throws -> Void,
         queueMutations: @escaping @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult,
         discardQueuedMutation: @escaping @Sendable (String) async throws -> Void,
+        serverHasMealPlanner: Bool = true,
         refreshMealPlan: @escaping @MainActor @Sendable (MealPlanDays) async throws -> Void = { _ in },
         removeFromMealPlan: @escaping @MainActor @Sendable (String, String) async throws -> Void = { _, _ in },
         retryHeldChanges: @escaping @Sendable () async -> Void = {},
@@ -185,6 +187,7 @@ struct PlatformNavigationView: View {
         self.queueMutation = queueMutation
         self.queueMutations = queueMutations
         self.discardQueuedMutation = discardQueuedMutation
+        self.serverHasMealPlanner = serverHasMealPlanner
         self.refreshMealPlan = refreshMealPlan
         self.removeFromMealPlan = removeFromMealPlan
         self.retryHeldChanges = retryHeldChanges
@@ -250,6 +253,7 @@ struct PlatformNavigationView: View {
             mealPlanner, contentState: contentState, route: navigation.route, notice: $listAddNotice,
             actions: mealPlanActions, addRecipe: createRecipe
         )
+        .environment(\.serverHasMealPlanner, serverHasMealPlanner)
         .onChange(of: compactTabs.pickedRecipesPage) { _, page in Self.savedRecipesPage = page }
         .onChange(of: navigation.route) { _, route in
             if route != .shoppingList {

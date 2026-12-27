@@ -377,6 +377,7 @@ struct RecipeDetailView: View {
     @OuroKeptState private var offeredServings: PlannedServings? = nil
     /// Absent in a preview, which plans nothing.
     @Environment(MealPlanner.self) private var planner: MealPlanner?
+    @Environment(\.serverHasMealPlanner) private var serverHasMealPlanner
     /// The units the cook picked under Serves, kept on the device for every recipe, cook mode and the shopping list
     /// (web keeps the same choice in its `sj_units` cookie).
     @AppStorage(UnitSystem.storageKey) private var unitSystem: UnitSystem = .original
@@ -1186,7 +1187,7 @@ struct RecipeDetailView: View {
         if hasAction(.logCook) {
             recipeMastheadLogCookAction
         }
-        if let planner {
+        if let planner, serverHasMealPlanner {
             Button("Plan this meal", systemImage: "calendar") {
                 planner.sheet = .recipe(MealPlanRecipeChoice(viewModel.recipe), scaleFactor: shoppingScaleFactor)
             }
@@ -1276,7 +1277,7 @@ struct RecipeDetailView: View {
 
     private var hasMoreRecipeActions: Bool {
         hasAction(.logCook) || hasAction(.fork) || hasAction(.makeVariation) || hasIngredientsToSendToReminders
-            || viewModel.ownerTools.isVisible || canModerate || planner != nil
+            || viewModel.ownerTools.isVisible || canModerate || (planner != nil && serverHasMealPlanner)
     }
 
     private var stepsSection: some View {

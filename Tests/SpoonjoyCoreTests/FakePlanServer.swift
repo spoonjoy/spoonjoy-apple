@@ -60,6 +60,8 @@ actor FakePlanServer: URLSessionPerforming {
     func setOnline(_ online: Bool) { isOnline = online }
     /// A server from before the meal planner: it knows none of the plan's addresses.
     func dropPlanner() { hasPlanner = false }
+    /// The same server, updated.
+    func gainPlanner() { hasPlanner = true }
     /// The server is slow: from now on, reading the plan gets no answer until `answerReads`.
     func holdReads() { holdsReads = true }
     func answerReads() {
