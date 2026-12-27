@@ -15,34 +15,33 @@ extension EnvironmentValues {
 
 /// Organize, from your own recipe's More menu: check what the recipe goes under, or type a new name.
 struct OrganizeRecipeSheet: View {
-    let save: (RecipeOrganizerChange) -> Void
+    let recipeTitle: String
+    let save: @MainActor (RecipeOrganizerChange) async throws -> Void
     @OuroKeptState private var form: RecipeOrganizeForm
+    @State private var isSaving = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.ouroFoldSheetClose) private var close
 
-    init(recipeID: String, organizers: KitchenOrganizers, save: @escaping (RecipeOrganizerChange) -> Void) {
+    private static let failureID = "organize.failure"
+
+    init(recipeID: String, recipeTitle: String, organizers: KitchenOrganizers, save: @escaping @MainActor (RecipeOrganizerChange) async throws -> Void) {
+        self.recipeTitle = recipeTitle
         self.save = save
         _form = OuroKeptState(wrappedValue: RecipeOrganizeForm(recipeID: recipeID, organizers: organizers))
     }
 
     var body: some View {
         NavigationStack {
-            KitchenTablePage(bottomReserve: 32) {
-                ForEach(OrganizerKind.allCases, id: \.self) { kind in
-                    KitchenTableSection(title: kind.pluralTitle) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(form.choices[kind] ?? []) { organizer in
-                                OuroCheckbox(organizer.name, isOn: Binding(
-                                    get: { form.isChosen(organizer) },
-                                    set: { _ in form.toggle(organizer) }
-                                ))
-                                .accessibilityIdentifier("organize.\(kind.rawValue).choice")
-                            }
-                            addField(kind)
-                                .padding(.top, 8)
+            ScrollViewReader { proxy in
+                page
+                    // Save is above the page, so its answer is at the top, where it can have been scrolled away.
+                    .onChange(of: form.saveFailure) { _, failure in
+                        guard failure != nil else { return }
+                        Task { @MainActor in
+                            withOuroAnimation(.layout, reduceMotion: reduceMotion) { proxy.scrollTo(Self.failureID) }
                         }
                     }
-                }
             }
             .navigationTitle("Organize")
 #if os(iOS)
@@ -54,19 +53,56 @@ struct OrganizeRecipeSheet: View {
                         .accessibilityIdentifier("organize.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        if let change = form.change() {
-                            if !change.isEmpty { save(change) }
-                            close()
-                        }
-                    }
-                    .disabled(form.change() == nil)
-                    .accessibilityIdentifier("organize.save")
+                    Button("Save", action: saveChange)
+                        .disabled(isSaving || form.change() == nil)
+                        .accessibilityIdentifier("organize.save")
                 }
             }
         }
         // Cancel is the way to drop a change; a stray swipe isn't.
         .interactiveDismissDisabled(form.hasChanges)
+    }
+
+    /// Closes once the change is saved on this device; it is sent now, or when there is a connection.
+    private func saveChange() {
+        guard let change = form.change() else { return }
+        guard !change.isEmpty else { return close() }
+        isSaving = true
+        form.saveStarted()
+        Task {
+            do {
+                try await save(change)
+                close()
+            } catch {
+                withOuroAnimation(.layout, reduceMotion: reduceMotion) { form.saveFailed(recipeTitle: recipeTitle) }
+            }
+            isSaving = false
+        }
+    }
+
+    private var page: some View {
+        KitchenTablePage(bottomReserve: 32) {
+            if let failure = form.saveFailure {
+                OuroBanner(failure.title, description: failure.message, tone: .destructive)
+                    .id(Self.failureID)
+                    .accessibilityIdentifier(Self.failureID)
+            }
+            ForEach(OrganizerKind.allCases, id: \.self) { kind in
+                KitchenTableSection(title: kind.pluralTitle) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(form.choices[kind] ?? []) { organizer in
+                            OuroCheckbox(organizer.name, isOn: Binding(
+                                get: { form.isChosen(organizer) },
+                                set: { _ in form.toggle(organizer) }
+                            ))
+                            .accessibilityIdentifier("organize.\(kind.rawValue).choice")
+                        }
+                        addField(kind)
+                            .padding(.top, 8)
+                    }
+                }
+            }
+        }
     }
 
     private func addField(_ kind: OrganizerKind) -> some View {
