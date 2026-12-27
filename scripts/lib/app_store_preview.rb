@@ -48,8 +48,8 @@ module AppStorePreview
 
   # One difference. apple and ours are the two sides, or nil for one that is only named.
   Difference = Struct.new(:what, :apple, :ours, keyword_init: true)
-  # against: the version compared with. notes: what isn't compared, or would hold a release. unread: why it isn't whole.
-  Result = Struct.new(:platform, :against, :differences, :notes, :unread, keyword_init: true)
+  # against: the version compared with. holds: why a release would wait instead. unread: why the comparison isn't whole.
+  Result = Struct.new(:platform, :against, :differences, :holds, :notes, :unread, keyword_init: true)
 
   # One platform's comparison. pictures is the folder that holds a folder for each set. out gets the pictures that differ.
   class Comparison
@@ -60,10 +60,21 @@ module AppStorePreview
       @pictures = pictures
       @out = out
       @env = env
-      @result = Result.new(platform: platform, differences: [], notes: [], unread: [])
+      @result = Result.new(platform: platform, differences: [], holds: [], notes: [], unread: [])
     end
 
+    # Always a result, with what was found before anything went wrong.
     def run
+      compare_all
+      @result
+    rescue StandardError => e
+      @result.unread << AppStorePreview.reason(e)
+      @result
+    end
+
+    private
+
+    def compare_all
       @app = @client.get("/v1/apps", "filter[bundleId]" => @listing.fetch("bundleId"))["data"].first
       raise AppStoreListing::Error, "No App Store Connect app has bundle ID #{@listing['bundleId']}" unless @app
 
@@ -75,10 +86,7 @@ module AppStorePreview
       compare_review(version["id"])
       compare_shared if AppStoreListing.app_level?(@listing)
       compare_pictures(words.find { |row| row.dig("attributes", "locale") == @app.dig("attributes", "primaryLocale") })
-      @result
     end
-
-    private
 
     def state(version)
       version.dig("attributes", "appStoreState") || version.dig("attributes", "appVersionState")
@@ -111,7 +119,7 @@ module AppStorePreview
         if row
           fields.each { |field| compare("#{language} #{field}", row.dig("attributes", field), words[field]) }
         else
-          @result.notes << "The listing has #{language} and Apple's page doesn't, which would hold a release."
+          @result.holds << "The listing has #{language} and Apple's page doesn't."
         end
       end
       extra = rows.map { |row| row.dig("attributes", "locale") } - @listing.fetch("localizations").keys
@@ -162,31 +170,48 @@ module AppStorePreview
     def compare_pictures(words)
       raise AppStoreListing::Error, "Apple's page has no words in the app's main language, which hold its screenshots" unless words
 
-      sets = @client.get_all("/v1/appStoreVersionLocalizations/#{words['id']}/appScreenshotSets")
-      if Dir.exist?(@pictures)
-        @listing.fetch("screenshots").each { |folder, spec| compare_set(folder, spec["displayType"], sets) }
-      else
-        @result.unread << "Our screenshots could not be made, so no picture was compared. The run's earlier steps say why."
+      sets = @client.get_all("/v1/appStoreVersionLocalizations/#{words['id']}/appScreenshotSets").to_h { |set| [set.dig("attributes", "screenshotDisplayType"), set["id"]] }
+      return @result.unread << "Our screenshots could not be made, so no picture was compared. The run's earlier steps say why." unless Dir.exist?(@pictures)
+
+      sent = @listing.fetch("screenshots").filter_map { |folder, spec| spec["displayType"] if compare_set(folder, spec, sets[spec["displayType"]]) }
+      sets.except(*sent).each do |type, id|
+        @result.notes << "#{type}: Apple has pictures and we have none to send, so they stay."
+        @result.holds << "Apple's #{type} set has unfinished pictures, and we have none to put in their place." if shots(id).any? { |shot| delivery(shot) != "COMPLETE" }
       end
-      extra = sets.map { |set| set.dig("attributes", "screenshotDisplayType") } - @listing.fetch("screenshots").values.map { |spec| spec["displayType"] }
-      @result.notes << "Apple also has pictures for #{extra.join(', ')}, which the listing leaves alone." if extra.any?
     end
 
-    def compare_set(folder, type, sets)
+    def shots(set_id)
+      @client.get_all("/v1/appScreenshotSets/#{set_id}/appScreenshots").map { |shot| shot["attributes"] }
+    end
+
+    def delivery(shot)
+      shot.dig("assetDeliveryState", "state")
+    end
+
+    # Whether we have pictures for the set.
+    def compare_set(folder, spec, set_id)
       ours = Dir.glob(File.join(@pictures, folder, "*.png")).sort
-      return @result.notes << "#{folder}: there are no photographs for our pictures, so Apple keeps its own." if ours.empty?
+      if ours.empty?
+        @result.notes << "#{folder}: there are no photographs for our pictures."
+        return false
+      end
 
-      set = sets.find { |row| row.dig("attributes", "screenshotDisplayType") == type }
-      held = set ? @client.get_all("/v1/appScreenshotSets/#{set['id']}/appScreenshots").map { |shot| shot["attributes"] } : []
       sums = ours.map { |path| Digest::MD5.file(path).hexdigest }
-      unfinished = held.any? { |shot| shot.dig("assetDeliveryState", "state") != "COMPLETE" }
-      return if held.map { |shot| shot["sourceFileChecksum"] } == sums && !unfinished
+      problems = AppStoreListing.validate_screenshots({ "screenshots" => { folder => spec } }, @pictures)
+      problems << "#{folder} has the same picture twice" if sums.uniq.length < sums.length
+      @result.holds.concat(problems)
+      held = set_id ? shots(set_id) : []
+      theirs = held.map { |shot| shot["sourceFileChecksum"] }
+      if theirs == sums && held.none? { |shot| delivery(shot) == "FAILED" }
+        @result.notes << "#{folder}: Apple has our pictures and is still working on them." if held.any? { |shot| delivery(shot) != "COMPLETE" }
+        return true
+      end
 
-      lines = ->(names, checksums) { names.zip(checksums).map.with_index(1) { |(name, sum), place| "#{place}. #{name} #{sum.to_s[0, 8]}" }.join("\n") }
-      @result.differences << Difference.new(what: "Pictures #{folder} (#{type})", ours: lines.call(ours.map { |path| File.basename(path) }, sums),
-                                            apple: lines.call(held.map { |shot| shot["fileName"] }, held.map { |shot| shot["sourceFileChecksum"] }))
-      @result.notes << "#{folder}: Apple hasn't finished with every picture it holds." if unfinished
+      sides = [[held.map { |shot| "#{shot['fileName']}#{' (Apple could not use it)' if delivery(shot) == 'FAILED'}" }, theirs], [ours.map { |path| File.basename(path) }, sums]]
+      apple, wanted = sides.map { |names, checksums| names.zip(checksums).map.with_index(1) { |(name, sum), place| "#{place}. #{name} #{sum.to_s[0, 8]}" }.join("\n") }
+      @result.differences << Difference.new(what: "Pictures #{folder} (#{spec['displayType']})", apple: apple, ours: wanted)
       keep_pictures(folder, ours, sums, held)
+      true
     end
 
     # Both sides of the pictures that only one side has, for a person to look at.
@@ -205,6 +230,13 @@ module AppStorePreview
     end
   end
 
+  # Why something could not be read, for a public page: never the rest of an answer, which could quote what Apple holds.
+  def self.reason(error)
+    return error.message[/\A.*? answered HTTP \d+/m] || error.message if error.is_a?(AppStoreListing::Error)
+
+    "#{error.class} at #{error.backtrace_locations&.find { |place| place.path == __FILE__ }&.lineno || 'an unknown line'} of #{File.basename(__FILE__)}"
+  end
+
   # Apple's copy of a picture, from its public image server, without our key; nil when it can't be had.
   def self.picture(asset)
     uri = URI(asset["templateUrl"].sub("{w}", asset["width"].to_s).sub("{h}", asset["height"].to_s).sub("{f}", "png"))
@@ -212,19 +244,20 @@ module AppStorePreview
 
     response = Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 15, read_timeout: 60) { |http| http.request(Net::HTTP::Get.new(uri)) }
     response.body if response.is_a?(Net::HTTPSuccess)
-  rescue SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError, URI::Error
+  rescue SystemCallError, SocketError, IOError, Timeout::Error, OpenSSL::SSL::SSLError, Net::ProtocolError, Net::HTTPBadResponse, URI::Error
     nil
   end
 
   # The page for the run's summary. Every value from Apple or the listing is escaped.
   def self.page(results, commit:)
     lines = ["# What the listing would change on the App Store", "", "Our side is `listing.json` and the screenshots of #{commit}. Nothing was changed. " \
-             "What's New isn't compared, because each version gets its own. Price, availability and the header art are never sent.", ""]
+             "What's New isn't compared, because each version gets its own. Nor are price, availability and the header art, which the App Store workflow doesn't send.", ""]
     results.each do |result|
       lines << "## #{NAMES.fetch(result.platform)}" << ""
       lines << "Compared with Apple's #{result.against}." << "" if result.against
       result.unread.each { |reason| lines << "**Not all compared.** #{CGI.escapeHTML(reason)}" << "" }
-      lines << "Nothing differs." << "" if result.differences.empty? && result.unread.empty?
+      result.holds.each { |reason| lines << "**A release would wait.** #{CGI.escapeHTML(reason)}" << "" }
+      lines << "Nothing differs." << "" if [result.differences, result.unread, result.holds].all?(&:empty?)
       result.differences.each do |difference|
         lines << "**#{CGI.escapeHTML(difference.what)}**" << ""
         lines << (difference.ours ? sides(difference) : "Differs, and would be sent. Its value isn't shown, because this page is public.") << ""
@@ -246,13 +279,12 @@ module AppStorePreview
     FileUtils.mkdir_p(out)
     results = NAMES.keys.map do |platform|
       Comparison.new(client: client, listing: listing, platform: platform, pictures: File.join(pictures, Changelog::STORE_PLATFORMS.fetch(platform)), out: out, env: env).run
-    rescue AppStoreListing::Error, SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError => e
-      Result.new(platform: platform, differences: [], notes: [], unread: ["App Store Connect could not be read: #{e.message}"])
     end
     File.write(File.join(out, "preview.md"), page(results, commit: commit))
     results.each do |result|
       log.puts "#{NAMES.fetch(result.platform)}: compared with #{result.against || 'nothing'}, #{result.differences.length} difference(s)"
       result.differences.each { |difference| log.puts "- #{difference.what}" }
+      result.holds.each { |reason| log.puts "::warning::#{NAMES.fetch(result.platform)}: a release would wait. #{reason}" }
       result.unread.each { |reason| log.puts "::error::#{NAMES.fetch(result.platform)}: #{reason}" }
     end
     results.all? { |result| result.unread.empty? }
