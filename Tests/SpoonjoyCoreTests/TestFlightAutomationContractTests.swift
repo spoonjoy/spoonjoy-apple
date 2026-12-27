@@ -109,9 +109,11 @@ struct TestFlightAutomationContractTests {
             ".github/workflows/journeys.yml"
         ]
         let actionPattern = /uses:\s+[^\s@]+@([^\s#]+)/
+        // The phone checks follow Ouro UI for Apple's main, with read access only (scripts/test/ouro_ui_pin_test.rb).
+        let phoneChecks = "uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main"
 
         for path in workflowPaths {
-            let workflow = try readTestFlightAutomationRepoFile(path)
+            let workflow = try readTestFlightAutomationRepoFile(path).replacing(phoneChecks, with: "")
             let revisions = workflow.matches(of: actionPattern).map { String($0.1) }
             #expect(!revisions.isEmpty, "\(path) must use at least one external action")
             #expect(
