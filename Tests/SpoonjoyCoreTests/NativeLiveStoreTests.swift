@@ -9337,6 +9337,49 @@ extension NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("Sign Out in Settings after a failed sync tells the server to stop notifications before the session goes")
+    func signingOutAfterAFailedSyncStopsDeviceNotifications() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let api = DeviceNotificationsAPI()
+            let down = APITransportError(kind: .apiError, requestID: "req_503", statusCode: 503, apiError: nil, retryDecision: .doNotRetry)
+            @MainActor func launch(_ sync: LiveStoreBootstrapResponse) async -> NativeLiveAppStore {
+                let store = Self.liveStore(
+                    directory: directory,
+                    vault: vault,
+                    syncStore: syncStore,
+                    transport: ScriptedLiveStoreSyncTransport(bootstraps: [sync]),
+                    recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) }
+                )
+                await store.bootstrap()
+                return store
+            }
+            let firstLaunch = await launch(.result(.success(cursor: nil, tombstones: [])))
+            try await firstLaunch.changeDeviceNotifications(NotificationAPNsActionPlanner(connectivity: .online).plan(Self.turnOn))
+
+            let store = await launch(.failure(down))
+            guard case .syncFailed = store.bootstrapState else {
+                Issue.record("Expected the failed sync's screen; got \(store.bootstrapState)")
+                return
+            }
+            let settings = store.bootstrapState.settingsSurfaceViewModel
+            #expect(settings.accountStatus == .notLoaded)
+            await api.duringNextRequest {
+                let session = try? await vault.loadSession()
+                #expect(session != nil, "the server is told while the account is still signed in")
+            }
+
+            _ = try await store.performSettingsAction(try settings.actionPlanner.plan(.logout)) { _ in }
+
+            #expect(await api.requests == [Self.register, Self.revokeDevice])
+            #expect(try await vault.loadSession() == nil)
+            #expect(store.bootstrapState.settingsSurfaceViewModel.accountStatus == .signedOut)
+            #expect(!Self.notificationsAreOn(store))
+        }
+    }
+
+    @MainActor
     @Test("a relaunch shows the kitchen saved on this device before the network answers")
     func relaunchShowsSavedKitchenBeforeTheNetwork() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
