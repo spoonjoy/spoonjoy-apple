@@ -1,7 +1,11 @@
 # frozen_string_literal: true
 
 # Run: ruby scripts/test/ouro_ui_pin_test.rb
+require "fileutils"
 require "minitest/autorun"
+require "open3"
+require "tmpdir"
+require "yaml"
 require_relative "../lib/ouro_ui_pin"
 
 class OuroUIPinTest < Minitest::Test
@@ -41,11 +45,60 @@ class OuroUIPinTest < Minitest::Test
     assert_nil OuroUIPin.ref(package(%(branch: "main")))
   end
 
-  # A workflow left behind runs one version's checks on an app built with another (#738).
-  def test_every_workflow_names_the_repository_pin
-    root = File.expand_path("../..", __dir__)
-    pin = OuroUIPin.ref(File.read(File.join(root, "Package.swift")))
-    refs = Dir[File.join(root, ".github/workflows/*.yml")].to_h { |path| [File.basename(path), OuroUIPin.workflow_refs(File.read(path))] }.reject { |_, found| found.empty? }
-    assert_equal({ "feel-each-build.yml" => [pin, pin], "testflight.yml" => [pin, pin] }, refs)
+  CALLERS = { "testflight.yml" => %w[release-gate feel], "feel-each-build.yml" => %w[build feel] }.freeze
+  ROOT = File.expand_path("../..", __dir__)
+
+  def workflow(name) = YAML.load_file(File.join(ROOT, ".github/workflows", name), aliases: true)
+
+  # What the job that reads the version does with a Package.swift: whether it passed, what it hands on and what it said.
+  def read_version(name, package_swift)
+    step = workflow(name).dig("jobs", CALLERS.fetch(name)[0], "steps").find { |each| each["id"] == "kit" }
+    Dir.mktmpdir do |dir|
+      FileUtils.cp_r(File.join(ROOT, "scripts"), dir)
+      FileUtils.mkdir(File.join(dir, "tested"))
+      File.write(File.join(dir, "tested/Package.swift"), package_swift) if package_swift
+      output = File.join(dir, "output")
+      FileUtils.touch(output)
+      said, status = Open3.capture2e({ "GITHUB_OUTPUT" => output }, "bash", "-e", "-c", step.fetch("run"), chdir: dir)
+      [status.success?, File.read(output), said]
+    end
+  end
+
+  # Ouro Current moves Package.swift and can't edit a workflow, so a version written in one would stay behind (#738).
+  def test_the_phone_checks_run_the_scripts_of_the_version_package_swift_pins
+    sha = "3f448500423e9f05acf31c9f52902776b56b7c6e"
+    CALLERS.each_key do |name|
+      assert_equal [true, "ref=#{sha}\n", ""], read_version(name, package(%(revision: "#{sha}"))), name
+      assert_equal [true, "ref=v1.22.0\n", ""], read_version(name, package(%(exact: "1.22.0"))), name
+    end
+  end
+
+  # An empty ref would check out main, so a version nobody can read stops the build.
+  def test_a_version_that_cannot_be_read_stops_the_phone_checks
+    CALLERS.each_key do |name|
+      [package(%(branch: "main")), "let package = 1", "", nil].each do |package_swift|
+        passed, handed_on, said = read_version(name, package_swift)
+        refute passed, "#{name} with #{package_swift.inspect}"
+        assert_empty handed_on
+        assert_includes said, "::error title=No Ouro UI for Apple version::"
+      end
+    end
+  end
+
+  def test_each_phone_check_takes_the_version_read_at_the_commit_it_tests_with_read_access_only
+    calling = Dir[File.join(ROOT, ".github/workflows/*.{yml,yaml}")].select { |path| File.read(path).match?(%r{uses:\s*["']?ourostack/ouro-ui-apple}) }
+    assert_equal CALLERS.keys.sort, calling.map { |path| File.basename(path) }.sort
+    CALLERS.each do |name, (reads, phones)|
+      jobs = workflow(name).fetch("jobs")
+      call = jobs.fetch(phones)
+      assert_equal "ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main", call.fetch("uses")
+      assert_equal "${{ needs.#{reads}.outputs.kit }}", call.dig("with", "tooling-ref")
+      assert_equal({ "contents" => "read" }, call.fetch("permissions"), "main's workflow could use any access given here")
+      refute call.key?("secrets"), name
+      assert_equal "${{ steps.kit.outputs.ref }}", jobs.dig(reads, "outputs", "kit")
+      tested = jobs.dig(reads, "steps").find { |step| step.dig("with", "path") == "tested" }
+      app = call.dig("with", "app-ref")[/outputs\.(\w+)/, 1]
+      assert_equal jobs.dig(reads, "outputs", app), tested.dig("with", "ref"), "the version of the commit the phones test"
+    end
   end
 end
