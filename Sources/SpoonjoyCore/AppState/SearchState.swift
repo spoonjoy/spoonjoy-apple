@@ -42,3 +42,34 @@ public struct SearchState: Equatable, Hashable, Sendable {
         return true
     }
 }
+
+/// Keeps the letters typed since the last search when the Search page is built again, as it is when a Duo folds.
+///
+/// A search runs a moment after the last letter, so for that moment the page's route is behind its field. A route the
+/// field has already had is not put back over what was typed since; any other route, such as a link's, is.
+public struct SearchFieldSync: Equatable, Sendable {
+    private var route: AppRoute?
+
+    public init() {}
+
+    /// Whether a page that appears on `route` fills the field from it.
+    public mutating func fills(from route: AppRoute) -> Bool {
+        defer { self.route = route }
+        return self.route != route
+    }
+
+    /// The field's own words were searched, as `route`.
+    public mutating func searched(_ route: AppRoute) {
+        self.route = route
+    }
+
+    /// Whether the field holds newer words than `route`, whose own search is on its way.
+    public func isBehind(_ route: AppRoute, field: SearchState) -> Bool {
+        self.route == route && field.route != route
+    }
+
+    /// The cook left Search: the next visit fills the field from its route.
+    public mutating func leave() {
+        route = nil
+    }
+}
