@@ -60,7 +60,7 @@ extension SpoonjoyReinsShell {
 
     func recipeLayoutActions(_ parts: RecipeLayoutParts) -> [ReinsAction] {
         var actions = [
-            ReinsAction("changeLayout", "Turn one of the layout choices on or off, for every recipe", input: RecipeLayoutChange.self) { [unowned self] input in
+            ReinsAction("changeLayout", "Turn one of the layout choices on or off, for every recipe, while the app is open", input: RecipeLayoutChange.self) { [unowned self] input in
                 guard let choice = RecipeLayoutChoice(rawValue: input.choice) else { return }
                 self.recipeLayout[choice] = input.on
             }.narrowed(.object(properties: ["choice": .oneOf(RecipeLayoutChoice.allCases.map(\.rawValue)), "on": .boolean], required: ["choice", "on"])),

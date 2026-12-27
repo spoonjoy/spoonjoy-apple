@@ -220,6 +220,16 @@ struct RecipeLayoutTests {
             #expect(page.nextTimeNotes == (expected.shown.notes ? ["Less salt."] : []), label)
             #expect(page.largeText == expected.shown.largeText, label)
             #expect(page.ingredientsHidden == expected.shown.ingredientsHidden, label)
+
+            // Cook mode, by the two rules in the web's `RecipeCookView`: notes on the first step only, and the list
+            // there too, or on every step when the steps list no amounts.
+            #expect(page.onCookStep(0) == page, label)
+            let later = page.onCookStep(1)
+            #expect(later.miseEnPlace == (expected.shown.miseEnPlace && !expected.shown.stepAmounts ? ["2 cups rice"] : []), label)
+            #expect(later.nextTimeNotes.isEmpty, label)
+            #expect(later.stepAmounts == expected.shown.stepAmounts, label)
+            #expect(later.largeText == expected.shown.largeText, label)
+            #expect(later.ingredientsHidden == expected.shown.ingredientsHidden, label)
         }
         #expect(RecipeLayoutParts.ingredientsHiddenMessage == Self.web.ingredientsHidden)
     }

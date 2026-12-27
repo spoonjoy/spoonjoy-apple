@@ -40,7 +40,8 @@ const recipes = [
       step([100, "ml", "milk"], [1, "cup", "milk"], [1, "cup", "cr\u00e8me"], [1, "cup", "cre\u0300me"]),
     ],
   },
-  // Used once each, and close enough to a rounding edge that converting there and back would change the line.
+  // Used once each, so none is added up. Half of 1.125 cups sits on a rounding edge: converting it there and back would
+  // change its line.
   { name: "Odd fractions, used once", steps: [step([1.125, "cup", "flour"], [1.375, "pint", "stock"], [2.4, "oz", "butter"], [0.7, "lb", "beef"], [2.2, "tbsp", "oil"])] },
 ];
 const lists = recipes.map((recipe) => ({

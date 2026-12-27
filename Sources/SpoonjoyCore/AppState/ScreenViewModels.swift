@@ -61,11 +61,15 @@ public struct CookModeViewModel: Equatable {
     public let progress: CookModeProgress
     /// The units the cook picked, beside Scale in cook mode's More menu; amounts are written in them.
     public let unitSystem: UnitSystem
+    /// The cook's layout lists each step's amounts to check off (`RecipeLayout.stepAmounts`). Off, a voice command
+    /// checks nothing, since no one could see what it checked.
+    public let showsStepAmounts: Bool
 
-    public init(recipe: Recipe, progress: CookModeProgress, unitSystem: UnitSystem = .original) {
+    public init(recipe: Recipe, progress: CookModeProgress, unitSystem: UnitSystem = .original, showsStepAmounts: Bool = true) {
         self.recipe = recipe
         self.progress = progress
         self.unitSystem = unitSystem
+        self.showsStepAmounts = showsStepAmounts
     }
 
     public var currentStepID: String? {
