@@ -128,7 +128,8 @@ public struct CookModeViewModel: Equatable {
                 quantityText: UnitConversion.amountText(
                     in: unitSystem,
                     quantity: ingredient.quantity * progress.scaleFactor,
-                    unit: ingredient.unit
+                    unit: ingredient.unit,
+                    of: ingredient.name
                 ),
                 isChecked: checkedIDs.contains(ingredient.id)
             )
