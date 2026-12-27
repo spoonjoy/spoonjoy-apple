@@ -133,7 +133,7 @@ public struct RecipeLayoutParts: Equatable, Sendable {
 /// Everything a recipe uses, once each. Web's `miseEnPlaceLines`.
 enum MiseEnPlace {
     struct Ingredient {
-        /// Nil for an amount written without a number, which the web's recipes can hold and the API's cannot.
+        /// Nil for an amount without a number, which the web's list takes and the API's recipes never have.
         let quantity: Double?
         let unit: String?
         let name: String
@@ -163,8 +163,10 @@ enum MiseEnPlace {
         }
         return foods.flatMap { groups[$0, default: []] }.map { group in
             let first = group[0]
-            // One amount, or one the cook judges, adds up to itself.
-            let total = first.judged == nil ? UnitConversion.combine(group.map(\.amount)) ?? first.amount : first.amount
+            // One amount goes as it is, since adding goes by way of teaspoons and grams and can leave 1.125 a hair
+            // under. An amount the cook judges is only words, so the first says it for all.
+            let isAlone = group.count == 1 || first.judged != nil
+            let total = isAlone ? first.amount : UnitConversion.combine(group.map(\.amount)) ?? first.amount
             let amount = UnitConversion.amountText(in: unitSystem, quantity: total.quantity.map { $0 * scaleFactor }, unit: first.unit)
             return RecipeQuantityFormatter.ingredientLine(amount: amount, unit: first.unit, name: first.name)
         }
