@@ -418,7 +418,12 @@ struct ParityCapture {
         wait(lastStep, "Cook mode did not turn to the last step.")
         let finish = journey.element(JourneyID.cookFinish)
         wait(finish, "The last step has no Finish cooking.")
-        wait(label(containing: Self.riceOutputUse), "The last step does not list \(Self.riceOutputUse), as the web's does.")
+        // In the current step's "For this step" card, the open Duo's spread included: a match anywhere else on screen,
+        // such as a neighbouring page, would pass without the last step listing it.
+        wait(
+            journey.element(JourneyID.cookStepCard, descendantLabelContaining: Self.riceOutputUse),
+            "The last step's card does not list \(Self.riceOutputUse), as the web's does."
+        )
         journey.swipeUpUntilHittable(finish)
         XCTAssertTrue(finish.isHittable, "Finish cooking cannot be reached on the last step. Screen: \(journey.screen)")
         try shootBothSchemes("cook-finish")
