@@ -6,7 +6,7 @@ A [`/statechart`](https://github.com/cursor/plugins/tree/main/pstack/skills/stat
 |---|---|---|
 | `ReadTakesNothingBack` | Reading never puts an older list over a change the server took. | `changeDuringRead` |
 | `TakenItemStays` | An item the server took stays on the list you see, even when the app quits before the sync ends. | `quitAfterAnswer` |
-| `ItemShowsOnce` | An item whose answer was lost doesn't show beside the server's copy of it. | `lostAnswer`, `lostAnswerDuringRead` |
+| `ItemShowsOnce` | An item whose answer was lost doesn't show beside the server's copy of it. | `lostAnswer`, `lostAnswerDuringRead`, and `twoLostAnswers` for two alike, which the model has none of |
 | `NoCheckOfAnUnnamedItem` | A check is never sent under an id the server didn't give. | `removedBeforeAnswer`, `changeByOldID` |
 | `RefusalIsTrue` | The app says an item wasn't added only when it wasn't. | `takenOut`, `takenOutAfterLostAnswer` |
 | `RefusedItemIsNotSentAgain` | Once a refusal is saved, the item is not sent again. | `deletedList` |

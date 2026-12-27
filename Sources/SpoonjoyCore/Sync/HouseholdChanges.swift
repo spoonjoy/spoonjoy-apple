@@ -2,7 +2,7 @@ import Foundation
 
 // Changes to what is on a shared list. They wait in the queue, so a list can be used in a shop with no signal.
 extension NativeQueuedMutation {
-    private static let localHouseholdItemPrefix = "household_item_local_"
+    static let localHouseholdItemPrefix = "household_item_local_"
 
     /// Puts an item on a shared list. Space around it is taken off just as the server does, so its copy there reads the same.
     public static func householdAddItem(_ text: String, to listID: String, in householdID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
