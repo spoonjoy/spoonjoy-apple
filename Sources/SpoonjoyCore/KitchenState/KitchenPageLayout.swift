@@ -62,10 +62,14 @@ extension CookingNowBoard {
         local: [CookingNowEntry],
         ended: [String: Date] = [:],
         timerOnly: Set<String> = [],
+        lastRings: [String: Date] = [:],
         recipes: [Recipe],
         now: Date
     ) -> [CookingNowEntry] {
-        showingKitchenCovers(merge(server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended, timerOnly: timerOnly, now: now), recipes: recipes)
+        showingKitchenCovers(
+            merge(server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended, timerOnly: timerOnly, lastRings: lastRings, now: now),
+            recipes: recipes
+        )
     }
 
     /// The tab bar switcher's leading row: the newest recipe on the stove, one tap from its step.
