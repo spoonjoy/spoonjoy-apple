@@ -87,6 +87,18 @@ struct V2APIRecordingContractTests {
         return error
     }
 
+    /// An error the app acts on by its code.
+    static func failure(code: String, _ data: Data) throws {
+        guard case .failure(let error) = try APIEnvelope<JSONValue>.decodeResult(data), error.code == code else {
+            throw RecordingError(description: "The recording is not a \(code) error envelope")
+        }
+    }
+
+    /// The meal in the answer to adding or moving one. The app takes only its id from there; the rest comes by sync.
+    struct PlanEntryAnswer: Decodable, Equatable {
+        let entry: MealPlanEntry
+    }
+
     static func json(_ data: Data) throws -> JSONValue {
         try APIEnvelope<JSONValue>.decode(data).data
     }
@@ -170,6 +182,20 @@ struct V2APIRecordingContractTests {
         "block-create",
         "block-delete",
         "cooking-now",
+        "plan-read-empty",
+        "plan-read",
+        "plan-sync",
+        "plan-sync-invalid-cursor",
+        "plan-entry-add",
+        "plan-entry-add-again",
+        "plan-entry-add-again-later",
+        "plan-entry-add-removed-replayed",
+        "plan-entry-add-removed",
+        "plan-entry-add-recipe-unavailable",
+        "plan-entry-move",
+        "plan-entry-remove",
+        "plan-entry-remove-already-gone",
+        "plan-shopping-list",
         "cook-session-read-empty",
         "cook-session-start",
         "cook-session-start-resume",
@@ -287,6 +313,15 @@ struct V2APIRecordingContractTests {
         case "block-create": try envelope(ChefBlockResponse.self, data)
         case "block-delete": try envelope(ChefUnblockResponse.self, data)
         case "cooking-now": try envelope(CookingNowServerList.self, data)
+        case "plan-read-empty", "plan-read": try envelope(MealPlanReadData.self, data)
+        case "plan-sync": try envelope(MealPlanSyncData.self, data)
+        case "plan-sync-invalid-cursor": try failure(code: "invalid_cursor", data)
+        case "plan-entry-add", "plan-entry-add-again", "plan-entry-add-again-later", "plan-entry-add-removed-replayed":
+            try envelope(PlanEntryAnswer.self, data)
+        case "plan-entry-add-removed": try envelope(JSONValue.self, data)
+        case "plan-entry-add-recipe-unavailable": try failure(code: "recipe_unavailable", data)
+        case "plan-entry-move": try envelope(PlanEntryAnswer.self, data)
+        case "plan-entry-remove", "plan-entry-remove-already-gone", "plan-shopping-list": try envelope(JSONValue.self, data)
         default: return false
         }
         return true
@@ -542,5 +577,80 @@ struct V2APIRecordingContractTests {
     @Test("signed-in profile recordings say the chef owns their own profile")
     func signedInProfileRecordingsAreOwned() throws {
         #expect(try APIEnvelope<ProfileSurfaceData>.decode(Self.body("user-profile")).data.isOwner)
+    }
+
+    // MARK: Meal plan
+
+    /// Answers each route with a recording. The recorded sync tells only of changes after the empty plan's cursor, so
+    /// asking from anywhere later fails.
+    struct RecordedServer: URLSessionPerforming {
+        /// Recording names by method and path.
+        let answers: [String: String]
+
+        func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+            let route = "\(request.httpMethod ?? "GET") \(request.url!.path)"
+            let name = try #require(answers[route], "Nothing recorded for \(route)")
+            let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "cursor" }?.value
+            try #require(cursor == nil || cursor == V2APIRecordingContractTests.createdAt)
+            let entry = try V2APIRecordingContractTests.index().first { $0.name == name }
+            let status = try #require(entry).status
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (try V2APIRecordingContractTests.body(name), response)
+        }
+    }
+
+    private static let planAPI = APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_token")
+    private static let plannedDay = MealPlanDay(number: 20_607) // Wednesday 3 June 2026
+
+    /// The note the recordings plan, waiting to be sent.
+    private static func leftovers() throws -> InMemoryNativeSyncStore {
+        let note = NativeQueuedMutation.planAddEntry(noting: "Leftovers", note: "Finish the soup.", on: plannedDay, .lunch, clientMutationID: "cm_note", createdAt: createdAt)
+        return InMemoryNativeSyncStore(accountID: "id_001", environment: .local, checkpoint: nil, queue: try NativeMutationQueue(mutations: [note]))
+    }
+
+    private static func drainPlan(_ store: InMemoryNativeSyncStore, add recording: String) async throws -> NativeSyncReport {
+        let server = RecordedServer(answers: ["POST /api/v1/plan/entries": recording])
+        return try await NativeSyncEngine(store: store, transport: FakePlanSyncTransport(server: server), clock: Date.init)
+            .bootstrapAndDrain(configuration: planAPI, trigger: .foreground, scope: NativeSyncExecutionScope(expectedAccountID: "id_001", environment: .local))
+    }
+
+    private static func readPlan(_ store: InMemoryNativeSyncStore, _ answers: [String: String]) async throws -> MealPlan? {
+        try await MealPlanSync(
+            store: store, transport: URLSessionAPITransport(session: RecordedServer(answers: answers)), configuration: planAPI,
+            accountID: "id_001", environment: .local
+        ).refresh(today: plannedDay)
+        return MealPlanSync.shownPlan(in: await store.loadSnapshot())
+    }
+
+    @Test("a meal removed since is not brought back by the recorded answer that still has it")
+    func replayedPlanAddRecording() async throws {
+        let store = try Self.leftovers()
+        _ = try await Self.readPlan(store, ["GET /api/v1/plan": "plan-read-empty"])
+        // The answer to the first send was lost, and the plan was read before the retry.
+        try await store.updateQueue(accountID: "id_001", environment: .local) { snapshot in
+            NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.map { $0.recordingSend() }))
+        }
+        let sync = ["GET /api/v1/plan/sync": "plan-sync"]
+        #expect(try await Self.readPlan(store, sync)?.entries.map(\.title).sorted() == ["", "Leftovers"])
+
+        #expect(try await Self.drainPlan(store, add: "plan-entry-add-removed-replayed").conflicts.isEmpty)
+        #expect(try await Self.readPlan(store, sync)?.entries.map(\.id) == ["uuid_023"])
+        // The cursor the empty plan gave, a plain time, was kept until the answer came, and then moved on.
+        #expect(MealPlanSync.savedPlan(in: try await store.loadSnapshot())?.cursor?.rawValue == "cursor_003")
+    }
+
+    @Test("the plan recordings name a new meal, say when one is gone, and refuse one whose recipe is gone")
+    func planAnswerRecordings() async throws {
+        let added = try Self.leftovers()
+        #expect(try await Self.drainPlan(added, add: "plan-entry-add").drainedMutations.map(\.plannedEntryID) == ["uuid_023"])
+        #expect(MealPlanSync.savedPlan(in: try await added.loadSnapshot())?.entries.map(\.id) == ["uuid_023"])
+
+        let removed = try Self.leftovers()
+        #expect(try await Self.drainPlan(removed, add: "plan-entry-add-removed").drainedMutations.count == 1)
+        #expect(MealPlanSync.savedPlan(in: try await removed.loadSnapshot()) == nil)
+
+        let refused = try Self.leftovers()
+        _ = try await Self.drainPlan(refused, add: "plan-entry-add-recipe-unavailable")
+        #expect(try await refused.loadQueue().mutations.first?.refusal?.contains("can't be planned") == true)
     }
 }
