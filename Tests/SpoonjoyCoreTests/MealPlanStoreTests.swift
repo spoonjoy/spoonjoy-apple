@@ -59,7 +59,7 @@ struct MealPlanStoreTests {
     /// A sync, and the reading of the plan that follows it.
     private static func sync(_ store: NativeLiveAppStore) async {
         await store.bootstrap()
-        await store.waitForSync()
+        await store.waitForSyncAndMealPlan()
     }
 
     private static func plan(_ store: NativeLiveAppStore) -> MealPlan? {
@@ -144,9 +144,33 @@ struct MealPlanStoreTests {
 
             // The meal waited for one try at reading the plan, and goes as soon as that is over.
             await server.answerReads()
-            await store.waitForSync()
+            await store.waitForSyncAndMealPlan()
             #expect(await server.ids() == ["entry_cm_add"])
             #expect(Self.plan(store)?.entries.map(\.id) == ["entry_cm_add"])
+        }
+    }
+
+    @Test("a refresh on another page ends though the plan is never answered, and Plan's own waits for it")
+    func otherPagesDoNotWaitForPlan() async throws {
+        try await Self.withStore { store, server, transport in
+            await Self.sync(store)
+            await server.plan("curry", on: Self.today.text)
+            await server.holdReads()
+            let before = await transport.count
+
+            // Pulling on Recipes: the account syncs, and the plan is still waiting for its answer.
+            store.requestSync(trigger: .foreground)
+            await store.waitForSync()
+            #expect(await transport.count == before + 1)
+            await server.waitForHeldRead()
+            #expect(Self.plan(store)?.entries.isEmpty == true)
+
+            // Pulling on Plan reads the plan too, and is over only once it has it.
+            async let pulled: Void = store.refreshMealPlan()
+            await server.answerReads()
+            try await pulled
+            #expect(Self.plan(store)?.entries.map(\.id) == ["curry"])
+            await store.waitForSyncAndMealPlan()
         }
     }
 
