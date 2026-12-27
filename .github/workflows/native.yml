@@ -322,7 +322,7 @@ jobs:
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
-    timeout-minutes: 30
+    timeout-minutes: 45 # 32 minutes once, on Ari's Mac at a load of 85 to 190
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
     # and the index store is only for editors. Warnings are errors in the project's own settings.
     env:

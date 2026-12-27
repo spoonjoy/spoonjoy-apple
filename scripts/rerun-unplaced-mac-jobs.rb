@@ -37,8 +37,9 @@ module RerunUnplacedMacJobs
   LAST_ATTEMPT = 3
   # Reins journeys waited 96 minutes for a Mac on 2026-12-22 and then passed (run 51002920856).
   STUCK_MINUTES = 100
-  # A run's jobs on Ari's Mac take about 15 minutes, and a build waits behind at most one such run and one other build.
-  LOCAL_STUCK_MINUTES = 30
+  # A run's jobs on Ari's Mac take about 15 minutes, and a build waits behind at most one such run and one
+  # other build: 23 minutes, and longer when the Mac is loaded.
+  LOCAL_STUCK_MINUTES = 45
   LOCAL_MAC_LABEL = "spoonjoy-local-mac"
   REQUIRED_MAC_JOBS = ["Swift tests", "Reins journeys", "Native scenario verifier", "App bundle"].freeze
   # GitHub Free runs at most 5 macOS jobs at once across the org (xcode-27 included); at the cap, waiting is expected.
