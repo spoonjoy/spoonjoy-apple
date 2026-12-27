@@ -36,8 +36,7 @@ class AppStoreCandidateTest < Minitest::Test
     git("init", "-q", "-b", "main")
     git("config", "user.email", "test@example.com")
     git("config", "user.name", "Test")
-    write("distribution/app-store/listing.json", JSON.generate("version" => { "phasedRelease" => true }, "localizations" => { "en-US" => {} },
-                                                               "mac" => { "localizations" => { "en-US" => {} } }))
+    write("distribution/app-store/listing.json", listing_file)
     write("changes/README.md", "How to write a tale.\n")
     write("changes/released/1.0/old.md", tale("An old tale.", order: 1))
     write("changes/shipped.md", tale("A tale that is already live.", order: 10))
@@ -51,6 +50,20 @@ class AppStoreCandidateTest < Minitest::Test
     write("Sources/app.swift", "// newest\n")
     @newest = commit("newest", ios: 12, mac: 6)
     git("update-ref", "refs/remotes/origin/main", "HEAD")
+  end
+
+  # A listing.json shaped like the real one, with words for each platform.
+  def listing_file(description: "Cook from it.", phased: true, whats_new: nil)
+    JSON.generate(
+      "platform" => "IOS", "version" => { "phasedRelease" => phased, "copyright" => "2026 A" },
+      "categories" => { "primary" => "FOOD_AND_DRINK" }, "contentRightsDeclaration" => "SOME", "ageRating" => { "gambling" => false },
+      "review" => { "notes" => "For the phone.", "contactEmail" => "a@app.example" },
+      "localizations" => { "en-US" => { "name" => "App", "subtitle" => "Sub", "privacyPolicyUrl" => "https://app.example/privacy",
+                                        "description" => description, "whatsNew" => whats_new }.compact },
+      "screenshots" => { "phone" => { "displayType" => "PHONE" } },
+      "mac" => { "localizations" => { "en-US" => { "keywords" => "desk" } }, "review" => { "notes" => "For the Mac." },
+                 "screenshots" => { "mac" => { "displayType" => "DESKTOP" } } }
+    )
   end
 
   def teardown
@@ -94,7 +107,53 @@ class AppStoreCandidateTest < Minitest::Test
 
     assert_equal "12", result.build
     assert_equal "The second new tale.\n\nA tale that is already live, told better.\n\nThe first new tale.", result.whats_new
-    assert_equal({ "version" => { "phasedRelease" => true }, "localizations" => { "en-US" => { "whatsNew" => result.whats_new } } }, result.listing)
+    assert_equal result.whats_new, result.listing.dig("localizations", "en-US", "whatsNew")
+  end
+
+  # A caption or a keyword merged to main reaches the App Store with the build made from it (#576).
+  def test_the_listing_goes_with_the_build_and_comes_from_its_commit
+    write("distribution/app-store/listing.json", listing_file(description: "Cook from it, hands free."))
+    listed = commit("new words", ios: 13)
+    write("distribution/app-store/listing.json", listing_file(description: "Words no build has yet."))
+    commit("newer words")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    result = plan("IOS", Store.new(live: "12"))
+    assert_equal "13", result.build
+    assert_equal listed, result.sha, "the pictures are made from the same commit"
+    words = result.listing.dig("localizations", "en-US")
+    assert_equal ["Cook from it, hands free.", "App"], words.values_at("description", "name")
+    assert_equal ["For the phone.", ["phone"]], [result.listing.dig("review", "notes"), result.listing["screenshots"].keys]
+
+    crashed = plan("IOS", Store.new(live: "10", crashes: { "13" => ["crash"] }))
+    assert_equal "Cook from it.", crashed.listing.dig("localizations", "en-US", "description"), "the build before it keeps its own words"
+  end
+
+  def test_with_nothing_to_send_the_listing_is_mains
+    write("distribution/app-store/listing.json", listing_file(description: "Words no build has yet."))
+    head = commit("newer words")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    result = plan("IOS", Store.new(live: "12"))
+    assert_equal [nil, head, "Words no build has yet."], [result.build, result.sha, result.listing.dig("localizations", "en-US", "description")]
+  end
+
+  # An older Mac build would otherwise put back what a newer iPhone build changed, or wait for it.
+  def test_the_mac_sends_its_own_words_and_leaves_what_both_platforms_share_to_the_iphone
+    listing = plan("MAC_OS", Store.new(live: "5")).listing
+    assert_equal %w[description keywords whatsNew], listing.dig("localizations", "en-US").keys.sort
+    assert_equal ["For the Mac.", "a@app.example"], listing["review"].values_at("notes", "contactEmail")
+    assert_equal ["mac"], listing["screenshots"].keys
+    assert_empty listing.keys & %w[categories ageRating contentRightsDeclaration mac]
+    assert_empty %w[categories ageRating contentRightsDeclaration] - plan("IOS", Store.new(live: "10")).listing.keys
+  end
+
+  def test_the_demo_account_is_added_to_the_review_details_only_when_it_is_known
+    secret = { "SPOONJOY_REVIEW_DEMO_USERNAME" => "cook", "SPOONJOY_REVIEW_DEMO_PASSWORD" => "apples", "APP_REVIEW_CONTACT_PHONE" => "" }
+    review = AppStoreCandidate.plan(platform: "IOS", store: Store.new(live: "10"), root: @dir, env: secret).listing["review"]
+    assert_equal %w[cook apples], review.values_at("demoAccountName", "demoAccountPassword")
+    refute review.key?("contactPhone"), "an empty secret must not blank the phone number Apple has"
+    refute AppStoreCandidate.plan(platform: "IOS", store: Store.new(live: "10"), root: @dir, env: {}).listing["review"].key?("demoAccountName")
   end
 
   def test_each_platform_gets_its_own_tales
@@ -119,7 +178,8 @@ class AppStoreCandidateTest < Minitest::Test
 
     assert_nil result.build
     assert_nil result.whats_new
-    assert_equal({ "version" => { "phasedRelease" => true } }, result.listing)
+    assert_equal true, result.listing.dig("version", "phasedRelease")
+    assert_nil result.listing.dig("localizations", "en-US", "whatsNew")
   end
 
   def test_a_build_that_differs_from_the_live_one_only_in_changes_is_not_sent
@@ -149,20 +209,20 @@ class AppStoreCandidateTest < Minitest::Test
     assert_equal ["testflight/ios/10"], tags.grep(/ios/)
   end
 
-  # The real script, with only App Store Connect made up: the workflow reads these three lines.
+  # The real script, with only App Store Connect made up: the workflow reads these four lines.
   def test_the_script_writes_what_the_workflow_reads
-    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=\n", run_script(crashes: 0).last
+    assert_equal "send=true\nsha=#{@newest}\nlive_sha=#{@live}\nlive_crashed=\n", run_script(crashes: 0).last
   end
 
   # Build 174's answers, recorded in November: it crashed at launch like 1.2, and TestFlight counted it.
   def test_the_script_names_a_live_build_that_testflight_saw_crash
-    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=1.0 (10)\n", run_script(crashes: 3).last
+    assert_equal "send=true\nsha=#{@newest}\nlive_sha=#{@live}\nlive_crashed=1.0 (10)\n", run_script(crashes: 3).last
   end
 
   def test_a_failed_crash_read_of_the_live_build_holds_nothing_back
     text, out = run_script(crashes: nil)
     assert_match(/^::warning::IOS: could not read the live build's crashes: .*HTTP 500/, text)
-    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=\n", out
+    assert_equal "send=true\nsha=#{@newest}\nlive_sha=#{@live}\nlive_crashed=\n", out
   end
 
   # crashes: what TestFlight counts on the live build 10; nil when App Store Connect can't say. Other builds have none.
@@ -224,8 +284,7 @@ class AppStoreCandidateTest < Minitest::Test
   end
 
   def test_whats_new_written_in_the_listing_since_the_live_build_wins_over_the_tales
-    write("distribution/app-store/listing.json", JSON.generate("version" => { "phasedRelease" => false }, "localizations" => { "en-US" => { "whatsNew" => "Written by hand." } },
-                                                               "mac" => { "localizations" => { "en-US" => {} } }))
+    write("distribution/app-store/listing.json", listing_file(phased: false, whats_new: "Written by hand."))
     commit("written", ios: 13, mac: 7)
     git("update-ref", "refs/remotes/origin/main", "HEAD")
 

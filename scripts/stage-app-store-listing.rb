@@ -9,8 +9,10 @@
 #   ruby scripts/stage-app-store-listing.rb --apply --build-number N
 #   ruby scripts/stage-app-store-listing.rb --dry-run --platform MAC_OS --build-number N --build-id ID
 #
-# --build-id makes it refuse unless build N is that App Store Connect build. The release train passes the build
-# TestFlight published from the source commit (scripts/release-train-builds.rb).
+# --build-id makes it refuse unless build N is that App Store Connect build. 
+#
+# Spoonjoy's own listing goes out with each build (app-store.yml), so nobody runs --apply for it: native.yml runs
+# --validate-only, and other apps' repositories use the rest.
 #
 # --platform defaults to IOS. MAC_OS stages the Mac version from listing.json's "mac" section and leaves app-level
 # data (name, categories, age rating, price, availability) alone, because the iOS listing owns it.

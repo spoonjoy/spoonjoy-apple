@@ -1,14 +1,15 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Chooses the build of one platform that the App Store workflow sends, and writes the listing file that carries its
-# What's New (scripts/lib/app_store_candidate.rb says how and why).
+# Chooses the build of one platform that the App Store workflow sends, and writes the listing that goes with it: the
+# listing.json of its commit, with its What's New (scripts/lib/app_store_candidate.rb says how and why).
 #
 #   ruby scripts/app-store-candidate.rb --platform IOS|MAC_OS --output PATH [--github-output PATH]
 #
 # Run it in a whole clone after `ruby scripts/testflight-builds.rb tags`. ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_BASE64
-# must be set. With --github-output it writes send=true when a build of this platform is tagged, so the workflow can
-# skip a platform that has none yet, and live_sha and live_version: the commit and version number of the build that
+# must be set. SPOONJOY_REVIEW_DEMO_USERNAME, SPOONJOY_REVIEW_DEMO_PASSWORD and APP_REVIEW_CONTACT_PHONE join the App
+# Review details when they are set, so the file at --output is as secret as they are. With --github-output it writes send=true when a build of this platform is tagged, so the workflow can
+# skip a platform that has none yet, sha: the commit the listing and its screenshots come from, and live_sha and live_version: the commit and version number of the build that
 # is live now (empty when unknown), which `changelog.rb retire` takes. It also writes live_crashed: the live version and
 # build, such as "1.3.4 (188)", when TestFlight has a crash for it, and nothing when it has none. A build with a crash is
 # never sent, so one on the live build came after it was chosen (#678).
@@ -82,7 +83,7 @@ File.write(options[:output], "#{JSON.pretty_generate(plan.listing)}\n")
 short = Changelog::STORE_PLATFORMS.fetch(options[:platform])
 tagged = !AppStoreCandidate.run_git(root, "tag", "--merged", "origin/main", "--list", "testflight/#{short}/*").empty?
 if options[:github_output]
-  File.write(options[:github_output], "send=#{tagged}\nlive_sha=#{plan.live_sha}\nlive_crashed=#{store.live_crashed(options[:platform])}\n", mode: "a")
+  File.write(options[:github_output], "send=#{tagged}\nsha=#{plan.sha}\nlive_sha=#{plan.live_sha}\nlive_crashed=#{store.live_crashed(options[:platform])}\n", mode: "a")
 end
 summary = if plan.build
             "### #{options[:platform]}: build #{plan.build} is the newest fit for the App Store\n\nWhat's New, if it is not live already:\n\n#{plan.whats_new.gsub(/^/, '> ')}\n"

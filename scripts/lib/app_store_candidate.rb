@@ -2,6 +2,7 @@
 
 require "json"
 require "open3"
+require_relative "app_store_listing"
 require_relative "changelog"
 
 # What the App Store workflow works out before it hands a platform to apple-distribution-kit's app-store action,
@@ -17,7 +18,9 @@ require_relative "changelog"
 #    live now and the commit of the build being sent, so an old tale never repeats, even before the workflow has
 #    retired it (changelog.rb retire). A whatsNew written in the listing since the live build wins, as it always has.
 #    A build with no tale (nothing in it that someone could notice) says so in one plain line.
-# 3. A build that differs from the live one only in changes/ is not sent, because retiring a tale must not cause a
+# 3. The rest of the listing, from the same commit, so a change to a word or a picture reaches the App Store with the
+#    build made from it (#576).
+# 4. A build that differs from the live one only in changes/ is not sent, because retiring a tale must not cause a
 #    release. Nor is any build before it: main has since taken back whatever that one changed.
 module AppStoreCandidate
   PLAIN = "Small fixes and polish."
@@ -25,10 +28,19 @@ module AppStoreCandidate
   CHECKED = 5
   LISTING = "distribution/app-store/listing.json"
 
+  # What the iPhone and the Mac share on the App Store. Only the iPhone's listing sends it: an older Mac build would
+  # otherwise put back what a newer iPhone build changed.
+  SHARED = %w[categories contentRightsDeclaration ageRating].freeze
+  SHARED_WORDS = %w[name subtitle privacyPolicyUrl].freeze
+  # App Review details that are secrets, so they are not in the listing file.
+  SECRETS = { "demoAccountName" => "SPOONJOY_REVIEW_DEMO_USERNAME", "demoAccountPassword" => "SPOONJOY_REVIEW_DEMO_PASSWORD",
+              "contactPhone" => "APP_REVIEW_CONTACT_PHONE" }.freeze
+
   class Error < StandardError; end
 
+  # sha is the commit the listing and its pictures come from: the build's, or main's when there is no build to send.
   # live_sha is the commit of the build that is live now, or nil when nothing is live or the live build has no record.
-  Plan = Struct.new(:build, :whats_new, :listing, :warnings, :live_sha, keyword_init: true)
+  Plan = Struct.new(:build, :sha, :whats_new, :listing, :warnings, :live_sha, keyword_init: true)
 
   # Why a build must not go to the App Store, from TestflightCrashGate::Reader's facts; empty when nothing says so.
   def self.crash_reasons(facts)
@@ -45,7 +57,8 @@ module AppStoreCandidate
 
   # store answers live_build(platform) with the live build's number or nil, and crash_reasons(platform, build).
   # root is a whole clone that holds the testflight/ tags.
-  def self.plan(platform:, store:, root:)
+  # env holds the App Review secrets of SECRETS.
+  def self.plan(platform:, store:, root:, env: ENV)
     short = Changelog::STORE_PLATFORMS.fetch(platform)
     git = ->(*args) { run_git(root, *args) }
     warnings = []
@@ -67,14 +80,23 @@ module AppStoreCandidate
       warnings << "Build #{build} is not sent: #{reasons.join('; ')}"
       git.call("tag", "--delete", "testflight/#{short}/#{build}")
     end
-    phased = { "version" => { "phasedRelease" => JSON.parse(File.read(File.join(root, LISTING))).dig("version", "phasedRelease") == true } }
-    return Plan.new(build: nil, whats_new: nil, listing: phased, warnings: warnings, live_sha: base) unless chosen
+    head = git.call("rev-parse", chosen ? "testflight/#{short}/#{chosen}^{commit}" : "origin/main")
+    listing = listing_at(git, head, platform, env)
+    return Plan.new(build: nil, sha: head, whats_new: nil, listing: listing, warnings: warnings, live_sha: base) unless chosen
 
-    head = git.call("rev-parse", "testflight/#{short}/#{chosen}^{commit}")
     warnings << "#{platform} build #{live}, which is live, has no record, so What's New tells every waiting tale." if live && base.nil?
     text = whats_new(git, short, base, head)
-    Plan.new(build: chosen, whats_new: text, warnings: warnings, live_sha: base,
-             listing: phased.merge("localizations" => { "en-US" => { "whatsNew" => text } }))
+    listing["localizations"]["en-US"]["whatsNew"] = text
+    Plan.new(build: chosen, sha: head, whats_new: text, warnings: warnings, live_sha: base, listing: listing)
+  end
+
+  # One platform's listing at a commit, without What's New.
+  def self.listing_at(git, sha, platform, env)
+    listing = AppStoreListing.for_platform(JSON.parse(git.call("show", "#{sha}:#{LISTING}")), platform)
+    listing = listing.except("mac", *(platform == "IOS" ? [] : SHARED))
+    listing["localizations"].each_value { |words| ["whatsNew", *(platform == "IOS" ? [] : SHARED_WORDS)].each { |name| words.delete(name) } }
+    SECRETS.each { |name, key| listing["review"][name] = env[key].strip unless env[key].to_s.strip.empty? }
+    listing
   end
 
   def self.whats_new(git, short, base, head)
