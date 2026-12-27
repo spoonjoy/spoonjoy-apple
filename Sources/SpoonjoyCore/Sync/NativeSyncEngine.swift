@@ -1395,6 +1395,11 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         queueableKind == .cookbookCreate ? stringValue("serverCookbookId") ?? "cookbook_local_\(clientMutationID)" : stringValue("cookbookId")
     }
 
+    /// The recipe this change logs a cook of; nil for every other change.
+    public var loggedCookRecipeID: String? {
+        [.spoonCreate, .spoonCreatePhoto].contains(queueableKind) ? recipeID : nil
+    }
+
     public var optimisticSpoonID: String? {
         switch queueableKind {
         case .spoonCreate, .spoonCreatePhoto:

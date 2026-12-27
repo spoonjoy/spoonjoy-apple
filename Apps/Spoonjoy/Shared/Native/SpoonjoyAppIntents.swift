@@ -1440,6 +1440,10 @@ struct LogCookIntent: AppIntent {
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().logCook(recipe: recipe.descriptor, note: note, nextTime: nextTime, cookedAt: cookedAt, createdAt: createdAt)
             let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            if case .nativeMutation(let change, _, _) = action {
+                let owner = try? await SpoonjoyIntentStateWriter().currentAccountID()
+                await CookModeSessionCenter.shared.changeMade(change, by: owner)
+            }
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.loggedCook(recipeTitle: recipe.descriptor.title), queued: queued)
             return .result(dialog: dialog)

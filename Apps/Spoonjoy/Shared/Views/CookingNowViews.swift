@@ -97,7 +97,7 @@ final class CookingNowCenter {
     }
 
     private func publish() {
-        let timed = CookingNowBoard.timedCooks(clock: timerClock, owner: accountID, progress: progress, recipes: recipes)
+        let timed = CookingNowBoard.timedCooks(clock: timerClock, owner: accountID, progress: progress)
         let local = CookingNowBoard.localEntries(progress: progress, recipes: recipes, timedCooks: timed)
         let merged = CookingNowBoard.board(
             server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended,
@@ -122,8 +122,6 @@ final class CookingNowCenter {
 struct CookingNowInputs: Equatable {
     let progress: [String: CookModeProgress]
     let recipeIDs: [String]
-    /// Each recipe's newest logged cook: logging one ends a cook that was only a started timer.
-    let latestCookIDs: [String]
     let accountID: String?
     let trustedAccountID: String?
     let token: String?
@@ -131,7 +129,6 @@ struct CookingNowInputs: Equatable {
     init(_ contentState: NativeShellContentState) {
         progress = contentState.cookProgressByRecipeID
         recipeIDs = contentState.recipes.map(\.id)
-        latestCookIDs = contentState.recipes.compactMap(\.recentSpoons.first?.id)
         accountID = contentState.spotlightIndexScope?.accountID
         trustedAccountID = contentState.trustedAccountID
         token = contentState.configuration.bearerToken
