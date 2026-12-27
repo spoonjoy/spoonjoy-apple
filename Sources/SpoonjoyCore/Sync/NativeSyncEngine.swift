@@ -1866,7 +1866,18 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     /// build that can read it has nothing to hold it for.
     func recording(_ conflict: NativeSyncConflict) -> NativeQueuedMutation {
         var copy = recordingError(conflict.message)
-        copy.conflict = unreadableConflict == nil ? conflict : nil
+        guard unreadableConflict == nil else {
+            copy.conflict = nil
+            return copy
+        }
+        if case .recipeEdit(let clash) = conflict.kind, let edit = recipeEdit {
+            // A saved version that gave way to a newer one has nothing left to send or to show.
+            let left = edit.changes.filter { change in !change.givesWay || clash.unconflicted.contains { $0.field == change.field } }
+            if left != edit.changes {
+                copy = copy.replacingRecipeEdit(NativeRecipeEdit(changes: left, expectedUpdatedAt: edit.expectedUpdatedAt))
+            }
+        }
+        copy.conflict = conflict
         return copy
     }
 
@@ -4594,6 +4605,10 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
                 return .success(serverRevision: nil, saved: edit.afterGivingWay(to: server))
             } catch let resendError as APITransportError {
                 if let result = try await recipeEditConflictResult(for: resendError, mutation: resend, configuration: configuration, mayResend: false) {
+                    // The fields that gave way the first time aren't in `rebased`, so they aren't recorded as saved.
+                    if case .success(let revision, let idRemaps, nil) = result {
+                        return .success(serverRevision: revision, idRemaps: idRemaps, saved: rebased)
+                    }
                     return result
                 }
                 return try Self.mutationResult(for: resendError, mutation: resend)

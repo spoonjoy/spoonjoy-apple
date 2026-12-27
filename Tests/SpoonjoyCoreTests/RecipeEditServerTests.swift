@@ -106,6 +106,33 @@ struct RecipeEditServerTests {
         #expect(try await phone.saved().isEmpty)
     }
 
+    @Test("the phone shows a newer title that stands, also when the servings are changed elsewhere to the cook's own just then")
+    func changedAgainAsTheChoiceIsSent() async throws {
+        let server = RecipeEditServer(Self.opened)
+        let phone = try await Self.holding(servings: "4", on: server)
+        defer { phone.erase() }
+        let store = try await phone.launch(server.transport)
+        await server.changeElsewhere(title: "Newer soup")
+        await server.beforeNextRefusal { await server.changeElsewhere(servings: "4") }
+        try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: .theirs)
+        #expect(await server.fields == NativeRecipeFields(title: "Newer soup", description: nil, servings: "4"))
+        #expect(store.bootstrapState.contentState.recipe(id: "soup")?.title == "Newer soup")
+        #expect(try await phone.saved().isEmpty)
+    }
+
+    @Test("the phone shows a newer title that stands while it asks about the servings")
+    func changedAgainInBothFields() async throws {
+        let server = RecipeEditServer(Self.opened)
+        let phone = try await Self.holding(servings: "4", on: server)
+        defer { phone.erase() }
+        let store = try await phone.launch(server.transport)
+        await server.changeElsewhere(title: "Newer soup", servings: "8")
+        try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: .theirs)
+        let content = store.bootstrapState.contentState
+        #expect(content.recipeEditorConflict(for: "soup")?.recipeEdit?.fields.map(\.field) == [.servings])
+        #expect(content.recipe(id: "soup")?.title == "Newer soup")
+    }
+
     @Test("a choice made after the server took the old edit, while the sync still sends other changes, decides too", arguments: [
         (NativeRecipeEditChoice.theirs, "Their soup"), (.mine, "Better soup"),
     ])
@@ -151,6 +178,7 @@ actor RecipeEditServer: URLSessionPerforming {
     private var version = 0
     private var taken: [String: NSDictionary] = [:]
     private var beforeAnswering: (@Sendable () async throws -> Void)?
+    private var beforeRefusing: (@Sendable () async throws -> Void)?
     var updatedAt: String { "2026-12-26T01:00:0\(version).000Z" }
 
     init(_ fields: NativeRecipeFields) {
@@ -170,14 +198,19 @@ actor RecipeEditServer: URLSessionPerforming {
         return current.applyingOptimisticRecipeMutation(to: [fixture], fallbackChef: fixture.chef, now: updatedAt)[0]
     }
 
-    func changeElsewhere(title: String) {
-        fields = NativeRecipeFields(title: title, description: fields.description, servings: fields.servings)
+    func changeElsewhere(title: String? = nil, servings: String? = nil) {
+        fields = NativeRecipeFields(title: title ?? fields.title, description: fields.description, servings: servings ?? fields.servings)
         version += 1
     }
 
     /// Runs `action` once, after an edit is saved and before the phone hears about it.
     func beforeNextAcceptedEditIsAnswered(_ action: @escaping @Sendable () async throws -> Void) {
         beforeAnswering = action
+    }
+
+    /// Runs `action` once, after an edit is turned down because the recipe changed and before the phone hears about it.
+    func beforeNextRefusal(_ action: @escaping @Sendable () async throws -> Void) {
+        beforeRefusing = action
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
@@ -188,9 +221,13 @@ actor RecipeEditServer: URLSessionPerforming {
             return first == sent ? try answer(200, ["ok": true, "requestId": "req", "data": ["updated": true]]) : try refusal("idempotency_conflict")
         }
         if let expected = sent["expectedUpdatedAt"] as? String, expected != updatedAt {
-            return try refusal("edit_conflict", ["currentUpdatedAt": updatedAt, "recipe": [
+            let refused = try refusal("edit_conflict", ["currentUpdatedAt": updatedAt, "recipe": [
                 "title": fields.title, "description": fields.description ?? NSNull(), "servings": fields.servings ?? NSNull(), "updatedAt": updatedAt,
             ] as [String: Any]])
+            let action = beforeRefusing
+            beforeRefusing = nil
+            try await action?()
+            return refused
         }
         func value(_ field: NativeRecipeEditField) -> String? {
             sent[field.rawValue].map { $0 as? String } ?? fields[field]

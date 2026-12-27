@@ -134,12 +134,12 @@ stateDiagram-v2
 - `ClashingEditBefore.cfg`: your choice rewrites the held edit under the same change ID, or removes it when that leaves nothing to send. `YourChoiceStands` and `YourChoiceIsNotRefused` break.
 - `ClashingEditOvertaken.cfg`: the running sync sends your later edit ahead of your choice, and the choice then sends the held edit's servings again. `YourLaterEditStands` breaks.
 
-`RecipeEditServerTests` chooses at each of the three moments that broke: while the server's answer is on its way, after it arrived while the same sync sends other changes, and as it is lost. It has the path of `ClashingEditOvertaken.cfg` too.
+`RecipeEditServerTests` chooses at each of the three moments that broke: while the server's answer is on its way, after it arrived while the same sync sends other changes, and after it was lost. It has the path of `ClashingEditOvertaken.cfg` too.
 
 The model leaves out:
 
 - sending the held edit once more after its answer was lost, and a choice that is itself sent twice;
-- what the phone shows, which `RecipeEditServerTests` checks when a newer name stands;
+- what the phone shows, which `RecipeEditServerTests` checks when a newer name stands, with and without a clash in the servings;
 - a server that finishes saving your edit only after the connection went and your choice arrived. Your edit would then win; nothing covers that.
 
 ```sh
