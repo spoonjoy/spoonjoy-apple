@@ -118,4 +118,70 @@ struct SavedRecipesTests {
         try await viewModel.load(query: nil)
         #expect(viewModel.state.rows.count == 60)
     }
+
+    @Test("deleting a recipe takes it out of Saved")
+    func deletedRecipe() throws {
+        let start = try Self.saved([("soup", true, []), ("tart", true, ["winter"])])
+        #expect(Self.list(start.applying([
+            .recipeDelete(recipeID: "tart", clientMutationID: "a", createdAt: Self.at),
+        ])) == ["soup true "])
+    }
+
+    @Test("asking for Saved sends the version this device has, and reads each kind of answer")
+    func asksTheServer() async throws {
+        let soup = try JSONEncoder().encode(SavedRecipe(summary: try Self.summary("soup"), inSaved: true, cookbookIDs: ["winter"]))
+        let server = SavedRecipesServer([
+            (200, #"{"ok":true,"requestId":"r1","data":{"changed":true,"version":"v2","recipes":[\#(String(decoding: soup, as: UTF8.self))]}}"#),
+            (200, #"{"ok":true,"requestId":"r2","data":{"changed":false,"version":"v2"}}"#),
+            (404, #"{"ok":false,"requestId":"r3","error":{"code":"not_found","message":"No such route","status":404}}"#),
+            (403, #"{"ok":false,"requestId":"r4","error":{"code":"forbidden","message":"No","status":403}}"#),
+        ])
+        let fetch = SavedRecipesRequests.fetch(over: URLSessionAPITransport(session: server))
+
+        guard case .list(let saved) = try await fetch(Self.configuration, nil) else {
+            Issue.record("Expected the list")
+            return
+        }
+        #expect(saved.version == "v2")
+        #expect(Self.list(saved) == ["soup true winter"])
+        #expect(try await fetch(Self.configuration, "v2") == .unchanged)
+        #expect(try await fetch(Self.configuration, "v2") == .unavailable, "a server from before Saved had an API")
+        await #expect(throws: APITransportError.self) { try await fetch(Self.configuration, "v2") }
+
+        let asked = await server.requests.compactMap(\.url)
+        #expect(asked.first?.path == "/api/v1/saved-recipes")
+        #expect(asked.map(\.query) == [nil, "version=v2", "version=v2", "version=v2"])
+    }
+
+    @Test("a waiting save of a recipe that is gone finishes, and one an older server can't take is held")
+    func waitingSaveTurnedDown() async throws {
+        let server = SavedRecipesServer([
+            (404, #"{"ok":false,"requestId":"r1","error":{"code":"not_found","message":"Recipe not found","status":404,"details":{"resource":"recipe"}}}"#),
+            (404, #"{"ok":false,"requestId":"r2","error":{"code":"not_found","message":"No such route","status":404}}"#),
+        ])
+        let transport = URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: server))
+        let keep = NativeQueuedMutation.savedRecipeKeep(recipe: try Self.summary("cake"), clientMutationID: "a", createdAt: Self.at)
+
+        #expect(try await transport.send(keep, configuration: Self.configuration) == .success(serverRevision: nil))
+        #expect(try await transport.send(keep, configuration: Self.configuration) == .conflict(kind: .validation, serverRevision: nil, message: "No such route"))
+    }
+
+    private static let configuration = APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_access")
+}
+
+/// Answers each request with the next of the given statuses and bodies.
+private actor SavedRecipesServer: URLSessionPerforming {
+    private var answers: [(status: Int, body: String)]
+    private(set) var requests: [URLRequest] = []
+
+    init(_ answers: [(status: Int, body: String)]) {
+        self.answers = answers
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        requests.append(request)
+        let answer = answers.removeFirst()
+        let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        return (Data(answer.body.utf8), response)
+    }
 }
