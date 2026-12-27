@@ -1,8 +1,7 @@
 name: Self-hosted server, daily
 
-# The app on a Spoonjoy server someone runs themselves (self-hosted-server.yml), on main once a day. Pull requests run it
-# too, but it is an optional check, and merging stops it: it finished 4 times in about 100 pull request runs, and nobody
-# saw that all 4 failed (#536). Here a failure opens an issue.
+# The app on a Spoonjoy server someone runs themselves (self-hosted-server.yml), on main once a day. A
+# failure opens an issue: while pull requests ran it, it finished 4 times in about 100, and nobody saw all 4 fail (#536).
 on:
   # The first try that gets a Mac is the day's walk, and a later try stops itself. Each is an hour after one of the
   # two-phone walk's, which shares the lane; two-phones.yml says why these times.
