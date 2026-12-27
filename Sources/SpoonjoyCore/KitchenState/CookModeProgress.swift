@@ -269,6 +269,10 @@ public struct CookModeProgress: Codable, Equatable {
             updatedAt: incoming.updatedAt,
             cleared: incoming.clearedStepID != nil
         )
+        // A cook finished in another window starts over here, so what it had done isn't this cook's.
+        guard !incoming.isFinished else {
+            return moved
+        }
         return moved.copy(
             completedStepIDs: moved.completedStepIDs + incoming.completedStepIDs,
             autoStartedStepIDs: moved.autoStartedStepIDs + incoming.autoStartedStepIDs
