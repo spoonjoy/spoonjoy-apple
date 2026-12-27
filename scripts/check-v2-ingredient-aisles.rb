@@ -42,5 +42,5 @@ if File.exist?(LOCAL) && File.read(LOCAL, encoding: "UTF-8") == remote
 end
 
 warn "docs/source/spoonjoy-v2-ingredient-aisles.json differs from #{source_label}. Run " \
-     "ruby scripts/check-v2-ingredient-aisles.rb --update, then ruby scripts/generate-ingredient-aisles.rb, and commit both."
+     "ruby scripts/v2-copies.rb update, and commit what it changes."
 exit 1
