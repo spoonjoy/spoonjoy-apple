@@ -147,10 +147,14 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
         )
         // The cook had checks, and the server is at the first step with none: it was finished or cleared on another
         // device. A page turned here belonged to that cook, and would put the recipe back in Cooking now. Checking
-        // something starts it again. This is spoonjoy-v2's mergeCookProgress rule.
+        // something starts it again, on the step it was checked at. This is spoonjoy-v2's mergeCookProgress rule.
         let hadChecks = !base.checkedIngredientIDs.isEmpty || !base.checkedStepOutputIDs.isEmpty
-        let ended = hadChecks && remote.activeStepIndex == 0 && checkedIngredientIDs.isEmpty && checkedStepOutputIDs.isEmpty
-        let step = ended || local.isOnSameStep(as: base) ? remote : local
+        let remoteHasChecks = !remote.checkedIngredientIDs.isEmpty || !remote.checkedStepOutputIDs.isEmpty
+        let ended = hadChecks && remote.activeStepIndex == 0 && !remoteHasChecks
+        let keepsLocalStep = ended
+            ? !checkedIngredientIDs.isEmpty || !checkedStepOutputIDs.isEmpty
+            : !local.isOnSameStep(as: base)
+        let step = keepsLocalStep ? local : remote
         return CookSyncProgress(
             activeStepIndex: step.activeStepIndex,
             activeStepID: step.activeStepID,
