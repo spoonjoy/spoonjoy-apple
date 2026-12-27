@@ -507,7 +507,7 @@ struct SpoonjoyRootView: View {
                     try await liveStore.performSettingsAction(plan) { openURL($0) }
                 },
                 notificationAPNsSettingsContent: nil,
-                openSignIn: { openKitchenFromStandaloneSettings() },
+                openSignIn: { openSignInFromStandaloneSettings() },
                 shellOfflineIndicatorState: contentState.offlineIndicatorState,
                 syncFailureDiagnosticText: syncFailureMessage.flatMap(syncFailureDiagnosticText),
                 onRetrySync: {
@@ -952,6 +952,14 @@ struct SpoonjoyRootView: View {
         }
         liveStore.recordingOpenedRoute(route)
         saveWindowPage(pageRecorder.opened(route))
+    }
+
+    /// Over a guest's recipe or cook, sign-in opens as the next page, as the recipe's own sign-in line opens it.
+    private func openSignInFromStandaloneSettings() {
+        if liveStore.bootstrapState.isGuest, guestPages.route != nil {
+            guestPages.open(.kitchen)
+        }
+        openKitchenFromStandaloneSettings()
     }
 
     private func openKitchenFromStandaloneSettings() {

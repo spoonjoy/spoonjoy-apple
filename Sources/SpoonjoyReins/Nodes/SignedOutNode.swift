@@ -26,7 +26,14 @@ extension SpoonjoyReinsShell {
     var standaloneSettingsNode: ReinsNode {
         ReinsNode("standaloneSettings", state: [:], lends: [
             ReinsAction("closeSettings", "Back") { [unowned self] in self.openKitchenFromStandaloneSettings() },
-        ], child: settingsNode(openSignIn: { [unowned self] in self.openKitchenFromStandaloneSettings() }))
+        ], child: settingsNode(openSignIn: { [unowned self] in self.openSignInFromStandaloneSettings() }))
+    }
+
+    private func openSignInFromStandaloneSettings() {
+        if isGuest, guestPages.route != nil {
+            guestPages.open(.kitchen)
+        }
+        openKitchenFromStandaloneSettings()
     }
 
     private func openKitchenFromStandaloneSettings() {
