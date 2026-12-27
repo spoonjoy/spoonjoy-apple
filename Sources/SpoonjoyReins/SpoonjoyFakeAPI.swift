@@ -39,6 +39,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     /// Recipes the server won't show the reader: deleted, or private. It answers 404 for both.
     private var hidden: Set<String> = []
     private var isOffline = false
+    private var isSyncFailing = false
     public private(set) var requests: [Request] = []
     public private(set) var unexpected: [Request] = []
 
@@ -74,6 +75,11 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         isOffline = offline
     }
 
+    /// While true, the account's sync is answered 503.
+    public func setSyncFailing(_ failing: Bool) {
+        isSyncFailing = failing
+    }
+
     public func requests(_ method: String, _ path: String) -> [Request] {
         requests.filter { $0.method == method && $0.path == path }
     }
@@ -103,6 +109,8 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
             return try ok(url, ["recipe": JSONSerialization.jsonObject(with: JSONEncoder().encode(recipe))])
         }
         switch (request.method, parts) {
+        case ("GET", ["api", "v1", "me", "sync"]) where isSyncFailing:
+            return try respond(url, 503, ["ok": false, "requestId": "req_fake_503", "error": ["code": "unavailable", "message": "Try later", "status": 503]])
         case ("GET", ["api", "v1", "me", "sync"]):
             return try ok(url, [
                 "freshness": [
