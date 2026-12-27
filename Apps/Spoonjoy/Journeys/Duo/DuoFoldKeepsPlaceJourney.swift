@@ -55,27 +55,19 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
             "After opening the Duo, the search field lost the caret. Screen: \(journey.screen)"
         )
 
-        // UI: turned upright, one page again, the bar's field has them; turned on, the page's own has them back.
+        // UI: turned upright, one page again, the bar's field has them; turned on, the page's own has them back. The turn is
+        // finished before anything is checked, so a failure leaves the Duo held as the next journey expects.
+        let pageField = journey.focusedField(JourneyID.searchField)
         try DuoHinge.rotateRight()
+        let uprightText = text(in: tabField)
         try capture("fold-search-2b-turned-upright")
-        XCTAssertTrue(
-            tabField.waitForExistence(timeout: JourneyApp.interactionTimeout),
-            "Turning the open Duo upright took the caret from the search field. Screen: \(journey.screen)"
-        )
-        XCTAssertEqual(
-            tabField.value as? String, token,
-            "Turning the open Duo upright lost what was typed. Screen: \(journey.screen)"
-        )
         try DuoHinge.rotateRight()
+        let turnedOnText = text(in: pageField)
         try capture("fold-search-2c-turned-on")
-        journey.assertFieldValue(JourneyID.searchField, equals: token)
-        XCTAssertTrue(
-            journey.focusedField(JourneyID.searchField).waitForExistence(timeout: JourneyApp.interactionTimeout),
-            "Turning the open Duo back sideways took the caret from the search field. Screen: \(journey.screen)"
-        )
-        // The other half turn, so it is held as the next journey expects.
         try DuoHinge.rotateRight()
         try DuoHinge.rotateRight()
+        XCTAssertEqual(uprightText, token, "Turning the open Duo upright lost the caret or what was typed. Screen: \(journey.screen)")
+        XCTAssertEqual(turnedOnText, token, "Turning the open Duo sideways lost the caret or what was typed. Screen: \(journey.screen)")
 
         // UI: shut again, the same in the Search tab's field.
         try DuoHinge.set(.closed)
@@ -170,6 +162,11 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         let recipeID = try await qa.createRecipe(title: "Fold Plate \(number < 10 ? "0" : "")\(number)", steps: oneStep)
         try await qa.addRecipe(recipeID, toCookbook: cookbookID)
         try await fill(cookbookID, from: number + 1, with: qa)
+    }
+
+    /// What a field with the caret holds, or nil if none has it.
+    private func text(in focusedField: XCUIElement) -> String? {
+        focusedField.waitForExistence(timeout: JourneyApp.interactionTimeout) ? focusedField.value as? String : nil
     }
 
     /// Drags the page up a third of the screen at a time until `row` shows. A swipe's fling can carry a row right past.
