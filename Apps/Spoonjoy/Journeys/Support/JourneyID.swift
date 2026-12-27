@@ -130,6 +130,7 @@ enum JourneyID {
     static let recipeDetailOrganize = "recipeDetail.organize"
     static let recipeDetailOrganizers = "recipeDetail.organizers"
     static let organizeTagField = "organize.tag.field"
+    static let organizeTagAdd = "organize.tag.add"
     static let organizeCategoryField = "organize.category.field"
     static let organizeSave = "organize.save"
     static let organizeCancel = "organize.cancel"
