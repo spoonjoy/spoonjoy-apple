@@ -217,6 +217,22 @@ struct HouseholdSyncTests {
         #expect(try await device.saved()?.itemsBeforeUnanswered == nil)
     }
 
+    @Test("two items with the same words whose answers were lost show as two")
+    func twoLostAnswers() async throws {
+        let device = try await Device.reading()
+        for id in ["cm_one", "cm_two"] {
+            await device.server.loseAnswer(to: id)
+            try await device.queue(Self.add(id))
+            try await device.drain()
+        }
+        await device.server.setChecked("item_cm_one", true, in: "home")
+        try await device.sync.refresh()
+        #expect(try await device.items() == ["+milk", "milk"])
+        try await device.drain(after: 3_600)
+        #expect(await device.server.items(in: "home") == ["+milk", "milk"])
+        #expect(try await device.items() == ["+milk", "milk"])
+    }
+
     @Test("an item that never arrived doesn't hide one that was there before")
     func addThatNeverArrived() async throws {
         let device = try await Device.reading(["milk"])
