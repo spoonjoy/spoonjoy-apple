@@ -19,6 +19,8 @@ jobs:
   see:
     name: ${{ matrix.build }}
     runs-on: xcode-27
+    # A red probe run emails Ari and says nothing: the verdict is in the summary and the artifact.
+    continue-on-error: true
     # The lane for runs started by hand: see the note at the top of native.yml.
     concurrency:
       group: spoonjoy-macos-lane-by-hand
@@ -53,6 +55,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/select-xcode
       - name: Build the release from its commit
+        id: build
         timeout-minutes: 50
         run: bash probe/see/see.sh build
       - name: Check out the server people run themselves
@@ -68,6 +71,7 @@ jobs:
         with:
           node-version: '22'
       - name: Build and start two of those servers
+        id: servers
         if: ${{ contains(matrix.walks, 'server') }}
         timeout-minutes: 25
         env:
@@ -99,6 +103,7 @@ jobs:
             "$GITHUB_WORKSPACE/scripts/self-hosted-journey-account.sh" --base-url "http://localhost:${one#*:}" --out "$RUNNER_TEMP/see-secrets/server-${one%:*}.json"
           done
       - name: Create disposable QA accounts
+        id: accounts
         run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 5 --out "$RUNNER_TEMP/see-secrets/accounts.json"
       - name: Walk
         id: walk
@@ -123,9 +128,23 @@ jobs:
         if: ${{ always() }}
         run: rm -rf "$RUNNER_TEMP/see-secrets"
       - name: Keep what was seen
-        if: ${{ !cancelled() && steps.scan.outcome == 'success' && steps.rotate.outcome == 'success' }}
+        id: keep
+        if: ${{ always() && steps.scan.outcome == 'success' && steps.rotate.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: see-${{ matrix.commit }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/see-out
           retention-days: 30
+      - name: Say how each step ended
+        if: ${{ always() }}
+        env:
+          BUILD: ${{ matrix.build }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          {
+            echo "### $BUILD"
+            jq -r 'to_entries[] | select(.key | test("^(build|servers|accounts|walk|rotate|scan|keep)$")) | "- \(.key): \(.value.outcome)"' <<< "$STEPS"
+            echo
+            echo "How each walk's test run ended (0 means it passed; read the notes and pictures for what was seen):"
+            sed 's/^/- /' "$RUNNER_TEMP/see-out/ends.txt" 2>/dev/null || echo "- no walk ran"
+          } >> "$GITHUB_STEP_SUMMARY"
