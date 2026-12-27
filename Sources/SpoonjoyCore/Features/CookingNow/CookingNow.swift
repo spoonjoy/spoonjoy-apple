@@ -177,13 +177,14 @@ public enum CookingNowBoard {
         }
     }
 
-    /// When each cook that ended on this device ended: finished here, or replaced by a new cook nobody has touched yet.
+    /// When each cook that ended on this device ended: finished here, or cleared or replaced by a new
+    /// cook nobody has touched yet.
     public static func endedCooks(progress: [String: CookModeProgress]) -> [String: Date] {
         progress.compactMapValues { progress in
             if let finishedAt = progress.finishedAt {
                 return date(finishedAt)
             }
-            return !progress.hasStarted && progress.updatedAt == progress.startedAt ? date(progress.startedAt) : nil
+            return progress.isUntouched ? date(progress.startedAt) : nil
         }
     }
 
@@ -238,9 +239,19 @@ public enum CookingNowBoard {
 }
 
 extension CookModeProgress {
-    /// True once the chef has moved past the first step or checked or finished anything.
+    /// True once the chef has moved past the first step or checked or finished anything. A cook just cleared keeps its
+    /// step but has not started until the chef checks something or moves, as on the server.
     var hasStarted: Bool {
-        activeStepIndex > 0 || !completedStepIDs.isEmpty || !checkedIngredientIDs.isEmpty || !checkedStepOutputUseIDs.isEmpty
+        hasMarks || (activeStepIndex > 0 && !isUntouched)
+    }
+
+    /// A new or just cleared cook that nobody has changed since.
+    var isUntouched: Bool {
+        !hasMarks && updatedAt == startedAt
+    }
+
+    private var hasMarks: Bool {
+        !completedStepIDs.isEmpty || !checkedIngredientIDs.isEmpty || !checkedStepOutputUseIDs.isEmpty
     }
 }
 

@@ -131,6 +131,28 @@ struct RecipePageCookChecksJourneyTests {
         }
     }
 
+    /// As on the web: the checks go, the servings and the step stay, on the page, in cook mode and after a relaunch.
+    @Test func testClearProgressKeepsTheScaleAndTheStepJourney() async throws {
+        try await headless {
+            let app = try await HeadlessApp.launch(Self.kitchen)
+            try await openRecipe(app, checking: [Self.lemon])
+            try await app.journey.do("incrementServes", until: { _ in app.shell.content.cookProgress(for: Self.recipe)?.scaleFactor != 1 })
+            let scale = try #require(app.shell.content.cookProgress(for: Self.recipe)?.scaleFactor)
+            try await startCooking(app)
+            try await app.journey.do("swipe", ["direction": "next"], until: { $0.state["step"] == "Step 2 of 2" })
+            try await app.journey.do("goBack", until: { $0.focus == "recipe" })
+            try await app.journey.do("clearProgress", until: { $0.state["clearProgress"] == false && !$0.actionNames.contains("clearProgress") })
+            #expect(!pageChecked(app.screen, Self.lemon))
+            #expect(app.shell.content.cookProgress(for: Self.recipe)?.scaleFactor == scale, "Clear progress reset the servings")
+
+            try await app.relaunch()
+            try await app.journey.do("openRecipe", ["id": .string(Self.recipe)], until: { $0.focus == "recipe" })
+            #expect(app.shell.content.cookProgress(for: Self.recipe)?.scaleFactor == scale, "the servings did not survive a relaunch")
+            try await startCooking(app)
+            #expect(app.screen.state["step"] == "Step 2 of 2", "Clear progress sent the cook back to the first step")
+        }
+    }
+
     @Test func testARelaunchKeepsCookModesChecksOnThePageJourney() async throws {
         try await headless {
             let app = try await HeadlessApp.launch(Self.kitchen)

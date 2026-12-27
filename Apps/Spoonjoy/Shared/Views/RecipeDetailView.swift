@@ -970,7 +970,7 @@ struct RecipeDetailView: View {
         .font(KitchenTableTheme.uiLabel)
         .foregroundStyle(KitchenTableTheme.ink2)
         .buttonStyle(.plain)
-        .accessibilityHint("Clears checked step ingredients and resets recipe scale.")
+        .accessibilityHint("Unchecks everything on the recipe. Your servings and step stay.")
         .accessibilityIdentifier("recipeDetail.clearProgress")
     }
 
@@ -1641,13 +1641,12 @@ struct RecipeDetailView: View {
         recipePageChecks.hasProgress
     }
 
-    /// Clear progress starts a new cook: no checks, the recipe's own scale, and its checks start each step's timer once
-    /// again.
+    /// Clear progress takes every check off, so checks can start each step's timer once again. The scale and the step
+    /// stay as they are, here and on the cook's other devices.
     private func clearRecipeProgress() {
-        shoppingScaleFactor = 1
         checkedRecipeIngredientIDs = []
         checkedRecipeStepDependencyIDs = []
-        cookLink?.record(.starting(recipe: viewModel.recipe, startedAt: timestamp()))
+        cookLink?.record(pageCook.clearingProgress(at: timestamp()))
     }
 
     /// The cook's checks and scale, as cook mode left them. Loading them is not the cook checking anything, so it starts

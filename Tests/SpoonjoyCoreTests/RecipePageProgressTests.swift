@@ -150,6 +150,23 @@ private final class HeardIDs: @unchecked Sendable {
         #expect(unchecked.checkedIngredientIDs == ["i1"] && unchecked.checkedStepOutputUseIDs.isEmpty)
     }
 
+    @Test("Clear progress takes every check, done step and started timer off, and keeps the scale and the step")
+    func clearingKeepsScaleAndStep() throws {
+        let cook = try CookModeProgress.starting(recipe: Self.pageRecipe, startedAt: "t0")
+            .settingScaleFactor(2, updatedAt: "t1")
+            .markingStepCompleted("s1", updatedAt: "t1")
+            .selectingStep(id: "s2", updatedAt: "t1")
+            .togglingIngredient(id: "i2", checked: true, updatedAt: "t1")
+            .togglingStepOutputUse(id: "u1", checked: true, updatedAt: "t1")
+            .rememberingAutoStarted(["s2"])
+        let cleared = cook.clearingProgress(at: "t2")
+        #expect(cleared.scaleFactor == 2 && cleared.currentStepID == "s2")
+        #expect(cleared.checkedIngredientIDs.isEmpty && cleared.checkedStepOutputUseIDs.isEmpty && cleared.completedStepIDs.isEmpty)
+        #expect(cleared.autoStartedStepIDs.isEmpty, "checks can start each step's timer once again")
+        #expect(cleared.startedAt == "t2", "a timer waiting on the old checks belongs to the old cook")
+        #expect(!RecipePageChecks(cook: cleared).hasProgress)
+    }
+
     @Test("a cook saved before the recipe changed is read against the recipe as it is now; with none saved, a new cook")
     func currentCook() throws {
         let fresh = CookModeProgress.current(for: Self.pageRecipe, saved: nil, startedAt: "t9")
