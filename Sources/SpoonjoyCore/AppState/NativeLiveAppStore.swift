@@ -1933,7 +1933,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Goes up on every sign-out. Each sync pass runs under the generation it started with, and a pass that
     /// started before a sign-out cannot put anything on screen, so the old account's kitchen never comes back.
     private var authGeneration = 0
-    /// The device whose notifications are being turned on, while the server is asked.
+    /// This device's ID, once for each Turn On the server is being asked for.
     private var devicesTurningOn: [String] = []
     /// How many times notifications were turned off for this device, so a renewal can tell that it was overtaken.
     private var deviceStopCount = 0
@@ -3097,8 +3097,13 @@ public final class NativeLiveAppStore: ObservableObject {
             // Otherwise Siri or another window signed out meanwhile, so signing back in has to register again.
             markDeviceUpToDate()
         }
-        // The change is made, so a failed cache write must not report it as failed.
-        return (try? rememberDeviceNotifications(change)) != nil
+        do {
+            try rememberDeviceNotifications(change)
+        } catch where !change.isOn {
+            // They are off, so a failed cache write must not report otherwise. One that can't be remembered as on is
+            // stopped again, so that has to be reported.
+        }
+        return true
     }
 
     /// Asking Apple for a token makes the device take notifications again, so one that led nowhere has to stop it: but
