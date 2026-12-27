@@ -66,6 +66,9 @@ jobs:
           done
           cat "$log"
           grep -q '^ready$' "$log" || echo "::warning::No Retina display on this Mac, so these photographs are at 1x."
+      # A Mac with no trackpad, like a hosted one, always shows a thick scroll bar; most people's hide it until they scroll.
+      - name: Hide the scroll bars until something scrolls
+        run: defaults write -g AppleShowScrollBars -string WhenScrolling
       - name: Photograph each screen, light and dark
         env:
           WINDOW: ${{ inputs.window }}
