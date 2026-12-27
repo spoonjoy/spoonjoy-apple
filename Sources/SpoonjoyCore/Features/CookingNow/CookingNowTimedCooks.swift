@@ -34,26 +34,20 @@ extension CookingNowBoard {
         return Dictionary(rings, uniquingKeysWith: max)
     }
 
-    /// The fully checked cooks that a list just read from the server leaves out before their 30 minutes there are up: they
-    /// were finished, cleared or logged on another device, so their timers here no longer hold them. The server counts
-    /// from the last check and says when that ends in `previous`, the list read before; without it, the count starts at
-    /// the cook's last change here, which a page turned since the last check makes a little late.
+    /// The cooks that were finished, cleared or logged on another device while a timer here held them (`lastRings`).
+    /// `previous`, the list read before, had the cook fully checked until an expiry still to come at `fetchedAt`, and the
+    /// list just read leaves it out. Nothing less is proof: a missing row can also mean that the server's 30 minutes are
+    /// up, or that it hasn't heard of the cook.
     public static func endedElsewhere(
         previous: [CookingNowEntry],
         fetched: [CookingNowEntry],
         fetchedAt: Date,
-        local: [CookingNowEntry],
-        progress: [String: CookModeProgress]
+        local: [CookingNowEntry]
     ) -> Set<String> {
-        let listed = Set(fetched.map(\.recipeID))
-        return Set(local.filter { entry in
-            guard entry.isEverythingChecked, !listed.contains(entry.recipeID),
-                  let changedAt = progress[entry.recipeID].flatMap({ date($0.updatedAt) }),
-                  changedAt <= fetchedAt.addingTimeInterval(-pushAllowance) else {
-                return false
-            }
-            let expiry = previous.first { $0.recipeID == entry.recipeID && $0.isEverythingChecked }?.expiresAt
-            return fetchedAt < (expiry.flatMap { $0 > changedAt ? $0 : nil } ?? changedAt.addingTimeInterval(finishedInterval))
+        let unexpired = Set(previous.filter { $0.isEverythingChecked && $0.expiresAt.map { $0 > fetchedAt } == true }.map(\.recipeID))
+        let dropped = unexpired.subtracting(fetched.map(\.recipeID))
+        return Set(local.filter {
+            $0.isEverythingChecked && dropped.contains($0.recipeID) && $0.lastTouchedAt <= fetchedAt.addingTimeInterval(-pushAllowance)
         }.map(\.recipeID))
     }
 
