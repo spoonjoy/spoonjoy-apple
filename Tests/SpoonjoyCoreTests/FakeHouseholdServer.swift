@@ -12,6 +12,8 @@ actor FakeHouseholdServer: URLSessionPerforming {
         let code: String
         var message = "No."
         var details: [String: String] = [:]
+        /// The household an `edit_conflict` answers with.
+        var household: String?
 
         static func missing(_ resource: String) -> Failure {
             Failure(status: 404, code: "not_found", details: ["resource": resource, "id": "gone"])
@@ -34,16 +36,15 @@ actor FakeHouseholdServer: URLSessionPerforming {
     private var recorded: [String: (request: String, answer: [String: Any])] = [:]
     private var losesAnswer = Set<String>()
     private var failures: [String: Failure] = [:]
-    /// How this server answers a new invite, which spoonjoy-v2 always gives with its link.
-    enum InviteAnswer { case whole, hidden, withoutInvite }
-    private var inviteAnswer = InviteAnswer.whole
+    /// A server that never says an invite's link, which spoonjoy-v2 always does the first time.
+    private var hidesInviteLinks = false
     private var isOnline = true
     private var beforeReadArrives: (@Sendable () async throws -> Void)?
     private var beforeChangeArrives: (@Sendable () async throws -> Void)?
 
     // MARK: What the test arranges
 
-    func keepInviteLinks(_ answer: InviteAnswer) { inviteAnswer = answer }
+    func hideInviteLinks() { hidesInviteLinks = true }
     func setOnline(_ online: Bool) { isOnline = online }
     func fail(_ clientMutationID: String, _ failure: Failure?) { failures[clientMutationID] = failure }
     /// The server takes this change, but its answer never arrives. Sent again, it is answered.
@@ -106,16 +107,16 @@ actor FakeHouseholdServer: URLSessionPerforming {
         let sent = "\(method) \(components.path) \(body.sorted { $0.key < $1.key })"
         if let earlier = recorded[id] {
             guard earlier.request == sent else {
-                return Self.failure(Failure(status: 409, code: "idempotency_conflict"), request)
+                return failure(Failure(status: 409, code: "idempotency_conflict"), request)
             }
             return Self.success(now(earlier.answer), request)
         }
-        if let failure = failures[id] {
-            return Self.failure(failure, request)
+        if let arranged = failures[id] {
+            return failure(arranged, request)
         }
         switch change(method, components.path.split(separator: "/").dropFirst(2).map(String.init), body, id) {
-        case .failure(let failure):
-            return Self.failure(failure, request)
+        case .failure(let refusal):
+            return failure(refusal, request)
         case .success(let answer):
             var saved = answer.data
             if var invite = saved["invite"] as? [String: Any] {
@@ -135,7 +136,7 @@ actor FakeHouseholdServer: URLSessionPerforming {
     }
 
     private func read(knowing version: String?) -> [String: Any] {
-        let mine = homes.indices.compactMap(payload)
+        let mine = homes.indices.sorted { homes[$0].home.name < homes[$1].home.name }.compactMap(payload)
         let now = Self.version(of: mine)
         return version == now ? ["changed": false, "version": now] : ["changed": true, "version": now, "households": mine]
     }
@@ -159,8 +160,10 @@ actor FakeHouseholdServer: URLSessionPerforming {
             },
             "invites": role != "owner" ? [] : home.invites.map { ["id": $0.id, "role": $0.role, "email": NSNull(), "expiresAt": "2027-01-09T12:00:00.000Z"] },
             "lists": home.lists.map { list in
-                let items = list.list.items.map { ["id": $0.id, "text": $0.item.text, "checked": $0.item.checked, "addedBy": $0.item.addedBy] as [String: Any] }
-                return ["id": list.id, "version": Self.version(of: [list.list.name, items] as [Any]), "name": list.list.name, "canDelete": role == "owner" || list.list.madeBy == Self.me, "items": items]
+                [
+                    "id": list.id, "version": Self.version(of: list.list), "name": list.list.name,
+                    "canDelete": role == "owner" || (role == "member" && list.list.madeBy == Self.me), "items": Self.payload(of: list.list)
+                ]
             }
         ]
     }
@@ -180,41 +183,69 @@ actor FakeHouseholdServer: URLSessionPerforming {
             }
             return .success(Answer(data: ["joined": joined, "household": id]))
         }
-        guard let home = index(path[1]), let role = homes[home].home.members.first(where: { $0.id == Self.me })?.role else {
-            return .failure(.missing("household"))
-        }
         let part = path.count > 3 ? path[3] : ""
+        guard let home = index(path[1]), let role = homes[home].home.members.first(where: { $0.id == Self.me })?.role else {
+            return path.count > 2 && path[2] == "members" && part == Self.me ? .success(Answer(data: ["removed": true, "household": path[1]])) : .failure(.missing("household"))
+        }
         let isStale = { (current: String) in body["baseVersion"].map { $0 as? String != current } ?? false }
+        let conflict = Failure(status: 409, code: "edit_conflict", household: path[1])
+        let refused = { (message: String) in Result<Answer, Failure>.failure(Failure(status: 403, code: "not_allowed", message: message)) }
+        let isLists = path.count > 2 && path[2] == "lists"
+        guard role == "owner" || isLists || (method == "DELETE" && part == Self.me) else {
+            return refused("Only an owner can do that.")
+        }
         var answer: [String: Any] = ["household": path[1]]
         switch (method, path.dropFirst(2).first, path.count) {
         case ("PATCH", nil, _):
             guard !isStale(Self.version(of: homes[home].home.name)) else {
-                return .failure(Failure(status: 409, code: "edit_conflict"))
+                return .failure(conflict)
             }
             homes[home].home.name = body["name"] as! String
         case ("PATCH", "members", _):
+            guard let member = homes[home].home.members.first(where: { $0.id == part }), !isStale(Self.version(of: member.role)) else {
+                return .failure(conflict)
+            }
+            guard part != Self.me else {
+                return refused("Ask another owner to change your role.")
+            }
             homes[home].home.members = homes[home].home.members.map { $0.id == part ? (part, body["role"] as! String) : $0 }
         case ("DELETE", "members", _):
+            let members = homes[home].home.members
+            if part == Self.me, members.count > 1, members.filter({ $0.role == "owner" }).count == 1, role == "owner" {
+                return refused("Make someone else an owner before you leave.")
+            }
+            if part != Self.me, members.contains(where: { $0.id == part && $0.role == "owner" }) {
+                return refused("Change their role before removing another owner.")
+            }
             homes[home].home.members.removeAll { $0.id == part }
         case ("POST", "invites", _):
             homes[home].home.invites.append((clientMutationID, body["role"] as! String))
-            if inviteAnswer != .withoutInvite {
-                let url: Any = inviteAnswer == .whole ? "https://spoonjoy.app/join/\(clientMutationID)" : NSNull()
-                answer["invite"] = ["id": clientMutationID, "url": url, "role": body["role"]!, "expiresAt": "2027-01-09T12:00:00.000Z"]
-            }
+            let url: Any = hidesInviteLinks ? NSNull() : "https://spoonjoy.app/join/\(clientMutationID)"
+            answer["invite"] = ["id": clientMutationID, "url": url, "role": body["role"]!, "expiresAt": "2027-01-09T12:00:00.000Z"]
         case ("DELETE", "invites", _):
             homes[home].home.invites.removeAll { $0.id == part }
         case ("POST", "lists", 3):
+            guard role != "viewer" else {
+                return refused("View-only members can't change shared lists.")
+            }
             homes[home].home.lists.append((clientMutationID, List(name: body["name"] as! String, madeBy: Self.me)))
             answer["listId"] = clientMutationID
         case ("DELETE", "lists", 4):
+            if let list = homes[home].home.lists.first(where: { $0.id == part })?.list {
+                guard !isStale(Self.version(of: list)) else {
+                    return .failure(conflict)
+                }
+                guard role == "owner" || (role == "member" && list.madeBy == Self.me) else {
+                    return refused("Only an owner or whoever made this list can delete it.")
+                }
+            }
             homes[home].home.lists.removeAll { $0.id == part }
         default:
             guard let list = homes[home].home.lists.firstIndex(where: { $0.id == part }) else {
                 return .failure(.missing("household_list"))
             }
             guard role != "viewer" else {
-                return .failure(Failure(status: 403, code: "not_allowed", message: "View-only members can't change shared lists."))
+                return refused("View-only members can't change shared lists.")
             }
             let item = homes[home].home.lists[list].list.items.firstIndex { $0.id == path.last }
             switch (method, item) {
@@ -235,6 +266,14 @@ actor FakeHouseholdServer: URLSessionPerforming {
         return .success(Answer(data: answer))
     }
 
+    private static func payload(of list: List) -> [[String: Any]] {
+        list.items.map { ["id": $0.id, "text": $0.item.text, "checked": $0.item.checked, "addedBy": $0.item.addedBy] }
+    }
+
+    private static func version(of list: List) -> String {
+        version(of: [list.name, payload(of: list)] as [Any])
+    }
+
     private static func version(of value: Any) -> String {
         let data = try! JSONSerialization.data(withJSONObject: [value], options: .sortedKeys)
         return String(data.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }, radix: 16)
@@ -244,10 +283,11 @@ actor FakeHouseholdServer: URLSessionPerforming {
         respond(["ok": true, "requestId": "req", "data": data], 200, request)
     }
 
-    private static func failure(_ failure: Failure, _ request: URLRequest) -> (Data, URLResponse) {
-        respond(["ok": false, "requestId": "req", "error": [
-            "code": failure.code, "message": failure.message, "status": failure.status, "details": failure.details
-        ]], failure.status, request)
+    private func failure(_ failure: Failure, _ request: URLRequest) -> (Data, URLResponse) {
+        let details: [String: Any] = failure.household.flatMap(index).flatMap(payload).map { ["household": $0] } ?? failure.details
+        return Self.respond(["ok": false, "requestId": "req", "error": [
+            "code": failure.code, "message": failure.message, "status": failure.status, "details": details
+        ] as [String: Any]], failure.status, request)
     }
 
     private static func respond(_ object: [String: Any], _ status: Int, _ request: URLRequest) -> (Data, URLResponse) {
