@@ -137,6 +137,7 @@ jobs:
           ruby scripts/test/local_actions_exist_test.rb
           ruby scripts/test/daily_walks_test.rb
           ruby scripts/test/push_environment_test.rb
+          ruby scripts/test/released_self_hosted_server_test.rb
           ruby scripts/test/draft_runs_lane_b_test.rb
           ruby scripts/test/no_design_hex_test.rb
           ruby scripts/test/siri_journey_isolation_test.rb
