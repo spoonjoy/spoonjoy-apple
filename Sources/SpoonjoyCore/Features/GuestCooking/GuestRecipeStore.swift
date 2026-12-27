@@ -71,7 +71,7 @@ public final class GuestRecipeStore {
             .sorted { $0.usedAt > $1.usedAt }
             .lazy
             .compactMap { entry in
-                guard let recipe = entry.recipe, let progress = entry.progress, !progress.isFinished, progress.syncProgress.holdsACook else {
+                guard let recipe = entry.recipe, let progress = entry.progress, !progress.isFinished, progress.hasStarted else {
                     return nil
                 }
                 return (recipe, progress)
@@ -150,7 +150,7 @@ public final class GuestRecipeStore {
 
     /// Whoever signed in from a recipe's page or cook mode takes the cook they were part-way through. A cook of it the account
     /// already has on this device is kept instead; one on another of its devices joins it, as any two devices of one
-    /// account do. Before the account's first sync there is no account to take it, and while its own cooks are still being read
+    /// account do. A cook that hasn't started, or was cleared, brings only its servings. Before the account's first sync there is no account to take it, and while its own cooks are still being read
     /// there is no telling what it has, so it waits here: call this again once
     /// there is.
     public func handOver(to store: NativeLiveAppStore) {
@@ -162,10 +162,17 @@ public final class GuestRecipeStore {
         guard let progress = progress(for: recipeID), !progress.isFinished else {
             return
         }
-        if let theirs = content.cookProgress(for: recipeID), !theirs.isFinished, theirs.syncProgress.holdsACook {
+        let theirs = content.cookProgress(for: recipeID).flatMap { $0.isFinished ? nil : $0 }
+        if theirs?.hasStarted == true {
             return
         }
-        store.recordCookProgress(progress)
+        if progress.hasStarted {
+            store.recordCookProgress(progress)
+        } else if progress.scaleFactor != 1 {
+            // Nothing is under way, so only the servings go. The account's step, here or on another device, stays its own.
+            let cook = theirs ?? progress.startingOver(at: progress.startedAt)
+            store.recordCookProgress(cook.settingScaleFactor(progress.scaleFactor, updatedAt: NativeLiveAppStoreClock.isoString(now())))
+        }
         var next = saved
         next.entries[recipeID] = nil
         save(next)

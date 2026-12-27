@@ -461,7 +461,7 @@ extension SpoonjoyReinsShell {
                 self.cook.update(recipe) { $0.progress.keepingCooking(updatedAt: self.timestamp()) }
             })
         } else if isLastStep {
-            actions.append(ReinsAction("finishCooking", "Finish cooking, which ends this cook on every device") { [unowned self] in
+            actions.append(ReinsAction("finishCooking", isGuest ? "Finish cooking, which ends this cook" : "Finish cooking, which ends this cook on every device") { [unowned self] in
                 self.cook.update(recipe) { $0.progress.finishing(at: self.timestamp()) }
             })
         }

@@ -156,6 +156,19 @@ struct GuestRecipeTests {
         #expect(guest.unfinishedCook == nil)
     }
 
+    @Test("a cook whose checks were cleared isn't one to go back to, though its step stays")
+    func clearedCook() throws {
+        let guest = store()
+        guest.read(Self.recipe("soup"))
+        let cook = try CookModeProgress(recipeID: "soup", stepIDs: ["chop", "boil"], startedAt: Self.stamp)
+            .selectingStep(id: "boil", updatedAt: Self.stamp)
+        guest.record(cook)
+        #expect(guest.unfinishedCook?.recipe.id == "soup")
+        guest.record(cook.clearingProgress(at: Self.stamp))
+        #expect(guest.unfinishedCook == nil)
+        #expect(guest.progress(for: "soup")?.currentStepID == "boil")
+    }
+
     @Test("only the recipes used last are kept")
     func capacity() {
         let guest = store()
