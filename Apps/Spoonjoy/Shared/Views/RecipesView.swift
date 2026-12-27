@@ -121,7 +121,7 @@ struct RecipesView: View {
         }
         .onChange(of: viewModel.state.rows) {
             guard followsChanges else { return }
-            Task { await loadCatalog(query: query) }
+            Task { await followChanges() }
         }
         .task {
             await loadCatalog(query: query)
@@ -456,11 +456,17 @@ struct ChefAvatar: View {
 }
 
 extension RecipesView {
+    /// Shows the list as it now is, searched as before, and leaves what the person is typing alone.
+    @MainActor private func followChanges() async {
+        try? await viewModel.load(query: state.query)
+        state = viewModel.state
+    }
+
     @MainActor private func loadCatalog(query: String) async {
         isLoading = true
         defer { isLoading = false }
         do {
-            try await viewModel.load(query: query, limit: state.limit)
+            try await viewModel.load(query: query)
             state = viewModel.state
             self.query = viewModel.state.query
         } catch {

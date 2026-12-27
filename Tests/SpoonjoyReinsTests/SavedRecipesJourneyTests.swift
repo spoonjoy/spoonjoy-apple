@@ -119,4 +119,82 @@ struct SavedRecipesJourney {
             #expect(!app.screen.actionNames.contains("setInSaved"))
         }
     }
+
+    @Test("Saved goes back to the cookbooks' recipes when the server stops having Saved")
+    func testServerWithoutSavedDropsTheList() async throws {
+        try await headless {
+            let api = try Self.api(saved: [Self.soup])
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: .online(api))
+            try await openSaved(app, expecting: ["Jules Soup", "Jules Stew"])
+            await api.removeSaved()
+            try await app.relaunch()
+            try await openSaved(app, expecting: ["Jules Stew"])
+        }
+    }
+
+    @Test("a waiting save of a recipe its cook then deletes is finished, and leaves Saved")
+    func testSaveOfDeletedRecipe() async throws {
+        try await headless {
+            let api = try Self.api()
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: .online(api))
+            await api.setOffline(true)
+            try await open(Self.soup, in: app, inSaved: false)
+            try await app.journey.do("setInSaved", until: { $0.state["inSaved"] == true })
+            await api.delete(Self.soup)
+            await api.setOffline(false)
+            try await app.relaunch()
+            try await openSaved(app, expecting: ["Jules Stew"])
+            #expect(app.shell.content.queuedMutations.isEmpty)
+        }
+    }
+
+    @Test("a save made while an older answer is on its way stays in the list")
+    func testSaveDuringRefresh() async throws {
+        try await headless {
+            let api = try Self.api()
+            let gate = Gate()
+            var fixtures = SpoonjoyReinsFixtures.online(api)
+            let fetch = try #require(fixtures.savedRecipesFetch)
+            fixtures.savedRecipesFetch = { configuration, version in
+                let answer = try await fetch(configuration, version)
+                await gate.pass()
+                return answer
+            }
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures)
+            try await open(Self.soup, in: app, inSaved: false)
+            await gate.close()
+            let first = Task { try await app.shell.store.bootstrap() }
+            await gate.waitUntilHeld()
+            let save = Task { try await app.journey.do("setInSaved") }
+            while await api.saved != [Self.soup] || app.shell.content.savedRecipes?.recipe(id: Self.soup) == nil {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            await gate.open()
+            _ = try await first.value
+            _ = try await save.value
+            try await openSaved(app, expecting: ["Jules Soup", "Jules Stew"])
+        }
+    }
+}
+
+/// Holds an answer on its way until the test lets it through.
+private actor Gate {
+    private var isClosed = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+
+    func close() { isClosed = true }
+
+    func open() {
+        isClosed = false
+        held.forEach { $0.resume() }
+        held = []
+    }
+
+    func pass() async {
+        if isClosed { await withCheckedContinuation { held.append($0) } }
+    }
+
+    func waitUntilHeld() async {
+        while held.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+    }
 }
