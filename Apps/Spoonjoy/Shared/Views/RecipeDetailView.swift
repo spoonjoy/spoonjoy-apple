@@ -24,19 +24,20 @@ struct RecipePageCookLink {
 /// the signed-in account's timers.
 struct RecipePageTimerTray: View {
     let recipe: Recipe
-    /// Whose timers these are. Passed in, so the tray draws again when someone else is at the device.
-    let owner: String?
+    /// Whose timers these are, asked each time the tray draws: timers move to the account at sign-in, and that change
+    /// draws the tray again, but not the page around it.
+    let owner: @MainActor () -> String?
     @ObservedObject private var stepTimers: CookStepTimerRegistry
     @State private var cancelError: String?
 
-    init(recipe: Recipe, owner: String?) {
+    init(recipe: Recipe, owner: @escaping @MainActor () -> String?) {
         self.recipe = recipe
         self.owner = owner
         _stepTimers = ObservedObject(wrappedValue: CookModeSessionCenter.shared.stepTimers)
     }
 
     var body: some View {
-        let timers = CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep, owner: owner).ordered
+        let timers = CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep, owner: owner()).ordered
         if !timers.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(timers) { timer in
@@ -79,7 +80,7 @@ struct RecipePageTimerTray: View {
     }
 
     private func cancel(_ timer: CookTimerEntry) {
-        guard let owner, let step = recipe.steps.first(where: { CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: $0.id) == timer.id }) else {
+        guard let owner = owner(), let step = recipe.steps.first(where: { CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: $0.id) == timer.id }) else {
             return
         }
         do {
@@ -478,7 +479,7 @@ struct RecipeDetailView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             // A timer a check on this page started shows here, in view and with its Cancel, wherever the cook has
             // scrolled. Cook mode, which covers the page, shows its own.
-            RecipePageTimerTray(recipe: viewModel.recipe, owner: CookModeSessionCenter.shared.owner)
+            RecipePageTimerTray(recipe: viewModel.recipe) { CookModeSessionCenter.shared.owner }
         }
         .onAppear {
             syncSavedCookbookStateIfNeeded()
