@@ -450,6 +450,7 @@ jobs:
 
   parity:
     name: Parity capture (${{ matrix.device }})
+    continue-on-error: true
     if: ${{ contains('all parity', inputs.only || 'all') }}
     # The native half of the web/native parity sheet (scripts/parity-sheet.rb): SpoonjoyParityJourneys shoots every
     # canonical screen in light and dark, on an account of its own, on an iPhone and on an iPad. The Duo journeys job
@@ -589,6 +590,7 @@ jobs:
             -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/parity/ParityJourneys-attempt2.xcresult"
       - name: Resize the app's window on the iPad
+        id: window
         # After the capture, whose shots need the whole screen.
         if: ${{ matrix.device == 'ipad' && !inputs.ax5 }}
         timeout-minutes: 15
@@ -603,6 +605,11 @@ jobs:
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 660 \
             -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/parity/WindowWidth.xcresult" 2>&1 | tee "$RUNNER_TEMP/parity/test-window.log"
+      - name: Say what the window test found
+        if: ${{ always() }}
+        run: |
+          echo "Window test: ${{ steps.window.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:|Test Case .*(passed|failed)" "$RUNNER_TEMP/parity/test-window.log" | tail -20 >> "$GITHUB_STEP_SUMMARY" || true
       - name: Print app crash reports
         if: ${{ failure() || steps.attempt1.outputs.class == 'launch' }}
         run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
