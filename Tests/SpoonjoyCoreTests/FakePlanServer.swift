@@ -206,9 +206,9 @@ actor FakePlanServer: URLSessionPerforming {
     }
 }
 
-/// Sends queued changes to a `FakePlanServer` through the app's own transport. The account sync before them is empty.
+/// Sends queued changes to a server in memory through the app's own transport. The account sync before them is empty.
 struct FakePlanSyncTransport: NativeSyncTransport {
-    let server: FakePlanServer
+    let server: any URLSessionPerforming
 
     func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
         .success(cursor: nil, tombstones: [])
