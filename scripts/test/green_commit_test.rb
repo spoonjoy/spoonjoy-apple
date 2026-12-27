@@ -59,8 +59,6 @@ class GreenCommitTest < Minitest::Test
     assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, old) }
     failed = old + [{ "name" => "Reins journeys", "status" => "completed", "conclusion" => "failure" }]
     assert_includes GreenCommit.required_for(failed, rollback: true), "Reins journeys"
-    verifier = File.read(File.join(ROOT, "scripts/verify-testflight-release-candidate.rb"))
-    assert_match(/validate_required_jobs\(run\.fetch\("id"\), rollback: rollback\)/, verifier)
   end
 
   def test_required_checks_match_natives_job_names

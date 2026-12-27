@@ -26,7 +26,7 @@ on:
         required: false
         type: string
       rollback_notes:
-        description: What to Test for a rollback, required when allow_rollback is set. Say what the build goes back to
+        description: What to Test for a rollback to an older commit, which needs one. Say what the build goes back to
         required: false
         type: string
       build_number:
@@ -108,6 +108,11 @@ jobs:
           }
           if [[ "$ALLOW_ROLLBACK" == "true" && -z "${ROLLBACK_REASON//[[:space:]]/}" ]]; then
             echo "rollback_reason is required when allow_rollback is true." >&2
+            exit 1
+          fi
+          # Said here, before Feel and a wait for a Mac.
+          if [[ "$ALLOW_ROLLBACK" == "true" && -z "${ROLLBACK_NOTES//[[:space:]]/}" ]]; then
+            echo "rollback_notes is required when allow_rollback is true: tell testers what the build goes back to." >&2
             exit 1
           fi
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
