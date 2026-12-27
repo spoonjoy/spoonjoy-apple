@@ -52,7 +52,8 @@ jobs:
           passed="$(gh api "repos/$GH_REPO/actions/workflows/after-testflight.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
             --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .html_url][0] // empty")"
           if [[ -n "$passed" ]]; then
-            echo "::notice::$GITHUB_SHA already passed: $passed"
+            # The title is what the org's list of waits goes by: ourostack/.github tools/waiting/waiting.mjs.
+            echo "::notice title=Already answered::$GITHUB_SHA already passed: $passed"
             gh run cancel "$GITHUB_RUN_ID"
             sleep 240
             exit 1

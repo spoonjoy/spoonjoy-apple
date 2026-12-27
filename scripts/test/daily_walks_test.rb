@@ -40,7 +40,7 @@ class DailyWalksTest < Minitest::Test
     end
     issues = FakeIssues.new(issue_open)
     walks = DailyWalks.new(walk: of, repo: "o/r", run_id: (runs.size - 1).to_s, issues: issues, gh: gh, now: NOW, pause: ->(_) {})
-    capture_io do
+    @said, = capture_io do
       command == :report ? walks.report(due: due) : walks.due
     rescue RuntimeError
       raise unless cancelled # the real run has ended by then
@@ -91,6 +91,17 @@ class DailyWalksTest < Minitest::Test
     assert_equal [[:create, TWO_PHONES.title]], log.map { |entry| entry.first(2) }
     assert_equal [[], true], walk(:report, [80, nil, "cancelled"], never, issue_open: true), "it is already said"
     assert_equal [[], true], walk(:report, [1, nil, "failure"]), "a full lane refused it, so it tested nothing (#592)"
+  end
+
+  # The org's list of waits goes by these titles. The first ends a wait, and the second mustn't.
+  def test_a_walk_that_stops_itself_says_which_kind_it_was
+    said = lambda do |command, *runs|
+      walk(command, *runs)
+      @said.lines.grep(/^::notice/).map { |line| line[/title=(.*?)::/, 1] }
+    end
+    assert_equal ["Already answered"], said.(:due, [3, 2, "failure"], THIS)
+    assert_equal ["No answer"], said.(:report, [1, nil, "cancelled"])
+    assert_empty said.(:report, [1, 1, "success"])
   end
 
   def test_a_broken_check_before_the_walk_opens_the_issue_once
