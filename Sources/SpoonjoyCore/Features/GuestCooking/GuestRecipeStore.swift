@@ -131,28 +131,33 @@ public final class GuestRecipeStore {
     }
 
     /// Follows who is signed in: signing out of an account leaves nothing of a guest's behind for the next person. A
-    /// session that ran out is not a sign-out. A guest's timers still ring then, but are no later guest's to see or stop.
-    public func follow(_ state: NativeAppBootstrapState, timers: CookStepTimerRegistry) {
-        if let account = state.contentState.trustedAccountID {
+    /// session that ran out is not a sign-out. Running timers go to whoever is at the device now, by whichever door they
+    /// signed in, and when their session runs out: an alarm must never ring with no one able to stop it.
+    public func follow(_ state: NativeAppBootstrapState, timers: CookStepTimerRegistry, cancelAlarm: (UUID) throws -> Void) {
+        let account = state.contentState.trustedAccountID
+        if let account {
             signedInAccount = account
+            if state.isGuest {
+                timers.takeOver(from: account, to: Self.timerOwner, cancelAlarm: cancelAlarm)
+            } else {
+                timers.takeOver(from: Self.timerOwner, to: account, cancelAlarm: cancelAlarm)
+            }
         } else if state.isGuest, signedInAccount != nil {
             signedInAccount = nil
-            timers.retire(owner: Self.timerOwner)
             clear()
         }
     }
 
-    /// Whoever signed in from a recipe's own page takes the cook they were part-way through, with its running timers. A
-    /// cook of it the account already has on this device is kept instead; one on another of its devices joins it, as any
-    /// two devices of one account do. Before the account's first sync there is no account to take it, so it waits here:
-    /// call this again once there is.
-    public func handOver(to store: NativeLiveAppStore, timers: CookStepTimerRegistry) {
+    /// Whoever signed in from a recipe's own page takes the cook they were part-way through. A cook of it the account
+    /// already has on this device is kept instead; one on another of its devices joins it, as any two devices of one
+    /// account do. Before the account's first sync there is no account to take it, so it waits here: call this again once
+    /// there is.
+    public func handOver(to store: NativeLiveAppStore) {
         let content = store.bootstrapState.contentState
-        guard let recipeID = saved.signingInFrom, let account = content.trustedAccountID else {
+        guard let recipeID = saved.signingInFrom, content.trustedAccountID != nil, !store.bootstrapState.isGuest else {
             return
         }
         signingIn(from: nil)
-        timers.transfer(recipeID: recipeID, from: Self.timerOwner, to: account)
         guard let progress = progress(for: recipeID), !progress.isFinished else {
             return
         }
@@ -188,17 +193,18 @@ public final class GuestRecipeStore {
 }
 
 extension NativeAppBootstrapState {
-    /// Nobody is signed in, and this isn't an account whose session ran out: what is read and cooked now is a guest's.
+    /// The sign-in screen is up, because nobody is signed in or because the account's session ran out with no kitchen
+    /// saved here to show: what is read and cooked now is a guest's.
     public var isGuest: Bool {
-        if case .signedOut(let content) = self {
-            return content.trustedAccountID == nil
+        if case .signedOut = self {
+            return true
         }
         return false
     }
 
-    /// Whose step timers cook mode shows and starts: the signed-in account's, a guest's, or no one's while the app is
+    /// Whose step timers cook mode shows and starts: a guest's, the signed-in account's, or no one's while the app is
     /// still finding out.
     public var timerOwner: String? {
-        contentState.trustedAccountID ?? (isGuest ? GuestRecipeStore.timerOwner : nil)
+        isGuest ? GuestRecipeStore.timerOwner : contentState.trustedAccountID
     }
 }
