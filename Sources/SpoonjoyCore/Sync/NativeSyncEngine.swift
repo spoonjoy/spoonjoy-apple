@@ -1340,6 +1340,9 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     public private(set) var retryCount: Int
     public private(set) var nextRetryAt: String?
     public private(set) var lastError: String?
+    /// Why the server turned this change down, saved with it so the app can say so however it is opened. Nil once the
+    /// change is settled, or the server only asks for it later.
+    public private(set) var conflict: NativeSyncConflict?
     public let queueableKind: NativeQueuedMutationKind
     private let values: [String: JSONValue]
     private let media: [String: NativeStagedMediaUpload]
@@ -1826,6 +1829,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         retryCount: Int,
         nextRetryAt: String?,
         lastError: String?,
+        conflict: NativeSyncConflict? = nil,
         queueableKind: NativeQueuedMutationKind,
         values: [String: JSONValue],
         media: [String: NativeStagedMediaUpload]
@@ -1837,6 +1841,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         self.retryCount = retryCount
         self.nextRetryAt = nextRetryAt
         self.lastError = lastError
+        self.conflict = conflict
         self.queueableKind = queueableKind
         self.values = values
         self.media = media
@@ -1847,12 +1852,21 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         copy.retryCount += 1
         copy.lastError = message
         copy.nextRetryAt = nextRetryAt
+        copy.conflict = nil
         return copy
     }
 
     public func recordingError(_ message: String) -> NativeQueuedMutation {
         var copy = self
         copy.lastError = message
+        copy.conflict = nil
+        return copy
+    }
+
+    /// This change, held because the server turned it down.
+    func recording(_ conflict: NativeSyncConflict) -> NativeQueuedMutation {
+        var copy = recordingError(conflict.message)
+        copy.conflict = conflict
         return copy
     }
 
@@ -1878,6 +1892,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             retryCount: retryCount,
             nextRetryAt: nextRetryAt,
             lastError: lastError,
+            conflict: conflict,
             queueableKind: queueableKind,
             values: nextValues,
             media: media
@@ -3742,6 +3757,7 @@ extension NativeQueuedMutation {
         case retryCount
         case nextRetryAt
         case lastError
+        case conflict
         case kind
     }
 
@@ -3793,6 +3809,8 @@ extension NativeQueuedMutation {
             retryCount: try container.decodeIfPresent(Int.self, forKey: .retryCount) ?? 0,
             nextRetryAt: try container.decodeIfPresent(String.self, forKey: .nextRetryAt),
             lastError: try container.decodeIfPresent(String.self, forKey: .lastError),
+            // One a newer build saved may not decode here. The change still loads; the next sync asks the server again.
+            conflict: try? container.decodeIfPresent(NativeSyncConflict.self, forKey: .conflict),
             queueableKind: queueableKind,
             values: values,
             media: media
@@ -3808,6 +3826,7 @@ extension NativeQueuedMutation {
         try container.encode(retryCount, forKey: .retryCount)
         try container.encodeIfPresent(nextRetryAt, forKey: .nextRetryAt)
         try container.encodeIfPresent(lastError, forKey: .lastError)
+        try container.encodeIfPresent(conflict, forKey: .conflict)
 
         var kindContainer = container.nestedContainer(keyedBy: DynamicCodingKey.self, forKey: .kind)
         try kindContainer.encode(queueableKind.rawValue, forKey: DynamicCodingKey("type"))
@@ -3843,6 +3862,7 @@ extension NativeQueuedMutation {
             retryCount: retryCount,
             nextRetryAt: nextRetryAt,
             lastError: lastError,
+            conflict: conflict,
             queueableKind: queueableKind,
             values: values,
             media: resolvedMedia
@@ -4136,14 +4156,14 @@ public enum NativeServerRevision: Codable, Equatable, Sendable {
     case optimistic(String)
 }
 
-public enum NativeSyncConflictKind: Equatable, Sendable {
+public enum NativeSyncConflictKind: Codable, Equatable, Sendable {
     case validation
     /// A recipe edit the server turned down because the recipe was changed elsewhere in a field the edit
     /// changes too. The cook chooses which version to keep.
     case recipeEdit(NativeRecipeEditConflict)
 }
 
-public struct NativeSyncConflict: Equatable, Sendable {
+public struct NativeSyncConflict: Codable, Equatable, Sendable {
     public let clientMutationID: String
     public let kind: NativeSyncConflictKind
     public let serverRevision: NativeServerRevision?
@@ -5022,13 +5042,20 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                         try await store.appendTombstone(mutation.tombstone(token: token, at: clock()))
                     }
                 case .conflict(let kind, let revision, let message):
-                    remaining.append(mutation.recordingError(message))
-                    conflicts.append(NativeSyncConflict(
+                    let conflict = NativeSyncConflict(
                         clientMutationID: mutation.clientMutationID,
                         kind: kind,
                         serverRevision: revision,
                         message: message
-                    ))
+                    )
+                    remaining.append(mutation.recording(conflict))
+                    conflicts.append(conflict)
+                    // Saved now, so losing the connection or closing the app before this sync ends doesn't lose the answer.
+                    try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
+                        NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.map { queued in
+                            queued.clientMutationID == conflict.clientMutationID ? queued.recording(conflict) : queued
+                        }))
+                    }
                     blockedDependencyKeys.insert(mutation.dependencyKey)
                     blockedDependencyKeys.formUnion(mutation.dependentDependencyKeysBlockedWithThisMutation)
                 case .authFailure(let message):
