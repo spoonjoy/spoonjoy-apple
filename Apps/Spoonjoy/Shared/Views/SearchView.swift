@@ -126,8 +126,9 @@ struct SearchView: View {
     }
 
     /// The name OuroTextField keeps its own focus by, so a caret in the system's field, the bar's or the Search tab's,
-    /// moves to the page's own when the phone is opened mid-search, and back when it is folded. On a device that doesn't fold, a wide page
-    /// has a name of its own: an iPad window or a turned iPhone that changes width neither gives nor takes the caret.
+    /// moves to the page's own when the phone is opened mid-search, and back when it is folded. On a device that doesn't
+    /// fold, a wide page has a name of its own: an iPad window or a turned iPhone that changes width neither gives nor
+    /// takes the caret.
     private var systemFieldName: String {
         usesCompactNavigation || isFoldable ? "OuroTextField.Search Spoonjoy" : "Search.wide"
     }
