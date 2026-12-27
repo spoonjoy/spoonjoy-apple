@@ -11,6 +11,19 @@ struct RecipeActionParityTests {
         bearerToken: "sj_private_token"
     )
 
+    @Test("a save that fails is said under the row it was made from, whichever kind of save it was")
+    func saveFailures() throws {
+        let kept = try #require(RecipeSaveFailure(.setInSaved(true, clientMutationID: "a")))
+        #expect(kept.row == .saved)
+        #expect(kept.title == "Couldn't save the recipe")
+        let added = try #require(RecipeSaveFailure(.saveToCookbook(cookbookID: "winter", clientMutationID: "b"), reason: "This cookbook is gone."))
+        #expect(added.row == .cookbook(id: "winter"))
+        #expect(added.message == "This cookbook is gone.")
+        let removed = try #require(RecipeSaveFailure(.removeFromCookbook(cookbookID: "winter", clientMutationID: "c")))
+        #expect(removed.title == "Couldn't remove the recipe")
+        #expect(RecipeSaveFailure(.fork(clientMutationID: "d", titleOverride: "Mine")) == nil)
+    }
+
     @Test("recipe detail exposes native action metadata without inventing new social surfaces")
     func recipeDetailExposesNativeActionMetadata() throws {
         let recipe = try Self.recipeDetail()

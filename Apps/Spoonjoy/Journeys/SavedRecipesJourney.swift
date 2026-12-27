@@ -51,6 +51,16 @@ final class SavedRecipesJourney: JourneyTestCase {
             wait(for: saved, toSay: "Save to", in: journey)
         }
 
+        // Its cook deletes it while the sheet is open, so the server turns the next save down.
+        try await chef.deleteRecipe(recipeID)
+        saved.tap()
+        XCTAssertTrue(
+            journey.element(JourneyID.recipeDetailSaveFailure).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The Save sheet does not say that the save failed. Screen: \(journey.screen)"
+        )
+        XCTAssertTrue(saved.isHittable && saved.label.hasPrefix("Save to"), "The save can't be tried again. Screen: \(journey.screen)")
+        try capture.shootPortraitSchemes("save-sheet-failed")
+
         journey.relaunch()
         openSaved(journey)
         XCTAssertTrue(

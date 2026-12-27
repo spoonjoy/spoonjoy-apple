@@ -148,6 +148,20 @@ struct SavedRecipesJourney {
         }
     }
 
+    @Test("a save the server turns down is reported, keeps nothing, and can be tried again")
+    func testSaveTurnedDown() async throws {
+        try await headless {
+            let api = try Self.api()
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: .online(api))
+            try await open(Self.soup, in: app, inSaved: false)
+            await api.delete(Self.soup)
+            await #expect(throws: (any Error).self) { try await app.journey.do("setInSaved") }
+            try await app.journey.expect("recipe", describing: "the soup, still not saved") { $0.state["inSaved"] == false }
+            #expect(app.screen.actionNames.contains("setInSaved"))
+            #expect(app.shell.content.queuedMutations.isEmpty)
+        }
+    }
+
     @Test("a save made while an older answer is on its way stays in the list")
     func testSaveDuringRefresh() async throws {
         try await headless {
@@ -157,16 +171,18 @@ struct SavedRecipesJourney {
             let fetch = try #require(fixtures.savedRecipesFetch)
             fixtures.savedRecipesFetch = { configuration, version in
                 let answer = try await fetch(configuration, version)
-                await gate.pass()
+                try await gate.pass()
                 return answer
             }
             let app = try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures)
             try await open(Self.soup, in: app, inSaved: false)
+            // Something changed on the website, so the answer held back is a new list, without the save about to be made.
+            await api.keepInSaved(Self.tart)
             await gate.close()
             let first = Task { try await app.shell.store.bootstrap() }
             await gate.waitUntilHeld()
             let save = Task { try await app.journey.do("setInSaved") }
-            while await api.saved != [Self.soup] || app.shell.content.savedRecipes?.recipe(id: Self.soup) == nil {
+            while await api.saved.first != Self.soup || app.shell.content.savedRecipes?.recipe(id: Self.soup) == nil {
                 try await Task.sleep(for: .milliseconds(5))
             }
             await gate.open()
@@ -177,20 +193,23 @@ struct SavedRecipesJourney {
     }
 }
 
-/// Holds an answer on its way until the test lets it through.
+/// Holds an answer on its way until the test lets it through. Reads after that fail, so none can put the list right.
 private actor Gate {
     private var isClosed = false
+    private var isDown = false
     private var held: [CheckedContinuation<Void, Never>] = []
 
     func close() { isClosed = true }
 
     func open() {
         isClosed = false
+        isDown = true
         held.forEach { $0.resume() }
         held = []
     }
 
-    func pass() async {
+    func pass() async throws {
+        if isDown { throw URLError(.notConnectedToInternet) }
         if isClosed { await withCheckedContinuation { held.append($0) } }
     }
 
