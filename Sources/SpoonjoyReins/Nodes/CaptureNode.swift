@@ -17,6 +17,7 @@ extension SpoonjoyReinsShell {
                     "canImport": .bool(draft.canCreateServerRecipe),
                 ]
             } ?? .null,
+            "waiting": .number(Double(content.waitingCaptureCount)),
             "x-unmodelled": "Import and Delete capture are not driven headless yet",
         ])
     }
