@@ -138,6 +138,8 @@ struct SettingsTokenConnectionTests {
         #expect(signedOut.apiTokenRows.isEmpty)
         #expect(signedOut.oauthConnectionRows.isEmpty)
         #expect(signedOut.accountStatus == .signedOut)
+        #expect(signedOut.accountStatus.needsSignIn)
+        #expect(!signedOut.accountStatus.offersSignOut)
     }
 
     @Test("settings view model covers queued offline signed-in empty and fresh cache states")
