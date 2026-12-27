@@ -53,27 +53,20 @@ jobs:
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      - name: Check out the script that reads Ouro UI for Apple's version
+      # The version main pins today, never the tested commit's: after a rollback that one can lack scripts main's workflow
+      # runs, and this check would fail with nothing wrong in the app. A sparse checkout has the top folder's files too.
+      - name: Check out today's Package.swift and the script that reads it
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           ref: ${{ github.sha }}
           sparse-checkout: scripts
           persist-credentials: false
 
-      - name: Check out Package.swift at the published commit
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          ref: ${{ steps.published.outputs.sha }}
-          path: tested
-          sparse-checkout: /Package.swift
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
       - name: Read the version of Ouro UI for Apple it pins
         id: kit
         run: |
           set -euo pipefail
-          ref="$(ruby scripts/ouro-ui-ref.rb tested/Package.swift)"
+          ref="$(ruby scripts/ouro-ui-ref.rb Package.swift)"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   feel:
@@ -84,7 +77,7 @@ jobs:
     concurrency:
       group: spoonjoy-phones-each-build
     # The workflow comes from Ouro UI for Apple's main, as in our other apps, because Ouro Current can't edit a workflow. The
-    # scripts it runs come from the version Package.swift pins. It gets read access only.
+    # scripts it runs come from the version main's Package.swift pins today. It gets read access only.
     permissions: { contents: read }
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:

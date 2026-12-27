@@ -56,7 +56,8 @@ class OuroUIPinTest < Minitest::Test
     Dir.mktmpdir do |dir|
       FileUtils.cp_r(File.join(ROOT, "scripts"), dir)
       FileUtils.mkdir(File.join(dir, "tested"))
-      File.write(File.join(dir, "tested/Package.swift"), package_swift) if package_swift
+      pinned = name == "testflight.yml" ? "tested/Package.swift" : "Package.swift"
+      File.write(File.join(dir, pinned), package_swift) if package_swift
       output = File.join(dir, "output")
       FileUtils.touch(output)
       said, status = Open3.capture2e({ "GITHUB_OUTPUT" => output }, "bash", "-e", "-c", step.fetch("run"), chdir: dir)
@@ -113,7 +114,7 @@ class OuroUIPinTest < Minitest::Test
     end
   end
 
-  def test_each_phone_check_takes_the_version_read_at_the_commit_it_tests_with_read_access_only
+  def test_each_phone_check_takes_the_version_it_should_with_read_access_only
     calling = Dir[File.join(ROOT, ".github/workflows/*.{yml,yaml}")].select { |path| File.read(path).match?(%r{uses:\s*["']?ourostack/ouro-ui-apple}) }
     assert_equal CALLERS.keys.sort, calling.map { |path| File.basename(path) }.sort
     CALLERS.each do |name, (reads, phones)|
@@ -125,18 +126,17 @@ class OuroUIPinTest < Minitest::Test
       refute call.key?("secrets"), name
       assert_equal "${{ steps.kit.outputs.ref }}", jobs.dig(reads, "outputs", "kit")
       steps = jobs.dig(reads, "steps")
-      tested = steps.find { |step| step.dig("with", "path") == "tested" }
       # A read that's skipped or allowed to fail hands on an empty ref.
-      reading = steps.last(3)
+      reading = steps.last(name == "testflight.yml" ? 3 : 2)
       assert_equal "kit", reading.last["id"], name
       reading.each do |step|
         refute step.key?("continue-on-error"), "#{name}: #{step["name"]}"
         assert_equal call["if"].to_s.sub("needs.#{reads}.outputs", "steps.select.outputs"), step["if"].to_s, "#{name}: read whenever the phones run"
       end
-      app = call.dig("with", "app-ref")[/outputs\.(\w+)/, 1]
-      commit = jobs.dig(reads, "outputs", app)
-      commit = "${{ steps.select.outputs.kit_from }}" if name == "testflight.yml"
-      assert_equal commit, tested.dig("with", "ref"), "the version of the commit the phones test"
+      # The gate reads the version of the build going out, except for a rollback. The check after a release always reads
+      # today's: after a rollback, the old build's can lack scripts main's workflow runs, and it would fail for nothing.
+      commit = name == "testflight.yml" ? "${{ steps.select.outputs.kit_from }}" : "${{ github.sha }}"
+      assert_equal commit, reading[-2].dig("with", "ref"), "#{name}: whose version the phones run"
     end
   end
 end
