@@ -52,8 +52,26 @@ struct DraftsBeforeFirstSyncTests {
         /// Every request the app sent by itself, outside a sync, and the account it was taken as.
         private(set) var sentDirectly: [String] = []
 
-        func recordDirect(token: String?) {
+        private var directAnswer: Data?
+        private var whileAnsweringDirectly: (@Sendable () async throws -> Void)?
+
+        /// What happens while the server has the next request sent outside a sync. With no answer, it times out.
+        func answerNextDirect(with answer: Data?, after action: @escaping @Sendable () async throws -> Void) {
+            directAnswer = answer
+            whileAnsweringDirectly = action
+        }
+
+        func answerDirect(token: String?) async throws -> Data {
             sentDirectly.append(Self.account(of: token))
+            let answer = directAnswer
+            let action = whileAnsweringDirectly
+            directAnswer = nil
+            whileAnsweringDirectly = nil
+            try await action?()
+            guard let answer else {
+                throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil), urlErrorCode: URLError.Code.timedOut.rawValue)
+            }
+            return answer
         }
 
         private var afterNextAnswer: (@Sendable () async throws -> Void)?
@@ -144,16 +162,17 @@ struct DraftsBeforeFirstSyncTests {
         }
     }
 
-    /// Takes every request the app sends outside a sync, and answers none.
+    /// Takes every request the app sends outside a sync.
     private struct DirectTransport: SpoonjoyAPITransport {
         let server: Server
 
         func send<Value: Decodable & Equatable>(_ request: APIRequestBuilder, configuration: APIClientConfiguration, decode _: Value.Type) async throws -> APIEnvelope<Value> {
             // Reads the app makes by itself, such as Settings, are not what these tests send.
-            if request.pathComponents.last == "blocks" {
-                await server.recordDirect(token: configuration.bearerToken)
+            guard request.pathComponents.last == "blocks" else {
+                throw URLError(.badServerResponse)
             }
-            throw URLError(.badServerResponse)
+            let answer = try await server.answerDirect(token: configuration.bearerToken)
+            return APIEnvelope(requestID: "req", data: try JSONDecoder().decode(Value.self, from: answer))
         }
     }
 

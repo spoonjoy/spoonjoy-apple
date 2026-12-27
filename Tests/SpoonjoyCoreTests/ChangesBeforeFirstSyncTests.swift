@@ -115,16 +115,66 @@ struct ChangesBeforeFirstSyncTests {
         case importRecipe, saveRecipe, createRecipe, changeSettings, deleteAccount
 
         @MainActor
-        func send(from app: NativeLiveAppStore) async throws {
+        func send(from app: NativeLiveAppStore, making change: NativeQueuedMutation = ChangesBeforeFirstSyncTests.milk()) async throws {
             let request = ModerationRequests.blocks()
             switch self {
             case .importRecipe: _ = try await app.executeCaptureImportRequest(request)
-            case .saveRecipe: try await app.executeRecipeEditorRequest(request)
-            case .createRecipe: _ = try await app.executeRecipeCreateRequest(request)
+            case .saveRecipe: try await app.executeRecipeEditorRequest(request, making: change)
+            case .createRecipe: _ = try await app.executeRecipeCreateRequest(request, making: [change])
             case .changeSettings: _ = try await app.executeSettingsActionRequest(request, responseHandling: .refreshOnly)
             case .deleteAccount: _ = try await app.executeSettingsActionRequest(request, responseHandling: .deleteAccountThenSignOutLocally)
             }
         }
+
+        /// Whether the queue could hold it too. An import's draft stays with its maker instead.
+        var isAChange: Bool { [.saveRecipe, .createRecipe].contains(self) }
+    }
+
+    /// Answers each of those requests.
+    private nonisolated static let taken = Data(#"""
+        {"deleted": true, "reassignedRecipes": 0, "deletedRecipes": 0, "recipe": {
+            "id": "secret_soup", "title": "Gran's secret soup", "description": null, "servings": null,
+            "chef": {"id": "chef_ari", "username": "ari", "photoUrl": null},
+            "coverImageUrl": null, "coverProvenanceLabel": null, "coverSourceType": null, "coverVariant": null,
+            "href": "/recipes/secret_soup", "canonicalUrl": "https://spoonjoy.app/recipes/secret_soup",
+            "attribution": {"creditText": "Ari", "canonicalUrl": "https://spoonjoy.app/recipes/secret_soup", "sourceUrl": null, "sourceHost": null, "sourceRecipe": null},
+            "createdAt": "2026-06-24T09:00:00.000Z", "updatedAt": "2026-06-24T09:00:00.000Z", "steps": [], "cookbooks": [], "recentSpoons": []
+        }}
+        """#.utf8)
+
+    @Test("what is sent right away stays its maker's when someone else signs in before the server answers", arguments: DirectSend.allCases, [true, false])
+    func lateAnswerStaysItsMakers(what: DirectSend, isTaken: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.answerNextDirect(with: isTaken ? Self.taken : nil) { [weak phone] in
+            try await phone?.changeHands(to: "chef_bo").value
+            await phone?.app.bootstrap()
+        }
+        // Not an offline error: the screens queue an offline copy for whoever is signed in.
+        await #expect(throws: TokenRefreshError.missingSession) { try await what.send(from: phone.app) }
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(phone.content.recipes.isEmpty)
+        #expect(await phone.server.sent.isEmpty)
+        #expect(try await phone.vault.loadSession()?.accountID == "chef_bo")
+        try await phone.signOut()
+
+        // An edit the server didn't get goes out once its maker is back.
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent == (what.isAChange && !isTaken ? ["chef_ari: cm_milk"] : []))
+    }
+
+    @Test("what the server answers while its maker is still signed in is theirs", arguments: DirectSend.allCases)
+    func answerIsItsMakers(what: DirectSend) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.answerNextDirect(with: Self.taken) {}
+        try await what.send(from: phone.app)
+        #expect(phone.content.recipes.map(\.id) == (what == .importRecipe ? ["secret_soup"] : []))
+        #expect(phone.content.trustedAccountID == (what == .deleteAccount ? nil : "chef_ari"))
     }
 
     @Test("a window still showing one person's kitchen sends nothing as the person who signed in from another window", arguments: DirectSend.allCases, [true, false])
@@ -133,12 +183,21 @@ struct ChangesBeforeFirstSyncTests {
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari", thenOffline: !named)
         // While Ari is signed in, it goes out as Ari.
-        await #expect(throws: URLError.self) { try await what.send(from: phone.app) }
+        await #expect(throws: APITransportError.self) { try await what.send(from: phone.app, making: Self.milk("cm_first")) }
         #expect(await phone.server.sentDirectly == ["chef_ari"])
 
         try await phone.signInInAnotherWindow(as: "chef_bo")
         await #expect(throws: TokenRefreshError.missingSession) { try await what.send(from: phone.app) }
         #expect(await phone.server.sentDirectly == ["chef_ari"])
+
+        // The window catches up by itself, and an edit made in it waits for its maker.
+        await phone.app.waitForSync()
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(await phone.server.sent.isEmpty)
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent == (what.isAChange ? ["chef_ari: cm_milk"] : []))
     }
 
     @Test("cook progress that comes back after someone else signed in is not put in their kitchen")

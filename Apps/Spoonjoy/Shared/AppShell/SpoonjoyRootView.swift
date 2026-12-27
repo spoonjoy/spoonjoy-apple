@@ -498,8 +498,8 @@ struct SpoonjoyRootView: View {
             recordSentCookChanges: { changes in
                 try await liveStore.recordSentCookChanges(changes)
             },
-            executeRecipeCreateRequest: { request in
-                try await liveStore.executeRecipeCreateRequest(request)
+            executeRecipeCreateRequest: { request, changes in
+                try await liveStore.executeRecipeCreateRequest(request, making: changes)
             },
             executeSettingsActionRequest: { request, responseHandling in
                 try await liveStore.executeSettingsActionRequest(request, responseHandling: responseHandling)

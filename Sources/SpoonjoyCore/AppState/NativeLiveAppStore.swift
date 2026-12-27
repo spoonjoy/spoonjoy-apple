@@ -2666,12 +2666,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Sends a change made online. `change` is the same change as the queue would hold it.
     public func executeRecipeEditorRequest(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
-        let (_, transport) = try await connectionForPersonOnScreen()
-        _ = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: JSONValue.self
-        )
+        _ = try await send(request, decode: JSONValue.self, making: change.map { [$0] } ?? [])
         // The change is made, so a failed cache write must not report it as failed.
         try? await recordSentCookChanges(change.map { [$0] } ?? [])
         await bootstrap()
@@ -2702,121 +2697,122 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can
-    /// be uploaded to it.
-    public func executeRecipeCreateRequest(_ request: APIRequestBuilder) async throws -> String? {
-        let (_, transport) = try await connectionForPersonOnScreen()
-        let envelope = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: JSONValue.self
-        )
+    /// be uploaded to it. `changes` is the recipe and its photo as the queue would hold them.
+    public func executeRecipeCreateRequest(_ request: APIRequestBuilder, making changes: [NativeQueuedMutation] = []) async throws -> String? {
+        let answer = try await send(request, decode: JSONValue.self, making: changes)
         await bootstrap()
-        return RecipeCreateResponse.recipeID(from: envelope.data)
+        return RecipeCreateResponse.recipeID(from: answer)
     }
 
-    /// The session and transport for a request this window sends right away. Another window may have signed someone else in
-    /// since this one last synced. What was made for the person on screen is never sent as them, and what the server has
-    /// for them is never shown here. Before anybody is on screen, whoever is signed in counts.
-    private func connectionForPersonOnScreen() async throws -> (session: AuthSession, transport: any SpoonjoyAPITransport) {
-        let onScreen = currentContentState.authSessionState.session?.person
+    /// Sends a request right away, for the person on screen and nobody else. Someone else can sign in, in this window or
+    /// another, before it goes out or while the server answers. Then it isn't sent as them, its answer isn't shown to them,
+    /// and it ends as `missingSession`, so nobody queues an offline copy in their name. `changes` is what the request
+    /// makes, as the queue would hold it: unless the server took it, it waits for its maker. Before anybody is on
+    /// screen, whoever is signed in counts.
+    private func send<Value: Decodable & Equatable & SendableMetatype>(
+        _ request: APIRequestBuilder,
+        decode valueType: Value.Type,
+        making changes: [NativeQueuedMutation] = [],
+        onceTaken: ((AuthSession) async throws -> Void)? = nil
+    ) async throws -> Value {
+        let maker = currentContentState.authSessionState.session
         let session = try await dependencies.authSessionRepository.validSession()
-        guard onScreen?.isSame(as: session.person) ?? true else {
+        guard maker?.person.isSame(as: session.person) ?? true else {
+            await keep(changes, for: maker)
             throw TokenRefreshError.missingSession
         }
-        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
-        let refresher = NativeAuthSessionAPIRefresher(
+        let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
+        self.configuration = configuration
+        let transport = dependencies.recipeEditorAPITransport(NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
-        )
-        return (session, dependencies.recipeEditorAPITransport(refresher))
+        ))
+        let answer: Value
+        do {
+            answer = try await transport.send(request, configuration: configuration, decode: valueType).data
+        } catch {
+            guard !isOnScreen(maker) else {
+                throw error
+            }
+            if let error = error as? APITransportError, error.isOffline || error.isRecipeEditConflict {
+                await keep(changes, for: maker)
+            }
+            throw TokenRefreshError.missingSession
+        }
+        let isStillTheirs = isOnScreen(maker)
+        try await onceTaken?(session)
+        guard isStillTheirs else {
+            throw TokenRefreshError.missingSession
+        }
+        return answer
+    }
+
+    private func isOnScreen(_ session: AuthSession?) -> Bool {
+        guard let session else {
+            return true
+        }
+        return currentContentState.authSessionState.session?.person.isSame(as: session.person) ?? false
+    }
+
+    /// Saves changes for the person who made them, who is no longer signed in here, and shows whoever is.
+    private func keep(_ changes: [NativeQueuedMutation], for maker: AuthSession?) async {
+        if let maker, !changes.isEmpty {
+            for change in changes {
+                try? change.saveStagedMedia(to: dependencies.stagedMediaDirectory)
+            }
+            _ = try? await dependencies.syncStore.appendMutations(changes, accountID: maker.savedWorkOwner, environment: cacheEnvironment)
+        }
+        queueVersion += 1
+        requestSync(trigger: .foreground)
     }
 
     private func send(_ request: APIRequestBuilder) async throws {
-        let (_, transport) = try await connectionForPersonOnScreen()
-        _ = try await transport.send(request, configuration: configuration, decode: JSONValue.self)
+        _ = try await send(request, decode: JSONValue.self)
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
-        let (_, transport) = try await connectionForPersonOnScreen()
-        return try await LiveShoppingSurfaceRepository(
-            transport: transport,
-            configuration: configuration
-        ).fetchShoppingList()
+        ShoppingListState(readData: try await send(ShoppingListRequests.readShoppingList(), decode: ShoppingListReadData.self))
     }
 
     public func executeSettingsActionRequest(
         _ request: APIRequestBuilder,
         responseHandling: SettingsActionResponseHandling
     ) async throws -> SettingsActionOutcome? {
-        let (session, transport) = try await connectionForPersonOnScreen()
-
         switch responseHandling {
         case .refreshOnly:
-            _ = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            try await send(request)
             await bootstrap()
             return nil
         case .refreshInBackground:
-            _ = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            try await send(request)
             _ = requestSync(trigger: .launch)
             return nil
         case .captureCreatedAPIToken:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: SettingsCreatedAPIToken.self
-            )
+            let token = try await send(request, decode: SettingsCreatedAPIToken.self)
             await bootstrap()
-            return .createdAPIToken(envelope.data)
+            return .createdAPIToken(token)
         case .captureAccountExport(let username):
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            let export = try await send(request, decode: JSONValue.self)
             return .exportedAccountData(try AccountExportFile(
                 username: username,
                 exportedAt: dependencies.now(),
-                export: envelope.data
+                export: export
             ))
         case .deleteAccountThenSignOutLocally:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: AccountDeletionResult.self
-            )
-            try await signOutLocallyAfterAccountDeletion(of: session)
-            return .deletedAccount(envelope.data)
+            return .deletedAccount(try await send(request, decode: AccountDeletionResult.self, onceTaken: signOutLocallyAfterAccountDeletion(of:)))
         case .captureChefBlocks:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: ChefBlockListResponse.self
-            )
-            return .chefBlocks(envelope.data.blocks)
+            return .chefBlocks(try await send(request, decode: ChefBlockListResponse.self).blocks)
         }
     }
 
     public func executeCaptureImportRequest(_ request: APIRequestBuilder) async throws -> RecipeImportResponse {
-        let (_, transport) = try await connectionForPersonOnScreen()
-        let envelope = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: RecipeImportResponse.self
-        )
-        if let recipe = envelope.data.recipe {
+        let answer = try await send(request, decode: RecipeImportResponse.self)
+        if let recipe = answer.recipe {
             var recipes = currentContentState.recipes.filter { $0.id != recipe.id }
             recipes.insert(recipe, at: 0)
             apply(stateMatchingCurrentSeverity(with: currentContentState.copy(recipes: recipes)))
         }
-        return envelope.data
+        return answer
     }
 
     /// Removes the signed-in account's private data from the system search and entity indexes on this device.
@@ -2946,7 +2942,11 @@ public final class NativeLiveAppStore: ObservableObject {
         deviceTurningOn = change.isOn ? change.deviceID : nil
         defer { deviceTurningOn = nil }
         // When someone signs out while it is sent, the answer belongs to the account that left.
-        guard try await submitDeviceNotifications(plan), generation == authGeneration else {
+        do {
+            guard try await submitDeviceNotifications(plan), generation == authGeneration else {
+                return
+            }
+        } catch TokenRefreshError.missingSession where generation != authGeneration {
             return
         }
         deviceStopCount += change.isOn ? 0 : 1
@@ -3051,7 +3051,13 @@ public final class NativeLiveAppStore: ObservableObject {
         // Drop whatever a sync already running finishes, so it cannot write the deleted account back after the wipe.
         authGeneration += 1
         queueVersion += 1
+        let isStillOnScreen = currentContentState.authSessionState.session.map { $0.person.isSame(as: session.person) } ?? true
         await wipeLocalAccountStores(of: .authenticated(session))
+        guard isStillOnScreen else {
+            // Someone else is signed in by now. They stay signed in, and their kitchen is loaded again.
+            await bootstrap()
+            return
+        }
         try await performSettingsSessionOperation(.signOutLocally)
     }
 
