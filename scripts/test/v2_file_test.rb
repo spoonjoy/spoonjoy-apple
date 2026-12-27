@@ -6,6 +6,9 @@
 # pull request that had nothing to do with it.
 require "minitest/autorun"
 require "minitest/mock"
+require "open3"
+require "socket"
+require "tmpdir"
 require "yaml"
 require_relative "../lib/v2_file"
 
@@ -77,7 +80,7 @@ class V2FileTest < Minitest::Test
 
   def test_both_down_still_fails
     result, asked = fetch_with_file_server_down(*Array.new(5) { unavailable })
-    assert_equal "#{RAW} answered 503", result
+    assert_equal "#{RAW} answered 503; GitHub's API answered 503", result
     assert_equal 10, asked.length
   end
 
@@ -87,6 +90,7 @@ class V2FileTest < Minitest::Test
     ENV["GITHUB_TOKEN"] = token
     sent = nil
     http = Object.new
+    http.define_singleton_method(:ignore_eof=) { |_value| nil }
     http.define_singleton_method(:get) { |_path, headers| sent = headers }
     Net::HTTP.stub(:start, ->(*_args, **_options, &block) { block.call(http) }) { V2File.get(URI(url)) }
     sent
@@ -98,6 +102,63 @@ class V2FileTest < Minitest::Test
     assert_equal "Bearer t", headers_sent("https://api.github.com/x", "t")["Authorization"]
     refute headers_sent("https://api.github.com/x", "").key?("Authorization")
     refute headers_sent(RAW, "t").key?("Authorization")
+  end
+
+  def test_it_asks_the_api_for_the_file_itself
+    assert_includes headers_sent("https://api.github.com/x", "t")["Accept"], "application/vnd.github.raw+json"
+  end
+
+  # A real server on this machine that promises 10 bytes and sends body, then hangs up.
+  def test_a_download_that_stops_early_is_an_error
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      client = server.accept
+      client.readpartial(4096)
+      client.write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nhalf")
+      client.close
+    end
+    start = Net::HTTP.method(:start)
+    plain = ->(host, port, **options, &block) { start.call(host, port, **options, use_ssl: false, &block) }
+    Net::HTTP.stub(:start, plain) do
+      assert_raises(EOFError) { V2File.get(URI("http://127.0.0.1:#{server.addr[1]}/a")) }
+    end
+  ensure
+    thread&.join(5)
+    server&.close
+  end
+
+  def test_the_command_prints_the_file
+    Dir.mktmpdir do |dir|
+      fake = File.join(dir, "fake.rb")
+      File.write(fake, <<~RUBY)
+        require "net/http"
+        def (Net::HTTP).start(*)
+          Net::HTTPOK.new("1.1", "200", "").tap { |r| r.define_singleton_method(:body) { "crème" } }
+        end
+      RUBY
+      out, status = Open3.capture2(RbConfig.ruby, "-r", fake, File.join(ROOT, "scripts/lib/v2_file.rb"), RAW)
+      assert status.success?
+      assert_equal "crème", out.force_encoding("UTF-8")
+    end
+  end
+
+  # Runs the Actions check with a download that does this, and says whether it passed and whether it got as far as Node.
+  def actions_check(download)
+    Dir.mktmpdir do |dir|
+      { "ruby" => download, "node" => "touch '#{dir}/node-ran'" }.each do |name, body|
+        File.write(File.join(dir, name), "#!/bin/sh\n#{body}\n")
+        File.chmod(0o755, File.join(dir, name))
+      end
+      _out, status = Open3.capture2e({ "PATH" => "#{dir}:#{ENV.fetch("PATH")}" }, File.join(ROOT, "scripts/check-actions-drift.sh"))
+      [status.success?, File.exist?(File.join(dir, "node-ran"))]
+    end
+  end
+
+  def test_the_actions_check_stops_when_the_download_fails
+    file = File.join(ROOT, "actions/spoonjoy.actions.mts")
+    assert_equal [true, true], actions_check("cat '#{file}'")
+    assert_equal [false, false], actions_check("cat '#{file}'; exit 1")
+    assert_equal [false, false], actions_check("head -c 500 '#{file}'")
   end
 
   def test_the_actions_check_reads_through_it_with_the_run_s_token
