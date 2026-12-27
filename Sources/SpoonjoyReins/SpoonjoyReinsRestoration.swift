@@ -9,6 +9,10 @@ extension SpoonjoyReinsShell {
     public func openLink(_ url: URL) {
         let route = DeepLinkRouter.spoonjoy.route(for: url)
         move { $0.navigate(to: route) }
+        if isGuest {
+            showGuest(route)
+            return
+        }
         if fixtures.restoresPages {
             store.recordingOpenedRoute(route)
         }
@@ -19,7 +23,7 @@ extension SpoonjoyReinsShell {
 
     /// Saves a page worth reopening on as the app's last page (SpoonjoyRootView's `rememberWindowPage`).
     func rememberPage() {
-        guard fixtures.restoresPages, SceneRestoration.remembers(navigation.route) else {
+        guard fixtures.restoresPages, !isGuest, SceneRestoration.remembers(navigation.route) else {
             return
         }
         store.recordingOpenedRoute(navigation.route)
@@ -28,6 +32,10 @@ extension SpoonjoyReinsShell {
     /// At launch, the app's only window reopens on the app's last page (SpoonjoyRootView's
     /// `applyRestoredRouteIfNeeded`); cook mode reopens on the saved step its progress keeps.
     func applyRestoredRoute() {
+        if fixtures.restoresPages, isGuest, let page = guest.lastPage {
+            showGuest(page)
+            return
+        }
         guard fixtures.restoresPages,
               navigation.route == .kitchen,
               store.bootstrapState.shellPresentation(isShowingSettings: false) == .kitchen,
