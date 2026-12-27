@@ -1864,8 +1864,13 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
         )
     }
 
-    func signOut(revoking revoke: NativeRevokeOperation) async throws {
-        try await refreshCoordinator.signOut(revoking: revoke)
+    func revokeAndSignOut() async throws {
+        try await refreshCoordinator.signOut { [baseURL] refreshToken, clientID in
+            _ = try await SpoonjoyIntentOAuthSupport.send(
+                OAuthRequests.revoke(refreshToken: refreshToken, clientID: clientID),
+                configuration: APIClientConfiguration(baseURL: baseURL)
+            )
+        }
     }
 
     func signOutLocally() async throws {
@@ -1903,7 +1908,7 @@ private enum SpoonjoyIntentOAuthSupport {
         return try JSONDecoder().decode(Value.self, from: data)
     }
 
-    private static func send(_ builder: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> Data {
+    static func send(_ builder: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> Data {
         let request = try builder.urlRequest(configuration: configuration)
         guard let url = url(from: request.url, queryItems: request.queryItems) else {
             throw spoonjoyIntentInvalidRequestURL()
@@ -2530,17 +2535,14 @@ private struct SpoonjoyIntentStateWriter {
             throw NativeIntentActionError.authRequired
         }
         // Signing out can wait on the server, and the person may choose another one and sign in there meanwhile.
-        let configuration = SpoonjoyAppServer.configuration()
-        let session = SpoonjoyIntentAPIRefresher(vault: authVault, baseURL: configuration.baseURL)
+        let session = SpoonjoyIntentAPIRefresher(vault: authVault)
         await stopDeviceNotifications()
         try await purgePrivateEntityIndexesForCurrentScope()
         switch operation {
         case .logout, .signOutLocally:
             try await session.signOutLocally()
         case .revokeAndLogout:
-            try await session.signOut { refreshToken, clientID in
-                try await executeOAuthRequest(OAuthRequests.revoke(refreshToken: refreshToken, clientID: clientID), configuration: configuration)
-            }
+            try await session.revokeAndSignOut()
         }
     }
 
@@ -2752,46 +2754,6 @@ private struct SpoonjoyIntentStateWriter {
     private static func uniquePreservingOrder(_ values: [String]) -> [String] {
         var seen = Set<String>()
         return values.filter { seen.insert($0).inserted }
-    }
-
-    private func executeOAuthRequest(_ requestBuilder: APIRequestBuilder, configuration: APIClientConfiguration) async throws {
-        let apiRequest = try requestBuilder.urlRequest(configuration: configuration)
-        guard var components = URLComponents(url: apiRequest.url.baseURL, resolvingAgainstBaseURL: false) else {
-            throw spoonjoyIntentInvalidRequestURL()
-        }
-        components.path = apiRequest.url.path
-        components.queryItems = apiRequest.queryItems.isEmpty ? nil : apiRequest.queryItems
-        guard let url = components.url else {
-            throw spoonjoyIntentInvalidRequestURL()
-        }
-
-        var urlRequest = URLRequest(url: url)
-        urlRequest.timeoutInterval = apiRequest.timeoutInterval
-        urlRequest.httpMethod = apiRequest.method.rawValue
-        urlRequest.httpBody = apiRequest.body
-        for (name, value) in apiRequest.headers {
-            urlRequest.setValue(value, forHTTPHeaderField: name)
-        }
-
-        let (_, response) = try await URLSession.shared.data(for: urlRequest)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw APITransportError(
-                kind: .nonHTTPResponse,
-                requestID: nil,
-                statusCode: nil,
-                apiError: nil,
-                retryDecision: .doNotRetry
-            )
-        }
-        guard 200...299 ~= httpResponse.statusCode else {
-            throw APITransportError(
-                kind: .apiError,
-                requestID: nil,
-                statusCode: httpResponse.statusCode,
-                apiError: nil,
-                retryDecision: .doNotRetry
-            )
-        }
     }
 
     private func currentNativeMutationQueue() async throws -> NativeMutationQueue {
