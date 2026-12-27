@@ -19,7 +19,7 @@ REQUIRED_FIELDS = [
 UNMEASURED_MANIFEST_FIELDS = ["reduceMotion", "noOverlap", "textFits", "controlsOnScreen", "noTinyClusters"].freeze
 LAYOUT_AUDIT_FIELDS = LayoutAuditGate::FIELDS
 
-VALID_ROUTES = ["kitchen", "recipes", "saved-recipes", "recipe-detail", "cook-log", "cook-mode", "shopping-list", "chefs", "search", "cookbooks", "cookbook-detail", "capture", "settings"].freeze
+VALID_ROUTES = ["kitchen", "recipes", "saved-recipes", "recipe-detail", "cook-log", "cook-mode", "shopping-list", "plan", "chefs", "search", "cookbooks", "cookbook-detail", "capture", "settings"].freeze
 EXPECTED_SEARCH_SCOPES = ["all", "recipes", "cookbooks", "chefs", "shopping-list"].freeze
 EXPECTED_CAPTURE_VARIANTS = ["normal", "empty", "draft", "offline-retry", "provider-blocked", "signed-out"].freeze
 ACCESSIBILITY_FIELDS = [
@@ -150,6 +150,14 @@ EXPECTED_ROUTE_EVIDENCE = {
     "contrastPairs" => ["charcoal on bone", "brass label on bone", "destructive action role"],
     "hierarchyAnchors" => ["ShoppingListView", "shoppingHeaderTools", "shoppingReceiptComposer", "shoppingReceiptState", "TabView"],
     "declaredLayoutGuards" => ["text-fit", "no-tiny-clusters", "tab-bar-safe-area"]
+  },
+  "plan" => {
+    "voiceOverLabels" => ["Plan", "Previous week", "Next week", "On your list"],
+    "keyboardNavigationTargets" => ["week buttons", "shopping button", "planned meals", "plan a meal buttons"],
+    "dynamicTypeTextStyles" => ["KitchenTableTheme.sectionTitle", "KitchenTableTheme.indexTitle", "KitchenTableTheme.uiLabel"],
+    "contrastPairs" => ["charcoal on bone", "brass on bone", "herb on bone"],
+    "hierarchyAnchors" => ["MealPlanView", "MealPlanWeek", "KitchenTablePage"],
+    "declaredLayoutGuards" => ["scroll-view", "text-fit"]
   },
   "chefs" => {
     "voiceOverLabels" => ["Chefs", "Fellow chefs", "Kitchen visitors"],
@@ -294,6 +302,8 @@ def expected_accessibility_source(route, manifest)
     "CookModeView"
   when "shopping-list"
     "ShoppingListView"
+  when "plan"
+    "MealPlanView"
   when "chefs"
     "ChefsView"
   else
@@ -474,6 +484,10 @@ when "shopping-list"
   fail_check("#{path} shoppingListSurface must be true for shopping list captures") unless manifest["shoppingListSurface"] == true
   seed_account_id = manifest["shoppingSeedAccountID"]
   fail_check("#{path} shoppingSeedAccountID must be a non-empty string") unless seed_account_id.is_a?(String) && !seed_account_id.empty?
+when "plan"
+  fail_check("#{path} planSurface must be true for meal plan captures") unless manifest["planSurface"] == true
+  seed_account_id = manifest["planSeedAccountID"]
+  fail_check("#{path} planSeedAccountID must be a non-empty string") unless seed_account_id.is_a?(String) && !seed_account_id.empty?
 when "cookbooks"
   fail_check("#{path} cookbooksNativeSurface must be true for cookbooks captures") unless manifest["cookbooksNativeSurface"] == true
   fail_check("#{path} cookbookLibrarySpread must be true for cookbooks captures") unless manifest["cookbookLibrarySpread"] == true
