@@ -48,6 +48,11 @@ public final class GuestRecipeStore {
         saved.entries[id]?.recipe
     }
 
+    /// Every recipe kept here, the last used first.
+    public var recipes: [Recipe] {
+        saved.entries.values.sorted { $0.usedAt > $1.usedAt }.compactMap(\.recipe)
+    }
+
     /// The saved copy as a page's result, with when the server last sent it.
     public func savedResult(_ id: String) -> RecipeCatalogDetailResult? {
         guard let entry = saved.entries[id], let recipe = entry.recipe else {
@@ -219,6 +224,12 @@ extension NativeAppBootstrapState {
         case .signedOut:
             return isGuest ? GuestRecipeStore.timerOwner : nil
         }
+    }
+
+    /// Someone has signed in, and the server hasn't said yet which account it is: none of their recipe pages can open, so
+    /// the timers they started as a guest need a place of their own.
+    public var isFindingAccount: Bool {
+        !isGuest && timerOwner == GuestRecipeStore.timerOwner
     }
 
     /// What the app follows to keep a guest's pages, cooks and timers with the right person.
