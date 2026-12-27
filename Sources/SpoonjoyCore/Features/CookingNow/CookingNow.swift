@@ -220,8 +220,9 @@ public enum CookingNowBoard {
     /// server reported. A row only this device has is kept unless a server list read after it was touched left it out,
     /// which means the server cleared it (Clear progress, a logged cook, or another device's rules). A server row last
     /// touched before the cook ended here is the ended cook, read before the server heard. The server is never told of
-    /// timers, so its list says nothing about a cook that is only a started timer (`timerOnly`) or one with everything
-    /// checked that waits for its timer (`lastRings`), and those rows stay.
+    /// timers, so its list says nothing about a cook that is only a started timer (`timerOnly`), and it drops one with
+    /// everything checked that waits for its timer (`lastRings`); those rows stay. A cook the server dropped sooner than
+    /// its own rule would has no timers left here (`endedElsewhere`).
     public static func merge(
         server: [CookingNowEntry],
         serverFetchedAt: Date?,
