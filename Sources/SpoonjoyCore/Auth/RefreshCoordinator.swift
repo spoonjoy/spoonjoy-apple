@@ -178,6 +178,16 @@ public actor RefreshCoordinator {
         )
     }
 
+    /// Tells the server, then forgets the session on this device, even when the server can't be told. A session another
+    /// server issued is neither sent nor forgotten, including one that is stored while this waits.
+    public func signOut(revoking revoke: NativeRevokeOperation) async throws {
+        if let session = try? await storedSession() {
+            try? await revoke(session.refreshToken, session.clientID)
+        }
+        try await disconnect()
+    }
+
+    /// Forgets the session on this device, unless another server issued it.
     public func disconnect() async throws {
         refreshGeneration += 1
         rejectedRefreshToken = nil

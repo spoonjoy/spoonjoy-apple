@@ -812,35 +812,153 @@ struct NativeRefreshClientIDTests {
         #expect(try await vault.loadSession() == qaSession)
     }
 
-    @Test("a sign-in that finishes after the person signed in to another server doesn't replace that session")
-    func lateSignInLeavesAnotherServersSession() async throws {
-        let (vault, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
-        let slowAnswer: @Sendable () async throws -> OAuthTokenResponse = {
-            try await vault.saveClientID("cm_qa")
-            try await vault.saveSession(qaSession)
-            return Self.response()
+    /// The one server the app talks to, which the person can change on the sign-in screen.
+    private final class ChosenServer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var url: URL
+
+        init(_ url: URL) { self.url = url }
+
+        func choose(_ url: URL) { lock.withLock { self.url = url } }
+        func isChosen(_ url: URL) -> Bool { lock.withLock { self.url == url } }
+    }
+
+    /// The app's repository for one of the servers the person can choose; `whileSigningIn` runs before the server answers.
+    private static func repository(
+        vault: any TokenVault,
+        chosen: ChosenServer,
+        serverBaseURL: URL,
+        sentClientIDs: ClientIDLog = ClientIDLog(),
+        whileSigningIn: @escaping @Sendable () async throws -> Void = {}
+    ) -> NativeAuthSessionRepository {
+        let name = serverBaseURL == qaURL ? "qa" : "production"
+        let answer: @Sendable () async throws -> OAuthTokenResponse = {
+            try await whileSigningIn()
+            return response(access: "sj_access_\(name)", refresh: "sj_refresh_\(name)", clientID: "cm_native_\(name)")
         }
-        let production = NativeAuthSessionRepository(
+        return NativeAuthSessionRepository(
             vault: vault,
             clientName: "Spoonjoy Apple Tests",
-            registerClient: { _, _ in "cm_registered" },
-            exchangeCode: { _, _, _, _ in try await slowAnswer() },
-            exchangeAppleCredential: { _ in try await slowAnswer() },
-            exchangePasswordCredential: { _ in try await slowAnswer() },
-            refresh: { _, _ in Self.response() },
+            registerClient: { _, _ in
+                try await whileSigningIn()
+                return "cm_browser_\(name)"
+            },
+            exchangeCode: { clientID, _, code, _ in
+                await sentClientIDs.record(clientID: clientID, refreshToken: code)
+                return try await answer()
+            },
+            exchangeAppleCredential: { _ in try await answer() },
+            exchangePasswordCredential: { _ in try await answer() },
+            refresh: { _, _ in response() },
             revoke: { _, _ in },
-            serverBaseURL: Self.productionURL,
-            now: { Self.now }
+            serverBaseURL: serverBaseURL,
+            isChosenServer: { chosen.isChosen(serverBaseURL) },
+            now: { now }
         )
+    }
 
-        try await vault.clearSession()
-        await #expect(throws: TokenRefreshError.missingSession) { try await production.handleAppleSignInCredential(Self.appleCredential) }
-        #expect(try await vault.loadSession() == qaSession)
-        #expect(try await vault.loadClientID() == "cm_qa")
+    private static func startBrowserSignIn(_ repository: NativeAuthSessionRepository) async throws -> String {
+        let state = try #require(OAuthState(rawValue: "state_1234567890abcdef"))
+        return try await repository.startSignIn(state: state, codeChallenge: "challenge").clientID
+    }
 
-        try await vault.clearSession()
-        await #expect(throws: TokenRefreshError.missingSession) { try await production.handlePasswordSignInCredential(Self.passwordCredential) }
-        #expect(try await vault.loadSession() == qaSession)
+    private static func finishBrowserSignIn(_ repository: NativeAuthSessionRepository) async throws -> AuthSession {
+        try await repository.handleOAuthCallback(
+            try #require(URL(string: "\(NativeAuthSession.redirectURI.absoluteString)?code=code_1&state=state_1234567890abcdef")),
+            expectedState: try #require(OAuthState(rawValue: "state_1234567890abcdef")),
+            codeVerifier: String(repeating: "v", count: 43)
+        )
+    }
+
+    private enum SignInWay: CaseIterable { case apple, password, browser }
+
+    private static func signIn(_ way: SignInWay, to repository: NativeAuthSessionRepository) async throws -> AuthSession {
+        switch way {
+        case .apple: try await repository.handleAppleSignInCredential(appleCredential)
+        case .password: try await repository.handlePasswordSignInCredential(passwordCredential)
+        case .browser: try await finishBrowserSignIn(repository)
+        }
+    }
+
+    @Test("the old server's answer never gets in the way of signing in to the server chosen since", arguments: SignInWay.allCases)
+    private func oldServersAnswerLosesToTheChosenServer(way: SignInWay) async throws {
+        let vault = InMemoryTokenVault()
+        let chosen = ChosenServer(Self.productionURL)
+        // One window waits for the old server, and another moves to the new one and signs in there. The old answer lands
+        // before the new one.
+        let old = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.productionURL)
+        let new = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.qaURL) { () async throws in
+            await #expect(throws: TokenRefreshError.missingSession) { try await Self.signIn(way, to: old) }
+            #expect(try await vault.loadSession() == nil)
+            #expect(try await vault.loadClientID() != "cm_native_production")
+        }
+        if way == .browser { _ = try await Self.startBrowserSignIn(old) }
+        #expect(try await old.restoreState() == .signedOut)
+        chosen.choose(Self.qaURL)
+        #expect(try await new.restoreState() == .signedOut)
+
+        if way == .browser { #expect(try await Self.startBrowserSignIn(new) == "cm_browser_qa") }
+        let signedIn = try await Self.signIn(way, to: new)
+
+        #expect(signedIn.accessToken == "sj_access_qa")
+        #expect(try await vault.loadSession() == signedIn)
+        #expect(try await vault.loadClientID() == signedIn.clientID)
+
+        // The same when the new server answered first.
+        await #expect(throws: TokenRefreshError.missingSession) { try await Self.signIn(way, to: old) }
+        #expect(try await vault.loadSession() == signedIn)
+        #expect(try await vault.loadClientID() == signedIn.clientID)
+    }
+
+    @Test("a browser sign-in the person gave up on never lends its client ID to the server chosen next")
+    func abandonedBrowserSignInKeepsItsClientID() async throws {
+        let vault = InMemoryTokenVault()
+        let chosen = ChosenServer(Self.productionURL)
+        let old = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.productionURL)
+        #expect(try await Self.startBrowserSignIn(old) == "cm_browser_production")
+        // Trying again on the same server registers nothing new.
+        #expect(try await Self.startBrowserSignIn(old) == "cm_browser_production")
+
+        chosen.choose(Self.qaURL)
+        let sent = ClientIDLog()
+        let new = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.qaURL, sentClientIDs: sent)
+        #expect(try await new.restoreState() == .signedOut)
+        #expect(try await Self.startBrowserSignIn(new) == "cm_browser_qa")
+        #expect(try await Self.finishBrowserSignIn(new).clientID == "cm_browser_qa")
+        #expect(await sent.entries.map(\.clientID) == ["cm_browser_qa"])
+    }
+
+    @Test("a browser sign-in finishes with its own client ID after another window started one too")
+    func browserSignInsInTwoWindowsKeepTheirOwnClientIDs() async throws {
+        let vault = InMemoryTokenVault()
+        let chosen = ChosenServer(Self.qaURL)
+        let sent = ClientIDLog()
+        let window = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.qaURL, sentClientIDs: sent)
+        _ = try await Self.startBrowserSignIn(window)
+        try await vault.saveClientID("cm_other_window")
+
+        _ = try await Self.finishBrowserSignIn(window)
+        #expect(await sent.entries.map(\.clientID) == ["cm_browser_qa"])
+    }
+
+    @Test("a browser sign-in reuses the client ID its server gave the session that is signed in")
+    func browserSignInReusesTheSessionsClientID() async throws {
+        let (vault, _) = try await Self.vaultMovedToQA(expiresIn: -60)
+        let qa = Self.repository(vault: vault, chosen: ChosenServer(Self.qaURL), serverBaseURL: Self.qaURL)
+        let qaClientID = try await Self.startBrowserSignIn(qa)
+        #expect(qaClientID == "cm_qa")
+        let production = Self.repository(vault: vault, chosen: ChosenServer(Self.productionURL), serverBaseURL: Self.productionURL)
+        let productionClientID = try await Self.startBrowserSignIn(production)
+        #expect(productionClientID == "cm_browser_production")
+    }
+
+    @Test("a client ID the old server gives out after the person moved on is not kept")
+    func lateClientIDIsNotKept() async throws {
+        let vault = InMemoryTokenVault()
+        let chosen = ChosenServer(Self.productionURL)
+        let old = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.productionURL) { chosen.choose(Self.qaURL) }
+        await #expect(throws: TokenRefreshError.missingSession) { try await Self.startBrowserSignIn(old) }
+        #expect(try await vault.loadClientID() == nil)
     }
 
     @Test("signing in replaces a session another server left behind")
@@ -851,28 +969,47 @@ struct NativeRefreshClientIDTests {
         #expect(try await vault.loadSession() == signedIn)
     }
 
-    @Test("after launch, a repository leaves a newer session from another server, but at launch it forgets an old one")
-    func restoreLeavesTheNewServersSession() async throws {
-        let (_, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
-        let vault = InMemoryTokenVault()
-        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
-        let production = Self.repository(vault: vault, serverBaseURL: Self.productionURL)
-        _ = try await production.restoreState()
-
-        try await vault.saveSession(qaSession)
+    @Test("only the chosen server's repository forgets a session from another server")
+    func restoreLeavesTheChosenServersSession() async throws {
+        let (vault, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
+        let chosen = ChosenServer(Self.qaURL)
+        let production = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.productionURL)
         #expect(try await production.restoreState() == .signedOut)
         #expect(try await vault.loadSession() == qaSession)
 
-        // One that launched signed out has launched too.
-        let launchedSignedOut = InMemoryTokenVault()
-        let signedOut = Self.repository(vault: launchedSignedOut, serverBaseURL: Self.productionURL)
-        #expect(try await signedOut.restoreState() == .signedOut)
-        try await launchedSignedOut.saveSession(qaSession)
-        #expect(try await signedOut.restoreState() == .signedOut)
-        #expect(try await launchedSignedOut.loadSession() == qaSession)
+        // Once production is the chosen one, nobody is using the old session any more, whenever it turned up.
+        chosen.choose(Self.productionURL)
+        #expect(try await production.restoreState() == .signedOut)
+        #expect(try await vault.loadSession() == nil)
+        try await vault.saveSession(qaSession)
+        #expect(try await production.restoreState() == .signedOut)
+        #expect(try await vault.loadSession() == nil)
+        #expect(try await vault.loadClientID() == nil)
+    }
 
-        // A launch pointed at another server finds an old session, which nobody is using any more.
-        #expect(try await Self.repository(vault: vault, serverBaseURL: Self.productionURL).restoreState() == .signedOut)
+    @Test("Siri's sign-out tells only the server that issued the session, and never clears one from a server chosen meanwhile")
+    func signOutStaysOnItsOwnServer() async throws {
+        let (leftover, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
+        let sent = ClientIDLog()
+        let coordinator = RefreshCoordinator(vault: leftover, refresh: { _, _ in Self.response() }, serverBaseURL: Self.productionURL)
+        try await coordinator.signOut { refreshToken, clientID in await sent.record(clientID: clientID, refreshToken: refreshToken) }
+        #expect(await sent.entries.isEmpty)
+        #expect(try await leftover.loadSession() == qaSession)
+
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        let slow = RefreshCoordinator(vault: vault, refresh: { _, _ in Self.response() }, serverBaseURL: Self.productionURL)
+        try await slow.signOut { refreshToken, clientID in
+            await sent.record(clientID: clientID, refreshToken: refreshToken)
+            // They choose the other server and sign in there before this one answers.
+            try await vault.saveSession(qaSession)
+        }
+        #expect(await sent.entries.map(\.refreshToken) == ["sj_refresh_old"])
+        #expect(try await vault.loadSession() == qaSession)
+
+        // Offline, it still signs out here.
+        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        try await slow.signOut { _, _ in throw URLError(.notConnectedToInternet) }
         #expect(try await vault.loadSession() == nil)
     }
 
