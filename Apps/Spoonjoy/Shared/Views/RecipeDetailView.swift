@@ -497,6 +497,7 @@ struct RecipeDetailView: View {
             localSavedCookbookIDs = viewModel.cookbookSave.savedCookbookIDs
             localHasIngredientsInShoppingList = viewModel.hasIngredientsInShoppingList
             loadRecipeProgress()
+            offeredServings = nil
             usePlannedServings()
             presentCookLogForScreenshotIfNeeded()
         }
@@ -506,7 +507,9 @@ struct RecipeDetailView: View {
         .onChange(of: viewModel.hasIngredientsInShoppingList) { _, hasIngredients in
             localHasIngredientsInShoppingList = hasIngredients
         }
-        .onChange(of: shoppingScaleFactor) { _, _ in
+        .onChange(of: shoppingScaleFactor) { _, scaleFactor in
+            // Set to the plan's servings by hand, there is nothing left to offer.
+            if scaleFactor == offeredServings?.scaleFactor { offeredServings = nil }
             persistRecipeProgress()
         }
         .onChange(of: cookLink?.saved(viewModel.id)) { _, _ in
@@ -1734,12 +1737,14 @@ struct RecipeDetailView: View {
         checkedRecipeStepDependencyIDs = progress.checkedStepDependencyIDs
     }
 
-    /// Opened from the plan, the recipe shows what was planned, unless a cook of it is under way.
+    /// Opened from the plan, the recipe shows what was planned, unless a cook of it is under way. The page also appears
+    /// again on coming back to its tab or closing a page over it: then the plan has nothing new to say, and an offer made
+    /// earlier stays until the cook takes it or leaves the recipe (`ouroKeptPage` forgets it).
     private func usePlannedServings() {
-        offeredServings = nil
         guard let planned = planner?.takeServings(for: viewModel.id) else {
             return
         }
+        offeredServings = nil
         switch planned.use(in: pageCook) {
         case .apply: shoppingScaleFactor = planned.scaleFactor
         case .offer: offeredServings = planned

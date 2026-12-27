@@ -115,7 +115,7 @@ extension SpoonjoyReinsShell {
                 self.editRecipePage(recipe) { $0.scaleFactor = serves.steppedDown($0.scaleFactor) }
             })
         }
-        if let planned = page.plannedServings, planned.recipeID == recipe.id {
+        if let planned = page.plannedServings, planned.recipeID == recipe.id, planned.scaleFactor != progress.scaleFactor {
             actions.append(ReinsAction("usePlannedServings", "Switch to the plan: \(serves.label(scale: planned.scaleFactor).lowercased())") { [unowned self] in
                 self.page.plannedServings = nil
                 self.editRecipePage(recipe) { $0.scaleFactor = planned.scaleFactor }
