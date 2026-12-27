@@ -2,9 +2,8 @@ name: Native
 
 on:
   pull_request:
-    # ready_for_review starts a full run on the same commit: a draft skips App bundle (see app-bundle below), so
-    # marking it ready is what builds App bundle.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Not ready_for_review: a draft's checks already ran on its commit, and the merge queue builds the App bundle it skipped.
+    types: [opened, synchronize, reopened]
   # main has a merge queue (ruleset "main merge queue"); branch protection is not strict, the queue keeps main current.
   # The merge queue tests each entry on top of main plus the entries ahead of it. Required checks report here
   # and TestFlight ignores these branches.
@@ -329,10 +328,8 @@ jobs:
   app-bundle:
     name: App bundle
     needs: mac-runner
-    # A draft pull request skips App bundle, so drafts never
-    # hold a Mac for the 15-20 min App bundle. A skipped check can't merge a draft, and ready_for_review
-    # reruns Native on the same commit with App bundle. Re-running an old draft run replays draft: true, so it skips again.
-    # So does a pull request with no room on the local Mac ('queue'): the merge queue builds the commit that merges.
+    # A draft pull request skips App bundle, so drafts never hold a Mac for it. So does one with no room on the local Mac
+    # ('queue'). A skipped check passes, and the merge queue builds the commit that merges.
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
     if: ${{ !cancelled() && !contains(fromJSON('["tested", "queue"]'), needs.mac-runner.outputs.mac) && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}

@@ -3,7 +3,8 @@ name: After TestFlight
 # main's optional macOS checks (Journeys, Feel, Beta SDK, the App Intents X-ray, browser sign-in) run
 # here, on main's head, each time a TestFlight run finishes, so they don't start beside the publish jobs of the build
 # that run made. The chain is Native (push to main) -> TestFlight -> this. Every finished TestFlight
-# run triggers it, whether it published, skipped or failed, so a red Native on main still gets its optional checks.
+# run triggers it, whether it published, skipped or failed, so a red Native on main still gets its optional checks. The
+# one exception: a skipped run that ends while another is unfinished leaves them to that one, which triggers this too.
 # Pull requests run none of them; to check a branch, start the one you need by hand. The two-phone walk and the
 # self-hosted server walk each have a schedule of their own (two-phones.yml, self-hosted-daily.yml).
 on:
@@ -43,17 +44,24 @@ jobs:
       actions: write
     steps:
       # Only a pass counts: a run whose jobs never got a Mac, or whose first job broke, ends as a failure.
-      - name: Cancel this run if this commit already passed
+      - name: Cancel this run if this commit already passed or TestFlight is still busy
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TESTFLIGHT: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
           passed="$(gh api "repos/$GH_REPO/actions/workflows/after-testflight.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
             --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .html_url][0] // empty")"
-          if [[ -n "$passed" ]]; then
+          busy=""
+          if [[ "$TESTFLIGHT" == skipped ]]; then
+            busy="$(gh api "repos/$GH_REPO/actions/workflows/testflight.yml/runs?event=workflow_run&per_page=20" \
+              --jq '[.workflow_runs[] | select(.status != "completed") | .html_url][0] // empty')"
+          fi
+          if [[ -n "$passed$busy" ]]; then
             # The title is what the org's list of waits goes by: ourostack/.github tools/waiting/waiting.mjs.
-            echo "::notice title=Already answered::$GITHUB_SHA already passed: $passed"
+            if [[ -n "$passed" ]]; then echo "::notice title=Already answered::$GITHUB_SHA already passed: $passed"; fi
+            if [[ -n "$busy" ]]; then echo "::notice title=TestFlight is busy::These checks run when it finishes: $busy"; fi
             gh run cancel "$GITHUB_RUN_ID"
             sleep 240
             exit 1
