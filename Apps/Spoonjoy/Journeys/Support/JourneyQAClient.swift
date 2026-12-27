@@ -182,6 +182,18 @@ struct JourneyQAClient: Sendable {
         return try await recipeTitle(recipeID, waitingFor: expected, attempts: attempts - 1)
     }
 
+    /// Files a recipe under `names` as this account, the way the web's Organize would.
+    func organize(_ recipeID: String, addingCategories names: [String]) async throws {
+        let data = try await Self.send(KitchenOrganizers.readRequest(knownVersion: nil), configuration: configuration)
+        let change = RecipeOrganizerChange(added: names.compactMap { Organizer(typed: $0, kind: .category) }, removed: [])
+        let request = try APIEnvelope<KitchenOrganizers>.decode(data).data.request(
+            making: change, on: recipeID, clientMutationID: "journey-\(UUID().uuidString.lowercased())"
+        )
+        if let request {
+            _ = try await Self.send(request, configuration: configuration)
+        }
+    }
+
     /// Waits for the app's Organize to reach QA, then returns the names QA holds for the recipe (GET /api/v1/organizers):
     /// reads them once a second, up to `attempts` times. Recursion instead of a loop keeps the journey rules simple.
     func organizerNames(on recipeID: String, waitingFor expected: [String], attempts: Int = 30) async throws -> [String] {
