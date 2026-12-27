@@ -250,7 +250,7 @@ struct PlatformNavigationView: View {
             mealPlanner, contentState: contentState, route: navigation.route, notice: $listAddNotice,
             actions: mealPlanActions, addRecipe: createRecipe
         )
-        .onChange(of: compactTabs.recipesRoot) { _, page in Self.savedRecipesPage = page }
+        .onChange(of: compactTabs.pickedRecipesPage) { _, page in Self.savedRecipesPage = page }
         .onChange(of: navigation.route) { _, route in
             if route != .shoppingList {
                 (isPickingShoppingRecipe, pickedShoppingRecipe) = (false, nil)
@@ -941,8 +941,8 @@ struct PlatformNavigationView: View {
             .background(KitchenTableTheme.page.ignoresSafeArea())
     }
 
-    /// Which of its pages the Recipes tab opens on: the one it showed last, so a cook who works from Cookbooks finds
-    /// them there again after a relaunch.
+    /// Which of its pages the Recipes tab opens on: the one the cook picked last, so one who works from Cookbooks
+    /// finds them there again after a relaunch.
     private static var savedRecipesPage: AppRoute? {
         get { UserDefaults.standard.string(forKey: "spoonjoy.recipesPage").flatMap(AppRoute.init(stateIdentifier:)) }
         set { UserDefaults.standard.set(newValue?.stateIdentifier, forKey: "spoonjoy.recipesPage") }
@@ -998,6 +998,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { compactTabs.recipesRoot },
             set: { route in
+                compactTabs.pickRecipesPage(route)
                 openRoute(route)
             }
         )
