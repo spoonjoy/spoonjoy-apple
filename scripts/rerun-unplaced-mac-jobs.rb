@@ -20,7 +20,7 @@
 # HOSTED_MAC_CAP hosted macOS jobs run, is cancelled and its failed jobs rerun. The optional checks on main wait hours
 # for their lane, and GitHub counts that wait in started_at, so they can't be told from stuck ones and are never
 # restarted: no merge waits on them. A stuck merge-queue run is left alone too, because cancelling it would drop its
-# pull request from the queue, unless its App bundle waits for Ari's Mac (pick-mac-runner.rb). When that Mac goes offline
+# pull request from the queue, unless a job of its waits for Ari's Mac (pick-mac-runner.rb). When that Mac goes offline
 # GitHub keeps the job for it, up to a day, and never offers it to another. So a build that has waited there over
 # LOCAL_STUCK_MINUTES is stopped in the Native run of a pull request, of main's newest commit or of a live queue entry,
 # and the rerun, or the entry put back in the queue, picks a Mac again.
@@ -37,7 +37,7 @@ module RerunUnplacedMacJobs
   LAST_ATTEMPT = 3
   # Reins journeys waited 96 minutes for a Mac on 2026-12-22 and then passed (run 51002920856).
   STUCK_MINUTES = 100
-  # A build on Ari's Mac takes under 10 minutes and waits behind at most two.
+  # A run's jobs on Ari's Mac take about 15 minutes, and a build waits behind at most one such run and one other build.
   LOCAL_STUCK_MINUTES = 30
   LOCAL_MAC_LABEL = "spoonjoy-local-mac"
   REQUIRED_MAC_JOBS = ["Swift tests", "Reins journeys", "Native scenario verifier", "App bundle"].freeze

@@ -3,7 +3,7 @@
 # Run: ruby scripts/test/pick_mac_runner_test.rb
 #
 # spoonjoy-apple is public, so a self-hosted runner must never run a stranger's code. Ari's Mac (label
-# spoonjoy-local-mac) takes App bundle only, and only on a trusted run whose Mac runner job picked it.
+# spoonjoy-local-mac) takes Native's four required Mac jobs only, and only on a trusted run whose Mac runner job picked it.
 require "minitest/autorun"
 require "minitest/mock"
 require "stringio"
@@ -20,16 +20,18 @@ class PickMacRunnerTest < Minitest::Test
   end
 
   def pick(trusted: true, heartbeat: "v1 #{NOW - 30} ready 40", active: 0, run_started: nil, merge_queue: false)
-    PickMacRunner.choose(trusted: trusted, heartbeat: heartbeat, now: NOW, active_local_jobs: active,
+    PickMacRunner.choose(trusted: trusted, heartbeat: heartbeat, now: NOW, active_local_runs: active,
                          run_started: run_started, merge_queue: merge_queue).first
   end
 
-  def test_only_app_bundle_can_reach_the_local_mac
+  SWIFT_JOBS = %w[swift-tests reins-journeys native-scenario-verifier].freeze
+
+  def test_only_the_required_mac_jobs_can_reach_the_local_mac
     Dir[File.join(WORKFLOWS, "*.{yml,yaml}")].each do |path|
       YAML.safe_load(File.read(path), aliases: true).fetch("jobs").each do |id, job|
         runs_on = job["runs-on"].to_s
         refute_match(/self-hosted/, runs_on, "#{File.basename(path)} job #{id}: no job asks for any self-hosted runner")
-        next if File.basename(path) == "native.yml" && id == "app-bundle"
+        next if File.basename(path) == "native.yml" && ["app-bundle", *SWIFT_JOBS].include?(id)
 
         refute_includes runs_on, "spoonjoy-local-mac", "#{File.basename(path)} job #{id} must not run on the local Mac"
       end
@@ -41,6 +43,17 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}", job.fetch("runs-on")
     assert_equal "mac-runner", job.fetch("needs")
     assert job.fetch("if").start_with?("${{ !cancelled()"), "App bundle runs even when Mac runner fails"
+  end
+
+  def test_the_swift_jobs_use_the_local_mac_only_when_picked
+    SWIFT_JOBS.each do |id|
+      job = native.fetch("jobs").fetch(id)
+      assert_equal "${{ needs.mac-runner.outputs.swift == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}", job.fetch("runs-on"), id
+      assert_equal "mac-runner", job.fetch("needs"), id
+      assert_equal "${{ !cancelled() }}", job.fetch("if"), "#{id} runs even when Mac runner fails"
+      ruby = job.fetch("steps").find { |step| step["uses"].to_s.start_with?("ruby/setup-ruby@") }
+      assert_equal "runner.environment == 'github-hosted'", ruby["if"], id if ruby
+    end
   end
 
   # setup-ruby's prebuilt Rubies only run from the hosted toolcache path, so on the local Mac App bundle uses its
@@ -109,7 +122,7 @@ class PickMacRunnerTest < Minitest::Test
 
   # #578's merge-queue run on 2026-12-23 went back to the hosted runners that never place it, because #580's App bundle
   # had started here 5 minutes before. In the day to 2026-12-25 15:50Z, 8 pull request and main builds did the same.
-  def test_a_run_waits_behind_one_job_on_the_local_mac_and_the_merge_queue_behind_two
+  def test_a_run_waits_behind_one_run_on_the_local_mac_and_the_merge_queue_behind_two
     { false => 1, true => 2 }.each do |merge_queue, most|
       { "busy" => "v1 #{NOW - 10} busy 40 60", "ready: the job ahead started after the heartbeat" => "v1 #{NOW - 10} ready 40 5" }.each do |name, heartbeat|
         assert_equal "local", pick(merge_queue: merge_queue, heartbeat: heartbeat, active: 0), name
@@ -151,7 +164,7 @@ class PickMacRunnerTest < Minitest::Test
         env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
                 "GITHUB_EVENT_PATH" => payload, "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} loaded 40 31" }
         out = StringIO.new
-        PickMacRunner.stub(:active_local_jobs, 0) do
+        PickMacRunner.stub(:active_local_runs, 0) do
           PickMacRunner.stub(:attempt_started, nil) { assert_equal expected, PickMacRunner.main(env, out: out), event }
         end
         assert_includes out.string, "the local Mac is loaded (40 GiB free, load 31)", event if expected == "hosted"
@@ -163,8 +176,23 @@ class PickMacRunnerTest < Minitest::Test
     { "merge_group" => "local", "push" => "hosted" }.each do |event, expected|
       env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
               "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} busy 40 5" }
-      PickMacRunner.stub(:active_local_jobs, 2) do
+      PickMacRunner.stub(:active_local_runs, 2) do
         PickMacRunner.stub(:attempt_started, nil) { assert_equal expected, PickMacRunner.main(env, out: StringIO.new), event }
+      end
+    end
+  end
+
+  # Only a merge-queue run that has the Mac to itself: the three jobs would hold up a build already waiting there.
+  def test_main_sends_the_swift_jobs_there_only_for_a_queue_run_with_none_ahead
+    [["merge_group", 0, "ready", "local"], ["merge_group", 1, "ready", "hosted"], ["merge_group", 0, "low-disk", "hosted"],
+     ["merge_group", nil, "ready", "hosted"], ["push", 0, "ready", "hosted"]].each do |event, ahead, state, expected|
+      Dir.mktmpdir do |dir|
+        env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
+                "GITHUB_OUTPUT" => File.join(dir, "out"), "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} #{state} 40 5" }
+        PickMacRunner.stub(:active_local_runs, ahead) do
+          PickMacRunner.stub(:attempt_started, nil) { PickMacRunner.main(env, out: StringIO.new) }
+        end
+        assert_equal "swift=#{expected}", File.readlines(env["GITHUB_OUTPUT"], chomp: true).last, [event, ahead, state].inspect
       end
     end
   end
@@ -185,11 +213,11 @@ class PickMacRunnerTest < Minitest::Test
       path = ENV.fetch("PATH")
       count = lambda do |reply|
         ENV.update("PATH" => "#{dir}:#{path}", "REPLY_2" => reply)
-        PickMacRunner.active_local_jobs("o/r")
+        PickMacRunner.active_local_runs("o/r")
       ensure
         ENV.update("PATH" => path, "REPLY_2" => nil)
       end
-      assert_equal 2, count.("Not Found (HTTP 404)")
+      assert_equal 1, count.("Not Found (HTTP 404)"), "one run, though two of its jobs are there"
       assert_raises(RuntimeError) { count.("Server Error (HTTP 502)") }
     end
   end
@@ -207,7 +235,7 @@ class PickMacRunnerTest < Minitest::Test
 
   def test_picks_hosted_when_the_run_attempt_started_too_long_ago_to_trust_its_heartbeat
     started = NOW - 1801
-    runner, reason = PickMacRunner.choose(trusted: true, heartbeat: "v1 #{started - 10} ready 40", now: NOW, active_local_jobs: 0,
+    runner, reason = PickMacRunner.choose(trusted: true, heartbeat: "v1 #{started - 10} ready 40", now: NOW, active_local_runs: 0,
                                           run_started: started)
     assert_equal "hosted", runner
     assert_includes reason, "30 min"
@@ -221,7 +249,7 @@ class PickMacRunnerTest < Minitest::Test
               "GITHUB_REPOSITORY" => "spoonjoy/spoonjoy-apple", "GITHUB_RUN_ID" => "7", "GITHUB_RUN_ATTEMPT" => "2",
               "GITHUB_OUTPUT" => output, "SPOONJOY_LOCAL_MAC" => "v1 #{started - 20} ready 40" }
       asked = []
-      PickMacRunner.stub(:active_local_jobs, 0) do
+      PickMacRunner.stub(:active_local_runs, 0) do
         PickMacRunner.stub(:gh_json, lambda { |path|
           asked << path
           [{ "run_started_at" => Time.at(started).utc.strftime("%Y-%m-%dT%H:%M:%SZ") }]
@@ -238,7 +266,7 @@ class PickMacRunnerTest < Minitest::Test
       output = File.join(dir, "out")
       env = { "GITHUB_EVENT_NAME" => "pull_request", "GITHUB_REF" => "refs/pull/1/merge", "GITHUB_OUTPUT" => output }
       assert_equal "hosted", PickMacRunner.main(env, out: StringIO.new)
-      assert_equal "mac=hosted\n", File.read(output)
+      assert_equal "mac=hosted\nswift=hosted\n", File.read(output)
     end
   end
 end
