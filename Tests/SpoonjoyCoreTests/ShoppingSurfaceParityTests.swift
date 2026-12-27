@@ -1165,7 +1165,8 @@ struct ShoppingSurfaceParityTests {
         #expect(failingForm.itemQuantity == "2")
         #expect(failingForm.itemUnit == " each ")
         #expect(failingForm.actionStatusMessage == nil)
-        #expect(failingForm.actionErrorMessage == "Shopping action failed.")
+        #expect(failingForm.actionFailure?.title == "Couldn't add Limes")
+        #expect(failingForm.actionFailure?.message == "Try again in a moment.")
 
         var acceptedPlans: [ShoppingSurfaceMutationPlan] = []
         var successForm = ShoppingAddItemFormState(
@@ -1187,7 +1188,7 @@ struct ShoppingSurfaceParityTests {
         #expect(successForm.itemQuantity.isEmpty)
         #expect(successForm.itemUnit.isEmpty)
         #expect(successForm.actionStatusMessage == "Shopping list updated")
-        #expect(successForm.actionErrorMessage == nil)
+        #expect(successForm.actionFailure == nil)
         #expect(acceptedPlans.first?.updatedShoppingList?.item(id: "item_local_cm_form_success")?.name == "limes")
         #expect(acceptedPlans.first?.updatedShoppingList?.item(id: "item_local_cm_form_success")?.unit == "each")
 
@@ -1197,7 +1198,8 @@ struct ShoppingSurfaceParityTests {
             clientMutationID: "cm_form_blank",
             actionDidPlan: { _ in throw ShoppingSurfaceParityTestFailure("blank form should not plan") }
         )
-        #expect(blankForm.actionErrorMessage == "Enter an item before adding it to your shopping list.")
+        #expect(blankForm.actionFailure?.title == "Couldn't add the item")
+        #expect(blankForm.actionFailure?.message == "Enter an item before adding it to your shopping list.")
         #expect(blankForm.actionStatusMessage == nil)
 
         var invalidQuantityForm = ShoppingAddItemFormState(itemName: "Salt", itemQuantity: "NaN", itemUnit: "pinch")
@@ -1206,7 +1208,8 @@ struct ShoppingSurfaceParityTests {
             clientMutationID: "cm_form_invalid_quantity",
             actionDidPlan: { _ in throw ShoppingSurfaceParityTestFailure("invalid form should not plan") }
         )
-        #expect(invalidQuantityForm.actionErrorMessage == "Enter a valid quantity.")
+        #expect(invalidQuantityForm.actionFailure?.title == "Couldn't add Salt")
+        #expect(invalidQuantityForm.actionFailure?.message == "Enter a valid quantity.")
         #expect(invalidQuantityForm.actionStatusMessage == nil)
 
         var queuedForm = ShoppingAddItemFormState(itemName: "Salt", itemQuantity: "", itemUnit: "")
@@ -1219,7 +1222,7 @@ struct ShoppingSurfaceParityTests {
             }
         )
         #expect(queuedForm.actionStatusMessage == "Saved for sync")
-        #expect(queuedForm.actionErrorMessage == nil)
+        #expect(queuedForm.actionFailure == nil)
         #expect(acceptedPlans.last?.updatedShoppingList?.item(id: "item_local_cm_form_queued")?.quantity == nil)
     }
 
