@@ -37,7 +37,7 @@ extension SpoonjoyReinsShell {
 
     /// The recipes the signed-in chef started a timer on (CookingNowCenter's `timedCooks`).
     private var timedCooks: [String: Date] {
-        CookingNowBoard.timedCooks(clock: cook.clock, owner: cook.owner, progress: content.cookProgressByRecipeID, recipes: content.recipes)
+        CookingNowBoard.timedCooks(clock: cook.clock, owner: cook.owner, progress: content.cookProgressByRecipeID)
     }
 
     /// The rows CookingNowCenter publishes, from this device's cooks alone: a headless launch has no server list.

@@ -199,6 +199,14 @@ final class CookModeSessionCenter {
         }
     }
 
+    /// `owner` made or saved this change. When it logs a cook, their timers no longer keep the recipe on the stove.
+    func changeMade(_ change: NativeQueuedMutation?, by owner: String?) {
+        guard let owner, let recipeID = change?.loggedCookRecipeID else {
+            return
+        }
+        updateTimerClock { $0.cookLogged(recipeID: recipeID, owner: owner) }
+    }
+
     func updateTimerClock(_ change: (inout CookTimerClock) -> Void) {
         var clock = timerClock
         change(&clock)
