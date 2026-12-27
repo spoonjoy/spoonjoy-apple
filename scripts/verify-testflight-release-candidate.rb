@@ -10,6 +10,9 @@ require_relative "lib/changelog"
 require_relative "lib/green_commit"
 require_relative "lib/testflight_builds"
 
+# The changelog, git and GitHub all write UTF-8, whatever the runner's locale is.
+Encoding.default_external = Encoding::UTF_8
+
 class CandidateVerificationError < StandardError; end
 
 class CommandRunner
@@ -97,7 +100,9 @@ class LiveCandidateEvidence
   def changelog_notes(platform)
     records = gh_json("repos/#{@repository}/deployments", "-f", "environment=#{TestflightBuilds::ENVIRONMENT}",
                       "-f", "task=#{TestflightBuilds::TASK}", "-f", "per_page=100")
-    _, _, last = TestflightBuilds.builds(records).find { |built_for, _, sha| built_for == platform && commit_present?(sha) }
+    # By build number: rerunning an older run records its build a second time.
+    newest_first = TestflightBuilds.builds(records).select { |built_for, _, _| built_for == platform }.sort_by { |_, build, _| -build }
+    _, _, last = newest_first.find { |_, _, sha| commit_present?(sha) }
     fragments = Changelog.load!("changes")
     added = if last
               Changelog.added_slugs(@runner.capture("git", "diff", "--name-status", "--no-renames", last, "HEAD", "--", "changes").stdout)

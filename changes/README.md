@@ -32,7 +32,7 @@ Edit a fragment that is still waiting here when a later pull request changes the
 
 Nothing here is written at release time, no model runs, and nobody moves a file.
 
-- **TestFlight:** every green build of `main` gets What to Test at publish time (`scripts/verify-testflight-release-candidate.rb`): the lines for that platform added or changed since its last recorded build, then every other line still waiting here. `ruby scripts/changelog.rb testflight-notes --since <commit>` prints one.
+- **TestFlight:** every green iPhone build of `main` gets What to Test at publish time (`scripts/verify-testflight-release-candidate.rb`): the lines for that platform added or changed since its last recorded build, then every other line still waiting here. `ruby scripts/changelog.rb testflight-notes --since <commit>` prints one.
 - **App Store:** the App Store workflow sends each platform's newest fit build with a What's New made of the tales added or changed since the build that is live on that platform: the prologue, the tales by `order` then name, then the epilogue, cut at the App Store's 4000 characters. A build with no tale says "Small fixes and polish." A `whatsNew` written in `listing.json` since the live build wins for that platform. See [docs/apple-distribution.md](../docs/apple-distribution.md#every-green-build-reaches-the-app-store).
 - **Retiring:** once a tale is live on every platform it is for, word for word, the App Store workflow opens a pull request that deletes it (`ruby scripts/changelog.rb retire`); git keeps the words. A tale for both platforms waits here until both have it. What's New never depends on this: it only keeps this folder to what is still waiting.
 

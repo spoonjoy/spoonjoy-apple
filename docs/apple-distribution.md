@@ -182,8 +182,10 @@ What to Test is worked out at publish time, for each platform on its own: the ch
 changed since that platform's last recorded build, then the others still waiting (`changes/README.md`).
 The builds are the deployments of the `testflight-builds` environment
 (`scripts/lib/testflight_builds.rb`). With none recorded, every waiting line counts as new. An iPhone
-build is recorded only once it passes Launch smoke, so after one that wasn't, its lines are listed as
-new again. The note is kept with the run as `testflight-release-candidate-note-<source_sha>-<run id>`.
+build is recorded only once it passes Launch smoke, and one that wasn't is not counted from. The
+iPhone's note goes to its testers and is kept with the run as
+`testflight-release-candidate-note-<source_sha>-<run id>`. The Mac's is only kept, in the Mac job's
+artifacts: the Mac upload doesn't send one yet.
 The release fails closed when the Native run or a required job is missing, unsuccessful or mismatched,
 or when the builds can't be read.
 
