@@ -246,23 +246,21 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         }
     }
 
-    /// Cook mode is on a step with thirty ingredients, scrolled past the first dozen.
+    /// Cook mode is on a step with thirty ingredients, scrolled past the first dozen. The next step, as long, opens at
+    /// its own top.
     func testFoldKeepsCookModesScrollPlaceJourney() async throws {
         let account = try JourneyAccounts.account(3)
         let token = try JourneyAccounts.runToken()
         let qa = try await JourneyQAClient.signIn(account)
-        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Spice", steps: [RecipeStepDraft(
-            stepNum: 1,
-            stepTitle: "Toast the spices",
-            description: "Toast everything in a dry pan until it smells sweet, then grind it.",
-            duration: nil,
-            ingredients: (1...30).map { RecipeIngredientDraft(quantity: Double($0), unit: "tsp", name: "spice no. \($0) of the mix") },
-            outputStepNums: []
-        )])
+        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Spice \(Int.random(in: 1000...9999))", steps: [
+            longStep(1, title: "Toast the spices", ingredient: "spice"),
+            longStep(2, title: "Chop the herbs", ingredient: "herb"),
+        ])
         let journey = try await signedInOnTheClosedDuo(account)
         let spice = { (number: Int) in
             journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: "spice no. \(number) of the mix")
         }
+        let firstHerb = journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: "herb no. 1 of the mix")
 
         journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)")))
         journey.tap(JourneyID.recipeDetailCook)
@@ -286,11 +284,32 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         XCTAssertTrue(journey.comesIntoView(kept), "After shutting the Duo, \(kept.label) is not in view. Screen: \(journey.screen)")
         XCTAssertLessThan(spice(1).frame.maxY, 0, "After shutting the Duo, the ingredients are back at the first. Screen: \(journey.screen)")
 
+        // UI: open again, still scrolled, the next step starts at its first ingredient, and stays there when shut.
+        try DuoHinge.set(.open)
+        XCTAssertTrue(journey.comesIntoView(kept), "Opened a second time, \(kept.label) is not in view. Screen: \(journey.screen)")
+        journey.tap(JourneyID.cookSpreadNext)
+        XCTAssertTrue(journey.comesIntoView(firstHerb), "The next step opened partway down. Screen: \(journey.screen)")
+        try DuoHinge.set(.closed)
+        journey.tap(JourneyID.cookCoverGlanceShowStep)
+        XCTAssertTrue(journey.comesIntoView(firstHerb), "After shutting the Duo, the next step is partway down. Screen: \(journey.screen)")
+
         // A cold start is a new visit: cook mode is back, at the step's top.
         verifyAfterRelaunch(journey) {
             journey.tap(JourneyID.cookCoverGlanceShowStep)
-            XCTAssertTrue(journey.comesIntoView(spice(1)), "After a relaunch, cook mode is not at the step's first ingredient. Screen: \(journey.screen)")
+            XCTAssertTrue(journey.comesIntoView(firstHerb), "After a relaunch, cook mode is not at the step's first ingredient. Screen: \(journey.screen)")
         }
+    }
+
+    /// A step with thirty ingredients: "spice no. 1 of the mix" and on.
+    private func longStep(_ number: Int, title: String, ingredient: String) -> RecipeStepDraft {
+        RecipeStepDraft(
+            stepNum: number,
+            stepTitle: title,
+            description: "\(title), a little at a time.",
+            duration: nil,
+            ingredients: (1...30).map { RecipeIngredientDraft(quantity: Double($0), unit: "tsp", name: "\(ingredient) no. \($0) of the mix") },
+            outputStepNums: []
+        )
     }
 
     /// Shuts the Duo and launches the app signed in. The Mac installs the session, as in DuoJourney: the sign-in

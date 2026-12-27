@@ -1467,7 +1467,7 @@ extension CookModeView {
                 ScrollView {
                     tabletopStepPage
                 }
-                .ouroKeepsScroll("cook.text.\(currentStep?.id ?? "")")
+                .keepsScroll("cook.text", ofStep: currentStep?.id)
             }
             .frame(height: topHeight)
             .contentShape(Rectangle())
@@ -1495,7 +1495,7 @@ extension CookModeView {
                     .padding(.top, 8)
                     .padding(.bottom, 16)
                 }
-                .ouroKeepsScroll("cook.step.\(currentStep?.id ?? "")")
+                .keepsScroll("cook.step", ofStep: currentStep?.id)
                 // The dock: the half on the counter wants the few large controls the dock carries. At accessibility
                 // sizes its three buttons would cut their labels short, so the controls stack above the checklist.
                 if !dynamicTypeSize.isAccessibilitySize {
@@ -1561,7 +1561,7 @@ extension CookModeView {
                     cookSpreadGatherPage(canvas)
                         .spreadPagePadding(.leading, bottom: 24)
                 }
-                .ouroKeepsScroll("cook.step.\(currentStep?.id ?? "")")
+                .keepsScroll("cook.step", ofStep: currentStep?.id)
                 cookSpreadLeadingControls
                     .spreadPagePadding(.leading, top: 12, bottom: 16)
             }
@@ -1575,7 +1575,7 @@ extension CookModeView {
                         .spreadPagePadding(.trailing, bottom: 24)
                         .coordinateSpace(.named(Self.spreadStepSpace))
                 }
-                .ouroKeepsScroll("cook.text.\(currentStep?.id ?? "")")
+                .keepsScroll("cook.text", ofStep: currentStep?.id)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { spreadStepRoom = $0 }
                 .background(KitchenTableTheme.page)
                 .modifier(PageCurlSweep(

@@ -235,6 +235,26 @@ enum KitchenTableTheme {
     }
 }
 
+extension View {
+    /// Keeps a scroll view that shows one step at a time where it is through a change of layout, and starts each new
+    /// step at its top. The scroll view outlives the step, so it would carry the last step's place to the next one.
+    func keepsScroll(_ name: String, ofStep stepID: String?) -> some View {
+        modifier(KeepsStepScroll(name: name, stepID: stepID))
+    }
+}
+
+private struct KeepsStepScroll: ViewModifier {
+    let name: String
+    let stepID: String?
+    @State private var position = ScrollPosition()
+
+    func body(content: Content) -> some View {
+        content
+            .ouroKeepsScroll("\(name).\(stepID ?? "")", position: $position)
+            .onChange(of: stepID) { position.scrollTo(edge: .top) }
+    }
+}
+
 struct KitchenTablePage<Content: View>: View {
     let maxContentWidth: CGFloat
     let bottomReserve: CGFloat

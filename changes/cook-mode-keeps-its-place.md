@@ -1,5 +1,5 @@
 ---
-testflight: In cook mode, scroll down a long step, then fold or open an iPhone Duo or resize the iPad window. The step should stay where you left it.
+testflight: In cook mode, scroll down a long ingredient list, then fold or open an iPhone Duo or resize the iPad window. The list should stay put.
 platforms: [ios]
 order: 25
 ---
