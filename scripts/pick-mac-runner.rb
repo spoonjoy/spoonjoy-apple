@@ -37,8 +37,8 @@ module PickMacRunner
   # certain timeout: at 85 to 190 the four builds once took 32 minutes, past the job's timeout then, but others finished in
   # about 7 while the load reached 89 and 125. A build alone reaches 56.
   MAX_BUSY_LOAD = 60
-  # A merge-queue run accepts any load, on an idle Mac ("loaded") too: the load is mostly the run before it, whose four
-  # jobs took 14 minutes at 122 to 153 (run 52121250102), and a hosted Mac can take an hour or never come (#599, #739).
+  # A merge-queue run accepts any load, on an idle Mac ("loaded") too: the run before it can leave a high one behind.
+  # Four jobs took 14 minutes at 122 to 140 (run 52121250102), and a hosted Mac can take an hour or never come (#599, #739).
   # Unfinished runs an App bundle may wait behind there.
   MAX_AHEAD = 1
   MAX_AHEAD_OF_MERGE_QUEUE = 2
@@ -82,10 +82,8 @@ module PickMacRunner
 
     age = read_at - at.to_i
     return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    load_fits = if merge_queue then %w[loaded busy].include?(state)
-                else state == "busy" && load.to_s.match?(/\A\d+\z/) && load.to_i <= MAX_BUSY_LOAD
-                end
-    has_room = load_fits && free.to_i >= MIN_FREE_GIB
+    load_fits = merge_queue ? %w[loaded busy].include?(state) : state == "busy" && load.to_i <= MAX_BUSY_LOAD
+    has_room = load_fits && load.to_s.match?(/\A\d+\z/) && free.to_i >= MIN_FREE_GIB
     usable = state == "ready" || has_room
     return ["hosted", "the local Mac is #{state} (#{free} GiB free, load #{load || 'unknown'})"] unless usable
     return ["hosted", "the local Mac's state is unknown"] if active_local_runs.nil?

@@ -145,6 +145,7 @@ class PickMacRunnerTest < Minitest::Test
     [false, true].each do |merge_queue|
       assert_equal "local", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 20 60", active: 1)
       assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 19 5", active: 1)
+      ["busy 40", "busy 60", "loaded 40 x", "busy 40 -1"].each { |rest| assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} #{rest}", active: 1), rest }
       %w[low-disk offline unknown].each { |state| assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} #{state} 40 5"), state }
       assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 301} busy 40 5", active: 1)
       assert_equal "hosted", pick(merge_queue: merge_queue, active: nil)
@@ -153,7 +154,6 @@ class PickMacRunnerTest < Minitest::Test
 
   def test_a_pull_request_or_push_waits_for_no_heavily_loaded_mac
     assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} busy 40 61", active: 1)
-    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} busy 40", active: 1), "the load is unknown"
   end
 
   # On 2026-12-24 a load of 31 sent #599's merge-queue App bundle to a hosted runner that GitHub never gave it.

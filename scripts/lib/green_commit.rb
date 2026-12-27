@@ -14,7 +14,7 @@ module GreenCommit
     "Reins journeys"
   ].freeze
   # A main commit from before Reins journeys (#212, 2026-11-06) that an explicit TestFlight rollback selects has no
-  # such job; there it may be absent, never skipped or failed. Everything else on main needs every check.
+  # such job; there it may be absent, never failed. Everything else on main needs every check.
   ADDED_LATER = ["Reins journeys"].freeze
   NATIVE_WORKFLOW_PATH = ".github/workflows/native.yml"
   SHA = /\A[0-9a-f]{40}\z/.freeze
