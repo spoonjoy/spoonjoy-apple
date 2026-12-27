@@ -68,6 +68,9 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.28.1 --activate
           pnpm install --frozen-lockfile
+          # The server says which commit it was built from. Without this it would take the app's, from GITHUB_SHA.
+          SPOONJOY_SOURCE_SHA="$(git rev-parse HEAD)"
+          export SPOONJOY_SOURCE_SHA
           pnpm run build
           (cd self-host && npm ci --omit=dev --no-audit --no-fund)
           echo '{"type":"module"}' > build/server/package.json
