@@ -94,6 +94,8 @@ module AppStoreCandidate
   def self.listing_at(git, sha, platform, env)
     listing = AppStoreListing.for_platform(JSON.parse(git.call("show", "#{sha}:#{LISTING}")), platform)
     listing = listing.except("mac", *(platform == "IOS" ? [] : SHARED))
+    # The build says its own version. The action would drop What's New for a listing that names another one.
+    listing["version"]&.delete("versionString")
     listing["localizations"].each_value { |words| ["whatsNew", *(platform == "IOS" ? [] : SHARED_WORDS)].each { |name| words.delete(name) } }
     SECRETS.each { |name, key| listing["review"][name] = env[key].strip unless env[key].to_s.strip.empty? }
     listing

@@ -55,7 +55,7 @@ class AppStoreCandidateTest < Minitest::Test
   # A listing.json shaped like the real one, with words for each platform.
   def listing_file(description: "Cook from it.", phased: true, whats_new: nil)
     JSON.generate(
-      "platform" => "IOS", "version" => { "phasedRelease" => phased, "copyright" => "2026 A" },
+      "platform" => "IOS", "version" => { "versionString" => "1.3.2", "phasedRelease" => phased, "copyright" => "2026 A" },
       "categories" => { "primary" => "FOOD_AND_DRINK" }, "contentRightsDeclaration" => "SOME", "ageRating" => { "gambling" => false },
       "review" => { "notes" => "For the phone.", "contactEmail" => "a@app.example" },
       "localizations" => { "en-US" => { "name" => "App", "subtitle" => "Sub", "privacyPolicyUrl" => "https://app.example/privacy",
@@ -127,6 +127,11 @@ class AppStoreCandidateTest < Minitest::Test
 
     crashed = plan("IOS", Store.new(live: "10", crashes: { "13" => ["crash"] }))
     assert_equal "Cook from it.", crashed.listing.dig("localizations", "en-US", "description"), "the build before it keeps its own words"
+  end
+
+  # The action drops What's New when the listing names another version, and the build's version is counted up past the file's.
+  def test_the_listing_names_no_version_so_its_whats_new_is_told_with_any
+    %w[IOS MAC_OS].each { |platform| refute plan(platform, Store.new(live: "5")).listing["version"].key?("versionString"), platform }
   end
 
   def test_with_nothing_to_send_the_listing_is_mains

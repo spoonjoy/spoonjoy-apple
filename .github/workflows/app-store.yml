@@ -31,7 +31,8 @@ permissions:
   deployments: read
 
 concurrency:
-  group: spoonjoy-app-store
+  # GitHub keeps one waiting run per group, so a preview has its own and never takes a real run's place.
+  group: spoonjoy-app-store${{ inputs.preview && '-preview' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -149,7 +150,7 @@ jobs:
           make ios "$IOS_SHA" "$IOS_RUN" "$IOS_KEY"
           exit "$failed"
       - name: Keep the screenshots for the next run
-        if: steps.make.outcome == 'success'
+        if: ${{ !inputs.preview && steps.make.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 5
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

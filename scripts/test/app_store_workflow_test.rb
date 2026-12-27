@@ -318,10 +318,10 @@ class AppStoreWorkflowTest < Minitest::Test
       eval(ruby.gsub(/'[^']*'|[a-z][\w-]*(?:\.[\w-]+)+/) { |word| word.start_with?("'") ? word : known.fetch(word, "success").inspect }) # rubocop:disable Security/Eval
     end
     writers = WORKFLOW["jobs"].flat_map do |id, job|
-      steps = job["steps"].select { |found| found["run"].to_s.match?(/gh (issue|pr) (create|close|comment|edit|merge)|git push/) }
+      steps = job["steps"].select { |found| "#{found['run']} #{found['uses']}".match?(%r{gh (issue|pr) (create|close|comment|edit|merge)|git push|actions/cache/save|create-github-app-token}) }
       steps.map { |found| [found["name"], [job["if"], found["if"]].compact, id] }
     end
-    assert_equal %w[release release retire], writers.map(&:last), "a new step that changes GitHub is checked here too"
+    assert_equal %w[release release release retire retire], writers.map(&:last), "the steps that write, or sign in to"
     writers.each do |name, conditions, _|
       assert conditions.all? { |condition| runs.call(condition, nil) }, "#{name} belongs in an ordinary run"
       refute conditions.all? { |condition| runs.call(condition, true) }, "#{name} must not run in a preview"
