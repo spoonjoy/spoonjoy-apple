@@ -500,7 +500,6 @@ private struct CookbookDrawnCover: View {
                 .font(KitchenTableTheme.recipeTitle)
                 .foregroundStyle(KitchenTableTheme.ink)
                 .minimumScaleFactor(0.6)
-                .lineLimit(4)
                 .padding(.top, 18)
             Spacer(minLength: 12)
             // At accessibility sizes the ruled lines step aside so the title and count keep the cover's room.
