@@ -11,7 +11,7 @@ import AppIntents
 // declaring each intent twice. A `ToolIntent` conformance in an extension can, the way ouro-ui-apple builds
 // `OuroAXToolIntent = OuroAXOutcomeIntent & ToolIntent`.
 //
-// The tools are the cooking and shopping actions people ask Siri for. Destructive and account actions (delete, clear,
+// The tools are the cooking, planning and shopping actions people ask Siri for. Destructive and account actions (delete, clear,
 // remove, discard, log out, revoke, disconnect, access keys, passkeys, password, linking a provider, profile,
 // notifications, settings, sharing, renaming, editing) are never tools. Neither are actions that publish without asking
 // (logging a cook, saving to a cookbook): Siri can call a tool outside the cook-along skill, and those intents don't
@@ -47,6 +47,15 @@ extension AddRecipeIngredientsToShoppingListIntent: ToolIntent {}
 
 @available(iOS 27.3, macOS 27.3, *)
 extension AddShoppingListItemIntent: ToolIntent {}
+
+@available(iOS 27.3, macOS 27.3, *)
+extension ReadMealPlanIntent: ToolIntent {}
+
+@available(iOS 27.3, macOS 27.3, *)
+extension PlanRecipeIntent: ToolIntent {}
+
+@available(iOS 27.3, macOS 27.3, *)
+extension ShopForWeekIntent: ToolIntent {}
 
 @available(iOS 27.3, macOS 27.3, *)
 extension SetShoppingListItemCheckedIntent: ToolIntent {}

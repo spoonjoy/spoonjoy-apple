@@ -57,7 +57,7 @@ struct NativeIntentOutcomeTests {
             "SetShoppingListItemCheckedIntent", "RemoveShoppingListItemIntent",
             "AddRecipeIngredientsToShoppingListIntent", "ClearCompletedShoppingItemsIntent", "ClearShoppingListIntent",
             "LogCookIntent", "EditCookLogIntent", "DeleteCookLogIntent", "CreateCoverFromSpoonIntent",
-            "CaptureRecipeIntent", "SubmitCaptureImportIntent", "DiscardCaptureDraftIntent"
+            "CaptureRecipeIntent", "SubmitCaptureImportIntent", "DiscardCaptureDraftIntent", "PlanRecipeIntent", "ShopForWeekIntent"
         ]
         let settingsWrites = [
             "UpdateNotificationPreferencesIntent", "UpdateProfileDisplayIntent", "UpdateProfilePhotoIntent",
@@ -90,7 +90,8 @@ struct NativeIntentOutcomeTests {
             "store: syncStore",
             "URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(authenticationRefresher: refresher))",
             "NativeIntentWriteSync.drain(clientMutationIDs: clientMutationIDs)",
-            "NativeSyncExecutionScope(expectedAccountID: scope.accountID, environment: scope.environment)",
+            "expectedAccountID: scope.accountID, environment: scope.environment,",
+            "holdsNewMeals: (try? await syncStore.loadSnapshot())?.holdsNewMeals ?? false",
             "NativeIntentDialog.failureMessage(for: error)"
         ] {
             #expect(source.contains(token), "missing \(token)")
@@ -162,6 +163,8 @@ struct NativeIntentOutcomeTests {
     func confirmationDialog() {
         #expect(NativeIntentDialog.confirmation("Added eggs to your shopping list.", sync: .synced) == "Added eggs to your shopping list.")
         #expect(NativeIntentDialog.confirmation("Added eggs to your shopping list.", sync: .pending) == "Added eggs to your shopping list. Spoonjoy will sync it soon.")
+        #expect(NativeIntentDialog.confirmation("Added it.", sync: .pending, waiting: "It goes on later.") == "It goes on later.")
+        #expect(NativeIntentDialog.confirmation("Added it.", sync: .synced, waiting: "It goes on later.") == "Added it.")
         #expect(NativeIntentDialog.confirmation("Added eggs to your shopping list.", sync: .rejected(message: "Name is too long.")) == "Spoonjoy couldn't save that change: Name is too long.")
     }
 

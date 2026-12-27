@@ -164,3 +164,10 @@ struct MealPlanSync {
         NativeSyncCachedRecord(kind: .mealPlan, resourceID: recordID, payload: try JSONValue.encoded(plan), serverRevision: nil)
     }
 }
+
+extension NativeSyncSnapshot {
+    /// Whether a meal is queued that was planned before the plan was ever read (`NativeSyncExecutionScope.holdsNewMeals`).
+    public var holdsNewMeals: Bool {
+        queue.mutations.contains(where: \.isNewMeal) && MealPlanSync.savedPlan(in: self)?.cursor == nil
+    }
+}
