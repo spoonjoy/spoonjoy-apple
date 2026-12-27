@@ -18,4 +18,15 @@ module OuroUIPin
       { "kind" => "revision", "revision" => value }
     end
   end
+
+  # The same pin as a workflow writes it: a release's tag or the commit.
+  def self.ref(package_swift)
+    pin = requirement(package_swift)
+    pin && (pin["revision"] || "v#{pin["version"]}")
+  end
+
+  # Every ref of ouro-ui-apple a workflow names, in a reusable workflow, an action or the tooling-ref beside one.
+  def self.workflow_refs(workflow)
+    workflow.scan(%r{^\s*(?:-\s+)?uses:\s*["']?ourostack/ouro-ui-apple/[^@\s]+@([^\s"']+)|^\s*tooling-ref:\s*["']?([^\s"']+)}).flatten.compact
+  end
 end
