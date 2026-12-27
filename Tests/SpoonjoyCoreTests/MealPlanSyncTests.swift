@@ -511,6 +511,25 @@ struct MealPlanSyncTests {
         #expect(await server.count(of: "POST", "/api/v1/plan/shopping-list") == 1)
     }
 
+    @Test("a sync cancelled just after its meal was dropped keeps the rest, and the next sends nothing for that meal")
+    func cancelledAfterADroppedMeal() async throws {
+        let server = FakePlanServer()
+        await server.plan("entry_cm_add", on: "2026-06-02")
+        await server.remove("entry_cm_add")
+        let device = try Device([
+            Self.add("cm_add"), Self.move("cm_move", entry: Self.local("cm_add")),
+            Self.remove("cm_remove", entry: Self.local("cm_add")), Self.shop("cm_shop")
+        ], server: server)
+        let engine = NativeSyncEngine(store: device.store, transport: CancellingTransport(server: server), clock: { [now = device.now] in now })
+        _ = try await Task { try await engine.bootstrapAndDrain(configuration: Self.configuration, trigger: .foreground, scope: Self.scope) }.value
+        #expect(try await device.queued() == ["cm_move", "cm_remove", "cm_shop"])
+        #expect(try await device.drain().conflicts.isEmpty)
+        #expect(try await device.queued().isEmpty)
+        #expect(await server.count(of: "PATCH", "/") == 0)
+        #expect(await server.count(of: "DELETE", "/") == 0)
+        #expect(await server.count(of: "POST", "/api/v1/plan/shopping-list") == 1)
+    }
+
     @Test("a change made on a page that still shows the meal under this device's id reaches the meal")
     func changeUnderTheOldID() async throws {
         let device = try Device([Self.add("cm_add")])
@@ -659,5 +678,20 @@ private struct QuittingTransport: NativeSyncTransport {
     func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
         _ = try await transport.send(mutation, configuration: configuration)
         throw Quit()
+    }
+}
+
+/// Cancels the sync once its first change is answered, as leaving the screen does.
+private struct CancellingTransport: NativeSyncTransport {
+    let server: FakePlanServer
+
+    func bootstrap(request: APIRequest, configuration: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        try await FakePlanSyncTransport(server: server).bootstrap(request: request, configuration: configuration)
+    }
+
+    func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        let result = try await FakePlanSyncTransport(server: server).send(mutation, configuration: configuration)
+        withUnsafeCurrentTask { $0?.cancel() }
+        return result
     }
 }
