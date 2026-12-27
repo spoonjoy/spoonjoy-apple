@@ -56,6 +56,8 @@ jobs:
           /opt/homebrew/opt/ruby@3.3/bin/ruby -e 'abort "Ruby #{RUBY_VERSION} is not 3.3" unless RUBY_VERSION.start_with?("3.3.")'
       - uses: ./.github/actions/select-xcode
       - run: uptime
+      - name: Put back the full native.yml, which some tests read
+        run: git fetch -q origin optional-checks-run-on-main && git checkout -q FETCH_HEAD -- .github/workflows/native.yml
       - name: Run Swift tests with coverage and enforce 100% SpoonjoyCore coverage
         run: |
           set -euo pipefail
@@ -81,6 +83,7 @@ jobs:
           ran=$(grep -Eo 'Test run with [0-9]+ tests' "$RUNNER_TEMP/reins.log" | grep -Eo '[0-9]+' | tail -1)
           test "${ran:-0}" -ge 23 || { echo "::error::Reins journeys ran ${ran:-0} tests, expected at least 23"; exit 1; }
       - name: Drive spoonjoy-reins from the command line
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           swift build -Xswiftc -warnings-as-errors --product spoonjoy-reins
@@ -97,3 +100,28 @@ jobs:
           cat "$RUNNER_TEMP/refused.txt"
           test "$status" -eq 2 || { echo "::error::goBack on the Kitchen exited $status, expected 2"; exit 1; }
           test "$invalid" -eq 2 || { echo "::error::opening a recipe that isn't in the kitchen exited $invalid, expected 2"; exit 1; }
+      - name: Check native project and surface contracts
+        if: ${{ !cancelled() }}
+        # These read the Xcode project with plutil, sips and sw_vers, so they stay on macOS.
+        run: |
+          set -euo pipefail
+          bundle exec ruby scripts/check-xcode-project-contract.rb
+          ruby scripts/check-kitchen-recipe-surfaces.rb
+          ruby scripts/check-cook-shopping-surfaces.rb
+          ruby scripts/check-search-capture-settings-surfaces.rb
+      - name: Check journey house rules
+        if: ${{ !cancelled() }}
+        run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
+      - name: Generate AASA validation or blocker artifact
+        if: ${{ !cancelled() }}
+        run: ruby scripts/validate-aasa.rb --artifact-root "$RUNNER_TEMP/aasa"
+      - name: Run native scenario verifier
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          test -x scripts/verify-native-scenarios.sh
+          scenario_log="$RUNNER_TEMP/native-scenario.log"
+          scripts/verify-native-scenarios.sh --stage final 2>&1 | tee "$scenario_log"
+          ruby scripts/fail-on-warning.rb --log "$scenario_log"
+      - if: ${{ !cancelled() }}
+        run: uptime
