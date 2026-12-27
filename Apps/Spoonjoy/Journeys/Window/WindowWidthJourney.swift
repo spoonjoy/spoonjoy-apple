@@ -27,13 +27,14 @@ final class WindowWidthJourney: JourneyTestCase {
         // Short enough that the corner stays clear of the keyboard.
         dragCorner(journey, by: CGVector(dx: 0, dy: 730 - journey.app.frame.height))
 
-        let step = journey.element(JourneyID.recipeDetailStep(9))
-        journey.scrollRecipe(to: step)
+        // Wider than it is tall, the window lays the recipe open as two pages; narrow, it has the phone's one page.
+        let wideStep = journey.element(JourneyID.recipeSpreadStep(9))
+        journey.scrollRecipe(to: wideStep, on: journey.element(JourneyID.recipeSpreadMethodPage))
         resize(journey, to: 400)
-        XCTAssertTrue(journey.comesIntoView(step), "In a narrower window, step 9 is not in view. Screen: \(journey.screen)")
+        XCTAssertTrue(journey.comesIntoView(journey.element(JourneyID.recipeDetailStep(9))), "In a narrower window, step 9 is not in view. Screen: \(journey.screen)")
         journey.attachScreenshot(named: "window-scroll-1-narrow", to: self, wholeScreen: true)
         resize(journey, to: wide)
-        XCTAssertTrue(journey.comesIntoView(step), "In a wider window, step 9 is not in view. Screen: \(journey.screen)")
+        XCTAssertTrue(journey.comesIntoView(wideStep), "In a wider window, step 9 is not in view. Screen: \(journey.screen)")
         journey.attachScreenshot(named: "window-scroll-2-wide-again", to: self, wholeScreen: true)
 
         journey.tap(JourneyID.recipeDetailActions)
@@ -56,7 +57,7 @@ final class WindowWidthJourney: JourneyTestCase {
         verifyAfterRelaunch(journey) {
             journey.openLink(recipeLink)
             XCTAssertTrue(
-                journey.element(JourneyID.recipeDetailStep(1), descendantLabelContaining: typedStep).waitForExistence(timeout: JourneyApp.networkTimeout),
+                journey.element(JourneyID.recipeSpreadStep(1), labelContaining: typedStep).waitForExistence(timeout: JourneyApp.networkTimeout),
                 "The recipe does not show the step typed before the window changed. Screen: \(journey.screen)"
             )
         }
