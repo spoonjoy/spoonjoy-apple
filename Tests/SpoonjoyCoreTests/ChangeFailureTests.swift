@@ -187,13 +187,26 @@ struct ChangeFailureTests {
         #expect(elsewhere.retry == .none)
         #expect(retries([], refused, isChanging: true).isEmpty)
 
-        // Already on the list but not saved: making it again would add it twice. Another change's failure stays.
-        #expect(retries([clear("a")], unsaved) == [.recovery])
-        #expect(retries([clear("a"), clear("b")], unsaved) == [.recovery, .sameChange])
+        #expect(retries([clear("b")], unsaved) == [.recovery, .sameChange])
 
         // A change waiting on Retry holds up the ones that depend on it, so it is said while they are under way.
         #expect(retries([], unsaved, isChanging: true) == [.recovery])
         #expect(retries([], unconfirmed, isChanging: true) == [.recovery])
         #expect(ShoppingFailureNotice.notices(failures: [], feedback: unconfirmed, isChanging: false).first?.isUnconfirmed == true)
+    }
+
+    @Test("a failure gives way to another change to its item, or to the same add or clear")
+    func replacedFailures() {
+        func check(_ item: String, _ checked: Bool) -> ShoppingChangeFailure {
+            ShoppingChangeFailure(.setItemChecked(itemID: item, checked: checked, clientMutationID: "a"), in: nil)
+        }
+        func add(_ name: String) -> ShoppingChangeFailure {
+            ShoppingChangeFailure(.addItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "a"), in: nil)
+        }
+        #expect(check("lemons", true).isReplaced(by: check("lemons", false)))
+        #expect(!check("lemons", true).isReplaced(by: check("limes", true)))
+        #expect(add("Limes").isReplaced(by: add("Limes")))
+        #expect(!add("Limes").isReplaced(by: add("Mint")))
+        #expect(!add("Limes").isReplaced(by: check("limes", true)))
     }
 }
