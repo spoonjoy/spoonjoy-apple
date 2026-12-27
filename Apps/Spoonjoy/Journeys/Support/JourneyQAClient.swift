@@ -14,6 +14,7 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
     case blockNotStored(username: String)
     case cookNotStored(username: String)
     case mealNotPlanned(String)
+    case organizersNotStored(expected: [String], last: [String])
 
     var description: String {
         switch self {
@@ -33,6 +34,8 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
             "QA never listed a cook of the recipe by @\(username)."
         case .mealNotPlanned(let last):
             "QA never had the expected meal planned. Last reading: \(last)."
+        case .organizersNotStored(let expected, let last):
+            "QA never filed the recipe under \(expected). Last reading: \(last)."
         case .recipeTitleNotSynced(let expected, let last):
             "QA's recipe title never became \"\(expected)\". Last reading: \"\(last)\"."
         case .missingIngredient(let name):
@@ -177,6 +180,21 @@ struct JourneyQAClient: Sendable {
         }
         try await Task.sleep(for: .seconds(1))
         return try await recipeTitle(recipeID, waitingFor: expected, attempts: attempts - 1)
+    }
+
+    /// Waits for the app's Organize to reach QA, then returns the names QA holds for the recipe (GET /api/v1/organizers):
+    /// reads them once a second, up to `attempts` times. Recursion instead of a loop keeps the journey rules simple.
+    func organizerNames(on recipeID: String, waitingFor expected: [String], attempts: Int = 30) async throws -> [String] {
+        let data = try await Self.send(KitchenOrganizers.readRequest(knownVersion: nil), configuration: configuration)
+        let names = try APIEnvelope<KitchenOrganizers>.decode(data).data.organizers(on: recipeID).map(\.name)
+        if names == expected {
+            return names
+        }
+        guard attempts > 1 else {
+            throw JourneyQAClientError.organizersNotStored(expected: expected, last: names)
+        }
+        try await Task.sleep(for: .seconds(1))
+        return try await organizerNames(on: recipeID, waitingFor: expected, attempts: attempts - 1)
     }
 
     /// Waits for a cook the app logged to reach QA, then returns who QA says cooked the recipe: reads its cooks once a
