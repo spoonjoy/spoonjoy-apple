@@ -390,6 +390,9 @@ public struct NativeShellContentState {
     /// work stay in place under the same account (`authSessionState` keeps the stored session); only syncing
     /// stops, until the chef signs in again.
     public let isSessionExpired: Bool
+    /// True when the file of changes the server hadn't had yet was damaged, until the person has seen that said.
+    public let unsentChangesMayBeMissing: Bool
+    public static let unsentChangesNotice = "Some changes that hadn't synced may be missing. The file they were saved in is damaged. Spoonjoy kept a copy."
 
     public func recipe(id: String) -> Recipe? {
         recipes.first { $0.id == id }
@@ -1150,7 +1153,8 @@ public struct NativeShellContentState {
         notificationAPNsSurfaceData: NotificationAPNsSurfaceData?? = nil,
         authSessionState: NativeAuthSessionState? = nil,
         lastSyncedAt: Date?? = nil,
-        isSessionExpired: Bool? = nil
+        isSessionExpired: Bool? = nil,
+        unsentChangesMayBeMissing: Bool? = nil
     ) -> NativeShellContentState {
         NativeShellContentState(
             recipes: recipes ?? self.recipes,
@@ -1175,7 +1179,8 @@ public struct NativeShellContentState {
             settingsSurfaceData: settingsSurfaceData ?? self.settingsSurfaceData,
             notificationAPNsSurfaceData: notificationAPNsSurfaceData ?? self.notificationAPNsSurfaceData,
             lastSyncedAt: lastSyncedAt ?? self.lastSyncedAt,
-            isSessionExpired: isSessionExpired ?? self.isSessionExpired
+            isSessionExpired: isSessionExpired ?? self.isSessionExpired,
+            unsentChangesMayBeMissing: unsentChangesMayBeMissing ?? self.unsentChangesMayBeMissing
         )
     }
 
@@ -1807,9 +1812,11 @@ public struct NativeShellContentState {
         settingsSurfaceData: SettingsSurfaceData?,
         notificationAPNsSurfaceData: NotificationAPNsSurfaceData?,
         lastSyncedAt: Date? = nil,
-        isSessionExpired: Bool = false
+        isSessionExpired: Bool = false,
+        unsentChangesMayBeMissing: Bool = false
     ) {
         self.isSessionExpired = isSessionExpired
+        self.unsentChangesMayBeMissing = unsentChangesMayBeMissing
         self.lastSyncedAt = lastSyncedAt
         self.recipes = recipes
         self.cookbooks = cookbooks
@@ -1941,6 +1948,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
     private var sessionExpired = false
+    private var unsentChangesMayBeMissing = false
     private lazy var shoppingMutationCoordinator = ShoppingMutationCoordinator(
         persistAlreadyAppliedBatch: { [unowned self] mutations in
             try await self.persistAlreadyAppliedShoppingBatch(mutations)
@@ -2545,6 +2553,13 @@ public final class NativeLiveAppStore: ObservableObject {
                 message: NativeLiveAppStoreTelemetry.failureMessage(for: error)
             ))
         }
+    }
+
+    /// The person has read that unsent changes may be missing. The damaged file stays on the device.
+    public func dismissUnsentChangesNotice() async {
+        try? await dependencies.syncStore.markDamagedFilesSeen()
+        unsentChangesMayBeMissing = false
+        apply(bootstrapState)
     }
 
     public func dismissOfflineIndicator() {
@@ -4471,6 +4486,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let syncSnapshot = try await scopedSyncSnapshot(authSessionState: authSessionState)
         let unclaimedChanges = try await dependencies.syncStore.loadSnapshot()
             .unclaimedChanges(besides: authSessionState.session, environment: cacheEnvironment)
+        unsentChangesMayBeMissing = await dependencies.syncStore.hasUnseenDamagedFile()
         let appSnapshot = loadAppSnapshot(
             authSessionState: authSessionState,
             savedAt: savedAt
@@ -4973,8 +4989,11 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
         var state = state
-        if state.contentState.isSessionExpired != sessionExpired {
-            state = state.replacingContent(state.contentState.copy(isSessionExpired: sessionExpired))
+        if state.contentState.isSessionExpired != sessionExpired || state.contentState.unsentChangesMayBeMissing != unsentChangesMayBeMissing {
+            state = state.replacingContent(state.contentState.copy(
+                isSessionExpired: sessionExpired,
+                unsentChangesMayBeMissing: unsentChangesMayBeMissing
+            ))
         }
         currentContentState = state.contentState
         bootstrapState = state
