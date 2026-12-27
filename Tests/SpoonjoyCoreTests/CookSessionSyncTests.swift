@@ -711,6 +711,13 @@ struct CookSessionSyncTests {
         #expect(again.startedAt == "t4")
         #expect(again.completedStepIDs.isEmpty)
         #expect(!again.isFinished)
+        #expect(again.hasStarted, "a cook under way elsewhere is on Cooking now, not cleared")
+
+        // Another device cleared the checks: the step stays, and everything else about that cook goes.
+        let cleared = cooking.rememberingAutoStarted(["step_1"]).applyingSyncProgress(Self.progress(step: 1, scale: 2), updatedAt: "t3")
+        #expect(cleared.activeStepIndex == 1 && cleared.scaleFactor == 2 && cleared.startedAt == "t3")
+        #expect(cleared.completedStepIDs.isEmpty && cleared.autoStartedStepIDs.isEmpty)
+        #expect(!cleared.hasStarted)
 
         // A scale picked elsewhere keeps the steps done on a cook that has checked nothing yet.
         let done = try CookModeProgress.starting(recipe: recipe, startedAt: "t0").markingStepCompleted("step_1", updatedAt: "t1")

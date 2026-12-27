@@ -275,7 +275,13 @@ struct CookingNowTests {
         }
         let cleared = try progress(active: 1, completed: ["s1"]).clearingProgress(at: "2026-10-24T10:00:00Z")
         #expect(cleared.activeStepIndex == 1 && !listed(cleared))
-        #expect(listed(try cleared.selectingStep(id: "s2", updatedAt: "2026-10-24T10:01:00Z")), "cooking on brings it back")
+        let rescaled = cleared.settingScaleFactor(3, updatedAt: "2026-10-24T10:01:00Z")
+        #expect(!listed(rescaled), "new servings are not cooking")
+        #expect(CookingNowBoard.endedCooks(progress: ["pasta": rescaled]).count == 1)
+        #expect(!listed(try CookModeProgress.restore(from: rescaled.snapshot())), "a relaunch keeps it off")
+        let movedOn = try cleared.selectingStep(id: "s1", updatedAt: "2026-10-24T10:01:00Z")
+            .selectingStep(id: "s2", updatedAt: "2026-10-24T10:02:00Z")
+        #expect(listed(movedOn), "turning the page is cooking on, even back to the same step")
 
         let finishedAt = try #require(CookingNowBoard.date("2026-10-24T10:00:00Z"))
         #expect(CookingNowBoard.endedCooks(progress: [

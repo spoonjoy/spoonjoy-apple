@@ -184,7 +184,8 @@ public enum CookingNowBoard {
             if let finishedAt = progress.finishedAt {
                 return date(finishedAt)
             }
-            return progress.isUntouched ? date(progress.startedAt) : nil
+            let isNewCook = !progress.hasStarted && progress.updatedAt == progress.startedAt
+            return isNewCook || progress.clearedStepID != nil ? date(progress.startedAt) : nil
         }
     }
 
@@ -239,19 +240,11 @@ public enum CookingNowBoard {
 }
 
 extension CookModeProgress {
-    /// True once the chef has moved past the first step or checked or finished anything. A cook just cleared keeps its
-    /// step but has not started until the chef checks something or moves, as on the server.
+    /// True once the chef has moved past the first step or checked or finished anything. A cleared cook keeps its step
+    /// but has not started until the chef checks something or moves, as on the server.
     var hasStarted: Bool {
-        hasMarks || (activeStepIndex > 0 && !isUntouched)
-    }
-
-    /// A new or just cleared cook that nobody has changed since.
-    var isUntouched: Bool {
-        !hasMarks && updatedAt == startedAt
-    }
-
-    private var hasMarks: Bool {
-        !completedStepIDs.isEmpty || !checkedIngredientIDs.isEmpty || !checkedStepOutputUseIDs.isEmpty
+        (activeStepIndex > 0 && clearedStepID == nil)
+            || !completedStepIDs.isEmpty || !checkedIngredientIDs.isEmpty || !checkedStepOutputUseIDs.isEmpty
     }
 }
 
