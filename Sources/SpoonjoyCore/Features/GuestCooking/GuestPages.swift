@@ -25,9 +25,9 @@ public struct GuestPages: Equatable, Sendable {
         return nil
     }
 
-    /// The recipe whose own page the sign-in page was opened from: the one cook a sign-in there may carry.
+    /// The recipe whose page or cook the sign-in page was opened over: the one cook a sign-in there may carry.
     public var recipeSigningInFrom: String? {
-        guard path.last == .signIn, case .recipe(let id)? = path.dropLast().last else {
+        guard path.last == .signIn, let route, case .recipeDetail(let id, _) = route else {
             return nil
         }
         return id
