@@ -47,6 +47,7 @@ public actor NativeAuthSessionRepository {
     private let revoke: NativeRevokeOperation
     private let reusesSavedClientID: Bool
     private let serverBaseURL: URL?
+    private let isChosenServer: @Sendable () -> Bool
     private let now: @Sendable () -> Date
     private let refreshCoordinator: RefreshCoordinator
     private let onPendingAppleLinkEvent: PendingAppleLinkEventHandler
@@ -62,9 +63,12 @@ public actor NativeAuthSessionRepository {
     private var pendingAppleLinkGeneration = 0
     /// True when the last sign-in's server answer said Apple is now connected to the account.
     private var appleConnectedOnLastSignIn = false
-    /// After the first `restoreState()`, a session from another server is newer: the person moved there.
-    private var hasLaunched = false
+    /// The client id of the browser sign-in this repository started. The saved one may be another window's by the time
+    /// the browser answers, or another server's when the next sign-in starts.
+    private var browserClientID: String?
 
+    /// `isChosenServer` says whether the person still has the app on the server at `serverBaseURL`. Once they choose
+    /// another, sign-ins still on their way to this one save nothing.
     public init(
         vault: any TokenVault,
         clientName: String,
@@ -83,6 +87,7 @@ public actor NativeAuthSessionRepository {
         revoke: @escaping NativeRevokeOperation,
         reusesSavedClientID: Bool = true,
         serverBaseURL: URL? = nil,
+        isChosenServer: @escaping @Sendable () -> Bool = { true },
         refreshLock: RefreshLock? = nil,
         now: @escaping @Sendable () -> Date = Date.init,
         onPendingAppleLinkEvent: @escaping PendingAppleLinkEventHandler = { _ in }
@@ -100,6 +105,7 @@ public actor NativeAuthSessionRepository {
         self.revoke = revoke
         self.reusesSavedClientID = reusesSavedClientID
         self.serverBaseURL = serverBaseURL
+        self.isChosenServer = isChosenServer
         self.now = now
         // Sessions stored before the app kept the server-issued client id carry the plain native id, which only
         // production issues. Elsewhere the first refresh uses that stored id (it may still work, because a
@@ -129,12 +135,16 @@ public actor NativeAuthSessionRepository {
     ) async throws -> NativeAuthSignInStart {
         _ = try OAuthRequests.registerClient(clientName: clientName, redirectURIs: [redirectURI])
         let clientID: String
-        if reusesSavedClientID, let savedClientID = try await vault.loadClientID() {
+        if reusesSavedClientID, let savedClientID = try await vault.loadClientID(), await isFromThisServer(savedClientID) {
             clientID = savedClientID
         } else {
             clientID = try await registerClient(clientName, redirectURI)
+            guard isChosenServer() else {
+                throw TokenRefreshError.missingSession
+            }
             try await vault.saveClientID(clientID)
         }
+        browserClientID = clientID
 
         return try NativeAuthSignInStart(
             clientID: clientID,
@@ -152,6 +162,14 @@ public actor NativeAuthSessionRepository {
         )
     }
 
+    /// The saved client id doesn't say which server gave it out, and a sign-in the person gave up on leaves it behind.
+    private func isFromThisServer(_ clientID: String) async -> Bool {
+        if serverBaseURL == nil || clientID == browserClientID {
+            return true
+        }
+        return (try? await storedSession())?.clientID == clientID
+    }
+
     public func handleOAuthCallback(
         _ callbackURL: URL,
         expectedState: OAuthState,
@@ -162,7 +180,8 @@ public actor NativeAuthSessionRepository {
             expectedState: expectedState,
             redirectURI: redirectURI
         )
-        guard let clientID = try await vault.loadClientID() else {
+        let savedClientID = try await vault.loadClientID()
+        guard let clientID = browserClientID ?? savedClientID else {
             throw NativeAuthSessionError.missingClientID
         }
         _ = try OAuthRequests.exchangeCode(
@@ -173,7 +192,6 @@ public actor NativeAuthSessionRepository {
         )
 
         appleConnectedOnLastSignIn = false
-        let sessionAtStart = try? await vault.loadSession()
         let response: OAuthTokenResponse
         if let exchangeAuthorizationCode {
             let taken = await takePendingAppleLink(sendingVia: .browser)
@@ -204,13 +222,12 @@ public actor NativeAuthSessionRepository {
             scope: response.scope,
             serverOrigin: serverOrigin
         )
-        try await save(session, startedFrom: sessionAtStart)
+        try await save(session)
         return session
     }
 
     public func handleAppleSignInCredential(_ credential: NativeAppleSignInCredential) async throws -> AuthSession {
         _ = try NativeAppleSignInRequests.exchangeCredential(credential)
-        let sessionAtStart = try? await vault.loadSession()
         let response: OAuthTokenResponse
         do {
             response = try await exchangeAppleCredential(credential)
@@ -235,13 +252,12 @@ public actor NativeAuthSessionRepository {
             scope: response.scope,
             serverOrigin: serverOrigin
         )
-        try await save(session, startedFrom: sessionAtStart)
+        try await save(session)
         return session
     }
 
     public func handlePasswordSignInCredential(_ credential: NativePasswordSignInCredential) async throws -> AuthSession {
         _ = try NativePasswordSignInRequests.exchangeCredential(credential)
-        let sessionAtStart = try? await vault.loadSession()
         appleConnectedOnLastSignIn = false
         let taken = await takePendingAppleLink(sendingVia: .password)
         let response: OAuthTokenResponse
@@ -264,14 +280,14 @@ public actor NativeAuthSessionRepository {
             scope: response.scope,
             serverOrigin: serverOrigin
         )
-        try await save(session, startedFrom: sessionAtStart)
+        try await save(session)
         return session
     }
 
-    /// Keeps a new sign-in, unless the person finished signing in to another server, in another window, while this one
-    /// waited for its answer. A session another server left behind before then is replaced.
-    private func save(_ session: AuthSession, startedFrom sessionAtStart: AuthSession?) async throws {
-        if await refreshCoordinator.vaultHoldsAnotherServersSession(), try await vault.loadSession() != sessionAtStart {
+    /// Keeps a new sign-in, replacing whatever an earlier server left behind, unless the person chose another server, in
+    /// another window, while this one waited for its answer.
+    private func save(_ session: AuthSession) async throws {
+        guard isChosenServer() else {
             throw TokenRefreshError.missingSession
         }
         try await vault.saveClientID(session.clientID)
@@ -359,18 +375,15 @@ public actor NativeAuthSessionRepository {
         serverBaseURL.map(NativeAuthSession.canonicalOrigin(of:))
     }
 
-    /// The stored session, or signed out. At launch, a session another server issued is forgotten, client id included, so
-    /// its tokens never reach this server: a build pointed at production must not send a QA token, or the reverse. Later
-    /// on it is left alone, because the person chose that server while this one's work was finishing.
+    /// The stored session, or signed out. A session another server issued is forgotten, client id included, so its tokens
+    /// never reach this server: a build pointed at production must not send a QA token, or the reverse. It is left alone
+    /// when this is no longer the chosen server, because then it is the one the person uses now.
     public func restoreState() async throws -> NativeAuthSessionState {
-        let stored = try await vault.loadSession()
-        let isLaunching = !hasLaunched
-        hasLaunched = true
-        guard let session = stored else {
+        guard let session = try await vault.loadSession() else {
             return .signedOut
         }
         if let serverBaseURL, session.wasIssued(elsewhereThan: serverBaseURL) {
-            if isLaunching {
+            if isChosenServer() {
                 try await vault.clearSession()
                 try await vault.clearClientID()
             }
@@ -424,14 +437,9 @@ public actor NativeAuthSessionRepository {
     public func revokeAndLogout() async throws {
         pendingAppleLink = nil
         appleConnectedOnLastSignIn = false
-        if let session = try? await storedSession() {
-            do {
-                _ = try OAuthRequests.revoke(refreshToken: session.refreshToken, clientID: session.clientID)
-                try await revoke(session.refreshToken, session.clientID)
-            } catch {
-                // Best-effort: the local sign-out below must still happen.
-            }
+        try await refreshCoordinator.signOut { [revoke] refreshToken, clientID in
+            _ = try OAuthRequests.revoke(refreshToken: refreshToken, clientID: clientID)
+            try await revoke(refreshToken, clientID)
         }
-        try await refreshCoordinator.disconnect()
     }
 }
