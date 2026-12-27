@@ -142,6 +142,17 @@ public final class CookStepTimerRegistry: ObservableObject {
         }
     }
 
+    /// Takes `owner`'s timers out of reach of whoever has that name next: they still ring, but no one sees or stops them here.
+    public func retire(owner: String) {
+        let prefix = "\(Self.ownedPrefix)\(Self.encoded(owner))/"
+        let retired = "\(Self.ownedPrefix)\(Self.encoded("\(owner) \(UUID().uuidString)"))/"
+        update { map in
+            map = Dictionary(uniqueKeysWithValues: map.map { key, alarm in
+                (key.hasPrefix(prefix) ? retired + key.dropFirst(prefix.count) : key, alarm)
+            })
+        }
+    }
+
     /// Keeps only the alarms the system still has, so a finished or dismissed timer frees its step.
     public func reconcile(activeAlarmIDs: Set<UUID>) {
         update { map in
