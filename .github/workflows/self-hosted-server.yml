@@ -73,6 +73,9 @@ jobs:
           echo '{"type":"module"}' > build/server/package.json
       - name: Start the self-hosted server, and a web server that isn't Spoonjoy
         timeout-minutes: 5
+        env:
+          # A new server registers itself with Spoonjoy's push relay. This one is gone within the hour, so it doesn't.
+          SPOONJOY_PUSH_RELAY_URL: 'off'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/self-hosted/data" "$RUNNER_TEMP/self-hosted/not-spoonjoy"
