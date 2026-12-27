@@ -1,4 +1,5 @@
 import Foundation
+import OuroReins
 import SpoonjoyCore
 
 /// Every outside dependency a headless journey replaces, passed in through constructors. What isn't replaced stays the
@@ -71,6 +72,19 @@ public enum SpoonjoyReinsLaunch {
         let shell = SpoonjoyReinsShell(store: store, fixtures: fixtures, directory: directory)
         shell.applyRestoredRoute()
         return shell
+    }
+
+    /// The session `spoonjoy-reins` serves: the bundled fixture kitchen, on a clock that moves on a second after every
+    /// action, so the cook touched last is the one touched latest. It moves with the actions, not with real time, so
+    /// the same actions always print the same thing.
+    @MainActor
+    public static func commandLineSession() async throws -> ReinsSession {
+        let clock = SpoonjoyReinsClock()
+        let shell = try await launch(in: try freshDirectory(), fixtures: SpoonjoyReinsFixtures(now: clock.now))
+        return ReinsSession(shell, settle: {
+            clock.advance(by: 1)
+            await Task.yield()
+        })
     }
 
     /// A fresh folder with `kitchen` written into it (or the bundled fixture kitchen when nil).
