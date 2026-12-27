@@ -140,8 +140,11 @@ struct DraftsBeforeFirstSyncTests {
         ISO8601DateFormatter().string(from: now.addingTimeInterval(TimeInterval(minutesIn * 60)))
     }
 
-    private static func cook(_ recipeID: String, minutesIn: Int = 0) -> CookModeProgress {
-        CookModeProgress(recipeID: recipeID, stepIDs: ["step_1", "step_2"], startedAt: stamp(minutesIn))
+    private static func cook(_ recipeID: String, minutesIn: Int = 0, done: String? = nil, step: String? = nil) throws -> CookModeProgress {
+        var cook = CookModeProgress(recipeID: recipeID, stepIDs: ["step_1", "step_2"], startedAt: stamp(minutesIn))
+        if let done { cook = try cook.markingStepCompleted(done, updatedAt: stamp(minutesIn)) }
+        if let step { cook = try cook.selectingStep(id: step, updatedAt: stamp(minutesIn)) }
+        return cook
     }
 
     private static func cookLog(_ recipeID: String, note: String, photo: String? = nil) -> SpoonCookLogDraftState {
@@ -155,14 +158,14 @@ struct DraftsBeforeFirstSyncTests {
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
         phone.app.recordCaptureDraft(Self.capture("old"))
-        phone.app.recordCookProgress(Self.cook("soup"))
+        phone.app.recordCookProgress(try Self.cook("soup"))
         phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt"), forRecipeID: "soup")
         try await phone.signOut()
 
         try await phone.signIn(as: "chef_ari", thenOffline: true)
         #expect(phone.content.trustedAccountID == nil)
         phone.app.recordCaptureDraft(Self.capture("new", minutesIn: 5))
-        phone.app.recordCookProgress(Self.cook("bread", minutesIn: 5))
+        phone.app.recordCookProgress(try Self.cook("bread", minutesIn: 5))
         phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof"), forRecipeID: "bread")
         await phone.reconnect(as: "chef_ari")
 
@@ -188,7 +191,7 @@ struct DraftsBeforeFirstSyncTests {
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
         phone.app.recordCaptureDraft(Self.capture("aris"))
-        phone.app.recordCookProgress(Self.cook("soup"))
+        phone.app.recordCookProgress(try Self.cook("soup"))
         try await phone.signOut()
 
         try await phone.signIn(as: "chef_bo", thenOffline: true)
@@ -200,7 +203,7 @@ struct DraftsBeforeFirstSyncTests {
         #expect(phone.content.cookProgressByRecipeID.isEmpty)
         phone.app.discardCaptureDraft(id: "bos")
         #expect(phone.content.captureDraft == nil)
-        phone.app.recordCookProgress(Self.cook("bread"))
+        phone.app.recordCookProgress(try Self.cook("bread"))
         try await phone.signOut()
 
         try await phone.signIn(as: "chef_ari")
@@ -218,31 +221,36 @@ struct DraftsBeforeFirstSyncTests {
 
         try await phone.signIn(as: "chef_bo", thenOffline: true)
         #expect(phone.content.captureDraft == nil)
-        phone.app.recordCookProgress(Self.cook("bread"))
+        phone.app.recordCookProgress(try Self.cook("bread"))
         await phone.reconnect(as: "chef_bo")
         #expect(phone.content.captureDraft == nil)
         #expect(Set(phone.content.cookProgressByRecipeID.keys) == ["bread"])
         #expect(try String(contentsOf: phone.appStateFile, encoding: .utf8).contains("text of unnamed"))
     }
 
-    @Test("two cooks of one recipe keep the newer one, and two cook logs for it become one")
+    @Test("two unfinished cooks of one recipe become one, and two cook logs for it become one")
     func workOnOneRecipeIsCombined() async throws {
         let phone = try Phone()
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
-        phone.app.recordCookProgress(Self.cook("soup"))
-        phone.app.recordCookProgress(Self.cook("stew", minutesIn: 9))
+        phone.app.recordCookProgress(try Self.cook("soup", done: "step_1", step: "step_2"))
+        phone.app.recordCookProgress(try Self.cook("stew", minutesIn: 9))
+        phone.app.recordCookProgress(try Self.cook("cake", done: "step_1"))
         phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt"), forRecipeID: "soup")
         try await phone.signOut()
         try await phone.signIn(as: "chef_ari", thenOffline: true)
-        phone.app.recordCookProgress(Self.cook("soup", minutesIn: 5))
-        phone.app.recordCookProgress(Self.cook("stew", minutesIn: 5))
-        phone.app.recordCookProgress(Self.cook("cake", minutesIn: 5).finishing(at: Self.stamp(6)))
+        phone.app.recordCookProgress(try Self.cook("soup", minutesIn: 5, done: "step_2", step: "step_1"))
+        phone.app.recordCookProgress(try Self.cook("stew", minutesIn: 5))
+        phone.app.recordCookProgress(try Self.cook("cake", minutesIn: 5).finishing(at: Self.stamp(6)))
         phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "less water"), forRecipeID: "soup")
         await phone.reconnect(as: "chef_ari")
 
-        #expect(phone.content.cookProgressByRecipeID["soup"]?.startedAt == Self.stamp(5))
-        #expect(phone.content.cookProgressByRecipeID["stew"]?.startedAt == Self.stamp(9))
+        // The soup is one cook: it is where it was left, with what was done since.
+        let soup = phone.content.cookProgressByRecipeID["soup"]
+        #expect(soup?.startedAt == Self.stamp(0))
+        #expect(soup?.activeStepIndex == 1)
+        #expect(soup?.completedStepIDs == ["step_1", "step_2"])
+        #expect(phone.content.cookProgressByRecipeID["stew"]?.updatedAt == Self.stamp(9))
         #expect(phone.content.cookProgressByRecipeID["cake"]?.isFinished == true)
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "more salt\nless water")
     }
@@ -262,7 +270,11 @@ struct DraftsBeforeFirstSyncTests {
         try phone.launch()
         await phone.app.bootstrap()
         phone.app.recordSpoonCookLogDraft(nil, forRecipeID: "soup")
+        // An emptied form stays empty while it is being rewritten; what waited returns at the next sync.
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"] == nil)
+        await phone.app.bootstrap()
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "first")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.broughtBackID != nil)
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.stagedPhoto?.localStageID == "stage_first")
         phone.app.recordSpoonCookLogDraft(nil, forRecipeID: "soup")
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"] == nil)
@@ -284,6 +296,56 @@ struct DraftsBeforeFirstSyncTests {
 
         try await phone.signIn(as: "chef_ari")
         #expect(phone.content.captureDraft?.id == "aris")
+    }
+
+    @Test("a capture submitted before the first sync is gone once that sync has imported it")
+    func firstSyncClearsTheCaptureItImports() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("old"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        let new = Self.capture("new")
+        phone.app.recordCaptureDraft(new)
+        let importing = NativeQueuedMutation.recipeImportSubmit(source: try new.importSource(), clientMutationID: "cm_new", createdAt: Self.stamp(0))
+        phone.app.recordCaptureImportRetry(importing)
+        try await phone.app.queueMutation(importing)
+        await phone.reconnect(as: "chef_ari")
+
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(phone.content.captureDraft?.id == "old")
+        #expect(phone.content.waitingCaptureCount == 0)
+    }
+
+    @Test("someone who signs out before any sync finds their work again by signing in the same way")
+    func signingBackInFindsUnnamedWork() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordCaptureDraft(Self.capture("aris"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_bo")
+        #expect(phone.content.captureDraft == nil)
+        try await phone.signOut()
+
+        try await phone.signIn(as: " Chef_Ari", thenOffline: true)
+        #expect(phone.content.captureDraft?.id == "aris")
+        await phone.reconnect(as: "chef_ari")
+        #expect(phone.content.captureDraft?.id == "aris")
+    }
+
+    @Test("Apple's sign-in tells people apart by the person in its token")
+    func appleSignInsAreTheSamePerson() {
+        let token = { (sub: String, nonce: String) in
+            let claims = Data("{\"sub\":\"\(sub)\",\"nonce\":\"\(nonce)\"}".utf8).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            return "head.\(claims).signature"
+        }
+        let ari = NativeAuthSession.signInID(appleIdentityToken: token("001.ari", "1"))
+        #expect(ari == NativeAuthSession.signInID(appleIdentityToken: token("001.ari", "22")))
+        #expect(ari != NativeAuthSession.signInID(appleIdentityToken: token("002.bo", "1")))
+        #expect(NativeAuthSession.signInID(appleIdentityToken: "unreadable") != NativeAuthSession.signInID(appleIdentityToken: "unreadable"))
     }
 
     @Test("an import that was waiting for a connection takes its own capture away when it goes through, not the one on screen")
