@@ -229,17 +229,10 @@ struct CookModeView: View {
             }
         }
         .onChange(of: incomingProgress) { _, incoming in
-            // Progress from another device arrives through the store. The step, scale and checked
-            // ingredients follow it; completed steps stay as they are on this device. A change made
-            // here has already reached the store, so it matches and is ignored.
-            guard let incoming, !incoming.syncProgress.isSame(as: progress.syncProgress) else {
+            guard let incoming else {
                 return
             }
-            progress = progress.applyingSyncProgress(
-                incoming.syncProgress,
-                updatedAt: incoming.updatedAt,
-                cleared: incoming.clearedStepID != nil
-            )
+            progress = progress.following(incoming)
         }
         .keepsScreenAwake()
         .onAppear {

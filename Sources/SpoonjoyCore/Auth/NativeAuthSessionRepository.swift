@@ -282,7 +282,7 @@ public actor NativeAuthSessionRepository {
             expiresAt: now().addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
             serverOrigin: serverOrigin,
-            signInID: NativeAuthSession.signInID("password", credential.emailOrUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            signInID: NativeAuthSession.signInID(emailOrUsername: credential.emailOrUsername)
         )
         try await save(session)
         return session
