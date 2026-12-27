@@ -4501,7 +4501,9 @@ public enum NativeSyncMutationResult: Equatable, Sendable {
     case conflict(kind: NativeSyncConflictKind, serverRevision: NativeServerRevision?, message: String)
     case authFailure(message: String)
     case blocked(NativeSyncMutationBlocker, message: String)
-    case retry(afterSeconds: Int, message: String)
+    /// `rebased` is the recipe edit to send from now on, put on top of the recipe as it is now. Save it first: the server
+    /// takes one change ID for one edit only, and answers an exact repeat of it again.
+    case retry(afterSeconds: Int, message: String, rebased: NativeRecipeEdit? = nil)
 }
 
 public protocol NativeSyncTransport: Sendable {
@@ -4564,22 +4566,14 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
                 throw error
             }
         } catch let error as APITransportError {
-            if let result = try await recipeEditConflictResult(for: error, mutation: mutation, configuration: configuration, mayResend: true) {
-                return result
-            }
-            return try Self.mutationResult(for: error, mutation: mutation)
+            return try Self.recipeEditConflictResult(for: error, mutation: mutation) ?? Self.mutationResult(for: error, mutation: mutation)
         }
     }
 
     /// A recipe edit the server turned down because the recipe changed after the edit read it. When nobody
-    /// else changed the fields it changes, it is sent once more, based on the current version; when they did,
+    /// else changed the fields it changes, it is to be sent again, based on the current version; when they did,
     /// it is held as a conflict carrying both versions, for the cook to choose. `nil` for any other failure.
-    private func recipeEditConflictResult(
-        for error: APITransportError,
-        mutation: NativeQueuedMutation,
-        configuration: APIClientConfiguration,
-        mayResend: Bool
-    ) async throws -> NativeSyncMutationResult? {
+    private static func recipeEditConflictResult(for error: APITransportError, mutation: NativeQueuedMutation) -> NativeSyncMutationResult? {
         guard error.isRecipeEditConflict,
               let edit = mutation.recipeEdit,
               let server = error.apiError.flatMap(NativeRecipeServerVersion.init(editConflict:)) else {
@@ -4591,28 +4585,11 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
         case .conflict(let conflict):
             return .conflict(kind: .recipeEdit(conflict), serverRevision: .updatedAt(server.updatedAt), message: NativeRecipeEditConflict.message)
         case .resend(let rebased):
-            guard mayResend else {
-                // The recipe changed again between the two requests. Nothing conflicts yet, so try again later;
-                // the next sync compares the edit with the recipe again.
-                return .retry(
-                    afterSeconds: NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: mutation.retryCount),
-                    message: NativeRecipeEditConflict.message
-                )
-            }
-            let resend = mutation.replacingRecipeEdit(rebased)
-            do {
-                _ = try await apiTransport.send(try resend.requestBuilder(), configuration: configuration, decode: JSONValue.self)
-                return .success(serverRevision: nil, saved: edit.afterGivingWay(to: server))
-            } catch let resendError as APITransportError {
-                if let result = try await recipeEditConflictResult(for: resendError, mutation: resend, configuration: configuration, mayResend: false) {
-                    // The fields that gave way the first time aren't in `rebased`, so they aren't recorded as saved.
-                    if case .success(let revision, let idRemaps, nil) = result {
-                        return .success(serverRevision: revision, idRemaps: idRemaps, saved: rebased)
-                    }
-                    return result
-                }
-                return try Self.mutationResult(for: resendError, mutation: resend)
-            }
+            return .retry(
+                afterSeconds: NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: mutation.retryCount),
+                message: NativeRecipeEditConflict.message,
+                rebased: rebased
+            )
         }
     }
 
@@ -4998,51 +4975,40 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     remaining.append(contentsOf: originalQueue.mutations.dropFirst(index).map { $0.replacingResourceIDs(idReplacements) })
                     break
                 }
-                let mutation = originalQueue.mutations[index].replacingResourceIDs(idReplacements)
+                let next = originalQueue.mutations[index].replacingResourceIDs(idReplacements)
                 // An edit discarded while this drain was running is neither sent nor written back.
-                let queued = try await store.queuedMutations()
-                guard let place = queued.firstIndex(where: { $0.clientMutationID == mutation.clientMutationID }) else {
+                let waiting = try await store.queuedMutations()
+                guard let place = waiting.firstIndex(where: { $0.clientMutationID == next.clientMutationID }) else {
                     index += 1
                     continue
                 }
                 // A choice made while this drain was running takes the held edit's place, and goes before later edits.
-                for settled in queued[..<place] where !loadedClientMutationIDs.contains(settled.clientMutationID) {
+                for settled in waiting[..<place] where !loadedClientMutationIDs.contains(settled.clientMutationID) {
                     blockedDependencyKeys.insert(settled.dependencyKey)
                 }
-                guard !mutation.isHeld(byBlockedDependencyKeys: blockedDependencyKeys) else {
-                    remaining.append(mutation)
+                guard !next.isHeld(byBlockedDependencyKeys: blockedDependencyKeys) else {
+                    remaining.append(next)
                     index += 1
                     continue
                 }
 
-                guard mutation.replayTarget == .remote else {
-                    remaining.append(mutation)
+                guard next.replayTarget == .remote else {
+                    remaining.append(next)
                     index += 1
                     continue
                 }
 
-                if let delay = mutation.retryDelayRemaining(at: clock()), delay > 0 {
-                    remaining.append(mutation)
-                    blockedDependencyKeys.insert(mutation.dependencyKey)
+                if let delay = next.retryDelayRemaining(at: clock()), delay > 0 {
+                    remaining.append(next)
+                    blockedDependencyKeys.insert(next.dependencyKey)
                     retryAfterSeconds = Self.shortestRetryDelay(retryAfterSeconds, delay)
                     index += 1
                     continue
                 }
 
-                let result: NativeSyncMutationResult
-                if !mutation.missingStagedMediaStageIDs.isEmpty {
-                    // The photo was removed from this device after the edit was queued; sending would upload nothing.
-                    result = .conflict(kind: .validation, serverRevision: nil, message: NativeQueuedMutation.missingStagedPhotoMessage)
-                } else {
-                    do {
-                        result = try await transport.send(mutation, configuration: configuration)
-                    } catch is RecipeCoverImageNormalizationError {
-                        result = .conflict(
-                            kind: .validation,
-                            serverRevision: nil,
-                            message: "Queued cover photo is unreadable. Choose the photo again."
-                        )
-                    }
+                guard let (mutation, result) = try await send(next, configuration: configuration, queueAccountID: queueAccountID, queueEnvironment: queueEnvironment) else {
+                    index += 1
+                    continue
                 }
                 switch result {
                 case .success(let revision, let idRemaps, let saved):
@@ -5091,7 +5057,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     remaining.append(mutation.recordingError(message))
                     blockedDependencyKeys.insert(mutation.dependencyKey)
                     blockedDependencyKeys.formUnion(mutation.dependentDependencyKeysBlockedWithThisMutation)
-                case .retry(let afterSeconds, let message):
+                case .retry(let afterSeconds, let message, _):
                     if Task.isCancelled {
                         // The request was cut short by cancellation (a screen change cancels the sync task that
                         // was running). Nothing failed, so do not back the edit off: keep it, unchanged, ready
@@ -5752,6 +5718,43 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             return nil
         }
         return snapshot.checkpoint
+    }
+
+    /// Sends `mutation` and says what was sent last. A recipe edit that goes on top of a newer version is saved that way,
+    /// then sent once more; if the recipe changes again between the two, that waits for the next sync. Nil when the cook
+    /// settled or discarded the edit before it could be sent again.
+    private func send(
+        _ mutation: NativeQueuedMutation,
+        configuration: APIClientConfiguration,
+        queueAccountID: String?,
+        queueEnvironment: NativeCacheEnvironment?
+    ) async throws -> (NativeQueuedMutation, NativeSyncMutationResult)? {
+        if !mutation.missingStagedMediaStageIDs.isEmpty {
+            // The photo was removed from this device after the edit was queued; sending would upload nothing.
+            return (mutation, .conflict(kind: .validation, serverRevision: nil, message: NativeQueuedMutation.missingStagedPhotoMessage))
+        }
+        do {
+            let result = try await transport.send(mutation, configuration: configuration)
+            guard case .retry(_, _, let edit?) = result else {
+                return (mutation, result)
+            }
+            let rebased = mutation.replacingRecipeEdit(edit)
+            let saved = try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
+                NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.map {
+                    $0.clientMutationID == rebased.clientMutationID ? rebased : $0
+                }))
+            }.queue
+            guard saved.mutations.contains(where: { $0.clientMutationID == rebased.clientMutationID }) else {
+                return nil
+            }
+            return (rebased, try await transport.send(rebased, configuration: configuration))
+        } catch is RecipeCoverImageNormalizationError {
+            return (mutation, .conflict(
+                kind: .validation,
+                serverRevision: nil,
+                message: "Queued cover photo is unreadable. Choose the photo again."
+            ))
+        }
     }
 
     /// The queue after a drain, built from the queue as it is when the drain finishes. An edit the drain loaded is

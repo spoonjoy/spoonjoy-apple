@@ -188,9 +188,9 @@ struct HeldChangePhone {
         ))
     }
 
-    /// Opens the app, and waits for its first sync.
-    func launch(_ transport: HeldChangeTransport) async throws -> NativeLiveAppStore {
-        let store = try await OrganizerStoreTests.store(directory, transport, FileBackedNativeSyncStore(fileURL: file))
+    /// Opens the app, `seconds` later than the first time, and waits for its first sync.
+    func launch(_ transport: HeldChangeTransport, after seconds: TimeInterval = 0) async throws -> NativeLiveAppStore {
+        let store = try await OrganizerStoreTests.store(directory, transport, FileBackedNativeSyncStore(fileURL: file), after: seconds)
         await store.bootstrap()
         await store.waitForSync()
         return store
