@@ -56,6 +56,12 @@ struct MealPlanStoreTests {
         try await body(store, server, transport)
     }
 
+    /// A sync, and the reading of the plan that follows it.
+    private static func sync(_ store: NativeLiveAppStore) async {
+        await store.bootstrap()
+        await store.waitForSync()
+    }
+
     private static func plan(_ store: NativeLiveAppStore) -> MealPlan? {
         store.bootstrapState.contentState.mealPlan
     }
@@ -65,7 +71,7 @@ struct MealPlanStoreTests {
         try await Self.withStore { store, server, _ in
             await server.plan("curry", on: Self.today.text)
             await server.plan("far", on: Self.today.adding(days: 200).text)
-            await store.bootstrap()
+            await Self.sync(store)
             #expect(Self.plan(store)?.entries.map(\.id) == ["curry"])
 
             let week = Self.today.adding(days: 200).week(startingOn: 1)
@@ -82,7 +88,7 @@ struct MealPlanStoreTests {
     @Test("a store that isn't given a way to read the plan asks the server nothing")
     func planNotRead() async throws {
         try await Self.withStore(readsPlan: false) { store, server, _ in
-            await store.bootstrap()
+            await Self.sync(store)
             try await store.refreshMealPlan()
             #expect(await server.requests.isEmpty)
             #expect(Self.plan(store) == nil)
@@ -92,10 +98,10 @@ struct MealPlanStoreTests {
     @Test("a meal planned here shows at once, and after a sync under the server's id")
     func planShowsAtOnce() async throws {
         try await Self.withStore { store, server, _ in
-            await store.bootstrap()
+            await Self.sync(store)
             try await store.queueMutation(Self.add("cm_add"))
             #expect(Self.plan(store)?.entries.map(\.id) == [NativeQueuedMutation.localPlanEntryID(addedBy: "cm_add")])
-            await store.bootstrap()
+            await Self.sync(store)
             #expect(Self.plan(store)?.entries.map(\.id) == ["entry_cm_add"])
             #expect(await server.ids() == ["entry_cm_add"])
         }
@@ -105,13 +111,42 @@ struct MealPlanStoreTests {
     func addBeforeFirstRead() async throws {
         try await Self.withStore { store, server, _ in
             await server.setOnline(false)
-            await store.bootstrap()
+            await Self.sync(store)
             try await store.queueMutation(Self.add("cm_add"))
             await server.planAgain("old", recipe: "recipe_lemon", scaleFactor: 1, on: Self.today.text)
             await server.refuse("cm_add", .init(status: 503, code: "unavailable"))
             await server.setOnline(true)
-            await store.bootstrap()
+            await Self.sync(store)
             #expect(Self.plan(store)?.entries.map(\.id).sorted() == ["old", NativeQueuedMutation.localPlanEntryID(addedBy: "cm_add")])
+        }
+    }
+
+    @Test("while the server is slow to read the plan, every other change is still sent, and so are the next ones")
+    func slowPlanReadHoldsUpNothing() async throws {
+        let clear = { (id: String) in NativeQueuedMutation.shoppingClearCompleted(clientMutationID: id, createdAt: Self.createdAt) }
+        try await Self.withStore { store, server, _ in
+            await server.setOnline(false)
+            await Self.sync(store)
+            try await store.queueMutation(Self.add("cm_add"))
+            try await store.queueMutation(clear("cm_clear"))
+            await server.holdReads()
+            await server.setOnline(true)
+
+            await store.bootstrap()
+            await server.waitForHeldRead()
+            #expect(await server.bodies["cm_clear"] != nil)
+            #expect(await server.bodies["cm_add"] == nil)
+            #expect(store.bootstrapState.contentState.queuedMutations.map(\.clientMutationID) == ["cm_add"])
+
+            try await store.queueMutation(clear("cm_clear_again"))
+            await store.bootstrap()
+            #expect(await server.bodies["cm_clear_again"] != nil)
+
+            // The meal waited for one try at reading the plan, and goes as soon as that is over.
+            await server.answerReads()
+            await store.waitForSync()
+            #expect(await server.ids() == ["entry_cm_add"])
+            #expect(Self.plan(store)?.entries.map(\.id) == ["entry_cm_add"])
         }
     }
 
@@ -119,11 +154,11 @@ struct MealPlanStoreTests {
     func shoppingReadsTheList() async throws {
         try await Self.withStore { store, server, transport in
             await server.plan("curry", on: Self.today.text)
-            await store.bootstrap()
+            await Self.sync(store)
             let before = await transport.count
             try await store.queueMutation(.planShop(for: MealPlanDays(from: Self.today, to: Self.today), clientMutationID: "cm_shop", createdAt: Self.createdAt))
             #expect(Self.plan(store)?.entry(id: "curry")?.onShoppingList == false)
-            await store.bootstrap()
+            await Self.sync(store)
             #expect(await transport.count == before + 2)
             #expect(Self.plan(store)?.entry(id: "curry")?.onShoppingList == true)
         }
@@ -134,9 +169,9 @@ struct MealPlanStoreTests {
         try await Self.withStore { store, server, _ in
             await server.plan("curry", on: Self.today.text)
             await server.refuse("cm_gone", .init(status: 409, code: "recipe_unavailable"))
-            await store.bootstrap()
+            await Self.sync(store)
             try await store.queueMutation(Self.add("cm_gone"))
-            await store.bootstrap()
+            await Self.sync(store)
             let local = NativeQueuedMutation.localPlanEntryID(addedBy: "cm_gone")
             #expect(Self.plan(store)?.entry(id: local) != nil)
             #expect(store.bootstrapState.contentState.syncConflicts.count == 1)
@@ -148,7 +183,7 @@ struct MealPlanStoreTests {
 
             try await store.removeFromMealPlan(entryID: "curry", clientMutationID: "cm_remove")
             #expect(Self.plan(store)?.entries.isEmpty == true)
-            await store.bootstrap()
+            await Self.sync(store)
             #expect(await server.ids().isEmpty)
         }
     }

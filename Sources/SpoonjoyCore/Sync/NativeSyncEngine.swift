@@ -4150,12 +4150,16 @@ public protocol NativeSyncTriggerRunning: Sendable {
 public struct NativeSyncExecutionScope: Equatable, Sendable {
     public let expectedAccountID: String?
     public let environment: NativeCacheEnvironment?
+    /// True to leave newly planned meals queued, because the plan hasn't been read yet and is about to be. If an answer
+    /// is then lost, the server's copy can be told from meals that were already there.
+    public let holdsNewMeals: Bool
 
     public static let unbound = NativeSyncExecutionScope(expectedAccountID: nil, environment: nil)
 
-    public init(expectedAccountID: String?, environment: NativeCacheEnvironment?) {
+    public init(expectedAccountID: String?, environment: NativeCacheEnvironment?, holdsNewMeals: Bool = false) {
         self.expectedAccountID = expectedAccountID
         self.environment = environment
+        self.holdsNewMeals = holdsNewMeals
     }
 }
 
@@ -5008,6 +5012,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
 
                 guard mutation.replayTarget == .remote else {
                     remaining.append(mutation)
+                    index += 1
+                    continue
+                }
+
+                if scope.holdsNewMeals, mutation.isNewMeal {
+                    remaining.append(mutation)
+                    blockedDependencyKeys.insert(mutation.dependencyKey)
                     index += 1
                     continue
                 }
@@ -6087,6 +6098,11 @@ extension NativeQueuedMutation {
             return nil
         }
         return MealPlanDays(from: from, to: to)
+    }
+
+    /// A meal planned here that was never sent.
+    var isNewMeal: Bool {
+        queueableKind == .planAddEntry && refusal == nil && !mayBeOnServer
     }
 
     var mutatesMealPlan: Bool {
