@@ -124,9 +124,9 @@ public struct RecipePageChecks: Equatable, Sendable {
         )
     }
 
-    /// Clear progress shows only when there is something to clear.
+    /// Clear progress shows only when there is something to clear: a check. It keeps the scale, as the web does.
     public var hasProgress: Bool {
-        scaleFactor != 1 || !checkedIngredientIDs.isEmpty || !checkedStepDependencyIDs.isEmpty
+        !checkedIngredientIDs.isEmpty || !checkedStepDependencyIDs.isEmpty
     }
 
     public mutating func toggleIngredient(_ id: String) {
@@ -140,9 +140,6 @@ public struct RecipePageChecks: Equatable, Sendable {
             checkedStepDependencyIDs.insert(id)
         }
     }
-
-    /// Clear progress: every check off and the scale back to 1.
-    public static let cleared = RecipePageChecks()
 
     /// The page's view of a cook (`CookModeProgress`): its scale, its checked ingredients and its checked step outputs,
     /// so the page and cook mode show one set of checks for the same cook.

@@ -120,8 +120,8 @@ extension SpoonjoyReinsShell {
         }
         if progress.hasProgress {
             actions.append(ReinsAction("clearProgress", "Clear progress") { [unowned self] in
-                // A new cook: no checks, the recipe's own scale, and its checks start each step's timer once again.
-                self.cook.pageChanged(recipe, from: self.pageCook(recipe), to: .starting(recipe: recipe, startedAt: self.timestamp()))
+                let cook = self.pageCook(recipe)
+                self.cook.pageChanged(recipe, from: cook, to: cook.clearingProgress(at: self.timestamp()))
             })
         }
         let timedSteps = timers.compactMap { cook.step(of: $0, in: recipe) }

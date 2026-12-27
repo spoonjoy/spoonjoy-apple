@@ -303,14 +303,14 @@ struct CookModeMovedRulesTests {
         #expect(checks.snapshot(updatedAt: "t").checkedIngredientIDs == ["i1"])
         checks.toggleIngredient("i1")
         checks.toggleDependency("d1")
-        #expect(checks == .cleared)
-        #expect(RecipePageChecks(scaleFactor: 2).hasProgress)
+        #expect(checks == RecipePageChecks())
+        #expect(!RecipePageChecks(scaleFactor: 2).hasProgress, "Clear progress keeps the scale, so a scale alone is nothing to clear")
         #expect(RecipePageChecks(checkedStepDependencyIDs: ["d"]).hasProgress)
 
         let saved = RecipePageProgressSnapshot(scaleFactor: 2, checkedIngredientIDs: ["i1", "gone"], checkedStepDependencyIDs: ["d1", "old"], updatedAt: "t")
         let restored = RecipePageChecks(restoring: saved, validIngredientIDs: ["i1"], validDependencyIDs: ["d1"])
         #expect(restored == RecipePageChecks(scaleFactor: 2, checkedIngredientIDs: ["i1"], checkedStepDependencyIDs: ["d1"]))
-        #expect(RecipePageChecks(restoring: nil, validIngredientIDs: [], validDependencyIDs: []) == .cleared)
+        #expect(RecipePageChecks(restoring: nil, validIngredientIDs: [], validDependencyIDs: []) == RecipePageChecks())
     }
 
     @Test func theRecipePageStoreRunsOverAnyStorage() {

@@ -267,8 +267,8 @@ struct RecipeEditorSessionTests {
             result: RecipeCatalogDetailResult(recipe: Self.recipe, source: Self.content().recipeCatalog.source),
             context: RecipeDetailContext(currentChefID: nil, availableCookbooks: [], savedInCookbookIDs: [], hasIngredientsInShoppingList: false, now: Date(timeIntervalSince1970: 0))
         )
-        #expect(store.checks(for: screen) == .cleared)
-        var progress = RecipePageChecks.cleared
+        #expect(store.checks(for: screen) == RecipePageChecks())
+        var progress = RecipePageChecks()
         progress.scaleFactor = 1.5
         progress.toggleIngredient("ingredient_spaghetti")
         progress.toggleIngredient("ingredient_gone")
