@@ -41,7 +41,7 @@ RenamedElsewhere ==
     /\ \E name \in {"opened", "newer"} : name # server /\ server' = name
     /\ UNCHANGED <<held, taken, pc, asks, choice, settled, carries, servings, later>>
 
-\* Left out: the held edit sent once more after its answer was lost.
+\* The held edit sent once more after its answer was lost is in LostAnswer.tla.
 SyncStarts ==
     /\ pc = "idle" /\ held /\ ~taken /\ pc' = "sending"
     /\ UNCHANGED <<server, changes, held, taken, asks, choice, settled, carries, servings, later>>
