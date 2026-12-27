@@ -66,7 +66,7 @@ stateDiagram-v2
 
 `OrganizerStoreTests` has the path of `UnreadableReplaced.cfg` and the two of `UnreadableOnlyHeld.cfg` (reopening without a connection) as tests, and one that relaunches with the change held, discards it and relaunches again. `RecipeOrganizeSendTests` has the path of `UnreadableBefore.cfg`. `HeldChangeRelaunchTests` has the path of `RefusalLostOnRetry.cfg`, checks that the refusal is saved before the sync ends, and reopens the app without a connection after a refusal.
 
-The model leaves out a sync that ends early to sign in again, and settling a clashing edit or discarding a different change while a sync runs. `HeldChangeRelaunchTests` covers those last two.
+The model leaves out a sync that ends early to sign in again, and settling a clashing edit or discarding a different change while a sync runs. `HeldChangeRelaunchTests` covers those last two when the server turns the old edit down. If it accepts the old edit just as you settle it, your choice is dropped; nothing covers that yet. A change that waits for the server to be set up shows that instead of an earlier refusal.
 
 Each file allows two syncs. With two, `Unreadable.cfg` has too many states to chart, so set `MaxSyncs = 1` in it to draw the one below.
 
