@@ -77,6 +77,9 @@ public enum NativeSyncEntryKind: String, Codable, Equatable, Hashable, Sendable 
     case shoppingItem
     /// The meal plan, one record this device writes (`MealPlanSync`). The account sync never sends it.
     case mealPlan
+    /// The cook's tags, categories and tools (`KitchenOrganizers`), one record. Account sync doesn't carry them; the app
+    /// reads them from their own endpoint.
+    case organizers
 }
 
 public enum NativeSyncEntryAction: String, Codable, Equatable, Sendable {
@@ -1258,6 +1261,8 @@ public enum NativeQueuedMutationRequestError: Error, Equatable, Sendable {
     case localOnlyMutation
     case missingField(String)
     case missingMedia(String)
+    /// The request is built from what the server has when the change is sent.
+    case needsServerState
 }
 
 public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, Sendable {
@@ -1272,6 +1277,7 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
     case recipeIngredientAdd = "recipe.ingredient.add"
     case recipeIngredientDelete = "recipe.ingredient.delete"
     case recipeOutputUsesReplace = "recipe.outputUses.replace"
+    case recipeOrganize = "recipe.organize"
     case cookbookCreate = "cookbook.create"
     case cookbookUpdate = "cookbook.update"
     case cookbookDelete = "cookbook.delete"
@@ -1322,6 +1328,7 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
         .recipeIngredientAdd,
         .recipeIngredientDelete,
         .recipeOutputUsesReplace,
+        .recipeOrganize,
         .cookbookCreate,
         .cookbookUpdate,
         .cookbookDelete,
@@ -1761,7 +1768,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         switch queueableKind {
         case .recipeCreate:
             "recipe:new:\(clientMutationID)"
-        case .recipeUpdate, .recipeDelete, .recipeFork, .recipeStepCreate, .recipeStepUpdate, .recipeStepDelete, .recipeStepReorder, .recipeIngredientAdd, .recipeIngredientDelete, .recipeOutputUsesReplace, .spoonCreate, .spoonCreatePhoto, .spoonUpdate, .spoonDelete, .coverUpload, .coverSetActive, .coverSetNoCover, .coverArchive, .coverRegenerate, .coverFromSpoon:
+        case .recipeUpdate, .recipeDelete, .recipeFork, .recipeStepCreate, .recipeStepUpdate, .recipeStepDelete, .recipeStepReorder, .recipeIngredientAdd, .recipeIngredientDelete, .recipeOutputUsesReplace, .recipeOrganize, .spoonCreate, .spoonCreatePhoto, .spoonUpdate, .spoonDelete, .coverUpload, .coverSetActive, .coverSetNoCover, .coverArchive, .coverRegenerate, .coverFromSpoon:
             "recipe:\(stringValue("recipeId") ?? "")"
         case .cookbookCreate:
             "cookbook:new:\(clientMutationID)"
@@ -2096,6 +2103,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             return try json(.post, ["api", "v1", "recipes", "import"]).waiting(upTo: APIRequestTimeout.recipeImportSeconds)
         case .captureDraftCreate, .captureDraftEdit, .captureDraftDiscard:
             throw NativeQueuedMutationRequestError.localOnlyMutation
+        case .recipeOrganize:
+            throw NativeQueuedMutationRequestError.needsServerState
         }
     }
 
@@ -2298,6 +2307,10 @@ extension NativeQueuedMutation {
         default:
             return false
         }
+    }
+
+    var mutatesOrganizersCache: Bool {
+        queueableKind == .recipeOrganize
     }
 
     var mutatesShoppingCache: Bool {
@@ -4588,6 +4601,15 @@ public enum NativeSyncMutationResult: Equatable, Sendable {
 public protocol NativeSyncTransport: Sendable {
     func bootstrap(request: APIRequest, configuration: APIClientConfiguration) async throws -> NativeSyncBootstrapResult
     func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult
+    /// The cook's tags, categories and tools, or `.unchanged` when they are still `knownVersion`.
+    func readOrganizers(knownVersion: String?, configuration: APIClientConfiguration) async throws -> KitchenOrganizersAnswer
+}
+
+public extension NativeSyncTransport {
+    /// A server without them has nothing new to say.
+    func readOrganizers(knownVersion _: String?, configuration _: APIClientConfiguration) async throws -> KitchenOrganizersAnswer {
+        .unchanged
+    }
 }
 
 public struct URLSessionNativeSyncTransport: NativeSyncTransport {
@@ -4606,6 +4628,14 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
         return .syncData(envelope.data)
     }
 
+    public func readOrganizers(knownVersion: String?, configuration: APIClientConfiguration) async throws -> KitchenOrganizersAnswer {
+        try await apiTransport.send(
+            KitchenOrganizers.readRequest(knownVersion: knownVersion),
+            configuration: configuration,
+            decode: KitchenOrganizersAnswer.self
+        ).data
+    }
+
     public func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
         do {
             if mutation.queueableKind == .recipeImportSubmit {
@@ -4613,6 +4643,9 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
             }
             if mutation.queueableKind == .coverRegenerate || mutation.queueableKind == .coverFromSpoon {
                 return try await sendProviderCoverMutation(mutation, configuration: configuration)
+            }
+            if mutation.queueableKind == .recipeOrganize {
+                return try await sendRecipeOrganize(mutation, configuration: configuration)
             }
             let builder = try mutation.requestBuilder()
             let label = Self.diagnosticLabel(for: builder)
@@ -4673,6 +4706,40 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
                     return result
                 }
                 return try Self.mutationResult(for: resendError, mutation: resend)
+            }
+        }
+    }
+
+    /// Files a recipe under what the cook picked. The change is a list of adds and removes, and the server takes whole
+    /// lists of names, so it is worked out from what the server has now: a rename, a merge or another change made
+    /// elsewhere meanwhile stands. If the recipe's list changes between the read and the write, it is read once more.
+    private func sendRecipeOrganize(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        guard let recipeID = mutation.recipeID, let change = mutation.organizerChange else {
+            throw NativeQueuedMutationRequestError.missingField(NativeQueuedMutation.organizerChangeKey)
+        }
+        var mayReadAgain = true
+        while true {
+            let answer = try await apiTransport.send(KitchenOrganizers.readRequest(), configuration: configuration, decode: KitchenOrganizers.self)
+            guard let request = try answer.data.request(making: change, on: recipeID, clientMutationID: mutation.clientMutationID) else {
+                return .success(serverRevision: nil)
+            }
+            let label = Self.diagnosticLabel(for: request)
+            do {
+                _ = try await apiTransport.send(request, configuration: configuration, decode: JSONValue.self)
+                NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: "ok")
+                return .success(serverRevision: nil)
+            } catch let error as APITransportError {
+                NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: Self.diagnosticOutcome(for: error))
+                guard error.isRecipeEditConflict else {
+                    throw error
+                }
+                guard mayReadAgain else {
+                    return .retry(
+                        afterSeconds: NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: mutation.retryCount),
+                        message: "This recipe's tags, categories and tools are changing somewhere else."
+                    )
+                }
+                mayReadAgain = false
             }
         }
     }
@@ -4826,6 +4893,30 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         self.transport = transport
         self.clock = clock
         self.readDiagnostics = readDiagnostics
+    }
+
+    /// Reads the account's tags, categories and tools and saves them. Returns them as the cook sees them, with the
+    /// changes still waiting to be sent, or nil when the saved copy stays.
+    ///
+    /// Account sync doesn't carry them, so this runs beside it. A change sent while the server was answering is in the
+    /// saved copy and may not be in the answer, so the copy then stays and the next read replaces it.
+    func refreshOrganizers(configuration: APIClientConfiguration, accountID: String, environment: NativeCacheEnvironment) async throws -> KitchenOrganizers? {
+        let snapshot = try await store.loadSnapshot()
+        guard snapshot.accountID == accountID, snapshot.environment == environment else {
+            return nil
+        }
+        let saved = KitchenOrganizers.cached(in: snapshot.cachedRecords)
+        guard case .changed(let organizers) = try await transport.readOrganizers(knownVersion: saved?.version, configuration: configuration) else {
+            return nil
+        }
+        let record = try organizers.cachedRecord()
+        let update = try await store.updateQueue(accountID: accountID, environment: environment) { snapshot in
+            NativeQueueUpdate(
+                queue: snapshot.queue,
+                upsertingCachedRecords: KitchenOrganizers.cached(in: snapshot.cachedRecords) == saved ? [record] : []
+            )
+        }
+        return update.upsertingCachedRecords.isEmpty ? nil : organizers.applying(update.queue.mutations)
     }
 
     public func bootstrapAndDrain(
@@ -5682,6 +5773,10 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         if let mealPlan = try MealPlanSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
             cachePatch.upserting.append(mealPlan)
         }
+        let organizerMutations = drainedMutations.filter(\.mutatesOrganizersCache)
+        if !organizerMutations.isEmpty, let organizers = KitchenOrganizers.cached(in: snapshot.cachedRecords) {
+            cachePatch.upserting.append(try organizers.applying(organizerMutations).cachedRecord())
+        }
         return cachePatch
     }
 
@@ -5961,6 +6056,27 @@ private extension JSONValue {
         default:
             return false
         }
+    }
+}
+
+// MARK: - Tags, categories and tools
+
+public extension NativeQueuedMutation {
+    internal static let organizerChangeKey = "organizerChange"
+
+    static func recipeOrganize(recipeID: String, clientMutationID: String, change: RecipeOrganizerChange, createdAt: String) throws -> NativeQueuedMutation {
+        NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .recipeOrganize, values: [
+            "recipeId": .string(recipeID),
+            organizerChangeKey: try JSONValue.encoded(change)
+        ])
+    }
+
+    /// What this change files the recipe under, for a change to a recipe's tags, categories and tools.
+    var organizerChange: RecipeOrganizerChange? {
+        guard queueableKind == .recipeOrganize else {
+            return nil
+        }
+        return values[Self.organizerChangeKey].flatMap { try? $0.decoded(RecipeOrganizerChange.self) }
     }
 }
 
