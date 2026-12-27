@@ -194,7 +194,7 @@ stateDiagram-v2
 
 The model leaves out:
 
-- sending the held edit once more after its answer was lost, and a choice that is itself sent twice;
+- sending an edit once more after its answer was lost, which the next section covers;
 - what the phone shows, which `RecipeEditServerTests` checks when a newer name stands, with and without a clash in the servings;
 - a server that finishes saving your edit only after the connection went and your choice arrived. Your edit would then win; nothing covers that.
 
@@ -235,4 +235,56 @@ stateDiagram-v2
   class s3 blue
   class s4 blue
   class s5 teal
+```
+
+## A lost answer: was your edit saved?
+
+`LostAnswer.tla` follows one recipe edit that the server turns down because something else about the recipe changed. The app sends it again on top of the newer version, under the same change ID. The server answers an exact repeat of a request the way it did the first time, and refuses a different one with the same ID. The connection can drop at any moment, the recipe can change elsewhere twice more, and you can take the edit back.
+
+| Rule | In your words |
+|---|---|
+| `SavedIsNotRefused` | The app never says the server turned down a change that the server saved. |
+| `DoneIsSaved` | An edit leaves the queue as done only once the server has it. |
+| `TakenBackIsNotSentAgain` | An edit you took back isn't sent again. |
+
+- `LostAnswer.cfg`: the edit is saved on top of the newer version, if it is still queued, and then sent again. Every rule holds.
+- `LostAnswerBefore.cfg`: it is sent again and the queue keeps the edit as it was. `SavedIsNotRefused` and `TakenBackIsNotSentAgain` break.
+
+`RecipeEditServerTests` takes both paths that broke: `answerLost` and `settledBeforeItIsSentAgain`.
+
+The model leaves out a change elsewhere to the field you edited, which is the clash above, and a sync that comes more than 24 hours after the first, when the server has forgotten its answer. The app then compares the edit with the recipe, as it does for any older version.
+
+```sh
+statechart LostAnswer.tla --config LostAnswer.cfg --view lost-answer-view.mjs --out /tmp/lost-answer
+```
+
+```mermaid
+---
+title: "A recipe edit whose answer is lost"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: done
+    lg1: waiting
+  }
+  class lg0 teal
+  class lg1 blue
+  s0: Your edit waits
+  s1: You took it back
+  s2: Turned down, the recipe is newer
+  s3: Saved, and the phone hasn't heard
+  s4: Your edit is saved
+  [*] --> s0
+  s0 --> s1: you take it back
+  s0 --> s2: the server turns it down
+  s2 --> s0: it is sent again on top of the newer version
+  s2 --> s1: you take it back
+  s0 --> s3: the server saves it
+  s3 --> s4: the phone hears it is saved
+  s3 --> s1: you take it back
+  class s0 blue
+  class s1 teal
+  class s2 blue
+  class s3 blue
+  class s4 teal
 ```
