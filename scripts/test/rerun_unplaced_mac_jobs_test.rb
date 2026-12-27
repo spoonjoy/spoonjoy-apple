@@ -428,7 +428,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal ["511"], requeues(calls)
     assert_equal 1, calls.count([:pause]), "it waits for the queue to drop the stopped entry"
     comment = calls.index { |call| call.first(2) == %w[pr comment] }
-    assert_includes calls[comment].last, "waited over 30 minutes for Ari's Mac"
+    assert_includes calls[comment].last, "waited over 45 minutes for Ari's Mac"
     assert_includes calls[comment].last, RerunUnplacedMacJobs::REQUEUE_MARKER
     reruns = calls.each_index.select { |index| calls[index].first(2) == %w[run rerun] }
     assert_equal 1, reruns.size, "a queue run is never rerun"
