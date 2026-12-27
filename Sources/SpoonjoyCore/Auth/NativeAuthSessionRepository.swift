@@ -124,6 +124,7 @@ public actor NativeAuthSessionRepository {
                 return derivedClientID
             },
             serverBaseURL: serverBaseURL,
+            isChosenServer: isChosenServer,
             refreshLock: refreshLock
         )
     }
@@ -448,7 +449,7 @@ public actor NativeAuthSessionRepository {
         if let revoked = await refreshCoordinator.revokedRefreshToken {
             return revoked
         }
-        return try? await vault.loadSession()?.refreshToken
+        return try? await refreshCoordinator.storedSession()?.refreshToken
     }
 
     /// `clearLocalSession`, but only while the stored session still has `refreshToken`: a sign-in saved since stays.
@@ -460,8 +461,8 @@ public actor NativeAuthSessionRepository {
         appleConnectedOnLastSignIn = false
     }
 
-    /// Signs this device out. The local session and saved client ID are always
-    /// cleared, even when the server revoke fails (offline, outage, or a client ID
+    /// Signs this device out. The local session and saved client ID are cleared
+    /// even when the server revoke fails (offline, outage, or a client ID
     /// the server no longer recognises), so a shared device can always be signed out.
     /// The server revoke is best-effort. A session another server issued is neither sent nor cleared.
     public func revokeAndLogout() async throws {
