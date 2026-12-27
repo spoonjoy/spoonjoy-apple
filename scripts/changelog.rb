@@ -8,7 +8,9 @@
 #   ruby scripts/changelog.rb check-pr --base SHA --head SHA [--labels a,b]
 #                                                          the pull request carries a fragment if it changes the app
 #   ruby scripts/changelog.rb testflight-notes [--since REV]
-#                                                          print TestFlight's What to Test for HEAD (REV defaults to HEAD^)
+#                                                          print What to Test for HEAD, counted from REV (HEAD^ if not given).
+#                                                          The publish counts from the platform's last build instead:
+#                                                          scripts/verify-testflight-release-candidate.rb
 #   ruby scripts/changelog.rb retire [--ios REV] [--mac REV]
 #                                                          delete each tale that is live on every platform it is for.
 #                                                          REV is the commit of that platform's live build. The App
@@ -74,8 +76,7 @@ begin
       exit 1
     end
   when "testflight-notes"
-    added = name_status(options[:since], "HEAD").select { |status, path| %w[A M].include?(status) && Changelog.fragment_path?(path) }
-                                               .map { |_, path| File.basename(path, ".md") }
+    added = Changelog.added_slugs(git("diff", "--name-status", "--no-renames", options[:since], "HEAD"))
     subject = options[:subject] || git("log", "-1", "--format=%s", "HEAD").strip
     puts Changelog.testflight_notes(Changelog.load!(DIR), added_slugs: added, subject: subject)
   when "retire"

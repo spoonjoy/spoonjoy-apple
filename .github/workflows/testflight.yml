@@ -26,7 +26,7 @@ on:
         required: false
         type: string
       rollback_notes:
-        description: Fresh TestFlight notes for a rollback whose evidence predates note artifacts
+        description: What to Test for a rollback to an older commit, which needs one. Say what the build goes back to
         required: false
         type: string
       build_number:
@@ -38,6 +38,8 @@ permissions:
   actions: read
   checks: read
   contents: read
+  # The last build of each platform, which What to Test counts from.
+  deployments: read
 
 concurrency:
   group: spoonjoy-testflight-internal
@@ -106,6 +108,11 @@ jobs:
           }
           if [[ "$ALLOW_ROLLBACK" == "true" && -z "${ROLLBACK_REASON//[[:space:]]/}" ]]; then
             echo "rollback_reason is required when allow_rollback is true." >&2
+            exit 1
+          fi
+          # Said here, before Feel and a wait for a Mac.
+          if [[ "$ALLOW_ROLLBACK" == "true" && -z "${ROLLBACK_NOTES//[[:space:]]/}" ]]; then
+            echo "rollback_notes is required when allow_rollback is true: tell testers what the build goes back to." >&2
             exit 1
           fi
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
@@ -178,6 +185,7 @@ jobs:
           ../scripts/verify-testflight-release-candidate.rb \
             --source-sha "$SOURCE_SHA" \
             --repository "$GITHUB_REPOSITORY" \
+            --platform ios \
             --allow-rollback "$ALLOW_ROLLBACK" \
             --superseded-ok "$SUPERSEDED_OK" \
             --rollback-reason "$ROLLBACK_REASON" \
@@ -444,6 +452,7 @@ jobs:
           ../scripts/verify-testflight-release-candidate.rb \
             --source-sha "$SOURCE_SHA" \
             --repository "$GITHUB_REPOSITORY" \
+            --platform mac \
             --allow-rollback "$ALLOW_ROLLBACK" \
             --superseded-ok "$SUPERSEDED_OK" \
             --rollback-reason "$ROLLBACK_REASON" \
