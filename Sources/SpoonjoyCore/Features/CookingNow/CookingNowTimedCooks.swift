@@ -34,6 +34,29 @@ extension CookingNowBoard {
         return Dictionary(rings, uniquingKeysWith: max)
     }
 
+    /// The fully checked cooks that a list just read from the server leaves out before their 30 minutes there are up: they
+    /// were finished, cleared or logged on another device, so their timers here no longer hold them. The server counts
+    /// from the last check and says when that ends in `previous`, the list read before; without it, the count starts at
+    /// the cook's last change here, which a page turned since the last check makes a little late.
+    public static func endedElsewhere(
+        previous: [CookingNowEntry],
+        fetched: [CookingNowEntry],
+        fetchedAt: Date,
+        local: [CookingNowEntry],
+        progress: [String: CookModeProgress]
+    ) -> Set<String> {
+        let listed = Set(fetched.map(\.recipeID))
+        return Set(local.filter { entry in
+            guard entry.isEverythingChecked, !listed.contains(entry.recipeID),
+                  let changedAt = progress[entry.recipeID].flatMap({ date($0.updatedAt) }),
+                  changedAt <= fetchedAt.addingTimeInterval(-pushAllowance) else {
+                return false
+            }
+            let expiry = previous.first { $0.recipeID == entry.recipeID && $0.isEverythingChecked }?.expiresAt
+            return fetchedAt < (expiry.flatMap { $0 > changedAt ? $0 : nil } ?? changedAt.addingTimeInterval(finishedInterval))
+        }.map(\.recipeID))
+    }
+
     /// The timed cooks the server has nothing to list for: it lists a cook once something is checked or its step is past
     /// the first, and knows neither its timers nor its done marks.
     public static func timerOnlyCooks(_ timedCooks: [String: Date], progress: [String: CookModeProgress]) -> Set<String> {
