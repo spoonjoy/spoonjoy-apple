@@ -184,6 +184,20 @@ struct MealPlanStoreTests {
         }
     }
 
+    @Test("the sync other parts of the app start sends a waiting change to the plan")
+    func outsideSync() async throws {
+        try await Self.withStore { store, server, _ in
+            await server.plan("curry", on: Self.today.text)
+            await Self.sync(store)
+            let removal = NativeQueuedMutation.planRemoveEntry(id: "curry", clientMutationID: "cm_remove", createdAt: Self.createdAt)
+            _ = try await store.queueMutations([removal], drainImmediately: false)
+            #expect(await server.ids() == ["curry"])
+
+            _ = try await store.syncTriggerCoordinator.handle(.foreground)
+            #expect(await server.ids().isEmpty)
+        }
+    }
+
     @Test("taking off a refused meal discards it, and any other meal is removed on the server")
     func removing() async throws {
         try await Self.withStore { store, server, _ in

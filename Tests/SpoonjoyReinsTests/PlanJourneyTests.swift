@@ -38,7 +38,7 @@ struct PlanJourney {
                 meals(screen, on: today.text).map { $0["title"] } == ["Journey Stew"]
             })
             #expect(meals(app.screen, on: today.text)[0]["amount"] == "Serves 4")
-            #expect(app.screen.state["shopping"] == "Add 1 meal to the list")
+            #expect(app.screen.state["shopping"] == "Add 1 meal to your shopping list")
 
             // Shopping offline waits, and says so on the meal and in place of the button.
             try await app.journey.do("shop", until: { $0.state["shopping"] == "These meals go on your list when you're online" })
