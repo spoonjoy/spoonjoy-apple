@@ -5394,11 +5394,12 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 case .success(let revision, let idRemaps, let addedItems, let planShop, let saved, let savedAt):
                     planShopAnswers[mutation.clientMutationID] = planShop
                     drainedClientMutationIDs.append(mutation.clientMutationID)
+                    let accepted = (saved.map(mutation.replacingRecipeEdit) ?? mutation)
+                        .recordingIDRemaps(idRemaps)
+                        .recordingAddedShoppingItems(addedItems)
                     // A downloaded recipe that already has the edit can have newer values too, so the edit isn't written over it.
                     if await !downloadedRecipe(changedBy: mutation, isAtLeast: savedAt) {
-                        drainedMutations.append(
-                            (saved.map(mutation.replacingRecipeEdit) ?? mutation).recordingIDRemaps(idRemaps).recordingAddedShoppingItems(addedItems)
-                        )
+                        drainedMutations.append(accepted)
                     }
                     for remap in idRemaps {
                         idReplacements[remap.localID] = remap.serverID
@@ -5408,9 +5409,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     let acceptedClientMutationID = mutation.clientMutationID
                     let replacementsSoFar = idReplacements
                     try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
-                        NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.compactMap { queued in
-                            queued.clientMutationID == acceptedClientMutationID ? nil : queued.replacingResourceIDs(replacementsSoFar)
-                        }))
+                        NativeQueueUpdate(
+                            queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.compactMap { queued in
+                                queued.clientMutationID == acceptedClientMutationID ? nil : queued.replacingResourceIDs(replacementsSoFar)
+                            }),
+                            // In the same save, so an item never leaves the screen if the app quits before this sync ends.
+                            upsertingCachedRecords: try HouseholdSync.cachedRecord(applyingSent: accepted, in: snapshot).map { [$0] } ?? []
+                        )
                     }
                     if case .tombstone(let token)? = revision {
                         try await store.appendTombstone(mutation.tombstone(token: token, at: clock()))
@@ -5997,9 +6002,6 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             if changed != saved {
                 cachePatch.upserting.append(try .savedRecipes(changed))
             }
-        }
-        if let households = try HouseholdSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
-            cachePatch.upserting.append(households)
         }
         return cachePatch
     }
