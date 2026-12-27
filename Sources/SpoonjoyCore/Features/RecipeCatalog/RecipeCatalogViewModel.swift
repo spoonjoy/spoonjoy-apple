@@ -174,8 +174,9 @@ public struct RecipeCatalogState: Equatable, Sendable {
         self.init(repository: repository, initialState: Self.state(from: page, now: now()), now: now)
     }
 
-    public func load(query: String?, limit: Int = 48, cursor: PaginationCursor? = nil) async throws {
-        let request = RecipeCatalogListRequest(query: query, limit: limit, cursor: cursor)
+    /// Loads as many recipes as the list now has room for, unless told otherwise.
+    public func load(query: String?, limit: Int? = nil, cursor: PaginationCursor? = nil) async throws {
+        let request = RecipeCatalogListRequest(query: query, limit: limit ?? state.limit, cursor: cursor)
         let page = try await repository.listRecipes(request: request)
         state = Self.state(from: page, now: now())
     }
