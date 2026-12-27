@@ -157,7 +157,7 @@ struct OrganizerStoreTests {
         }
     }
 
-    private static func store(_ directory: URL, _ transport: OrganizerSyncTransport, _ saved: (any NativeSyncStore)? = nil) async throws -> NativeLiveAppStore {
+    static func store(_ directory: URL, _ transport: any NativeSyncTransport, _ saved: (any NativeSyncStore)? = nil) async throws -> NativeLiveAppStore {
         let vault = InMemoryTokenVault()
         try await vault.saveClientID("client_live")
         try await vault.saveSession(try AuthSession(

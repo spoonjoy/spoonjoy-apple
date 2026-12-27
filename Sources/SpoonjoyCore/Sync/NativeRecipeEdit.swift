@@ -1,7 +1,7 @@
 import Foundation
 
 /// A recipe field the editor changes with `PATCH /api/v1/recipes/{id}`.
-public enum NativeRecipeEditField: String, CaseIterable, Equatable, Sendable {
+public enum NativeRecipeEditField: String, CaseIterable, Codable, Equatable, Sendable {
     case title
     case description
     case servings
@@ -18,7 +18,7 @@ public enum NativeRecipeEditField: String, CaseIterable, Equatable, Sendable {
 
 /// A recipe's editable fields, as one version of the recipe has them. Values are trimmed, and an empty
 /// description or servings is `nil`, the way the editor sends them.
-public struct NativeRecipeFields: Equatable, Sendable {
+public struct NativeRecipeFields: Codable, Equatable, Sendable {
     public let title: String
     public let description: String?
     public let servings: String?
@@ -48,7 +48,7 @@ public struct NativeRecipeFields: Equatable, Sendable {
 }
 
 /// One field the cook changed: the value they gave it and the value they changed it from.
-public struct NativeRecipeFieldChange: Equatable, Sendable {
+public struct NativeRecipeFieldChange: Codable, Equatable, Sendable {
     public let field: NativeRecipeEditField
     public let value: String?
     /// The value the edit started from, or `nil` when it is not known (an edit queued by an earlier version
@@ -63,7 +63,7 @@ public struct NativeRecipeFieldChange: Equatable, Sendable {
 }
 
 /// The value a field had when the edit started. A wrapper, because that value can itself be `nil`.
-public struct NativeRecipeFieldBase: Equatable, Sendable {
+public struct NativeRecipeFieldBase: Codable, Equatable, Sendable {
     public let value: String?
 
     public init(_ value: String?) {
@@ -129,7 +129,7 @@ public struct NativeRecipeEdit: Equatable, Sendable {
 }
 
 /// The recipe as the server has it now, read from a `409 edit_conflict` answer.
-public struct NativeRecipeServerVersion: Equatable, Sendable {
+public struct NativeRecipeServerVersion: Codable, Equatable, Sendable {
     public let fields: NativeRecipeFields
     public let updatedAt: String
 
@@ -188,8 +188,8 @@ public enum NativeRecipeEditChoice: Equatable, Sendable {
 
 /// An edit held because the recipe was changed elsewhere in a field the edit changes too. It names each
 /// such field with both values, so the cook can choose, and nothing is overwritten without that choice.
-public struct NativeRecipeEditConflict: Equatable, Sendable {
-    public struct Field: Equatable, Sendable {
+public struct NativeRecipeEditConflict: Codable, Equatable, Sendable {
+    public struct Field: Codable, Equatable, Sendable {
         public let field: NativeRecipeEditField
         public let mine: String?
         public let theirs: String?
