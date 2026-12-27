@@ -83,15 +83,20 @@ jobs:
           mac_state() { echo "$(date -u +%T) Mac: load $(sysctl -n vm.loadavg), swap $(sysctl -n vm.swapusage)"; ps -Aro %cpu,rss,comm | sed -n 1,6p; }
 
           smoke() {
-            local family="$1" device="$RUNNER_TEMP/sim-${1// /-}" udid launch started out="$RUNNER_TEMP/smoke-out"
+            local family="$1" device="$RUNNER_TEMP/sim-${1// /-}" udid launch started calm=0 out="$RUNNER_TEMP/smoke-out"
             mac_state
             .github/scripts/create-and-boot-simulator.sh "$family" "launch-smoke-${family// /-}" "$device" || fail "$family: no simulator"
             udid="$(cat "$device")"
             # A new simulator's first-day jobs (indexing, widgets, photo analysis) can keep 3 cores busy for longer than the
             # launches take (#269). Ouro UI for Apple's script removes them, then waits for the Mac to calm down.
-            limit 1200 python3 -c 'import runpy, sys; kit = runpy.run_path(sys.argv[1]); kit["quiet"](*sys.argv[2:]); kit["settle"]("after booting " + sys.argv[2], alone=True)' \
-              "$RUNNER_TEMP/smoke-dd/SourcePackages/checkouts/ouro-ui-apple/scripts/two-phones.py" "$family" "$udid" \
-              || echo "::warning::$family: the simulator's first-day jobs may still be running"
+            # Running out of time only slows what follows. Anything else means the script is broken, and says so (#690).
+            limit 1200 python3 -I .github/scripts/calm-new-simulator.py \
+              "$RUNNER_TEMP/smoke-dd/SourcePackages/checkouts/ouro-ui-apple/scripts" "$family" "$udid" || calm=$?
+            case $calm in
+              0) ;;
+              142) echo "::warning::$family: the simulator's first-day jobs may still be running" ;;
+              *) fail "$family: could not stop the simulator's first-day jobs, so its launches would prove nothing" ;;
+            esac
             limit 180 xcrun simctl install "$udid" "$app" || fail "$family: Spoonjoy did not install"
             started="$(date '+%F %T')"
             for launch in 1 2 3; do

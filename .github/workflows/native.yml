@@ -236,6 +236,9 @@ jobs:
           ruby scripts/check-search-capture-settings-surfaces.rb
       - name: Check journey house rules
         run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
+      - name: Check that launch smoke can still use Ouro UI for Apple's simulator script
+        # Launch smoke runs only after the merge, so a script that moved would be found once a build is waiting on it (#690).
+        run: python3 -I .github/scripts/calm-new-simulator.py --check .build/checkouts/ouro-ui-apple/scripts
       - name: Generate AASA validation or blocker artifact
         run: ruby scripts/validate-aasa.rb --artifact-root "$RUNNER_TEMP/aasa"
       - name: Run native scenario verifier
