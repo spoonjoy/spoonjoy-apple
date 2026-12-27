@@ -37,11 +37,6 @@ extension MealPlanDay {
 /// The Plan tab: a week's meals by day, planned, moved and taken off here, with the week's ingredients one button away
 /// from the shopping list.
 struct MealPlanView: View {
-    private enum ReadFailure {
-        case offline
-        case failed
-    }
-
     let showing: MealPlanDay?
     let contentState: NativeShellContentState
     let planner: MealPlanner
@@ -50,7 +45,7 @@ struct MealPlanView: View {
     let openRecipe: (String) -> Void
 
     @State private var today = MealPlanDay.current
-    @State private var readFailure: ReadFailure?
+    @State private var readFailure: MealPlanReadFailure?
     /// The last trip to the shopping list: being sent, or what it came to until something else is planned.
     @State private var shopTrip: MealPlanShopTrip?
     @State private var changeFailure: String?
@@ -69,7 +64,11 @@ struct MealPlanView: View {
             if !usesCompactNavigation || dynamicTypeSize.isAccessibilitySize {
                 KitchenTableHeader(title: "Plan", hidesTitleInCompactNavigation: true) { EmptyView() }
             }
-            weekBar(week)
+            // With no planner on the server there is no week to show, only meals that were planned here before it was known.
+            let showsWeek = canPlan || week.schedule.contains { !$0.meals.isEmpty }
+            if showsWeek {
+                weekBar(week)
+            }
             VStack(alignment: .leading, spacing: 12) {
                 refusals(week)
                 if let changeFailure {
@@ -78,12 +77,16 @@ struct MealPlanView: View {
                 if case .failed(let message) = shopOutcome {
                     problem(message)
                 }
-                if !week.isRead {
+                if !week.isRead || !canPlan {
                     readState(week)
                 }
-                shopping(week)
+                if canPlan {
+                    shopping(week)
+                }
             }
-            schedule(week)
+            if showsWeek {
+                schedule(week)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("plan.root")
@@ -147,6 +150,10 @@ struct MealPlanView: View {
         }
     }
 
+    private var canPlan: Bool {
+        readFailure != .noPlanner
+    }
+
     private var isWide: Bool {
         width >= 760 && !dynamicTypeSize.isAccessibilitySize
     }
@@ -199,7 +206,10 @@ struct MealPlanView: View {
         switch readFailure {
         case .offline:
             quietLine("Connect to see this week", systemImage: "wifi.slash")
-        case .failed:
+        case .noPlanner:
+            quietLine(MealPlanReadFailure.noPlanner.message, systemImage: "calendar")
+                .accessibilityIdentifier("plan.noPlanner")
+        case .failed, .signedOut:
             VStack(alignment: .leading, spacing: 4) {
                 problem("Couldn't get this week.")
                 Button("Try again") { Task { await read(week.days) } }
@@ -348,16 +358,18 @@ struct MealPlanView: View {
             ForEach(day.meals) { meal in
                 row(meal)
             }
-            Button { planner.sheet = .add(day.day) } label: {
-                Label("Plan a meal", systemImage: "plus")
-                    .font(KitchenTableTheme.control)
-                    .foregroundStyle(KitchenTableTheme.brass)
-                    .frame(minHeight: KitchenTableTheme.minimumTouchTarget)
-                    .contentShape(Rectangle())
+            if canPlan {
+                Button { planner.sheet = .add(day.day) } label: {
+                    Label("Plan a meal", systemImage: "plus")
+                        .font(KitchenTableTheme.control)
+                        .foregroundStyle(KitchenTableTheme.brass)
+                        .frame(minHeight: KitchenTableTheme.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Plan a meal for \(day.name)")
+                .accessibilityIdentifier("plan.add.\(day.id)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Plan a meal for \(day.name)")
-            .accessibilityIdentifier("plan.add.\(day.id)")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("plan.day.\(day.id)")
@@ -522,18 +534,18 @@ struct MealPlanView: View {
     }
 
     private func read(_ days: MealPlanDays) async {
-        readFailure = nil
+        if canPlan {
+            // A server without a planner is asked again, but the page doesn't blink back to an empty week meanwhile.
+            readFailure = nil
+        }
         do {
             try await actions.refresh(days)
+            readFailure = nil
         } catch {
             guard !Task.isCancelled else {
                 return
             }
-            switch (error as? APITransportError)?.kind {
-            case .cancelled: break
-            case .offline: readFailure = .offline
-            default: readFailure = .failed
-            }
+            readFailure = MealPlanReadFailure(error)
         }
     }
 }
