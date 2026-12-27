@@ -131,11 +131,14 @@ public struct ShoppingChangeFailure: Equatable, Sendable {
         (title, message, canRetry) = (failure.title, failure.message, failure.canRetry)
     }
 
-    /// What another screen, or Siri, says when something couldn't be added to the list.
-    public static func awayFromList(_ error: any Error) -> String {
-        error as? ShoppingMutationCoordinatorError == .unsaved
-            ? "It's on your shopping list but not saved yet. Open the list and choose Retry before you close Spoonjoy."
-            : "Couldn't update your shopping list. \(ChangeFailure.tryAgain)"
+    /// What another screen, or Siri, says about an add the list shows but couldn't save. True until it is saved.
+    public static let unsavedAwayFromList = "It's on your shopping list but not saved yet. Open the list and choose Retry before you close Spoonjoy."
+
+    /// What another screen says when something couldn't be added to the list.
+    public static func awayFromList(_ action: ShoppingSurfaceAction, recipeTitle: String? = nil, error: any Error) -> String {
+        if error as? ShoppingMutationCoordinatorError == .unsaved { return unsavedAwayFromList }
+        let failure = ShoppingChangeFailure(action, in: nil, recipeTitle: recipeTitle, error: error)
+        return "\(failure.title). \(failure.message)"
     }
 
     /// Whether starting `other` takes this failure's place: another change to the same item, or the same add or clear.

@@ -2470,8 +2470,10 @@ struct ShoppingMutationCoordinatorTests {
         await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await coordinator.retryCurrentRecovery() }
         #expect(writes == 2)
         #expect(feedback?.retryIntent == .persistAlreadyAppliedBatch(["cm_mint"]))
+        #expect(feedback?.isUnsaved == true)
         #expect(try await coordinator.retryCurrentRecovery() == .queuedForSync)
         #expect(feedback?.title == "Couldn't add sage")
+        #expect(feedback?.isUnsaved == false)
     }
 
     @MainActor
@@ -2519,8 +2521,8 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
-    @Test("going offline saves every change except those that must follow one waiting on Retry")
-    func offlineSavesWhatItCan() async throws {
+    @Test("going offline saves every change except those that must follow one waiting on Retry", arguments: ["add", "recipe", "clear"])
+    func offlineSavesWhatItCan(held: String) async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
         var visible = baseline
         var writes = 0
@@ -2540,20 +2542,36 @@ struct ShoppingMutationCoordinatorTests {
         defer { limit.cancel() }
         #expect(try await coordinator.submit(addPlan("mint", to: baseline)) == .recovering)
         let now = viewModel(visible)
+        let holding: ShoppingSurfaceAction = switch held {
+        case "add": .addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_held")
+        case "recipe": .addRecipeIngredients(
+            recipeID: "recipe_tea",
+            scaleFactor: 1,
+            recipeIngredients: [
+                RecipeIngredient(id: "ingredient_mint", name: "mint", quantity: 1, unit: "bunch"),
+                RecipeIngredient(id: "ingredient_flour", name: "flour", quantity: 1, unit: "cup"),
+            ],
+            clientMutationID: "cm_held"
+        )
+        default: .clearCompleted(clientMutationID: "cm_held", confirmation: .confirmed)
+        }
+        let holdingPlan = try now.plan(holding)
+        // The flour is only on the list once the recipe that adds it is; the other changes hold back any later one.
+        let after = viewModel(try #require(holdingPlan.updatedShoppingList))
+        let laterItemID = after.shoppingList?.activeItems.first { $0.name == "flour" }?.id ?? "item_lemons"
         let plans = try [
             now.plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_lemons")),
             now.plan(.setItemChecked(itemID: "item_local_cm_mint", checked: true, clientMutationID: "cm_check_mint")),
             addPlan("sage", to: visible),
-            now.plan(.addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_more_mint")),
-            now.plan(.clearCompleted(clientMutationID: "cm_clear", confirmation: .confirmed)),
-            addPlan("basil", to: visible),
+            holdingPlan,
+            after.plan(.setItemChecked(itemID: laterItemID, checked: true, clientMutationID: "cm_later")),
         ]
         let changes = plans.map { plan in Task { try await coordinator.submit(plan) } }
         #expect(try await changes[0].value == .queuedForSync)
         #expect(try await changes[2].value == .queuedForSync)
         #expect(saved == ["cm_lemons", "cm_sage"])
         coordinator.resetScope()
-        for index in [1, 3, 4, 5] {
+        for index in [1, 3, 4] {
             await #expect(throws: CancellationError.self) { try await changes[index].value }
         }
     }

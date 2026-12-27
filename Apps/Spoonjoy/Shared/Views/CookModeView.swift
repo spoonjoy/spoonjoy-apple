@@ -111,6 +111,7 @@ struct CookModeView: View {
 #endif
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    @Environment(\.hasUnsavedShoppingChanges) private var hasUnsavedShoppingChanges
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var accessibilityVoiceOverEnabled
     @Environment(\.openURL) private var openURL
@@ -226,6 +227,11 @@ struct CookModeView: View {
                 return
             }
             progress = progress.applyingSyncProgress(incoming.syncProgress, updatedAt: incoming.updatedAt)
+        }
+        .onChange(of: hasUnsavedShoppingChanges, initial: true) { _, isUnsaved in
+            if !isUnsaved, shoppingErrorMessage == ShoppingChangeFailure.unsavedAwayFromList {
+                shoppingErrorMessage = nil
+            }
         }
         .keepsScreenAwake()
         .onAppear {
@@ -1201,7 +1207,7 @@ struct CookModeView: View {
                 shoppingErrorMessage = nil
             } catch {
                 shoppingStatusMessage = nil
-                shoppingErrorMessage = ShoppingChangeFailure.awayFromList(error)
+                shoppingErrorMessage = ShoppingChangeFailure.awayFromList(action, recipeTitle: recipe.title, error: error)
             }
         }
     }
