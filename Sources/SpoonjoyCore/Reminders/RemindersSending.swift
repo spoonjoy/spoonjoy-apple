@@ -200,6 +200,6 @@ public final class SpoonjoyRemindersSender {
     private func fail() {
         pending = nil
         phase = .idle
-        errorMessage = "Could not send to Reminders."
+        errorMessage = "Couldn't send to Reminders. Try again in a moment."
     }
 }

@@ -1223,6 +1223,13 @@ struct ShoppingSurfaceParityTests {
         )
         #expect(queuedForm.actionStatusMessage == "Saved for sync")
         #expect(queuedForm.actionFailure == nil)
+
+        // Nothing says the item is on the list yet, so the form doesn't either.
+        var unconfirmedForm = ShoppingAddItemFormState(itemName: "Salt")
+        await unconfirmedForm.submit(viewModel: viewModel, clientMutationID: "cm_form_unconfirmed", actionDidPlan: { _ in .recovering })
+        #expect(unconfirmedForm.actionStatusMessage == nil)
+        #expect(unconfirmedForm.actionFailure == nil)
+        #expect(unconfirmedForm.itemName.isEmpty)
         #expect(acceptedPlans.last?.updatedShoppingList?.item(id: "item_local_cm_form_queued")?.quantity == nil)
     }
 

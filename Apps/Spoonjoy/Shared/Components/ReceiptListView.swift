@@ -7,10 +7,10 @@ struct ReceiptListView<FailureBanner: View>: View {
     let pendingItemIDs: Set<String>
     let setChecked: (ShoppingListItem, Bool) -> Void
     let deleteItem: (ShoppingListItem) -> Void
-    /// The item whose change failed. Its banner opens above the row, where the row just was, so it is on screen even
+    /// The items whose change failed. A banner opens above its row, where the row just was, so it is on screen even
     /// when the row is the last one showing.
-    let failedItemID: String?
-    let failureBanner: () -> FailureBanner
+    let failedItemIDs: Set<String>
+    let failureBanner: (String) -> FailureBanner
     /// The list's measured content height. The page scrolls the list, so the list is as tall as its rows and never
     /// scrolls inside itself, where its last rows sat under the dock out of the page's reach. Until the first layout
     /// reports a height, `estimatedHeight` stands in.
@@ -21,14 +21,14 @@ struct ReceiptListView<FailureBanner: View>: View {
         pendingItemIDs: Set<String> = [],
         setChecked: @escaping (ShoppingListItem, Bool) -> Void,
         deleteItem: @escaping (ShoppingListItem) -> Void = { _ in },
-        failedItemID: String? = nil,
-        @ViewBuilder failureBanner: @escaping () -> FailureBanner
+        failedItemIDs: Set<String> = [],
+        @ViewBuilder failureBanner: @escaping (String) -> FailureBanner
     ) {
         self.sections = sections
         self.pendingItemIDs = pendingItemIDs
         self.setChecked = setChecked
         self.deleteItem = deleteItem
-        self.failedItemID = failedItemID
+        self.failedItemIDs = failedItemIDs
         self.failureBanner = failureBanner
     }
 
@@ -38,8 +38,8 @@ struct ReceiptListView<FailureBanner: View>: View {
                 Section {
                     ForEach(section.items) { presentationItem in
                         let item = presentationItem.item
-                        if item.id == failedItemID {
-                            failureBanner()
+                        if failedItemIDs.contains(item.id) {
+                            failureBanner(item.id)
                                 .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(KitchenTableTheme.page)

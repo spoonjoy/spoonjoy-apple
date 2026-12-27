@@ -63,7 +63,7 @@ public struct RecipeSaveFailure: Equatable, Sendable {
         case .fork, .deleteRecipe:
             return nil
         }
-        let gone = row == .saved ? "The recipe was deleted or is no longer shared with you." : "The recipe or the cookbook is no longer there."
+        let gone = row == .saved ? "The recipe was deleted or is no longer shared with you." : "The recipe or the cookbook is no longer there. Open the recipe again to check."
         let failure = ChangeFailure(title, reason: reason, error: error, gone: gone)
         self.title = failure.title
         message = failure.message
