@@ -192,6 +192,14 @@ struct RecipeOrganizeSendTests {
         try .recipeOrganize(recipeID: recipeID, clientMutationID: "cm_organize", change: RecipeOrganizerChange(added: added, removed: removed), createdAt: "2026-12-26T00:00:00.000Z")
     }
 
+    /// `mutation` as this build reads it when it was saved by one that knows a kind of name this one doesn't.
+    static func unreadable(_ mutation: NativeQueuedMutation) throws -> NativeQueuedMutation {
+        let saved = try #require(String(data: JSONEncoder().encode(mutation), encoding: .utf8))
+        let newer = saved.replacingOccurrences(of: #""kind":"tag""#, with: #""kind":"season""#)
+        #expect(newer != saved)
+        return try JSONDecoder().decode(NativeQueuedMutation.self, from: Data(newer.utf8))
+    }
+
     static func send(_ mutation: NativeQueuedMutation, to server: OrganizerServer) async throws -> NativeSyncMutationResult {
         try await URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: server))
             .send(mutation, configuration: APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_access"))
@@ -292,12 +300,7 @@ struct RecipeOrganizeSendTests {
 
     @Test("a saved change that lost what it changes is held, and the changes behind it still go")
     func damagedChange() async throws {
-        let saved = try JSONEncoder().encode(Self.mutation(added: [Fixture.weeknight]))
-        var fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
-        var values = try #require(fields["kind"] as? [String: Any])
-        #expect(values.removeValue(forKey: "organizerChange") != nil)
-        fields["kind"] = values
-        let damaged = try JSONDecoder().decode(NativeQueuedMutation.self, from: JSONSerialization.data(withJSONObject: fields))
+        let damaged = try Self.unreadable(Self.mutation(added: [Fixture.weeknight]))
         let server = OrganizerServer(states: [Fixture.kitchen])
         let behind = try NativeQueuedMutation.recipeOrganize(
             recipeID: "toast", clientMutationID: "cm_behind", change: RecipeOrganizerChange(added: [Fixture.soup], removed: []), createdAt: "2026-12-26T00:00:01.000Z"
