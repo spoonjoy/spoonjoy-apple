@@ -23,12 +23,15 @@ public struct HouseholdAnswer: Decodable, Equatable, Sendable {
     public let joined: Bool?
     /// The list just made.
     public let listID: String?
+    /// The item just added.
+    let itemID: String?
 
     private enum CodingKeys: String, CodingKey {
         case household
         case invite
         case joined
         case listID = "listId"
+        case itemID = "itemId"
     }
 }
 
