@@ -380,6 +380,12 @@ struct DraftsBeforeFirstSyncTests {
         let sameStep = try Self.cook("soup", minutesIn: 5, done: "step_1")
         #expect(open.following(sameStep).completedStepIDs == ["step_1"])
 
+        // Finished in another window: the cook here starts over with nothing done.
+        let cooking = try Self.cook("soup", done: "step_1", step: "step_2")
+        let over = cooking.following(cooking.finishing(at: Self.stamp(6)))
+        #expect(over.completedStepIDs.isEmpty)
+        #expect(over.activeStepIndex == 0)
+
         // The recipe gained a step at the front since the older cook, which stays on the step it was at.
         let longer = CookModeProgress(recipeID: "soup", stepIDs: ["step_0", "step_1", "step_2"], startedAt: Self.stamp(5))
         #expect(older.continued(by: longer).currentStepID == "step_2")
