@@ -24,7 +24,8 @@ concurrency:
 # with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job picks it (it waits behind one run there, a merge-queue run behind two),
-# and on hosted xcode-27 otherwise. A merge-queue run that finds no run ahead of it there sends its Swift jobs too. This repository is public: the pick sends only the merge queue, main
+# and on hosted xcode-27 otherwise, except that a pull request's skips instead and leaves the build to the merge queue: those
+# builds took the Macs TestFlight needs (#739). A merge-queue run that finds no run ahead of it there sends its Swift jobs too. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
@@ -331,8 +332,9 @@ jobs:
     # A draft pull request skips App bundle, so drafts never
     # hold a Mac for the 15-20 min App bundle. A skipped check can't merge a draft, and ready_for_review
     # reruns Native on the same commit with App bundle. Re-running an old draft run replays draft: true, so it skips again.
+    # So does a pull request with no room on the local Mac ('queue'): the merge queue builds the commit that merges.
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
-    if: ${{ !cancelled() && needs.mac-runner.outputs.mac != 'tested' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && !contains(fromJSON('["tested", "queue"]'), needs.mac-runner.outputs.mac) && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
     timeout-minutes: 45 # 32 minutes once, on Ari's Mac at a load of 85 to 190
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
@@ -364,11 +366,9 @@ jobs:
           set -euo pipefail
           ios_build_log="$RUNNER_TEMP/xcode-ios-build.log"
           macos_build_log="$RUNNER_TEMP/xcode-macos-build.log"
-          # On a pull request the same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise
-          # build only in the Journeys job on main (#532). The merge queue and main keep `build`.
-          ios_action="build"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then ios_action="build-for-testing -only-testing:SpoonjoyJourneys"; fi
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS $ios_action 2>&1 | tee "$ios_build_log"
+          # The same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise build only in the
+          # Journeys job on main (#532).
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys 2>&1 | tee "$ios_build_log"
           ruby scripts/fail-on-warning.rb --log "$ios_build_log"
           xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_build_log"
           ruby scripts/fail-on-warning.rb --log "$macos_build_log"

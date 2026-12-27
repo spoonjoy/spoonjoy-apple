@@ -288,6 +288,14 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     refute reran.(run_main(jobs: [unplaced_job], run: run, head: "newer").last), "it would cancel the newer commit's checks"
   end
 
+  # Two of main's old runs, rerun at 19:03Z on 2026-12-27, held places in the xcode-27 line TestFlight was waiting in.
+  def test_reruns_mains_run_only_for_its_newest_commit
+    run = { "event" => "push", "run_attempt" => 1, "head_sha" => "abc", "head_branch" => "main" }
+    reran = ->(calls) { calls.any? { |call| call.first(2) == %w[run rerun] } }
+    assert reran.(run_main(jobs: [unplaced_job], run: run, head: "abc").last)
+    refute reran.(run_main(jobs: [unplaced_job], run: run, head: "newer").last), "nothing ships from it now"
+  end
+
   def test_counts_earlier_requeues_toward_the_attempt_limit
     marker = RerunUnplacedMacJobs::REQUEUE_MARKER
     out, calls = run_main(jobs: [unplaced_job], comments: ["Put back. #{marker}", "lgtm"])

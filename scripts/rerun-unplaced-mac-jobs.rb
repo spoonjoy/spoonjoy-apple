@@ -229,7 +229,7 @@ module RerunUnplacedMacJobs
     puts "#{action}: #{reason}"
     if action == :rerun
       # Rerunning an old commit's run would cancel the checks of a newer one.
-      return puts("not rerun: its pull request closed or has a newer commit") if run["event"] == "pull_request" && !pull_request_open?(repo, run)
+      return puts("not rerun: its pull request closed, or there is a newer commit") if %w[pull_request push].include?(run["event"]) && !newest?(repo, run)
 
       return puts("not rerun: main has a newer commit, or another TestFlight run is waiting") if run["display_title"].to_s.start_with?("TestFlight ") && !testflight_turn?(repo, run)
 

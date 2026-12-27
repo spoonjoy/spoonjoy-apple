@@ -40,7 +40,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: spoonjoy-testflight-internal
+  # GitHub keeps one run waiting and cancels it for a newer one. A Native run that didn't pass also starts a run here, which
+  # publishes nothing, so it stays out of the line: on 2026-12-27 two of them cancelled main's newest waiting build (#739).
+  group: spoonjoy-testflight-internal${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && format('-nothing-to-publish-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 # apple-distribution-kit asks who wanted each action that other people see, and logs the answer.
