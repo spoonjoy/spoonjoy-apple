@@ -4,6 +4,7 @@
 # names the spoonjoy-v2 commit they were taken from.
 #
 #   ruby scripts/v2-copies.rb check    # fail if a copy differs from the file at that commit
+#   ruby scripts/v2-copies.rb restore  # put every copy back as it is at that commit
 #   ruby scripts/v2-copies.rb update   # take every copy, and the commit, from spoonjoy-v2's main
 #   ruby scripts/v2-copies.rb news     # open an issue when spoonjoy-v2's main has something newer; close it when not
 #
@@ -25,12 +26,14 @@ class V2Copies
     "check-v2-ingredient-aisles.rb" => "test/fixtures/native-contracts/ingredient-aisles.json",
     "check-v2-cook-auto-timer.rb" => "test/fixtures/native-contracts/cook-auto-timer.json"
   }.freeze
+  # What the comparing scripts exit with when a copy differs. A script that breaks exits 1, and is never news.
+  DIFFERS = 3
   TITLE = "spoonjoy-v2 has newer API recordings or contracts to bring over"
   LABEL = "v2-recordings"
 
   def self.run(script, *args)
     out, status = Open3.capture2e(RbConfig.ruby, File.join(ROOT, "scripts", script), *args)
-    [out, status.success?]
+    [out, status.exitstatus]
   end
 
   def initialize(run: self.class.method(:run), commit_file: COMMIT_FILE)
@@ -49,13 +52,18 @@ class V2Copies
     from = commit
     differences = differing(source ? nil : from, source)
     puts differences
-    puts(differences.empty? ? "Every copy matches spoonjoy-v2 #{from}." : "Copies must match spoonjoy-v2 #{from}, named in docs/source/spoonjoy-v2-commit.txt.")
+    puts(differences.empty? ? "Every copy matches spoonjoy-v2 #{from}." : <<~HOW)
+      Copies must match spoonjoy-v2 #{from}, named in docs/source/spoonjoy-v2-commit.txt.
+      Edited one by hand? `ruby scripts/v2-copies.rb restore` puts them all back.
+      Want what is on spoonjoy-v2's main now? `ruby scripts/v2-copies.rb update` takes it, and changes the commit too.
+    HOW
     differences.empty?
   end
 
+  def restore = take(commit)
+
   def update(to)
-    COPIES.each_key { |script| must(script, "--update", "--ref", to) }
-    must("generate-ingredient-aisles.rb")
+    take(to)
     File.write(@commit_file, "#{to}\n")
     puts "Every copy is now from spoonjoy-v2 #{to}. Run the *ContractTests suites, fix any model they report, and commit it all."
   end
@@ -79,16 +87,23 @@ class V2Copies
 
   private
 
+  def take(ref)
+    COPIES.each_key { |script| must(script, "--update", "--ref", ref) }
+    must("generate-ingredient-aisles.rb")
+  end
+
   def differing(ref, source)
     COPIES.filter_map do |script, path|
-      out, same = @run.call(script, *(source ? ["--source", File.join(source, path)] : ["--ref", ref]))
-      out.strip unless same
+      out, code = @run.call(script, *(source ? ["--source", File.join(source, path)] : ["--ref", ref]))
+      raise "#{script} broke:\n#{out}" unless [0, DIFFERS].include?(code)
+
+      out.strip if code == DIFFERS
     end
   end
 
   def must(script, *args)
-    out, passed = @run.call(script, *args)
-    raise "#{script} failed:\n#{out}" unless passed
+    out, code = @run.call(script, *args)
+    raise "#{script} failed:\n#{out}" unless code.zero?
 
     puts out
   end
@@ -104,7 +119,7 @@ class V2Copies
       What differs:
 
       ```text
-      #{differences.join("\n\n")[0, 20_000]}
+      #{differences.join("\n\n").delete("`")[0, 20_000]}
       ```
 
       `v2-news.yml` keeps this list current, and closes this issue once the copies on `main` match.
@@ -118,6 +133,8 @@ if $PROGRAM_NAME == __FILE__
   copies = V2Copies.new
   if command == "check" && (sourced || ARGV.size == 1)
     exit(copies.check(source: source))
+  elsif command == "restore" && ARGV.size == 1
+    copies.restore
   elsif command == "update" && ARGV.size == 1
     out, status = Open3.capture2("git", "ls-remote", "https://github.com/spoonjoy/spoonjoy-v2", "refs/heads/main")
     abort "Couldn't read spoonjoy-v2's main" unless status.success? && out.match?(/\A\h{40}\s/)
@@ -127,6 +144,6 @@ if $PROGRAM_NAME == __FILE__
                               description: "spoonjoy-v2 has something newer to bring over")
     copies.news(source: source, main: ENV.fetch("V2_COMMIT"), issues: issues)
   else
-    abort "Usage: ruby scripts/v2-copies.rb check [--source DIR] | update | news --source DIR"
+    abort "Usage: ruby scripts/v2-copies.rb check [--source DIR] | restore | update | news --source DIR"
   end
 end

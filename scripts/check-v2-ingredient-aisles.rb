@@ -5,6 +5,9 @@
 # branch (test/fixtures/native-contracts/ingredient-aisles.json). spoonjoy-v2 writes it from its own classifier, and
 # IngredientAisleContractTests checks the app's aisle for every case in it, so a stale copy would let the two drift.
 #
+# CI and people use scripts/v2-copies.rb, which runs this for the commit named in docs/source/spoonjoy-v2-commit.txt and
+# keeps the two together. By itself:
+#
 #   ruby scripts/check-v2-ingredient-aisles.rb            # fail if the copy differs from v2 main
 #   ruby scripts/check-v2-ingredient-aisles.rb --update   # replace the copy with v2 main's, then run
 #                                                         # scripts/generate-ingredient-aisles.rb
@@ -41,6 +44,6 @@ if File.exist?(LOCAL) && File.read(LOCAL, encoding: "UTF-8") == remote
   exit 0
 end
 
-warn "docs/source/spoonjoy-v2-ingredient-aisles.json differs from #{source_label}. Run " \
-     "ruby scripts/v2-copies.rb update, and commit what it changes."
-exit 1
+warn "docs/source/spoonjoy-v2-ingredient-aisles.json differs from #{source_label}."
+# Exit 3 says it differs; a script that breaks exits 1.
+exit 3

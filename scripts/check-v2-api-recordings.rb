@@ -2,8 +2,11 @@
 # frozen_string_literal: true
 
 # Checks that docs/source/spoonjoy-v2-api-recordings matches the response recordings on spoonjoy-v2's main
-# branch (test/fixtures/native-api-recordings). spoonjoy-v2 records them from its real route handlers, and
+# branch, or another commit (test/fixtures/native-api-recordings). spoonjoy-v2 records them from its real route handlers, and
 # V2APIRecordingContractTests decodes them with the app's models, so a stale copy would hide an API change.
+#
+# CI and people use scripts/v2-copies.rb, which runs this for the commit named in docs/source/spoonjoy-v2-commit.txt and
+# keeps the two together. By itself:
 #
 #   ruby scripts/check-v2-api-recordings.rb            # fail if the copy differs from v2 main
 #   ruby scripts/check-v2-api-recordings.rb --update   # replace the copy with v2 main's recordings
@@ -66,5 +69,5 @@ warn "The spoonjoy-v2 API recordings in docs/source/spoonjoy-v2-api-recordings d
 changed.sort.each { |file| warn "  changed: #{file}" }
 missing.sort.each { |file| warn "  missing here: #{file}" }
 extra.sort.each { |file| warn "  not in v2: #{file}" }
-warn "Run `ruby scripts/v2-copies.rb update`, then fix any model the V2APIRecordingContractTests suite reports."
-exit 1
+# Exit 3 says it differs; a script that breaks exits 1.
+exit 3
