@@ -19,29 +19,44 @@ public enum SeededRecipeReadback {
         }
     }
 
-    /// The id QA gave step `number`, or nil when the answer has no such step.
+    /// What the answer says step `number` uses. Anything it can't read in full makes the whole answer unreadable,
+    /// rather than leaving out the part it couldn't read: one right source beside an unreadable one is no match.
+    public enum Reading: Equatable, Sendable {
+        case sources([Source])
+        case noStep
+        case unreadable(String)
+    }
+
+    /// The id QA gave step `number`, or nil when the answer has no such step or can't be read in full.
     public static func stepID(numbered number: Int, in answer: JSONValue) -> String? {
-        guard case .string(let id)? = step(numbered: number, in: answer)?["id"] else {
+        guard case .found(let step) = Self.step(numbered: number, in: answer), case .string(let id)? = step["id"] else {
             return nil
         }
         return id
     }
 
-    /// The earlier steps whose outputs step `number` uses, as the answer lists them; nil when it has no such step.
-    public static func sources(ofStep number: Int, in answer: JSONValue) -> [Source]? {
-        guard let step = step(numbered: number, in: answer) else {
-            return nil
+    /// The earlier steps whose outputs step `number` uses, as the answer lists them.
+    public static func sources(ofStep number: Int, in answer: JSONValue) -> Reading {
+        let step: [String: JSONValue]
+        switch Self.step(numbered: number, in: answer) {
+        case .found(let found):
+            step = found
+        case .missing:
+            return .noStep
+        case .unreadable(let reason):
+            return .unreadable(reason)
         }
-        guard case .array(let uses)? = step["usingSteps"] else {
-            return []
+        guard let usingSteps = step["usingSteps"] else {
+            return .sources([])
         }
-        return uses.compactMap { use -> Source? in
-            guard case .object(let use) = use, case .object(let source)? = use["outputOfStep"],
-                  let sourceNumber = stepNumber(of: source) else {
-                return nil
-            }
-            return Source(stepNum: sourceNumber, title: stepTitle(of: source))
+        guard case .array(let uses) = usingSteps else {
+            return .unreadable("step \(number)'s usingSteps is not a list")
         }
+        let read = uses.map { Self.source($0) }
+        guard let unreadable = read.firstIndex(of: nil) else {
+            return .sources(read.compactMap { $0 })
+        }
+        return .unreadable("step \(number)'s use \(unreadable + 1) has no whole step number or readable title")
     }
 
     /// Why the answer's copy of `step` doesn't use the outputs the seed asked for (`step.outputStepNums`, titled from
@@ -50,43 +65,68 @@ public enum SeededRecipeReadback {
         let expected = step.outputStepNums.map { number in
             Source(stepNum: number, title: steps.first { $0.stepNum == number }?.stepTitle)
         }
-        guard let found = sources(ofStep: step.stepNum, in: answer) else {
+        switch sources(ofStep: step.stepNum, in: answer) {
+        case .noStep:
             return "QA's copy of the recipe has no step \(step.stepNum)."
+        case .unreadable(let reason):
+            return "QA's copy of the recipe can't be read in full: \(reason)."
+        case .sources(let found):
+            return found == expected ? nil : "QA's step \(step.stepNum) uses \(list(found)), where the seed asked for \(list(expected))."
         }
-        guard found != expected else {
-            return nil
-        }
-        return "QA's step \(step.stepNum) uses \(list(found)), where the seed asked for \(list(expected))."
+    }
+
+    private enum StepLookup {
+        case found([String: JSONValue])
+        case missing
+        case unreadable(String)
     }
 
     private static func list(_ sources: [Source]) -> String {
         sources.isEmpty ? "no earlier step" : sources.map(\.description).joined(separator: ", ")
     }
 
-    private static func step(numbered number: Int, in answer: JSONValue) -> [String: JSONValue]? {
+    private static func step(numbered number: Int, in answer: JSONValue) -> StepLookup {
         guard case .object(let fields) = answer, case .object(let recipe)? = fields["recipe"],
               case .array(let steps)? = recipe["steps"] else {
-            return nil
+            return .unreadable("the answer has no list of steps")
         }
-        return steps.compactMap { value -> [String: JSONValue]? in
-            guard case .object(let step) = value, stepNumber(of: step) == number else {
+        let numbered = steps.map { value -> (Int, [String: JSONValue])? in
+            guard case .object(let step) = value, let found = stepNumber(of: step) else {
                 return nil
             }
-            return step
-        }.first
+            return (found, step)
+        }
+        guard let unreadable = numbered.firstIndex(where: { $0 == nil }) else {
+            let matches = numbered.compactMap { $0 }.filter { $0.0 == number }
+            guard matches.count < 2 else {
+                return .unreadable("\(matches.count) steps are numbered \(number)")
+            }
+            return matches.first.map { StepLookup.found($0.1) } ?? .missing
+        }
+        return .unreadable("step entry \(unreadable + 1) has no whole step number")
     }
 
+    /// A use's source step, or nil when its number isn't a whole number or its title is neither text nor null.
+    private static func source(_ use: JSONValue) -> Source? {
+        guard case .object(let use) = use, case .object(let source)? = use["outputOfStep"],
+              let number = stepNumber(of: source) else {
+            return nil
+        }
+        switch source["stepTitle"] {
+        case nil, .null?:
+            return Source(stepNum: number, title: nil)
+        case .string(let title)?:
+            return Source(stepNum: number, title: title)
+        default:
+            return nil
+        }
+    }
+
+    /// A whole step number, exactly: 3 or 3.0, never 3.5, and nothing too large for an Int.
     private static func stepNumber(of fields: [String: JSONValue]) -> Int? {
         guard case .number(let found)? = fields["stepNum"] else {
             return nil
         }
-        return Int(found)
-    }
-
-    private static func stepTitle(of fields: [String: JSONValue]) -> String? {
-        guard case .string(let title)? = fields["stepTitle"] else {
-            return nil
-        }
-        return title
+        return Int(exactly: found)
     }
 }
