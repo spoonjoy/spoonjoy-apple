@@ -33,23 +33,38 @@ extension SpoonjoyReinsShell {
         }
         if let change = form.change() {
             actions.append(ReinsAction("save", "Save") { [unowned self] in
+                if !change.isEmpty {
+                    do {
+                        _ = try await self.store.queueMutations([.recipeOrganize(
+                            recipeID: form.recipeID,
+                            clientMutationID: "organize-\(UUID().uuidString)",
+                            change: change,
+                            createdAt: self.timestamp()
+                        )])
+                    } catch {
+                        let title = self.content.recipes.first { $0.id == form.recipeID }?.title ?? ""
+                        return edit { $0.saveFailed(recipeTitle: title) }
+                    }
+                }
                 self.sheet = nil
-                guard !change.isEmpty else { return }
-                _ = try await self.store.queueMutations([.recipeOrganize(
-                    recipeID: form.recipeID,
-                    clientMutationID: "organize-\(UUID().uuidString)",
-                    change: change,
-                    createdAt: self.timestamp()
-                )], drainImmediately: self.fixtures.bootstrapMode == .liveFirst)
+                if self.fixtures.bootstrapMode == .liveFirst {
+                    await self.store.requestSync().value
+                }
             })
         }
-        return ReinsNode("organize", state: .object(Dictionary(uniqueKeysWithValues: OrganizerKind.allCases.map { kind in
-            (kind.pluralTitle, .object([
-                "names": .array((form.choices[kind] ?? []).map { ["name": .string($0.name), "checked": .bool(form.isChosen($0))] }),
+        var state: [String: ReinsValue] = [:]
+        for kind in OrganizerKind.allCases {
+            let names: [ReinsValue] = (form.choices[kind] ?? []).map { ["name": .string($0.name), "checked": .bool(form.isChosen($0))] }
+            state[kind.pluralTitle] = [
+                "names": .array(names),
                 "typed": .string(form.typed[kind] ?? ""),
                 "problem": form.problem(kind).map(ReinsValue.string) ?? .null,
-            ]))
-        })), actions: actions)
+            ]
+        }
+        if let failure = form.saveFailure {
+            state["failure"] = .string("\(failure.title). \(failure.message)")
+        }
+        return ReinsNode("organize", state: .object(state), actions: actions)
     }
 
     /// `RecipesFilterSheet`: a row a name, each with its own Leave out.

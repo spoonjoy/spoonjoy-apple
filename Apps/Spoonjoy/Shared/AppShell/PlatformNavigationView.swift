@@ -2478,7 +2478,9 @@ struct PlatformNavigationView: View {
             clientMutationID: "organize-\(UUID().uuidString)",
             change: change,
             createdAt: Date().ISO8601Format()
-        )], true)
+        )], false)
+        // Saved here, so the sheet can close; sending it doesn't hold the sheet open.
+        Task { await runForegroundSync() }
     }
 
     private func performCookbookAction(_ plan: CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation? {

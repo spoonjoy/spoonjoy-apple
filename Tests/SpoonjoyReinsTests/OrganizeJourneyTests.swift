@@ -117,6 +117,31 @@ struct OrganizeJourney {
         }
     }
 
+    @Test("a change that can't be saved on the device keeps the sheet open, says so there, and saves when tried again")
+    func saveFails() async throws {
+        try await headless {
+            let api = SpoonjoyFakeAPI(recipes: try Self.kitchen.recipeValues())
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: .online(api))
+            let journey = app.journey
+            let allowWriting = { (allowed: Bool) in
+                try FileManager.default.setAttributes([.posixPermissions: allowed ? 0o755 : 0o555], ofItemAtPath: app.directory.path)
+            }
+            defer { try? allowWriting(true) }
+            try await Self.open(Self.soup, journey)
+            try await journey.do("organize", until: { $0.focus == "organize" })
+            try await journey.do("type", ["kind": "tag", "name": "Cozy"])
+            try allowWriting(false)
+            let failed = try await journey.do("save", until: { $0.state["failure"] != nil })
+            #expect(failed.focus == "organize")
+            #expect(failed.state["failure"] == "Couldn't organize White Bean Soup. Your choices are still here. Try again in a moment.")
+            #expect(failed.state["Tags"]?["typed"] == "Cozy")
+
+            try allowWriting(true)
+            try await journey.do("save", until: { $0.focus == "recipe" && $0.state["organizers"] == "Cozy" })
+            #expect(await api.organizerNames(on: Self.soup) == ["Cozy"])
+        }
+    }
+
     @Test("Cancel keeps the recipe as it was")
     func cancel() async throws {
         try await headless {
