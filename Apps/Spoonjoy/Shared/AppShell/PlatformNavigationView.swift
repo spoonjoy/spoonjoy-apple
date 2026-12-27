@@ -2512,7 +2512,9 @@ struct PlatformNavigationView: View {
     }
 
     private func performSpoonCookLogAction(_ plan: SpoonCookLogMutationPlan) async throws {
+        let owner = contentState.trustedAccountID
         _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
+        CookModeSessionCenter.shared.changeMade(plan.queuedMutation ?? plan.offlineFallbackMutation, by: owner)
     }
 
     /// Runs a settings plan through `SettingsActionPlan.perform` (SpoonjoyCore), the path Ouro Reins drives too.

@@ -6,28 +6,15 @@ extension CookingNowBoard {
     /// before its end no longer counts (`CookTimerClock.end`).
     ///
     /// Only the cook in `progress` counts: finishing it, starting over or clearing it makes the next one, which a timer
-    /// from before says nothing about, even one still running. As the server does with its own rows, a cook `owner`
-    /// logged after the timer was started means that cook is over.
+    /// from before says nothing about, even one still running. Logging the cook here ends it too
+    /// (`CookTimerClock.cookLogged`), as the server's list does for the cooks it knows.
     public static func timedCooks(
         clock: CookTimerClock,
         owner: String?,
-        progress: [String: CookModeProgress],
-        recipes: [Recipe]
+        progress: [String: CookModeProgress]
     ) -> [String: Date] {
         let starts = clock.cookStarts.values.filter { $0.owner == owner && progress[$0.recipeID]?.startedAt == $0.cook }
-        var timed = Dictionary(starts.map { ($0.recipeID, $0.at) }, uniquingKeysWith: max)
-        for recipe in recipes {
-            guard let startedAt = timed[recipe.id] else {
-                continue
-            }
-            let wasLogged = recipe.recentSpoons.contains { spoon in
-                spoon.chefID == owner && spoon.deletedAt == nil && date(spoon.createdAt).map { $0 >= startedAt } == true
-            }
-            if wasLogged {
-                timed[recipe.id] = nil
-            }
-        }
-        return timed
+        return Dictionary(starts.map { ($0.recipeID, $0.at) }, uniquingKeysWith: max)
     }
 
     /// The timed cooks the server has nothing to list for: it lists a cook once something is checked or its step is past
