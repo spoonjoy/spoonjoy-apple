@@ -118,6 +118,16 @@ struct JourneyQAClient: Sendable {
         return id
     }
 
+    /// Deletes a recipe as this account, the way its cook would on another device.
+    func deleteRecipe(_ recipeID: String) async throws {
+        let builder = try RecipeWriteRequests.deleteRecipe(
+            id: recipeID,
+            clientMutationID: "journey-\(UUID().uuidString.lowercased())",
+            idempotency: .body
+        )
+        _ = try await Self.send(builder, configuration: configuration)
+    }
+
     /// Renames a recipe as this account without naming a version, the way another device saving over it would.
     func renameRecipe(_ recipeID: String, to title: String) async throws {
         let builder = try RecipeWriteRequests.updateRecipe(

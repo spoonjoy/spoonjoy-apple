@@ -361,6 +361,7 @@ struct RecipeDetailView: View {
     @OuroKeptState private var actionStatusMessage: String? = nil
     @OuroKeptState private var activeConfirmationDialog: RecipeActionConfirmationDialog? = nil
     @OuroKeptState private var isCookbookSaveSheetPresented = false
+    @OuroKeptState private var saveFailure: RecipeSaveFailure? = nil
     @State private var didPresentCookLogForScreenshot = false
     @OuroKeptState private var localSavedCookbookIDs: Set<String>? = nil
     @OuroKeptState private var localHasIngredientsInShoppingList: Bool? = nil
@@ -1027,6 +1028,7 @@ struct RecipeDetailView: View {
     @ViewBuilder private var recipeUtilityButtons: some View {
         if hasAction(.saveToCookbook) {
             Button {
+                saveFailure = nil
                 isCookbookSaveSheetPresented = true
             } label: {
                 Label(isKept ? "Saved" : "Save", systemImage: isKept ? "bookmark.fill" : "bookmark")
@@ -1336,10 +1338,19 @@ struct RecipeDetailView: View {
             saveRow(title: "Saved recipes", isSaved: inSaved, id: "recipeDetail.save.saved") {
                 runAction(.setInSaved(!inSaved, clientMutationID: clientMutationID(prefix: inSaved ? "remove-saved" : "keep-saved")))
             }
+            saveFailureBanner(under: .saved)
             Text("Only you see this. Add it to a cookbook too, if you like.")
                 .font(KitchenTableTheme.uiLabel)
                 .foregroundStyle(KitchenTableTheme.ink2)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Says a save failed where it was tried; the row's own button tries again.
+    @ViewBuilder private func saveFailureBanner(under row: RecipeSaveFailure.Row) -> some View {
+        if let saveFailure, saveFailure.row == row {
+            OuroBanner(saveFailure.title, description: saveFailure.message, tone: .destructive)
+                .accessibilityIdentifier("recipeDetail.save.failure")
         }
     }
 
@@ -1388,6 +1399,7 @@ struct RecipeDetailView: View {
                         ))
                     }
                 }
+                saveFailureBanner(under: .cookbook(id: cookbook.id))
             }
 
             if hasIngredientsInShoppingList {
@@ -1468,8 +1480,19 @@ struct RecipeDetailView: View {
         viewModel.actions.availableActionIDs.contains(id)
     }
 
+    /// Under its row while the Save sheet is open, and otherwise on the page, which the sheet would cover.
+    private func showFailure(of action: RecipeAction, reason: String? = nil) {
+        if isCookbookSaveSheetPresented, let failure = RecipeSaveFailure(action, reason: reason) {
+            withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) { saveFailure = failure }
+        } else {
+            actionStatusMessage = nil
+            actionErrorMessage = reason ?? "Could not update recipe."
+        }
+    }
+
     private func runAction(_ action: RecipeAction) {
         Task {
+            withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) { saveFailure = nil }
             do {
                 let plan = try actionPlanner(viewModel, currentActionContext).plan(action)
                 if let prompt = plan.confirmationPrompt {
@@ -1480,8 +1503,7 @@ struct RecipeDetailView: View {
                     return
                 }
                 if let blockedReason = plan.blockedReason {
-                    actionErrorMessage = blockedReason
-                    actionStatusMessage = nil
+                    showFailure(of: action, reason: blockedReason)
                     return
                 }
                 try await performRecipeAction(plan)
@@ -1492,8 +1514,7 @@ struct RecipeDetailView: View {
                     openRoute(successRoute)
                 }
             } catch {
-                actionStatusMessage = nil
-                actionErrorMessage = "Could not update recipe."
+                showFailure(of: action)
             }
         }
     }
