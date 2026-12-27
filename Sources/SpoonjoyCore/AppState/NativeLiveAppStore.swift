@@ -2916,6 +2916,26 @@ public final class NativeLiveAppStore: ObservableObject {
         await bootstrap()
     }
 
+    /// Asks for this device's token when someone turns notifications on. Fails if they signed out before they answered
+    /// the system's question, which on the Mac doesn't block the app.
+    public func requestDeviceRegistration(
+        _ request: @MainActor () async throws -> NotificationAPNsAction
+    ) async throws -> NotificationAPNsAction {
+        let signOutCount = dependencies.deviceNotifications?.signOutCount
+        guard await isStillSignedIn(), signOutCount == dependencies.deviceNotifications?.signOutCount else {
+            throw NotificationAPNsNativeBridgeError.deviceTokenUnavailable
+        }
+        return try await request()
+    }
+
+    /// Whether this store's account is the one signed in on this device. Siri or another window may have signed it out,
+    /// and this store only finds out at its next sync.
+    private func isStillSignedIn() async -> Bool {
+        let accountID = trustedAccountID(for: currentContentState.authSessionState)
+        let stored = try? await dependencies.authSessionRepository.storedSession()
+        return accountID != nil && stored?.accountID == accountID
+    }
+
     /// Turns notifications on or off for this device: sends the change, or queues it when there is no connection. Then it
     /// remembers the answer, because the server never tells the app which devices it sends to.
     public func changeDeviceNotifications(_ plan: NotificationAPNsActionPlan) async throws {
@@ -2923,16 +2943,18 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
         let generation = authGeneration
+        let signOutCount = dependencies.deviceNotifications?.signOutCount
         deviceTurningOn = change.isOn ? change.deviceID : nil
         defer { deviceTurningOn = nil }
         // When someone signs out while it is sent, the answer belongs to the account that left.
         guard try await submitDeviceNotifications(plan), generation == authGeneration else {
             return
         }
-        if change.isOn {
-            dependencies.deviceNotifications?.markUpToDate()
-        } else {
+        if !change.isOn {
             deviceStopCount += 1
+        } else if signOutCount == dependencies.deviceNotifications?.signOutCount {
+            // Otherwise Siri or another window signed out meanwhile, so signing back in has to register again.
+            dependencies.deviceNotifications?.markUpToDate()
         }
         // The change is made, so a failed cache write must not report it as failed.
         try? rememberDeviceNotifications(change)
@@ -2956,17 +2978,18 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Runs after every sync, and registers this device again once per launch, because Apple can change its token at any
     /// time, and once after each sign-in, because signing out made it turn notifications away. A try that fails goes
     /// again after the next sync.
-    private func renewDeviceNotificationsIfNeeded() {
+    func renewDeviceNotificationsIfNeeded() {
         guard let device = dependencies.deviceNotifications, !device.isUpToDate, deviceRenewal == nil,
               deviceNotifications != nil else {
             return
         }
         deviceRenewal = Task { @MainActor [self] in
             let signOutCount = device.signOutCount
-            // Siri or another window may have signed out, and this store only finds out at its next sync.
-            let stored = try? await dependencies.authSessionRepository.restoreState()
-            let isStillSignedIn = stored.flatMap(trustedAccountID(for:)) == trustedAccountID(for: currentContentState.authSessionState)
-            let isDone = isStillSignedIn ? await renewDeviceNotifications(device.register) : false
+            var isDone = false
+            // The count is checked after the session is read, because someone can sign out during the read.
+            if await isStillSignedIn(), signOutCount == device.signOutCount {
+                isDone = await renewDeviceNotifications(device.register)
+            }
             deviceRenewal = nil
             if signOutCount != device.signOutCount {
                 // Someone signed out meanwhile, and may have signed back in while this was in the way.
