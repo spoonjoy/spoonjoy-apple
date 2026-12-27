@@ -111,6 +111,12 @@ struct MealPlanWeekTests {
         #expect(done.shopping.label == "These meals are on your list")
         #expect(Self.week(Self.plan([])).shopping == .nothing)
         #expect(MealPlanWeek.Shopping.nothing.label == nil)
+
+        // The button stays as it was while its change is being sent, though the plan already counts the meals as queued.
+        #expect(offer.shopping.buttonLabel(adding: nil) == "Add 2 meals to your shopping list")
+        #expect(MealPlanWeek.Shopping.queued.buttonLabel(adding: "Add 2 meals") == "Add 2 meals")
+        #expect(MealPlanWeek.Shopping.queued.buttonLabel(adding: nil) == nil)
+        #expect(done.shopping.buttonLabel(adding: nil) == nil)
         #expect(Self.week(Self.plan([Self.meal("a", on: 3)]), showing: MealPlanDay("2026-05-27")).shopping == .nothing, "a week that is over")
     }
 
@@ -119,7 +125,7 @@ struct MealPlanWeekTests {
         let plan = Self.plan([Self.meal("a", on: 3), Self.meal("b", on: 4)])
         let waiting = Self.week(plan, queued: [Self.shop(3, 7)])
         #expect(waiting.shopping == .queued)
-        #expect(waiting.shopping.label == "These meals go on your list when you're online")
+        #expect(waiting.shopping.label == "These meals are waiting to go on your list")
         #expect(waiting.schedule[2].meals[0].onList == .queued)
         #expect(waiting.schedule[2].meals[0].removalQuestion != nil)
 

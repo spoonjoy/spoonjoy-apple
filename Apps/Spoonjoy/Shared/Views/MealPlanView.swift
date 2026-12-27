@@ -51,7 +51,8 @@ struct MealPlanView: View {
 
     @State private var today = MealPlanDay.current
     @State private var readFailure: ReadFailure?
-    @State private var isShopping = false
+    /// What the shopping button said when it was tapped, until its change has been sent or has to wait.
+    @State private var adding: String?
     /// What the last trip to the shopping list came to, until something else is planned.
     @State private var shopResult: String?
     @State private var changeFailure: String?
@@ -196,9 +197,11 @@ struct MealPlanView: View {
     // MARK: Shopping
 
     @ViewBuilder private func shopping(_ week: MealPlanWeek) -> some View {
-        if case .offer(let days, _) = week.shopping, let label = week.shopping.label {
-            OuroButton(label, systemImage: "cart", fullWidth: !isWide, loading: isShopping) {
-                shop(for: days, gone: week.goneRecipes(in: days))
+        if let label = week.shopping.buttonLabel(adding: adding) {
+            OuroButton(label, systemImage: "cart", fullWidth: !isWide, loading: adding != nil) {
+                if case .offer(let days, _) = week.shopping {
+                    shop(for: days, gone: week.goneRecipes(in: days), label)
+                }
             }
             .accessibilityIdentifier("plan.shop")
         } else if let line = shopResult ?? week.shopping.label {
@@ -207,7 +210,7 @@ struct MealPlanView: View {
                 : AnyLayout(HStackLayout(spacing: 12))
             layout {
                 quietLine(line, systemImage: week.shopping == .queued ? "clock" : "checkmark")
-                    .accessibilityIdentifier("plan.shopped")
+                    .accessibilityIdentifier(week.shopping == .queued ? "plan.shopWaiting" : "plan.shopped")
                 if !dynamicTypeSize.isAccessibilitySize {
                     Spacer(minLength: 0)
                 }
@@ -222,14 +225,14 @@ struct MealPlanView: View {
         }
     }
 
-    private func shop(for days: MealPlanDays, gone: [String]) {
-        guard !isShopping else {
+    private func shop(for days: MealPlanDays, gone: [String], _ label: String) {
+        guard adding == nil else {
             return
         }
-        isShopping = true
+        adding = label
         changeFailure = nil
         Task {
-            defer { isShopping = false }
+            defer { adding = nil }
             let id = MealPlanActions.newID("shop")
             do {
                 let result = try await actions.queue(
@@ -400,7 +403,7 @@ struct MealPlanView: View {
                 }
                 switch meal.onList {
                 case .no: EmptyView()
-                case .queued: Text("Goes on your list when you're online").foregroundStyle(KitchenTableTheme.ink2)
+                case .queued: Text("Waiting to go on your list").foregroundStyle(KitchenTableTheme.ink2)
                 case .yes: Label("On your list", systemImage: "checkmark").foregroundStyle(KitchenTableTheme.herb)
                 }
                 if let problem = meal.problem {
