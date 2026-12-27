@@ -33,6 +33,7 @@ export const step = (action) => ({
   DrainWritesBack: "the sync saves what is left to send",
   YouReadThePlan: "the plan is read",
   AnotherDeviceRemovesIt: "another device removes the meal",
+  AnotherDeviceMovesIt: "another device moves the meal",
   ADayPasses: "a day passes",
   YouTakeTheMealOff: "you take the meal off",
   TheAppQuits: "the app is closed",

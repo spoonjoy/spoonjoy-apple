@@ -373,6 +373,64 @@ struct MealPlanSyncTests {
         #expect(try await device.shown()?.entries(on: Self.today).map(\.id) == ["entry_cm_one", Self.local("cm_two")])
     }
 
+    @Test("a meal another device moved before its answer came shows once, as the one still queued", arguments: [false, true])
+    func movedBeforeAnswer(cursorIsLost: Bool) async throws {
+        let device = try Device([Self.add("cm_add")])
+        try await device.refresh()
+        await device.server.loseAnswer(to: "cm_add")
+        try await device.drain()
+        try await device.refresh()
+        await device.server.move("entry_cm_add", to: "2026-06-05")
+        if cursorIsLost {
+            await device.server.forgetChanges()
+        }
+        try await device.refresh()
+        #expect(try await device.shown()?.entries.map(\.id) == [Self.local("cm_add")])
+        try await device.drain(after: 3_600)
+        try await device.refresh()
+        #expect(try await device.shown()?.entries.map(\.date.text) == ["2026-06-05"])
+    }
+
+    @Test("a meal whose answer was lost before the plan was ever read shows once")
+    func lostAddBeforeTheFirstRead() async throws {
+        let device = try Device([Self.add("cm_add")])
+        await device.server.loseAnswer(to: "cm_add")
+        try await device.drain()
+        try await device.refresh()
+        #expect(try await device.shown()?.entries.map(\.id) == [Self.local("cm_add")])
+    }
+
+    @Test("a meal that never arrived hides no other: the same recipe on another day, or already in its place", arguments: ["2026-06-01", "2026-06-02"])
+    func addThatNeverArrived(date: String) async throws {
+        let server = FakePlanServer()
+        await server.planAgain("old", recipe: "recipe_lemon", scaleFactor: 2, on: date)
+        let device = try Device([Self.add("cm_add")], server: server)
+        try await device.refresh()
+        await server.refuse("cm_add", .init(status: 503, code: "unavailable"))
+        try await device.drain()
+        for day in ["2026-06-03", "2026-12-25", date] {
+            // Even when the older meal changes meanwhile, or leaves the days this device has read for a while.
+            try await device.refresh()
+            #expect(try await device.shown()?.entries.map(\.id).sorted() == ["old", Self.local("cm_add")])
+            await server.move("old", to: day)
+            try await device.refresh(showing: try #require(MealPlanDay(day)).week(startingOn: 1))
+        }
+        #expect(try await device.shown()?.entry(id: "old")?.date.text == date)
+    }
+
+    @Test("a second meal the server named meanwhile isn't taken for the one still unanswered")
+    func namedMealIsNotTheUnansweredOne() async throws {
+        let device = try Device([Self.add("cm_one")])
+        try await device.refresh()
+        await device.server.refuse("cm_one", .init(status: 503, code: "unavailable"))
+        try await device.drain()
+        try await device.refresh()
+        try await device.queue(Self.add("cm_two"))
+        try await device.drain()
+        try await device.refresh()
+        #expect(try await device.shown()?.entries.map(\.id).sorted() == ["entry_cm_two", Self.local("cm_one")])
+    }
+
     @Test("a note sent with space around its text shows once after a lost answer")
     func noteWithSpaces() async throws {
         // JavaScript's trim takes the byte-order mark and leaves U+0085.

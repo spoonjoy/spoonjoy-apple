@@ -101,6 +101,20 @@ struct MealPlanStoreTests {
         }
     }
 
+    @Test("a meal planned before the plan was ever read hides no meal that was there, when it never arrives")
+    func addBeforeFirstRead() async throws {
+        try await Self.withStore { store, server, _ in
+            await server.setOnline(false)
+            await store.bootstrap()
+            try await store.queueMutation(Self.add("cm_add"))
+            await server.planAgain("old", recipe: "recipe_lemon", scaleFactor: 1, on: Self.today.text)
+            await server.refuse("cm_add", .init(status: 503, code: "unavailable"))
+            await server.setOnline(true)
+            await store.bootstrap()
+            #expect(Self.plan(store)?.entries.map(\.id).sorted() == ["old", NativeQueuedMutation.localPlanEntryID(addedBy: "cm_add")])
+        }
+    }
+
     @Test("after the week goes on the shopping list, the list is read again")
     func shoppingReadsTheList() async throws {
         try await Self.withStore { store, server, transport in
