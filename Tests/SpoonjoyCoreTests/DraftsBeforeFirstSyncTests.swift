@@ -280,6 +280,9 @@ struct DraftsBeforeFirstSyncTests {
         let neither = try cleared(0).continued(by: clearedFirst ? cleared(5) : Self.cook("soup", minutesIn: 5))
         #expect(!neither.hasStarted)
         #expect(neither.scaleFactor == 3)
+        // A timer that a check started, though the check came off again, doesn't start by itself a second time.
+        let unchecked = try Self.cook("soup").rememberingAutoStarted(["step_1"])
+        #expect(try (clearedFirst ? unchecked.continued(by: live(5)) : live(0).continued(by: unchecked)).autoStartedStepIDs == ["step_1"])
         let step = try Self.cook("soup", step: "step_2").continued(by: cleared(5).settingScaleFactor(1, updatedAt: Self.stamp(5)))
         #expect(step.currentStepID == "step_2")
         #expect(step.hasStarted)
@@ -410,6 +413,11 @@ struct DraftsBeforeFirstSyncTests {
         #expect(over.activeStepIndex == 0)
         let firstStepDone = try Self.cook("soup", done: "step_1")
         #expect(firstStepDone.following(firstStepDone.finishing(at: Self.stamp(6))).completedStepIDs.isEmpty)
+        // Cleared on another step, it isn't under way here either.
+        let clearedLater = try Self.cook("soup", step: "step_2").clearingProgress(at: Self.stamp(6))
+        let stillCleared = open.following(clearedLater)
+        #expect(stillCleared.currentStepID == "step_2")
+        #expect(!stillCleared.hasStarted)
         // Finished here, the cook stays finished on screen.
         let finished = cooking.finishing(at: Self.stamp(6))
         #expect(finished.following(finished) == finished)

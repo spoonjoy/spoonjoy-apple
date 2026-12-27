@@ -249,6 +249,7 @@ public struct CookModeProgress: Codable, Equatable {
         let scaleFactor = later.scaleFactor == 1 ? scaleFactor : later.scaleFactor
         guard hasStarted, later.hasStarted else {
             return (hasStarted ? self : later).settingScaleFactor(scaleFactor, updatedAt: later.updatedAt)
+                .rememberingAutoStarted(autoStartedStepIDs + later.autoStartedStepIDs)
         }
         return CookModeProgress(
             recipeID: recipeID,
@@ -385,7 +386,7 @@ public struct CookModeProgress: Codable, Equatable {
         guard cleared ?? lostItsChecks else {
             return applied
         }
-        return applied.activeStepIndex == cook.activeStepIndex
+        return cleared == true || applied.activeStepIndex == cook.activeStepIndex
             ? applied.clearingProgress(at: updatedAt)
             : applied.startingFresh(onStep: applied.activeStepIndex, at: updatedAt)
     }
