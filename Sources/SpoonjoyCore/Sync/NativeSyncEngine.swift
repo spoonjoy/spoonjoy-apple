@@ -75,6 +75,8 @@ public enum NativeSyncEntryKind: String, Codable, Equatable, Hashable, Sendable 
     case cookbook
     case spoon
     case shoppingItem
+    /// The cook's whole Saved list, in one record. It comes from its own route, never from account sync.
+    case savedRecipes
 }
 
 public enum NativeSyncEntryAction: String, Codable, Equatable, Sendable {
@@ -1250,6 +1252,8 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
     case cookbookDelete = "cookbook.delete"
     case cookbookAddRecipe = "cookbook.addRecipe"
     case cookbookRemoveRecipe = "cookbook.removeRecipe"
+    case savedRecipeKeep = "savedRecipe.keep"
+    case savedRecipeRemove = "savedRecipe.remove"
     case shoppingAddItem = "shopping.addItem"
     case shoppingCheckItem = "shopping.checkItem"
     case shoppingDeleteItem = "shopping.deleteItem"
@@ -1296,6 +1300,8 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
         .cookbookDelete,
         .cookbookAddRecipe,
         .cookbookRemoveRecipe,
+        .savedRecipeKeep,
+        .savedRecipeRemove,
         .shoppingAddItem,
         .shoppingCheckItem,
         .shoppingDeleteItem,
@@ -1726,6 +1732,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             "cookbook:new:\(clientMutationID)"
         case .cookbookUpdate, .cookbookDelete, .cookbookAddRecipe, .cookbookRemoveRecipe:
             "cookbook:\(stringValue("cookbookId") ?? "")"
+        case .savedRecipeKeep, .savedRecipeRemove:
+            "saved:\(stringValue("recipeId") ?? "")"
         case .shoppingAddItem, .shoppingAddFromRecipe:
             "shopping:new:\(clientMutationID)"
         case .shoppingCheckItem, .shoppingDeleteItem:
@@ -1966,9 +1974,13 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         case .cookbookDelete:
             return try queryDeleteNoBody(["api", "v1", "cookbooks", requiredString("cookbookId")])
         case .cookbookAddRecipe:
-            return try json(.post, ["api", "v1", "cookbooks", requiredString("cookbookId"), "recipes", requiredString("recipeId")], excluding: ["cookbookId", "recipeId"])
+            return try json(.post, ["api", "v1", "cookbooks", requiredString("cookbookId"), "recipes", requiredString("recipeId")], excluding: ["cookbookId", "recipeId", Self.recipeSummaryKey])
         case .cookbookRemoveRecipe:
             return try bodyDelete(["api", "v1", "cookbooks", requiredString("cookbookId"), "recipes", requiredString("recipeId")], excluding: ["cookbookId", "recipeId"])
+        case .savedRecipeKeep:
+            return try json(.put, ["api", "v1", "saved-recipes", requiredString("recipeId")], excluding: ["recipeId", Self.recipeSummaryKey])
+        case .savedRecipeRemove:
+            return try bodyDelete(["api", "v1", "saved-recipes", requiredString("recipeId")], excluding: ["recipeId"])
         case .shoppingAddItem:
             return try json(.post, ["api", "v1", "shopping-list", "items"])
         case .shoppingCheckItem:
@@ -2229,6 +2241,10 @@ extension NativeQueuedMutation {
         default:
             return false
         }
+    }
+
+    var mutatesSavedRecipesCache: Bool {
+        queueableKind == .savedRecipeKeep || queueableKind == .savedRecipeRemove
     }
 
     var mutatesCookbookCache: Bool {
@@ -3385,8 +3401,34 @@ public extension NativeQueuedMutation {
         NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .cookbookDelete, values: ["cookbookId": .string(cookbookID)])
     }
 
-    static func cookbookAddRecipe(cookbookID: String, recipeID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
-        NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .cookbookAddRecipe, values: ["cookbookId": .string(cookbookID), "recipeId": .string(recipeID)])
+    /// `recipe` lets Saved show a recipe this device has no copy of, before the change is sent.
+    static func cookbookAddRecipe(cookbookID: String, recipeID: String, recipe: RecipeSummary? = nil, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
+        NativeQueuedMutation(
+            clientMutationID: clientMutationID,
+            createdAt: createdAt,
+            queueableKind: .cookbookAddRecipe,
+            values: ["cookbookId": .string(cookbookID), "recipeId": .string(recipeID)].merging(summaryValue(recipe)) { $1 }
+        )
+    }
+
+    static func savedRecipeKeep(recipe: RecipeSummary, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
+        NativeQueuedMutation(
+            clientMutationID: clientMutationID,
+            createdAt: createdAt,
+            queueableKind: .savedRecipeKeep,
+            values: ["recipeId": .string(recipe.id)].merging(summaryValue(recipe)) { $1 }
+        )
+    }
+
+    static func savedRecipeRemove(recipeID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
+        NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .savedRecipeRemove, values: ["recipeId": .string(recipeID)])
+    }
+
+    private static func summaryValue(_ recipe: RecipeSummary?) -> [String: JSONValue] {
+        guard let recipe, let summary = try? JSONValue.encoded(recipe) else {
+            return [:]
+        }
+        return [recipeSummaryKey: summary]
     }
 
     static func cookbookRemoveRecipe(cookbookID: String, recipeID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
@@ -5471,6 +5513,12 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             cachePatch.upserting.append(contentsOf: cookbookPatch.upserting)
             cachePatch.deletingCacheKeys.formUnion(cookbookPatch.deletingCacheKeys)
         }
+        if let saved = snapshot.savedRecipes {
+            let changed = saved.applying(drainedMutations)
+            if changed != saved {
+                cachePatch.upserting.append(try .savedRecipes(changed))
+            }
+        }
         return cachePatch
     }
 
@@ -5754,6 +5802,35 @@ private extension JSONValue {
 }
 
 // MARK: - Recipe edits
+
+extension NativeQueuedMutation {
+    /// Where a save keeps what a list shows of the recipe. It stays on this device: the request leaves it out.
+    static let recipeSummaryKey = "recipeSummary"
+
+    var savedRecipeSummary: RecipeSummary? {
+        try? values[Self.recipeSummaryKey]?.decoded(RecipeSummary.self)
+    }
+
+    var cookbookID: String? {
+        stringValue("cookbookId")
+    }
+}
+
+extension NativeSyncCachedRecord {
+    private static let savedRecipesID = "me"
+    static let savedRecipesKey = "\(NativeSyncEntryKind.savedRecipes.rawValue):\(savedRecipesID)"
+
+    static func savedRecipes(_ saved: SavedRecipes) throws -> NativeSyncCachedRecord {
+        NativeSyncCachedRecord(kind: .savedRecipes, resourceID: savedRecipesID, payload: try JSONValue.encoded(saved), serverRevision: nil)
+    }
+}
+
+extension NativeSyncSnapshot {
+    /// The cook's Saved as this device last had it, or nil when the server has never sent it.
+    var savedRecipes: SavedRecipes? {
+        try? cachedRecords.first { $0.kind == .savedRecipes }?.payload.decoded(SavedRecipes.self)
+    }
+}
 
 extension NativeQueuedMutation {
     /// Where a recipe edit keeps the value each changed field had when the edit was made. It stays on this

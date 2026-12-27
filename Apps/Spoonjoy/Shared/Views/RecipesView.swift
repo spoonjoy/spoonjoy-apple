@@ -21,6 +21,8 @@ struct RecipesView: View {
     private let emptyAction: RecipesEmptyAction?
     /// Replaces the result count under the title when the list is not the whole set, like Everyone's most recent.
     private let subtitleOverride: String?
+    /// Loads the list again when its recipes change while it is open, as Saved's do when the server answers after the page opened.
+    private let followsChanges: Bool
     @OuroKeptState private var state: RecipeCatalogState
     @OuroKeptState private var query: String
     @State private var isLoading = false
@@ -41,7 +43,8 @@ struct RecipesView: View {
         proofSource: String = "RecipesView",
         emptyStateOverride: RecipeCatalogEmptyState? = nil,
         emptyAction: RecipesEmptyAction? = nil,
-        subtitleOverride: String? = nil
+        subtitleOverride: String? = nil,
+        followsChanges: Bool = false
     ) {
         self.viewModel = viewModel
         self.openRoute = openRoute
@@ -55,6 +58,7 @@ struct RecipesView: View {
         self.emptyStateOverride = emptyStateOverride
         self.emptyAction = emptyAction
         self.subtitleOverride = subtitleOverride
+        self.followsChanges = followsChanges
         _state = OuroKeptState(wrappedValue: viewModel.state)
         _query = OuroKeptState(wrappedValue: viewModel.state.query)
     }
@@ -89,6 +93,10 @@ struct RecipesView: View {
             Task {
                 await loadCatalog(query: query)
             }
+        }
+        .onChange(of: viewModel.state.rows) {
+            guard followsChanges else { return }
+            Task { await loadCatalog(query: query) }
         }
         .task {
             await loadCatalog(query: query)
@@ -242,13 +250,14 @@ struct SavedRecipesView: View {
             title: "Saved Recipes",
             searchPrompt: "Search saved recipes",
             loadingTitle: "Loading saved recipes",
-            loadingSubtitle: "Opening the recipes saved in your cookbooks.",
+            loadingSubtitle: "Opening the recipes you saved.",
             proofRoute: "saved-recipes",
             proofSource: "SavedRecipesView",
             emptyStateOverride: RecipeCatalogEmptyState.noSavedRecipes,
             emptyAction: RecipesEmptyAction(title: "Open cookbooks", systemImage: "books.vertical") {
                 openRoute(.cookbooks)
-            }
+            },
+            followsChanges: true
         )
     }
 }

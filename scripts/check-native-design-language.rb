@@ -165,7 +165,7 @@ kitchen_navigation_phrases = [
   "`Kitchen Search` -> `/search`",
   "compact iPhone tabs are exactly `Kitchen`, `Recipes`, `Cookbooks`, and `Shopping`, plus Search as the tab bar's search tab",
   "Each tab owns its own `NavigationStack`",
-  "Saved Recipes derive from cookbooks owned by the current chef",
+  "Saved Recipes are the recipes the current chef kept in Saved or in one of their cookbooks",
   "route matrix covers `kitchen`, `recipes`, `saved-recipes`, `cookbooks`, `shopping-list`, `chefs`, and `search`"
 ]
 assert_includes(native_content, kitchen_navigation_phrases, "kitchen navigation contract", native_doc)

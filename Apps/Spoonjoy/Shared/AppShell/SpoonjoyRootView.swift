@@ -479,8 +479,8 @@ struct SpoonjoyRootView: View {
             executeRecipeEditorRequest: { request, change in
                 try await liveStore.executeRecipeEditorRequest(request, making: change)
             },
-            recordSentCookChanges: { changes in
-                try await liveStore.recordSentCookChanges(changes)
+            recordSentChanges: { changes in
+                try await liveStore.recordSentChanges(changes)
             },
             executeRecipeCreateRequest: { request in
                 try await liveStore.executeRecipeCreateRequest(request)
@@ -1035,6 +1035,7 @@ struct SpoonjoyRootView: View {
                     grantedScopes: grantedScopes
                 )
             },
+            savedRecipesFetch: SavedRecipesRequests.fetch(),
             stagedMediaDirectory: stagedMediaDirectory,
             shoppingEntityIndexPurge: { request in
                 await Self.purgeShoppingEntityIdentifiersIfAvailable(request)

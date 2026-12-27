@@ -939,7 +939,7 @@ struct NativeMobileDesignContractTests {
                 ".buttonStyle(.ouro(.solid, fullWidth: true))",
                 ".recipeGlassCircle()",
                 "Label(\"Cook\", systemImage: \"play.fill\")",
-                "Label(\"Save\", systemImage: \"bookmark\")",
+                "Label(isKept ? \"Saved\" : \"Save\", systemImage: isKept ? \"bookmark.fill\" : \"bookmark\")",
                 "hasIngredientsInShoppingList ? \"In list\" : \"Add to list\"",
                 "recipeServesControl"
             ],
@@ -975,7 +975,7 @@ struct NativeMobileDesignContractTests {
                 "RecipeServesPopover",
                 "Label(\"Clear progress\", systemImage: \"arrow.counterclockwise\")",
                 "isCookbookSaveSheetPresented",
-                "Label(\"Save\", systemImage: \"bookmark\")",
+                "Label(isKept ? \"Saved\" : \"Save\", systemImage: isKept ? \"bookmark.fill\" : \"bookmark\")",
                 "stepsSection",
                 "KitchenTableSection(eyebrow: \"Cook mode\", title: \"Steps\", meta: \"Tap ingredients as you go\")",
                 "Text(\"Ingredients\")",
@@ -1084,7 +1084,7 @@ struct NativeMobileDesignContractTests {
                 "RecipeHeroMetrics.sheetOverlap",
                 "recipeServesControl",
                 ".buttonStyle(.plain)",
-                ".navigationTitle(\"Save to Cookbook\")"
+                "\"Save to Cookbook\" : \"Save Recipe\""
             ],
             forbids: [
                 ".navigationTitle(\"Save\")",

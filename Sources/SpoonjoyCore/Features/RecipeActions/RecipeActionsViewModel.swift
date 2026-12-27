@@ -26,6 +26,8 @@ public struct RecipeActionConfirmationPrompt: Equatable, Sendable {
 
 public enum RecipeAction: Equatable, Sendable {
     case fork(clientMutationID: String, titleOverride: String)
+    /// Keeps the recipe in Saved, or takes it out.
+    case setInSaved(Bool, clientMutationID: String)
     case saveToCookbook(cookbookID: String, clientMutationID: String)
     case removeFromCookbook(cookbookID: String, clientMutationID: String)
     case deleteRecipe(clientMutationID: String, confirmation: RecipeActionConfirmation)
@@ -92,6 +94,26 @@ public struct RecipeActionsViewModel {
                 ),
                 successRoute: .recipes
             )
+        case .setInSaved(true, let clientMutationID):
+            return try mutationPlan(
+                online: SavedRecipesRequests.keep(recipeID: recipe.id, clientMutationID: clientMutationID),
+                offline: NativeQueuedMutation.savedRecipeKeep(
+                    recipe: RecipeSummary(recipe: recipe),
+                    clientMutationID: clientMutationID,
+                    createdAt: now()
+                ),
+                successRoute: recipeRoute
+            )
+        case .setInSaved(false, let clientMutationID):
+            return try mutationPlan(
+                online: SavedRecipesRequests.remove(recipeID: recipe.id, clientMutationID: clientMutationID),
+                offline: NativeQueuedMutation.savedRecipeRemove(
+                    recipeID: recipe.id,
+                    clientMutationID: clientMutationID,
+                    createdAt: now()
+                ),
+                successRoute: recipeRoute
+            )
         case .saveToCookbook(let cookbookID, let clientMutationID):
             guard cookbookOption(cookbookID) != nil else {
                 return blocked("Choose one of your cookbooks before saving this recipe.")
@@ -108,6 +130,7 @@ public struct RecipeActionsViewModel {
                 offline: NativeQueuedMutation.cookbookAddRecipe(
                     cookbookID: cookbookID,
                     recipeID: recipe.id,
+                    recipe: RecipeSummary(recipe: recipe),
                     clientMutationID: clientMutationID,
                     createdAt: now()
                 ),

@@ -96,6 +96,8 @@ extension SpoonjoyReinsShell {
             }
             return ["step": .string(step.id), "label": .string(timer.label)]
         })
+        let inSaved = content.inSaved(recipe)
+        state["inSaved"] = inSaved.map(ReinsValue.bool) ?? .null
         state["x-unmodelled"] = "the Serves popover's open and closed states, cook log, cookbooks and shopping actions"
 
         let ingredientIDs = screen.stepSections.flatMap { $0.ingredients.map(\.id) }
@@ -131,6 +133,11 @@ extension SpoonjoyReinsShell {
                 try self.cook.cancelTimer(recipe: recipe, step: step)
             }.narrowed(.object(properties: ["step": .oneOf(timedSteps.map(\.id))], required: ["step"])))
         }
+        if let inSaved {
+            actions.append(ReinsAction("setInSaved", inSaved ? "Take the recipe out of Saved" : "Keep the recipe in Saved") { [unowned self] in
+                try await self.setInSaved(!inSaved, recipe: recipe, context: screen.actionContext)
+            })
+        }
         if let editRoute = screen.ownerTools.editRoute {
             actions.append(ReinsAction("edit", "Edit the recipe") { [unowned self] in self.navigate(to: editRoute) })
         }
@@ -142,6 +149,28 @@ extension SpoonjoyReinsShell {
         }
         actions += remindersActions(for: recipe) + moderationActions(for: recipe)
         return ReinsNode("recipe", state: .object(state), actions: actions, child: remindersListPicker(for: recipe.id))
+    }
+
+    /// The Save sheet's Saved row, sent as `PlatformNavigationView.perform` sends it.
+    private func setInSaved(_ keep: Bool, recipe: Recipe, context: RecipeDetailContext) async throws {
+        let now = timestamp()
+        let plan = try RecipeActionsViewModel(
+            recipe: recipe,
+            context: context,
+            connectivity: store.offlineIndicatorState.display == .offline ? .offline : .online,
+            now: { now }
+        ).plan(.setInSaved(keep, clientMutationID: "saved-\(UUID().uuidString.lowercased())"))
+        try await RecipeEditorPlanRunner.perform(
+            RecipeEditorMutationPlan(
+                remoteRequestBuilder: plan.remoteRequestBuilder,
+                queuedMutation: plan.queuedMutation,
+                offlineFallbackMutation: plan.offlineFallbackMutation
+            ),
+            queuedMutations: content.queuedMutations,
+            queueMutation: { try await self.store.queueMutation($0) },
+            queueMutations: { try await self.store.queueMutations($0, drainImmediately: $1) },
+            execute: { try await self.store.executeRecipeEditorRequest($0, making: plan.offlineFallbackMutation) }
+        )
     }
 
     /// `PlatformNavigationView.recipeDetailScreenViewModel(for:)`.
