@@ -359,6 +359,7 @@ public enum NativePublicShareRoutePolicy {
              .chefs,
              .profile,
              .profileGraph,
+             .plan,
              .shoppingList,
              .search,
              .capture,

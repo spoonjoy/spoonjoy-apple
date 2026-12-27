@@ -1,10 +1,11 @@
 import Foundation
 
-/// The tabs of the compact (iPhone) shell, in tab bar order. Search is the separate search tab.
+/// The tabs of the compact (iPhone) shell, in tab bar order. Search is the separate search tab. An iPhone draws five and
+/// puts a sixth under More, so Cookbooks is a page of the Recipes tab.
 public enum CompactTab: String, CaseIterable, Hashable, Sendable {
     case kitchen
     case recipes
-    case cookbooks
+    case plan
     case shopping
     case search
 
@@ -38,17 +39,21 @@ public enum CompactRoutePlacement: Equatable, Sendable {
 /// already shows, so it changes nothing and cannot loop.
 public struct CompactTabNavigation: Equatable, Sendable {
     public private(set) var selectedTab: CompactTab
-    /// The Recipes tab root: `.recipes` (Mine), `.savedRecipes` (Saved) or `.everyoneRecipes` (Everyone).
+    /// The Recipes tab root: `.recipes` (Mine), `.savedRecipes` (Saved), `.everyoneRecipes` (Everyone) or `.cookbooks`.
     public private(set) var recipesRoot: AppRoute
+    /// The Plan tab root: the week it shows.
+    public private(set) var planRoot: AppRoute
     /// The Search tab root: the current search query and scope.
     public private(set) var searchRoot: AppRoute
     /// The route covering the tabs, if any.
     public private(set) var fullScreenRoute: AppRoute?
     private var paths: [CompactTab: [AppRoute]]
 
-    public init(route: AppRoute = .kitchen) {
+    /// `recipesRoot` is the page the Recipes tab showed last time; anything else it could not show is ignored.
+    public init(route: AppRoute = .kitchen, recipesRoot: AppRoute? = nil) {
         selectedTab = .kitchen
-        recipesRoot = .recipes
+        self.recipesRoot = recipesRoot.flatMap { Self.placement(for: $0) == .root(.recipes) ? $0 : nil } ?? .recipes
+        planRoot = .plan(week: nil)
         searchRoot = .search(query: "", scope: .all)
         fullScreenRoute = nil
         paths = [:]
@@ -59,10 +64,10 @@ public struct CompactTabNavigation: Equatable, Sendable {
         switch route {
         case .kitchen:
             .root(.kitchen)
-        case .recipes, .savedRecipes, .everyoneRecipes:
+        case .recipes, .savedRecipes, .everyoneRecipes, .cookbooks:
             .root(.recipes)
-        case .cookbooks:
-            .root(.cookbooks)
+        case .plan:
+            .root(.plan)
         case .shoppingList:
             .root(.shopping)
         case .search:
@@ -82,8 +87,8 @@ public struct CompactTabNavigation: Equatable, Sendable {
             .kitchen
         case .recipes:
             recipesRoot
-        case .cookbooks:
-            .cookbooks
+        case .plan:
+            planRoot
         case .shopping:
             .shoppingList
         case .search:
@@ -130,6 +135,8 @@ public struct CompactTabNavigation: Equatable, Sendable {
             selectedTab = tab
             if tab == .recipes {
                 recipesRoot = route
+            } else if tab == .plan {
+                planRoot = route
             } else if tab == .search {
                 searchRoot = route
             }
@@ -150,10 +157,11 @@ public struct CompactTabNavigation: Equatable, Sendable {
         return route
     }
 
-    /// A cookbook chosen in the wide layout's sidebar: alone on the Cookbooks tab, once the tab bar is back.
+    /// A cookbook chosen in the wide layout's sidebar: alone over the Recipes tab's Cookbooks, once the tab bar is back.
     public mutating func showSidebarCookbook(_ id: String) {
-        selectedTab = .cookbooks
-        paths[.cookbooks] = [.cookbookDetail(id: id)]
+        selectedTab = .recipes
+        recipesRoot = .cookbooks
+        paths[.recipes] = [.cookbookDetail(id: id)]
     }
 
     /// Records a stack the user changed (back button, swipe back, re-tapping the tab) and returns the route

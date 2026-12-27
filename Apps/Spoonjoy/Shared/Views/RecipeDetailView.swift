@@ -360,6 +360,10 @@ struct RecipeDetailView: View {
     @OuroKeptState private var checkedRecipeIngredientIDs: Set<String> = []
     @OuroKeptState private var checkedRecipeStepDependencyIDs: Set<String> = []
     @OuroKeptState private var shoppingScaleFactor: Double = 1
+    /// The servings it was planned at, offered while a cook under way keeps its own.
+    @OuroKeptState private var offeredServings: PlannedServings? = nil
+    /// Absent in a preview, which plans nothing.
+    @Environment(MealPlanner.self) private var planner: MealPlanner?
     /// The units the cook picked under Serves, kept on the device for every recipe, cook mode and the shopping list
     /// (web keeps the same choice in its `sj_units` cookie).
     @AppStorage(UnitSystem.storageKey) private var unitSystem: UnitSystem = .original
@@ -471,6 +475,7 @@ struct RecipeDetailView: View {
             syncSavedCookbookStateIfNeeded()
             syncShoppingStateIfNeeded()
             loadRecipeProgress()
+            usePlannedServings()
             presentCookLogForScreenshotIfNeeded()
         }
         .onChange(of: viewModel.id) { _, _ in
@@ -478,6 +483,7 @@ struct RecipeDetailView: View {
             localSavedCookbookIDs = viewModel.cookbookSave.savedCookbookIDs
             localHasIngredientsInShoppingList = viewModel.hasIngredientsInShoppingList
             loadRecipeProgress()
+            usePlannedServings()
             presentCookLogForScreenshotIfNeeded()
         }
         .onChange(of: viewModel.cookbookSave.savedCookbookIDs) { _, nextIDs in
@@ -846,7 +852,20 @@ struct RecipeDetailView: View {
                 metaDot
             }
         }
-        recipeServesControl
+        VStack(alignment: .leading, spacing: 0) {
+            recipeServesControl
+            if let offeredServings {
+                Button("Switch to the plan: \(serves.label(scale: offeredServings.scaleFactor).lowercased())") {
+                    shoppingScaleFactor = offeredServings.scaleFactor
+                    self.offeredServings = nil
+                }
+                .font(KitchenTableTheme.control)
+                .foregroundStyle(KitchenTableTheme.brass)
+                .buttonStyle(.plain)
+                .frame(minHeight: KitchenTableTheme.minimumTouchTarget)
+                .accessibilityIdentifier("recipe.usePlannedServings")
+            }
+        }
     }
 
     private var metaDot: some View {
@@ -1124,6 +1143,12 @@ struct RecipeDetailView: View {
         if hasAction(.logCook) {
             recipeMastheadLogCookAction
         }
+        if let planner {
+            Button("Plan this meal", systemImage: "calendar") {
+                planner.sheet = .recipe(MealPlanRecipeChoice(viewModel.recipe), scaleFactor: shoppingScaleFactor)
+            }
+            .accessibilityIdentifier("recipeDetail.plan")
+        }
         if hasAction(.fork) || hasAction(.makeVariation) {
             Button {
                 runAction(.fork(
@@ -1208,7 +1233,7 @@ struct RecipeDetailView: View {
 
     private var hasMoreRecipeActions: Bool {
         hasAction(.logCook) || hasAction(.fork) || hasAction(.makeVariation) || hasIngredientsToSendToReminders
-            || viewModel.ownerTools.isVisible || canModerate
+            || viewModel.ownerTools.isVisible || canModerate || planner != nil
     }
 
     private var stepsSection: some View {
@@ -1660,6 +1685,19 @@ struct RecipeDetailView: View {
         shoppingScaleFactor = progress.scaleFactor
         checkedRecipeIngredientIDs = progress.checkedIngredientIDs
         checkedRecipeStepDependencyIDs = progress.checkedStepDependencyIDs
+    }
+
+    /// Opened from the plan, the recipe shows what was planned, unless a cook of it is under way.
+    private func usePlannedServings() {
+        offeredServings = nil
+        guard let planned = planner?.takeServings(for: viewModel.id) else {
+            return
+        }
+        switch planned.use(in: pageCook) {
+        case .apply: shoppingScaleFactor = planned.scaleFactor
+        case .offer: offeredServings = planned
+        case .nothing: break
+        }
     }
 
     private func persistRecipeProgress() {

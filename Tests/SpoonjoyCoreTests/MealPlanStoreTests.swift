@@ -164,6 +164,26 @@ struct MealPlanStoreTests {
         }
     }
 
+    @Test("shopping for the week says how many meals went on the list, and one still waiting says nothing yet")
+    func shopAnswer() async throws {
+        try await Self.withStore { store, server, _ in
+            await server.plan("curry", on: Self.today.text)
+            await Self.sync(store)
+            let days = MealPlanDays(from: Self.today, to: Self.today)
+            let result = try await store.queueMutations(
+                [.planShop(for: days, clientMutationID: "cm_shop", createdAt: Self.createdAt)], drainImmediately: true
+            )
+            #expect(result.planShopAnswers == ["cm_shop": MealPlanShopAnswer(added: 1, missing: 0)])
+
+            await server.setOnline(false)
+            let waiting = try await store.queueMutations(
+                [.planShop(for: days, clientMutationID: "cm_later", createdAt: Self.createdAt)], drainImmediately: true
+            )
+            #expect(waiting.planShopAnswers.isEmpty)
+            #expect(waiting.remainingSubmittedClientMutationIDs == ["cm_later"])
+        }
+    }
+
     @Test("taking off a refused meal discards it, and any other meal is removed on the server")
     func removing() async throws {
         try await Self.withStore { store, server, _ in
