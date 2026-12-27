@@ -236,6 +236,7 @@ struct SpoonCookLogView: View {
     private func cookLogField(_ prompt: String, text: Binding<String>, lines: ClosedRange<Int>) -> some View {
         TextField(prompt, text: text, prompt: Text(prompt).foregroundStyle(KitchenTableTheme.ink2), axis: .vertical)
             .ouroKeepsFocus(prompt)
+            .disabled(actionInFlight)
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.instructionBody)
             .foregroundStyle(KitchenTableTheme.ink)
@@ -467,7 +468,12 @@ struct SpoonCookLogView: View {
                 rejectSelectedPhoto("Unsupported photo format. Choose a JPEG, PNG, or WebP image.")
                 return
             }
-            guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else {
+            let loaded = try await item.loadTransferable(type: Data.self)
+            // While it loaded, a saved log with its own photo may have come on screen.
+            guard selectedPhoto == item else {
+                return
+            }
+            guard let data = loaded, !data.isEmpty else {
                 actionErrorMessage = "Photo could not be loaded."
                 return
             }
