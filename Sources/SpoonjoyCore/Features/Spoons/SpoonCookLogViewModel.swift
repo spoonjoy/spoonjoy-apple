@@ -206,6 +206,21 @@ public struct SpoonCookLogDraftState: Codable, Equatable, Sendable {
         hasContent ? self : nil
     }
 
+    /// This draft with a later one for the same recipe added below it. At most one of the two has a photo.
+    func adding(_ later: SpoonCookLogDraftState) -> SpoonCookLogDraftState {
+        let joined = { (first: String?, second: String?) in
+            [first, second].compactMap(\.self).joined(separator: "\n")
+        }
+        return SpoonCookLogDraftState(
+            recipeID: recipeID,
+            note: joined(note, later.note),
+            nextTime: joined(nextTime, later.nextTime),
+            stagedPhoto: later.stagedPhoto ?? stagedPhoto,
+            useAsRecipeCover: later.stagedPhoto == nil ? useAsRecipeCover : later.useAsRecipeCover,
+            updatedAt: later.updatedAt
+        )
+    }
+
     private static func clean(_ value: String?) -> String? {
         let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed?.isEmpty == false ? trimmed : nil
