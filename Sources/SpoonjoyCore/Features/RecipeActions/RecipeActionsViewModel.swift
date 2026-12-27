@@ -33,6 +33,36 @@ public enum RecipeAction: Equatable, Sendable {
     case deleteRecipe(clientMutationID: String, confirmation: RecipeActionConfirmation)
 }
 
+/// A change the Save sheet couldn't make, said under the row it was made from.
+public struct RecipeSaveFailure: Equatable, Sendable {
+    public enum Row: Equatable, Sendable {
+        case saved
+        case cookbook(id: String)
+    }
+
+    public let row: Row
+    public let title: String
+    public let message: String
+
+    /// Nil for an action the Save sheet doesn't offer. `reason` is why it can't be done, when that is known.
+    public init?(_ action: RecipeAction, reason: String? = nil) {
+        switch action {
+        case .setInSaved(let keep, _):
+            row = .saved
+            title = keep ? "Couldn't save the recipe" : "Couldn't remove the recipe"
+        case .saveToCookbook(let cookbookID, _):
+            row = .cookbook(id: cookbookID)
+            title = "Couldn't save the recipe"
+        case .removeFromCookbook(let cookbookID, _):
+            row = .cookbook(id: cookbookID)
+            title = "Couldn't remove the recipe"
+        case .fork, .deleteRecipe:
+            return nil
+        }
+        message = reason ?? "Try again in a moment."
+    }
+}
+
 public struct RecipeActionPlan: Equatable {
     public let remoteRequestBuilder: APIRequestBuilder?
     public let queuedMutation: NativeQueuedMutation?
