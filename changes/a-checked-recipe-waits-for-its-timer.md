@@ -1,5 +1,5 @@
 ---
-testflight: Check off everything in a recipe with a long timer running: it stays in that device's Kitchen until 30 minutes after it rings.
+testflight: Check off everything in a recipe with a long timer running: on that device it stays in the Kitchen until 30 minutes after it rings.
 platforms: [ios, mac]
 order: 46
 ---

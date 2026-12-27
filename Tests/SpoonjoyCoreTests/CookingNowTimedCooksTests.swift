@@ -167,29 +167,34 @@ struct CookingNowTimedCooksTests {
         #expect(!shown(local: [row(touched: Self.now.addingTimeInterval(-CookingNowBoard.staleInterval))], ringIn: 40), "a timer keeps a recipe past three days")
     }
 
-    @Test("a fully checked cook missing from the server's list before its 30 minutes are up ended on another device")
+    @Test("a fully checked cook ended on another device only when the server's list drops it before the expiry it gave")
     func aCheckedCookEndedElsewhere() throws {
         let checkedAt = try #require(ISO8601DateFormatter().date(from: Self.started))
-        func row(checked: Int = 1, expiresIn minutes: Double? = nil) -> CookingNowEntry {
-            CookingNowEntry(recipeID: "pasta", title: "Pasta", stepIndex: 0, stepCount: 2, checkedCount: checked, totalCount: 1, lastTouchedAt: checkedAt, expiresAt: minutes.map { checkedAt.addingTimeInterval($0 * 60) })
+        func row(checked: Int = 1, touched: Double = 0, expiresIn minutes: Double? = nil) -> CookingNowEntry {
+            CookingNowEntry(
+                recipeID: "pasta", title: "Pasta", stepIndex: 0, stepCount: 2, checkedCount: checked, totalCount: 1,
+                lastTouchedAt: checkedAt.addingTimeInterval(touched * 60), expiresAt: minutes.map { checkedAt.addingTimeInterval($0 * 60) }
+            )
         }
-        func ended(readAfter minutes: Double, previous: [CookingNowEntry] = [], fetched: [CookingNowEntry] = [], local: CookingNowEntry? = nil) throws -> Bool {
+        func ended(readAfter minutes: Double, previous: [CookingNowEntry], fetched: [CookingNowEntry] = [], local: CookingNowEntry? = nil) -> Bool {
             CookingNowBoard.endedElsewhere(
-                previous: previous, fetched: fetched, fetchedAt: checkedAt.addingTimeInterval(minutes * 60),
-                local: [local ?? row()], progress: ["pasta": try Self.progress()]
+                previous: previous, fetched: fetched, fetchedAt: checkedAt.addingTimeInterval(minutes * 60), local: [local ?? row()]
             ) == ["pasta"]
         }
-        #expect(try ended(readAfter: 5))
-        #expect(try !ended(readAfter: 5, fetched: [row()]))
-        #expect(try !ended(readAfter: 1), "the server may not have heard of the last check yet")
-        #expect(try !ended(readAfter: 30), "the server's own 30 minutes ended the cook")
-        #expect(try !ended(readAfter: 5, local: row(checked: 0)))
-        // The server says when its 30 minutes are up, which can be before 30 minutes from the last change here.
-        #expect(try ended(readAfter: 9, previous: [row(expiresIn: 10)]))
-        #expect(try !ended(readAfter: 10, previous: [row(expiresIn: 10)]))
-        // A row from before everything was checked, or from an earlier cook, says nothing about this one's.
-        #expect(try !ended(readAfter: 30, previous: [row(checked: 0, expiresIn: 4320)]))
-        #expect(try ended(readAfter: 5, previous: [row(expiresIn: -60)]))
+        let listed = [row(expiresIn: 30)]
+        #expect(ended(readAfter: 5, previous: listed))
+        #expect(!ended(readAfter: 5, previous: listed, fetched: listed))
+        #expect(!ended(readAfter: 5, previous: listed, local: row(touched: 4)), "the cook carried on here a minute ago")
+        #expect(!ended(readAfter: 5, previous: listed, local: row(checked: 0)))
+        #expect(!ended(readAfter: 30, previous: listed), "the server's own 30 minutes ended the cook")
+        // Pages turned and steps marked done after the last check don't move the server's expiry.
+        #expect(!ended(readAfter: 32, previous: listed, local: row(touched: 25)))
+        #expect(!ended(readAfter: 32, previous: [], local: row(touched: 25)))
+        #expect(!ended(readAfter: 35, previous: [], local: row(touched: 25)), "the read after the expiry ended the cook")
+        #expect(!ended(readAfter: 40, previous: listed, local: row(touched: 32)))
+        // Checked offline, the server was never told of the cook, or only of an earlier part of it.
+        #expect(!ended(readAfter: 5, previous: []))
+        #expect(!ended(readAfter: 35, previous: [row(checked: 0, expiresIn: 4320)]))
     }
 
     @Test("the main card resumes the cook touched last, a started timer included")
