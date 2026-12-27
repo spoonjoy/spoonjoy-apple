@@ -537,8 +537,23 @@ public struct SettingsProfilePhotoStagingPolicy: Equatable, Sendable {
     }
 }
 
+/// Whose account Settings is about, which decides what it can offer.
+public enum SettingsAccountStatus: Equatable, Sendable {
+    /// Signed in, with the account's details on this device.
+    case loaded
+    /// Signed in, but no sync has brought the account's details yet.
+    case notLoaded
+    /// The server refused the stored session for good. The account is still on this device until the person signs out.
+    case sessionEnded
+    case signedOut
+
+    /// There is an account on this device to sign out of.
+    public var offersSignOut: Bool { self != .signedOut }
+}
+
 public struct SettingsSurfaceViewModel: Sendable {
     public let data: SettingsSurfaceData
+    public let accountStatus: SettingsAccountStatus
     public let sections: [SettingsSurfaceSection]
     public let profileDraft: SettingsProfileDraft?
     public let notificationDraft: SettingsNotificationPreferences?
@@ -572,10 +587,20 @@ public struct SettingsSurfaceViewModel: Sendable {
         connectivity: SettingsSurfaceConnectivity,
         secureHandoffRoutes: SettingsSecureHandoffRoutes,
         now: @escaping @Sendable () -> Date,
-        showsPrimaryAuthActionWhenSignedOut: Bool = true
+        showsPrimaryAuthActionWhenSignedOut: Bool = true,
+        sessionEnded: Bool = false
     ) {
         self.data = data
         let hasAccount = data.account != nil
+        accountStatus = if sessionEnded {
+            .sessionEnded
+        } else if hasAccount {
+            .loaded
+        } else if showsPrimaryAuthActionWhenSignedOut {
+            .signedOut
+        } else {
+            .notLoaded
+        }
         let tokenManagementSections = data.tokenManagementAvailability == .available ? [
             SettingsSurfaceSection(id: .apiTokens, title: "Agent access"),
             SettingsSurfaceSection(id: .connections, title: "Connections")

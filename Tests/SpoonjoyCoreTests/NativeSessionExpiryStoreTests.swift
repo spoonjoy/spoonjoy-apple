@@ -386,6 +386,43 @@ struct NativeSessionExpiryStoreTests {
     }
 
     @MainActor
+    /// With the account's details saved, the sign-in screen's Settings used to list all of its actions, and none ran.
+    @Test("an ended session's Settings offers only Sign Out, even with the account's details saved")
+    @MainActor
+    func endedSessionSettingsOffersOnlySignOut() async throws {
+        let fixture = try await Self.fixture(outcomes: [.invalidGrant], cachedRecipeIDs: [])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        await fixture.store.bootstrap()
+        guard case .signedOut(let content) = fixture.store.bootstrapState else {
+            Issue.record("Expected the sign-in screen; got \(fixture.store.bootstrapState)")
+            return
+        }
+        let saved = SettingsSurfaceData(
+            account: SettingsAccountProfile(id: "chef_ari", email: "ari@example.com", username: "ari", photoURL: nil, hasPassword: true, linkedProviders: [], passkeys: []),
+            notifications: .disabled,
+            apiTokens: [],
+            oauthConnections: [],
+            environment: .production,
+            offline: .unavailable,
+            source: .cache(lastValidatedAt: Self.now)
+        )
+        let settings = NativeAppBootstrapState.signedOut(content.copy(settingsSurfaceData: .some(saved))).settingsSurfaceViewModel
+        #expect(settings.accountStatus == .sessionEnded)
+        #expect(settings.accountStatus.offersSignOut)
+        #expect(settings.data.account == nil)
+        #expect(settings.profileDraft == nil)
+        #expect(settings.accountDeletionForm() == nil)
+        #expect(settings.primaryAuthAction == nil)
+
+        var opened: [URL] = []
+        _ = try await fixture.store.performSettingsAction(try settings.actionPlanner.plan(.logout)) { opened.append($0) }
+        #expect(opened.map(\.lastPathComponent) == ["logout"])
+        #expect(try await fixture.vault.loadSession() == nil)
+        let after = fixture.store.bootstrapState
+        #expect(after.settingsSurfaceViewModel.accountStatus == .signedOut)
+        #expect(!after.contentState.isSessionExpired)
+    }
+
     @Test("invalid_grant with an unreadable cache still lands on sign-in under the stored account")
     func invalidGrantWithUnreadableCacheShowsSignIn() async throws {
         // Launch also shows recipes saved in the sync store, so that store is unreadable too: this launch can

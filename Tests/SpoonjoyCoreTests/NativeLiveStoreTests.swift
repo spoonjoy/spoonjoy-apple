@@ -6978,9 +6978,8 @@ struct NativeLiveStoreTests {
             settingsViewSource,
             in: "Apps/Spoonjoy/Shared/Views/SettingsView.swift",
             contains: [
-                "var onDismissOfflineIndicator: @MainActor @Sendable () -> Void = {}",
-                "NotificationAPNsSettingsView(",
-                "onDismissOfflineIndicator: onDismissOfflineIndicator"
+                "var onDismissOfflineIndicator: @MainActor @Sendable () -> Void\n",
+                "onDismissOfflineIndicator()"
             ]
         )
     }
