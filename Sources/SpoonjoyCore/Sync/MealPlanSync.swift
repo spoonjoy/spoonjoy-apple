@@ -41,7 +41,7 @@ struct MealPlanSync {
             }
             let plan = try await read(from: snapshot, today: today, showing: shown)
             isSettled = try await NativeSyncDrainTurns.run(on: store) {
-                let wasAlone = NativeSyncDrainTurns.givenCount(on: store) == turn + 1
+                let wasAlone = NativeSyncDrainTurns.givenCount(on: store) == turn.map { $0 + 1 }
                 return try await save(plan, readFrom: snapshot, wasAlone: wasAlone)
             }
         }
