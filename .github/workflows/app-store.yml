@@ -79,6 +79,7 @@ jobs:
         if: ${{ !inputs.preview }}
         # Neither report may hold back a release.
         continue-on-error: true
+        timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
           IOS: ${{ steps.candidate.outputs.ios_live_crashed }}
@@ -139,6 +140,8 @@ jobs:
           IOS_KEY: ${{ steps.pictures.outputs.ios_key }}
           MAC_KEY: ${{ steps.pictures.outputs.mac_key }}
         run: |
+          # A restore that stopped part way must not pass for a whole set.
+          rm -rf "$RUNNER_TEMP/store-pictures"
           failed=0
           # A platform with no key failed the step before, so its folder stays out. The Mac's takes a moment, so it is first.
           make() { [[ -n "$4" ]] && node scripts/store-frames/release-pictures.mjs make --rev "$2" --listing "$RUNNER_TEMP/app-store-$1.json" --run "$3" --out "$RUNNER_TEMP/store-pictures/$1" || failed=1; }
@@ -158,6 +161,7 @@ jobs:
       - name: Report screenshots that need new photographs
         if: ${{ !inputs.preview && steps.pictures.outcome == 'success' && steps.make.outcome != 'failure' }}
         continue-on-error: true
+        timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

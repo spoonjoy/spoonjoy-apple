@@ -82,7 +82,7 @@ test("it takes the scenes of the commit's own key, or the newest from a commit i
   assert.equal(find(second).run, "", "no run kept any scenes");
   state.artifacts = { 30: kept(third), 10: kept(first) };
   assert.equal(find(second).run, "10", "older scenes serve a newer commit; a newer commit's may show what this build lacks");
-  assert.match(state.said, /::warning .*The screens have changed since/);
+  assert.match(state.said, /::warning .*The screens may have changed since/);
   state.artifacts[20] = kept(second);
   assert.equal(find(second).run, "20");
   state.artifacts[30] = kept(second);

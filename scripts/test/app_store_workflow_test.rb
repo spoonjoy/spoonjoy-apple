@@ -255,6 +255,7 @@ class AppStoreWorkflowTest < Minitest::Test
     BASH
     make = step("release", "Make the screenshots")
     { "bad" => %w[mac], "good" => %w[ios mac] }.each do |ios, folders|
+      FileUtils.mkdir_p(File.join(@tmp, ios, "store-pictures/ios/phone/half-restored")) if ios == "bad"
       env = @env.merge("RUNNER_TEMP" => File.join(@tmp, ios), "IOS_SHA" => ios, "MAC_SHA" => "good", "IOS_RUN" => "1", "MAC_RUN" => "",
                        "IOS_KEY" => "k", "MAC_KEY" => "k")
       _, status = Open3.capture2e(env, "bash", "-c", make["run"], chdir: @repo)
@@ -276,9 +277,10 @@ class AppStoreWorkflowTest < Minitest::Test
     last = steps.index { |found| found["name"] == "iPhone and iPad" }
     before = steps[first...last]
     assert_operator before.length, :>=, 5
-    before.each { |found| assert_equal true, found["continue-on-error"], found["name"] }
-    limited = steps[(steps.index { |found| found["id"] == "pictures" })..(last - 2)]
-    limited.each { |found| assert_operator found["timeout-minutes"], :<=, 12, found["name"] }
+    before.each do |found|
+      assert_equal true, found["continue-on-error"], found["name"]
+      assert_operator found.fetch("timeout-minutes"), :<=, 12, found["name"]
+    end
   end
 
   def test_photographs_that_cannot_be_found_leave_the_other_platforms_alone
