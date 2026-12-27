@@ -227,6 +227,8 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         item.tap()
         let retry = app.buttons["Retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 3))
+        let failure = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Couldn't move lemons to Basket")).firstMatch
+        XCTAssertTrue(failure.exists, "The failure doesn't name the item. \(app.debugDescription)")
         retry.tap()
         XCTAssertTrue(retry.waitForExistence(timeout: 3))
         app.terminate()
