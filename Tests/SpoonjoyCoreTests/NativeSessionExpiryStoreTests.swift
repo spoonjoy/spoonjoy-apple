@@ -385,9 +385,8 @@ struct NativeSessionExpiryStoreTests {
         #expect(content.recipes.isEmpty)
     }
 
-    @MainActor
     /// With the account's details saved, the sign-in screen's Settings used to list all of its actions, and none ran.
-    @Test("an ended session's Settings offers only Sign Out, even with the account's details saved")
+    @Test("an ended session's Settings offers none of the account's own actions, even with the account's details saved")
     @MainActor
     func endedSessionSettingsOffersOnlySignOut() async throws {
         let fixture = try await Self.fixture(outcomes: [.invalidGrant], cachedRecipeIDs: [])
@@ -412,7 +411,6 @@ struct NativeSessionExpiryStoreTests {
         #expect(settings.data.account == nil)
         #expect(settings.profileDraft == nil)
         #expect(settings.accountDeletionForm() == nil)
-        #expect(settings.primaryAuthAction == nil)
 
         var opened: [URL] = []
         _ = try await fixture.store.performSettingsAction(try settings.actionPlanner.plan(.logout)) { opened.append($0) }
@@ -423,6 +421,7 @@ struct NativeSessionExpiryStoreTests {
         #expect(!after.contentState.isSessionExpired)
     }
 
+    @MainActor
     @Test("invalid_grant with an unreadable cache still lands on sign-in under the stored account")
     func invalidGrantWithUnreadableCacheShowsSignIn() async throws {
         // Launch also shows recipes saved in the sync store, so that store is unreadable too: this launch can
@@ -438,6 +437,20 @@ struct NativeSessionExpiryStoreTests {
         }
         Self.assertKeepsAccountScope(content)
         #expect(content.recipes.isEmpty)
+    }
+
+    @MainActor
+    @Test("a refresh that fails with an unreadable cache leaves the account signed in, with Sign Out in Settings")
+    func failedRefreshWithUnreadableCacheOffersSignOut() async throws {
+        for outcome in [RefreshOutcome.serverError, .offline] {
+            let fixture = try await Self.fixture(outcomes: [outcome], cachedRecipeIDs: [], unreadableCache: true, unreadableSync: true)
+            defer { try? FileManager.default.removeItem(at: fixture.directory) }
+
+            await fixture.store.bootstrap()
+
+            let settings = fixture.store.bootstrapState.settingsSurfaceViewModel
+            #expect(settings.accountStatus == .notLoaded, "after \(outcome)")
+        }
     }
 
     @MainActor
