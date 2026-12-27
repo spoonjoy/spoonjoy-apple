@@ -157,7 +157,7 @@ struct CookSyncJourneyTests {
             try await app.journey.do("finishCooking", until: { $0.actionNames.contains("keepCooking") })
             try await app.journey.do("goBack", until: { $0.focus == "kitchen" })
             #expect(app.screen.state["hero"]?["cooking"] == nil, "the finished cook is still on the counter")
-            #expect(app.screen.state["cookingNow"] == .array([]))
+            #expect(app.screen.state["alsoOnTheStove"] == .array([]))
 
             // The next cook is a new one, and it outlives a relaunch.
             try await app.relaunch()
