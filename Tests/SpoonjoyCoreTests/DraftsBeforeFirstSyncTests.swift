@@ -49,6 +49,25 @@ struct DraftsBeforeFirstSyncTests {
             endedTokens.contains(token)
         }
 
+        /// Every request the app sent by itself, outside a sync, and the account it was taken as.
+        private(set) var sentDirectly: [String] = []
+
+        func recordDirect(token: String?) {
+            sentDirectly.append(Self.account(of: token))
+        }
+
+        private var afterNextAnswer: (@Sendable () async throws -> Void)?
+
+        /// What happens once the next sync has its answer, before the app has used it.
+        func afterNextAnswer(_ action: @escaping @Sendable () async throws -> Void) {
+            afterNextAnswer = action
+        }
+
+        func takeAfterNextAnswer() -> (@Sendable () async throws -> Void)? {
+            defer { afterNextAnswer = nil }
+            return afterNextAnswer
+        }
+
         private var signIns = 0
 
         /// The tokens of whoever signs in now. They name the account, as the server alone can tell.
@@ -101,7 +120,9 @@ struct DraftsBeforeFirstSyncTests {
         let refresher: NativeAuthSessionAPIRefresher
 
         func bootstrap(request _: APIRequest, configuration: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
-            try await server.sync(token: tokenTaken(from: configuration, ofAChange: false))
+            let answer = try await server.sync(token: tokenTaken(from: configuration, ofAChange: false))
+            try await server.takeAfterNextAnswer()?()
+            return answer
         }
 
         /// The token the request ends up with: a refused one is replaced once, as `URLSessionAPITransport` does.
@@ -120,6 +141,19 @@ struct DraftsBeforeFirstSyncTests {
         func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
             await server.record(mutation, token: try await tokenTaken(from: configuration, ofAChange: true))
             return .success(serverRevision: .updatedAt(mutation.createdAt))
+        }
+    }
+
+    /// Takes every request the app sends outside a sync, and answers none.
+    private struct DirectTransport: SpoonjoyAPITransport {
+        let server: Server
+
+        func send<Value: Decodable & Equatable>(_ request: APIRequestBuilder, configuration: APIClientConfiguration, decode _: Value.Type) async throws -> APIEnvelope<Value> {
+            // Reads the app makes by itself, such as Settings, are not what these tests send.
+            if request.pathComponents.last == "blocks" {
+                await server.recordDirect(token: configuration.bearerToken)
+            }
+            throw URLError(.badServerResponse)
         }
     }
 
@@ -153,6 +187,7 @@ struct DraftsBeforeFirstSyncTests {
             let refresher = NativeAuthSessionAPIRefresher(authSessionRepository: repository(), baseURL: configuration.baseURL)
             let engine = NativeSyncEngine(store: syncStore, transport: Transport(server: server, refresher: refresher), clock: clock)
             let cookServers = cookServers
+            let server = server
             let appStateStore = NativeAppStateStore(fileURL: appStateFile)
             app = NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
                 authSessionRepository: repository(),
@@ -163,6 +198,7 @@ struct DraftsBeforeFirstSyncTests {
                 appStateStoreProvider: { appStateStore },
                 configuration: configuration,
                 cacheEnvironment: .production,
+                recipeEditorAPITransport: { _ in DirectTransport(server: server) },
                 captureDraftEntityIndexPurge: { [weak self] _ in await self?.actDuringFirstSync() },
                 cookSessionClient: { cookServers[Server.account(of: $0.bearerToken)]?.client(token: $0.bearerToken) ?? OffCookSessionClient() },
                 now: clock
@@ -222,6 +258,13 @@ struct DraftsBeforeFirstSyncTests {
             await server.answer(for: account)
             try await enterPassword(of: account)
             return signingOut
+        }
+
+        /// Someone else signs in from another window of the same app. This one doesn't hear of it until its next sync.
+        func signInInAnotherWindow(as account: String) async throws {
+            try await repository().clearLocalSession()
+            await server.answer(for: account)
+            try await enterPassword(of: account)
         }
 
         /// The connection returns, and the next sync succeeds.

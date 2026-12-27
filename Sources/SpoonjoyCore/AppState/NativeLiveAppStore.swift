@@ -2666,13 +2666,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Sends a change made online. `change` is the same change as the queue would hold it.
     public func executeRecipeEditorRequest(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
+        let (_, transport) = try await connectionForPersonOnScreen()
         _ = try await transport.send(
             request,
             configuration: configuration,
@@ -2710,13 +2704,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can
     /// be uploaded to it.
     public func executeRecipeCreateRequest(_ request: APIRequestBuilder) async throws -> String? {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
+        let (_, transport) = try await connectionForPersonOnScreen()
         let envelope = try await transport.send(
             request,
             configuration: configuration,
@@ -2726,26 +2714,32 @@ public final class NativeLiveAppStore: ObservableObject {
         return RecipeCreateResponse.recipeID(from: envelope.data)
     }
 
-    private func send(_ request: APIRequestBuilder) async throws {
+    /// The session and transport for a request this window sends right away. Another window may have signed someone else in
+    /// since this one last synced. What was made for the person on screen is never sent as them, and what the server has
+    /// for them is never shown here. Before anybody is on screen, whoever is signed in counts.
+    private func connectionForPersonOnScreen() async throws -> (session: AuthSession, transport: any SpoonjoyAPITransport) {
+        let onScreen = currentContentState.authSessionState.session?.person
         let session = try await dependencies.authSessionRepository.validSession()
+        guard onScreen?.isSame(as: session.person) ?? true else {
+            throw TokenRefreshError.missingSession
+        }
         configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         let refresher = NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
         )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
+        return (session, dependencies.recipeEditorAPITransport(refresher))
+    }
+
+    private func send(_ request: APIRequestBuilder) async throws {
+        let (_, transport) = try await connectionForPersonOnScreen()
         _ = try await transport.send(request, configuration: configuration, decode: JSONValue.self)
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
+        let (_, transport) = try await connectionForPersonOnScreen()
         return try await LiveShoppingSurfaceRepository(
-            transport: dependencies.recipeEditorAPITransport(refresher),
+            transport: transport,
             configuration: configuration
         ).fetchShoppingList()
     }
@@ -2754,13 +2748,7 @@ public final class NativeLiveAppStore: ObservableObject {
         _ request: APIRequestBuilder,
         responseHandling: SettingsActionResponseHandling
     ) async throws -> SettingsActionOutcome? {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
+        let (session, transport) = try await connectionForPersonOnScreen()
 
         switch responseHandling {
         case .refreshOnly:
@@ -2817,13 +2805,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func executeCaptureImportRequest(_ request: APIRequestBuilder) async throws -> RecipeImportResponse {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
+        let (_, transport) = try await connectionForPersonOnScreen()
         let envelope = try await transport.send(
             request,
             configuration: configuration,

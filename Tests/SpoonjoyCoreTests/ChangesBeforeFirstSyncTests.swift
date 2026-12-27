@@ -94,6 +94,53 @@ struct ChangesBeforeFirstSyncTests {
         #expect(try await phone.vault.loadSession()?.accountID != "chef_ari")
     }
 
+    @Test("a sync that learns its account's name just as someone else signs in leaves them their own sign-in")
+    func lateNameThroughTheApp() async throws {
+        let phone = try await Self.phoneWithWaitingChanges()
+        defer { phone.erase() }
+        await phone.server.answer(for: "chef_ari")
+        await phone.server.afterNextAnswer { [weak phone] in
+            try await phone?.signInInAnotherWindow(as: "chef_bo")
+        }
+        await phone.app.bootstrap()
+        #expect(try await phone.vault.loadSession()?.accountID != "chef_ari")
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(await !phone.server.sent.contains { $0.hasPrefix("chef_bo") })
+    }
+
+    /// What a window sends right away, outside the queue.
+    enum DirectSend: CaseIterable, Sendable {
+        case importRecipe, saveRecipe, createRecipe, changeSettings, deleteAccount
+
+        @MainActor
+        func send(from app: NativeLiveAppStore) async throws {
+            let request = ModerationRequests.blocks()
+            switch self {
+            case .importRecipe: _ = try await app.executeCaptureImportRequest(request)
+            case .saveRecipe: try await app.executeRecipeEditorRequest(request)
+            case .createRecipe: _ = try await app.executeRecipeCreateRequest(request)
+            case .changeSettings: _ = try await app.executeSettingsActionRequest(request, responseHandling: .refreshOnly)
+            case .deleteAccount: _ = try await app.executeSettingsActionRequest(request, responseHandling: .deleteAccountThenSignOutLocally)
+            }
+        }
+    }
+
+    @Test("a window still showing one person's kitchen sends nothing as the person who signed in from another window", arguments: DirectSend.allCases, [true, false])
+    func staleWindowSendsNothing(what: DirectSend, named: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: !named)
+        // While Ari is signed in, it goes out as Ari.
+        await #expect(throws: URLError.self) { try await what.send(from: phone.app) }
+        #expect(await phone.server.sentDirectly == ["chef_ari"])
+
+        try await phone.signInInAnotherWindow(as: "chef_bo")
+        await #expect(throws: TokenRefreshError.missingSession) { try await what.send(from: phone.app) }
+        #expect(await phone.server.sentDirectly == ["chef_ari"])
+    }
+
     @Test("cook progress that comes back after someone else signed in is not put in their kitchen")
     func cookProgressStaysItsCooks() async throws {
         let phone = try Phone()
@@ -223,8 +270,8 @@ struct ChangesBeforeFirstSyncTests {
         #expect(try String(contentsOf: phone.syncFile, encoding: .utf8).contains("Gran's secret soup"))
     }
 
-    @Test("handing changes over is one save, and a change handed over twice is there once")
-    func handOverIsOneStep() async throws {
+    @Test("a change handed over is saved once, under one name, also when it is handed over twice")
+    func handedOverChangeIsThereOnce() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-hand-over-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -232,7 +279,6 @@ struct ChangesBeforeFirstSyncTests {
         let store = try FileBackedNativeSyncStore(fileURL: file)
         try await store.appendMutations([Self.milk()], accountID: "unbound:password-ari", environment: .production)
         try await store.giveEdits(of: "unbound:password-ari", to: "chef_ari", environment: .production)
-        // Whenever the app is closed, the file has the change once, under one name.
         let saved = try await FileBackedNativeSyncStore(fileURL: file).loadSnapshot()
         #expect(saved.accountID == "chef_ari")
         #expect(saved.queue.mutations.map(\.clientMutationID) == ["cm_milk"])

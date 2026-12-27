@@ -1,5 +1,5 @@
 ---- MODULE WhoseChange ----
-\* Ari signs in with no connection and makes a change. No sync has named the account yet. Ari may sign out and Bo may
+\* Ari signs in, loses the connection and makes a change. No sync has named the account yet. Ari may sign out and Bo may
 \* sign in on the same device at any moment, also while a sync of Ari's is still out. Mirrors
 \* NativeMutationQueueParking, NativeSyncStore.giveEdits, bootstrapAndDrain and RefreshCoordinator.sessionAfterRejecting.
 CONSTANTS

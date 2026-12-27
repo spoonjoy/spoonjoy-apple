@@ -337,8 +337,8 @@ public protocol NativeSyncStore: Actor {
         environment: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate
-    /// The client mutation IDs queued now.
-    func queuedClientMutationIDs() throws -> Set<String>
+    /// The client mutation IDs queued now for one account, also while the store serves another.
+    func queuedClientMutationIDs(accountID: String?, environment: NativeCacheEnvironment?) throws -> Set<String>
 }
 
 /// What one `updateQueue` step writes: the next queue and the cache records that change with it.
@@ -633,8 +633,10 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
         )
     }
 
-    public func queuedClientMutationIDs() -> Set<String> {
-        Set(queue.mutations.map(\.clientMutationID))
+    public func queuedClientMutationIDs(accountID: String?, environment: NativeCacheEnvironment?) -> Set<String> {
+        let isServed = self.accountID == accountID && self.environment == environment
+        let queued = isServed ? queue : NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues).queue
+        return Set(queued.mutations.map(\.clientMutationID))
     }
 
     private func snapshot(queue: NativeMutationQueue) -> NativeSyncSnapshot {
@@ -888,8 +890,10 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         )
     }
 
-    public func queuedClientMutationIDs() -> Set<String> {
-        Set(queue.mutations.map(\.clientMutationID))
+    public func queuedClientMutationIDs(accountID: String?, environment: NativeCacheEnvironment?) -> Set<String> {
+        let isServed = self.accountID == accountID && self.environment == environment
+        let queued = isServed ? queue : NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues).queue
+        return Set(queued.mutations.map(\.clientMutationID))
     }
 
     private func persist() throws {
@@ -981,7 +985,7 @@ public actor UnavailableNativeSyncStore: NativeSyncStore {
         throw NativeSyncStoreError.unavailable(message)
     }
 
-    public func queuedClientMutationIDs() throws -> Set<String> {
+    public func queuedClientMutationIDs(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> Set<String> {
         throw NativeSyncStoreError.unavailable(message)
     }
 }
@@ -4887,8 +4891,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     break
                 }
                 let mutation = originalQueue.mutations[index].replacingResourceIDs(idReplacements)
-                // An edit discarded while this drain was running is neither sent nor written back.
-                guard try await store.queuedClientMutationIDs().contains(mutation.clientMutationID) else {
+                // An edit discarded while this drain was running is neither sent nor written back. Another window can have
+                // moved the store to someone else meanwhile, which parks this account's edits and discards none.
+                guard try await store.queuedClientMutationIDs(accountID: queueAccountID, environment: queueEnvironment).contains(mutation.clientMutationID) else {
                     index += 1
                     continue
                 }
