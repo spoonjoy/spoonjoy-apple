@@ -1,5 +1,5 @@
 ---
-testflight: Buttons, menus and sheets now come from Ouro UI for Apple v1.21.1. Check they look as in the last build.
+testflight: Buttons, menus and sheets now come from a newer Ouro UI for Apple. Where a button's words wrap, they should stay clear of its corners.
 platforms: [ios, mac]
 order: 90
 ---
