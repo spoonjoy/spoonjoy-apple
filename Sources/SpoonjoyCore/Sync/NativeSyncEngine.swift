@@ -4585,7 +4585,8 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
     /// meanwhile stands. If the recipe's list changes between the read and the write, it is read once more.
     private func sendRecipeOrganize(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
         guard let recipeID = mutation.recipeID, let change = mutation.organizerChange else {
-            throw NativeQueuedMutationRequestError.missingField(NativeQueuedMutation.organizerChangeKey)
+            // Held where the cook can discard it: throwing would stop every sync here, and nothing behind it would go.
+            return .conflict(kind: .validation, serverRevision: nil, message: "This change can't be read. Discard it, then organize the recipe again.")
         }
         for _ in 1...2 {
             if try await makeOrganizerChange(change, on: recipeID, for: mutation, configuration: configuration) {

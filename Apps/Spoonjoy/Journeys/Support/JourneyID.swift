@@ -111,6 +111,7 @@ enum JourneyID {
     static let organizeTagField = "organize.tag.field"
     static let organizeCategoryField = "organize.category.field"
     static let organizeSave = "organize.save"
+    static let organizeCancel = "organize.cancel"
     /// My Recipes' Filter button and its sheet: each name's row, and the button that shows the list.
     static let recipesFilter = "recipes.filter"
     static let filterHas = "filter.has"
