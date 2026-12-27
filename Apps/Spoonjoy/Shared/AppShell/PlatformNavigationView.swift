@@ -1691,6 +1691,7 @@ struct PlatformNavigationView: View {
         case .capture:
             CaptureDraftView(
                 viewModel: captureViewModel,
+                waitingCount: contentState.waitingCaptureCount,
                 importViewModel: captureImportViewModel,
                 shellOfflineIndicatorState: offlineIndicatorState,
                 draftDidChange: recordCaptureDraft(_:),
