@@ -128,6 +128,20 @@ public final class CookStepTimerRegistry: ObservableObject {
         }
     }
 
+    /// The cook of one recipe signed in: the timers they started before that are theirs under the account. A step the
+    /// account already times keeps that timer.
+    public func transfer(recipeID: String, from: String, to: String) {
+        let steps = runningStepIDs(forRecipe: recipeID, owner: from)
+        update { map in
+            for step in steps {
+                let key = Self.stepKey(owner: to, recipeID: recipeID, stepID: step)
+                if map[key] == nil {
+                    map[key] = map.removeValue(forKey: Self.stepKey(owner: from, recipeID: recipeID, stepID: step))
+                }
+            }
+        }
+    }
+
     /// Keeps only the alarms the system still has, so a finished or dismissed timer frees its step.
     public func reconcile(activeAlarmIDs: Set<UUID>) {
         update { map in

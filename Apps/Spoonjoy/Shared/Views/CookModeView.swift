@@ -27,6 +27,8 @@ struct CookModeRouteView: View {
 
     @OuroKeptState private var recipe: Recipe?
     @State private var errorMessage: String?
+    @State private var guestFailure: GuestRecipeFailure?
+    @Environment(\.guestSignIn) private var guestSignIn
     @Environment(\.scenePhase) private var scenePhase
 
     init(
@@ -63,6 +65,11 @@ struct CookModeRouteView: View {
                     performShoppingAction: performShoppingAction,
                     close: close
                 )
+            } else if let guestSignIn, let guestFailure {
+                KitchenTableRouteErrorView(guest: guestFailure, systemImage: "fork.knife", signIn: guestSignIn) {
+                    self.guestFailure = nil
+                    Task { await loadRecipe() }
+                }
             } else if let errorMessage {
                 KitchenTableRouteErrorView(message: errorMessage, systemImage: "fork.knife")
             } else {
@@ -91,6 +98,7 @@ struct CookModeRouteView: View {
         } catch {
             if recipe == nil {
                 errorMessage = "We couldn't load this recipe for cook mode."
+                guestFailure = GuestRecipeFailure(error)
             }
         }
     }
@@ -114,6 +122,7 @@ struct CookModeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var accessibilityVoiceOverEnabled
     @Environment(\.openURL) private var openURL
+    @Environment(\.guestSignIn) private var guestSignIn
     /// The hands-free mic. It listens only while this screen is open and frontmost and the cook turned it on.
     @StateObject private var voice = CookVoiceController(engine: CookVoiceEngines.make())
     /// A short line under the toolbar: what the mic listens for, what it heard, or why it can't listen.
@@ -564,10 +573,12 @@ struct CookModeView: View {
             .pickerStyle(.menu)
             .accessibilityIdentifier("cook.units")
 
-            Button {
-                addRecipeIngredients(scaleFactor: progress.scaleFactor)
-            } label: {
-                Label("Add to list", systemImage: "cart.badge.plus")
+            if guestSignIn == nil {
+                Button {
+                    addRecipeIngredients(scaleFactor: progress.scaleFactor)
+                } label: {
+                    Label("Add to list", systemImage: "cart.badge.plus")
+                }
             }
         } label: {
             Label("More", systemImage: "ellipsis")
@@ -1065,7 +1076,7 @@ struct CookModeView: View {
                 Label("Finish cooking", systemImage: "checkmark.circle")
             }
             .buttonStyle(.ouro(.solid, fullWidth: true))
-            .accessibilityHint("Marks the last step done and ends this cook on all your devices.")
+            .accessibilityHint(guestSignIn == nil ? "Marks the last step done and ends this cook on all your devices." : "Marks the last step done and ends this cook.")
             .accessibilityIdentifier("cook.finish")
         }
     }
