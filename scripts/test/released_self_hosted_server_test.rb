@@ -34,6 +34,7 @@ class ReleasedSelfHostedServerTest < Minitest::Test
       RUBY
       write_tool(dir, "gh", <<~RUBY)
         abort "asked for \#{ARGV}" unless ARGV[0, 2] == ["api", "repos/spoonjoy/spoonjoy-v2/commits/462f1db"]
+        abort "HTTP 422: No commit found" unless #{sha.inspect}
         puts #{sha.inspect}
       RUBY
       Open3.capture3({ "PATH" => "#{dir}:#{ENV.fetch("PATH")}" }, SCRIPT)
@@ -70,17 +71,50 @@ class ReleasedSelfHostedServerTest < Minitest::Test
   end
 
   def test_fails_when_github_has_no_such_commit
-    out, _err, status = run_script(sha: "")
-    refute status.success?
-    assert_empty out
+    [nil, ""].each do |sha|
+      out, _err, status = run_script(sha: sha)
+      refute status.success?, "accepted #{sha.inspect}"
+      assert_empty out
+    end
+  end
+
+  def steps
+    @steps ||= YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/self-hosted-server.yml")), aliases: true)
+                   .fetch("jobs").fetch("self-hosted-journey").fetch("steps")
   end
 
   def test_the_walk_checks_out_the_commit_this_finds
-    steps = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/self-hosted-server.yml")), aliases: true)
-                .fetch("jobs").fetch("self-hosted-journey").fetch("steps")
     find = steps.index { |step| step["run"].to_s.include?("scripts/released-self-hosted-server.sh") }
     checkout = steps.index { |step| step.dig("with", "repository") == "spoonjoy/spoonjoy-v2" }
     assert_operator find, :<, checkout
     assert_equal "${{ steps.#{steps[find].fetch("id")}.outputs.sha }}", steps[checkout].dig("with", "ref")
+  end
+
+  # Runs the walk's own start step, up to its account step, with a stand-in server that reports `running`.
+  def start_server(released:, running:)
+    step = steps.find { |candidate| candidate["name"].to_s.start_with?("Start the self-hosted server") }
+    assert_equal "${{ steps.server.outputs.sha }}", step.dig("env", "RELEASED_SHA")
+    assert_equal "off", step.dig("env", "SPOONJOY_PUSH_RELAY_URL")
+    Dir.mktmpdir do |dir|
+      write_tool(dir, "curl", <<~RUBY)
+        url = ARGV.last
+        puts JSON.generate(data: { sourceSha: #{running.inspect} }) if url == "http://spoonjoy/api/v1/health"
+        print "404" if url == "http://other/api/v1/health"
+      RUBY
+      %w[node python3 nohup].each { |name| write_tool(dir, name, "") }
+      env = { "PATH" => "#{dir}:#{ENV.fetch("PATH")}", "RUNNER_TEMP" => dir, "GITHUB_WORKSPACE" => dir, "RELEASED_SHA" => released,
+              "SERVER_URL" => "http://spoonjoy", "NOT_SPOONJOY_URL" => "http://other" }
+      Open3.capture2e(env, "bash", "-c", step.fetch("run"))
+    end
+  end
+
+  def test_the_walk_goes_on_only_with_the_released_server
+    out, status = start_server(released: SHA, running: SHA)
+    assert status.success?, out
+    [[SHA, "f" * 40], ["", "f" * 40], ["", ""]].each do |released, running|
+      out, status = start_server(released: released, running: running)
+      refute status.success?, "went on with #{running.inspect} for #{released.inspect}"
+      assert_includes out, "not the released"
+    end
   end
 end
