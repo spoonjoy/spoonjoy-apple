@@ -230,7 +230,7 @@ struct JourneyQAClient: Sendable {
         guard let stepID = SeededRecipeReadback.stepID(numbered: step.stepNum, in: try await recipeAnswer(recipeID)) else {
             throw JourneyQAClientError.seededRecipe("QA's copy of the recipe has no step \(step.stepNum).")
         }
-        let builder = try RecipeWriteRequests.updateStep(
+        let builder = try RecipeStepRequests.updateStep(
             recipeID: recipeID,
             stepID: stepID,
             clientMutationID: "journey-\(UUID().uuidString.lowercased())",
