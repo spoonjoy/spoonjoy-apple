@@ -136,6 +136,9 @@ struct ShoppingMutationCoordinatorTests {
         #expect(try await secondTask.value == .synced)
         #expect(feedback?.identity == first.identity)
         #expect(feedback?.state == .failed)
+        #expect(feedback?.title == "Couldn't move lemons to Basket")
+        #expect(feedback?.message == "Try again in a moment.")
+        #expect(feedback?.isFinishedByRecovery == false)
     }
 
     @MainActor
@@ -193,11 +196,13 @@ struct ShoppingMutationCoordinatorTests {
     func confirmedWriteWithFailedReconciliationKeepsOptimisticState() async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
         var visible = baseline
+        var feedback: ShoppingMutationFeedback?
         let coordinator = ShoppingMutationCoordinator(
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in },
             fetchShoppingList: { throw ShoppingMutationCoordinatorTestError.readFailed },
             recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 },
             sleep: neverRunsOut
         )
         let plan = try viewModel(visible).plan(.setItemChecked(
@@ -208,6 +213,8 @@ struct ShoppingMutationCoordinatorTests {
 
         #expect(try await coordinator.submit(plan) == .recovering)
         #expect(visible.item(id: "item_lemons")?.checked == true)
+        #expect(feedback?.title == "Your change was saved")
+        #expect(feedback?.message == "The list here may be out of date. Retry to refresh it.")
     }
 
     @MainActor
@@ -500,6 +507,9 @@ struct ShoppingMutationCoordinatorTests {
         #expect(try await coordinator.submit(plan) == .recovering)
         #expect(visible.item(id: "item_lemons")?.isEffectivelyChecked == true)
         #expect(feedback?.state == .recovering)
+        #expect(feedback?.title == "Spoonjoy hasn't confirmed your change")
+        #expect(feedback?.message == "It may not be saved yet. Retry to check.")
+        #expect(feedback?.isFinishedByRecovery == true)
         #expect(feedback?.retryIntent == .reconcileThenReplaySameID(plan.identity))
     }
 
@@ -510,6 +520,7 @@ struct ShoppingMutationCoordinatorTests {
         var attempts: [[String]] = []
         var shouldFail = true
         var remoteCount = 0
+        var feedback: ShoppingMutationFeedback?
         let coordinator = ShoppingMutationCoordinator(
             persistAlreadyAppliedBatch: { batch in
                 attempts.append(batch.map(\.clientMutationID))
@@ -521,6 +532,7 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { _ in remoteCount += 1 },
             fetchShoppingList: { baseline },
             recordShoppingList: { _ in },
+            recordFeedback: { feedback = $0 },
             sleep: neverRunsOut
         )
         let offlinePlan = try ShoppingSurfaceViewModel(
@@ -541,6 +553,9 @@ struct ShoppingMutationCoordinatorTests {
         await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) {
             try await coordinator.submit(offlinePlan)
         }
+        #expect(feedback?.title == "Couldn't save your shopping changes")
+        #expect(feedback?.message == "They're on this list but not saved yet. Retry before you close Spoonjoy.")
+        #expect(feedback?.isFinishedByRecovery == true)
         #expect(try await coordinator.retryCurrentRecovery() == .queuedForSync)
         #expect(try await coordinator.retryPendingPersistence() == .synced)
         #expect(attempts == [["cm_persist_retry"], ["cm_persist_retry"]])
