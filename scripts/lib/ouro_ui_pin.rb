@@ -24,9 +24,4 @@ module OuroUIPin
     pin = requirement(package_swift)
     pin && (pin["revision"] || "v#{pin["version"]}")
   end
-
-  # Every ref of ouro-ui-apple a workflow names, in a reusable workflow, an action or the tooling-ref beside one.
-  def self.workflow_refs(workflow)
-    workflow.scan(%r{^\s*(?:-\s+)?uses:\s*["']?ourostack/ouro-ui-apple/[^@\s]+@([^\s"']+)|^\s*tooling-ref:\s*["']?([^\s"']+)}).flatten.compact
-  end
 end
