@@ -64,6 +64,7 @@ public enum ReminderIngredientText {
         }
         text = text.replacingOccurrences(of: "&", with: " and ")
         text = replacing(#"[^a-z0-9]+"#, in: text, with: " ")
+        text = replacing("(?<=[a-z0-9]) (?:\(RecipeQuantityFormatter.wordsNamesCarry)) ?$", in: text, with: "")
         var words = text.split(separator: " ").map(String.init)
         while words.count > 1, let first = words.first, leadingDescriptors.contains(first) {
             words.removeFirst()
@@ -235,6 +236,30 @@ public enum ReminderIngredientText {
 
     // MARK: Parsing
 
+    /// Splits a name that carries an amount the cook judges: "salt, to taste" is salt, and "to taste". Nil when the
+    /// name says no such words, is nothing else, or holds them inside a longer bracket.
+    static func splitJudgedName(_ name: String) -> (name: String, amount: ReminderQuantity)? {
+        guard let match = firstMatch("(?i)^(.*?)[\\s,(]+(\(RecipeQuantityFormatter.wordsNamesCarry))[\\s.)]*$", in: name),
+              !match[1].isEmpty, !match[1].contains("(") || match[1].hasSuffix(")") else {
+            return nil
+        }
+        return (match[1], ReminderQuantity(value: nil, unit: match[2]))
+    }
+
+    private static let trailingBracket = #"^(.*?)\s*(\(([^()]*)\))$"#
+
+    /// The amounts in a title's bracket when Spoonjoy would write them the same way, and nil for anything else a
+    /// person put there: "2 for tonight + 1 for Freezer" is theirs, and stays as it is.
+    private static func writtenAmounts(_ text: String) -> [ReminderQuantity]? {
+        let texts = text.components(separatedBy: " + ")
+        let quantities = texts.compactMap(ReminderQuantity.parse)
+        guard quantities.count == texts.count,
+              zip(quantities, texts).allSatisfy({ $0.isJudged || $0.displayText == $1 }) else {
+            return nil
+        }
+        return quantities
+    }
+
     /// Splits "2 cups flour", "Flour (2 cups)", "Eggs x2", "Flour - 2 cups", "Salt (to taste)" or
     /// "Butter (2 tbsp + 1 stick)" into its quantities and a name.
     public static func parse(_ text: String) -> ReminderParsedText {
@@ -255,17 +280,19 @@ public enum ReminderIngredientText {
             }
             return ReminderParsedText(quantities: [ReminderQuantity(value: value, unit: unit)], name: rest)
         }
-        if let trailing = firstMatch(#"^(.*?)\s*(\(([^()]*)\))$"#, in: trimmed) {
-            let texts = trailing[3].components(separatedBy: " + ")
-            let quantities = texts.compactMap(ReminderQuantity.parse)
-            if quantities.count == texts.count, quantities.count > 1 || quantities[0].isJudged {
-                // Spoonjoy once wrote several amounts again after themselves each time they were sent.
-                var name = trailing[1]
-                while name.hasSuffix(trailing[2]) {
-                    name = name.dropLast(trailing[2].count).trimmingCharacters(in: .whitespaces)
-                }
+        if let trailing = firstMatch(trailingBracket, in: trimmed), let quantities = writtenAmounts(trailing[3]) {
+            var name = trailing[1]
+            // Spoonjoy once wrote the amounts again after the old ones on each send. Only the last are current.
+            while let earlier = firstMatch(trailingBracket, in: name),
+                  earlier[2] == trailing[2] || (quantities.count > 1 && (writtenAmounts(earlier[3]) ?? []).count > 1) {
+                name = earlier[1]
+            }
+            guard quantities.allSatisfy(\.isJudged) else {
                 return ReminderParsedText(quantities: quantities, name: name)
             }
+            // "Eggs (2) (optional)" gives a number too.
+            let rest = parse(name)
+            return ReminderParsedText(quantities: rest.quantities + quantities, name: rest.name)
         }
         let trailingPatterns = [
             #"^(.*?)\s*\(\s*(\#(numberPattern))\s*([A-Za-z. ]*?)\s*\)$"#,

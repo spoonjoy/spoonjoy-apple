@@ -59,8 +59,9 @@ public enum RecipeQuantityFormatter {
         "for garnish", "to garnish", "for serving", "to serve", "for dusting", "for frying", "for greasing", "to finish"
     ]
 
-    /// A name may carry the amount itself ("salt, to taste") when nothing measured goes with it.
-    private static let judgedInName = #"(?:^|[\s,(])(to taste|as needed|as desired|as required|if needed|if desired)[\s.)]*$"#
+    /// The words a name may carry itself ("salt, to taste") when nothing measured goes with it.
+    static let wordsNamesCarry = "to taste|as needed|as desired|as required|if needed|if desired"
+    private static let judgedInName = "(?:^|[\\s,(])(\(wordsNamesCarry))[\\s.)]*$"
 
     /// The words of a unit the cook judges, in one spelling ("to taste" for " To-Taste. "), and nil for any other unit.
     static func judgedWords(_ unit: String) -> String? {
