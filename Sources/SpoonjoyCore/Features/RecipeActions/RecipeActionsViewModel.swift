@@ -44,25 +44,29 @@ public struct RecipeSaveFailure: Equatable, Sendable {
     public let title: String
     public let message: String
 
-    /// Nil for an action the Save sheet doesn't offer. `reason` is why it can't be done, when that is
-    /// known; otherwise `error` says whether trying again can help.
-    public init?(_ action: RecipeAction, reason: String? = nil, error: (any Error)? = nil) {
+    /// Nil for an action the Save sheet doesn't offer. `cookbookTitle` names the cookbook, for the ear as well as the
+    /// eye: the banner is read out on its own. `reason` is why it can't be done, when that is known; otherwise `error`
+    /// says whether trying again can help.
+    public init?(_ action: RecipeAction, cookbookTitle: String? = nil, reason: String? = nil, error: (any Error)? = nil) {
+        let cookbook = cookbookTitle ?? "the cookbook"
+        let title: String
         switch action {
         case .setInSaved(let keep, _):
             row = .saved
             title = keep ? "Couldn't save the recipe" : "Couldn't remove the recipe"
         case .saveToCookbook(let cookbookID, _):
             row = .cookbook(id: cookbookID)
-            title = "Couldn't save the recipe"
+            title = "Couldn't save the recipe to \(cookbook)"
         case .removeFromCookbook(let cookbookID, _):
             row = .cookbook(id: cookbookID)
-            title = "Couldn't remove the recipe"
+            title = "Couldn't remove the recipe from \(cookbook)"
         case .fork, .deleteRecipe:
             return nil
         }
-        let isGone = (error as? APITransportError)?.statusCode == 404
         let gone = row == .saved ? "The recipe was deleted or is no longer shared with you." : "The recipe or the cookbook is no longer there."
-        message = reason ?? (isGone ? gone : "Try again in a moment.")
+        let failure = ChangeFailure(title, reason: reason, error: error, gone: gone)
+        self.title = failure.title
+        message = failure.message
     }
 }
 
