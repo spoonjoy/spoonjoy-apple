@@ -135,7 +135,7 @@ final class SpoonjoyReinsCook {
     // MARK: Progress (CookModeView.updateProgress)
 
     func model(_ recipe: Recipe) -> CookModeViewModel {
-        CookModeViewModel(recipe: recipe, progress: shell.cookProgress(for: recipe), unitSystem: shell.unitSystem)
+        CookModeViewModel(recipe: recipe, progress: shell.cookProgress(for: recipe), unitSystem: shell.unitSystem, showsStepAmounts: shell.recipeLayout.stepAmounts)
     }
 
     /// Every change made on this screen comes through here, as in the view: the store records it, and checks that
@@ -518,7 +518,7 @@ extension SpoonjoyReinsShell {
             "timer": model.systemTimer.map { .string($0.durationLabel) } ?? .null,
             "ring": ring,
             "runningTimers": .number(Double(cook.runningStepIDs(recipe).count)),
-            "more": .array((model.progress.isFinished ? ["Keep cooking"] : []) + ["Scale", "Units"] + (isGuest ? [] : ["Add to list"])),
+            "more": .array((model.progress.isFinished ? ["Keep cooking"] : []) + ["Scale", "Units", "Layout"] + (isGuest ? [] : ["Add to list"])),
             "scale": .number(model.progress.scaleFactor),
             "units": unitsState,
             "mic": ["label": .string(CookVoiceNoticeText.micLabel(for: voiceState, preparing: cook.voice?.isPreparing ?? false)), "listening": .bool(voiceState.isMicLive)],

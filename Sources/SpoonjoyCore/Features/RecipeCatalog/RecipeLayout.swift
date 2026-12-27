@@ -163,8 +163,8 @@ enum MiseEnPlace {
         }
         return foods.flatMap { groups[$0, default: []] }.map { group in
             let first = group[0]
-            // One amount goes as it is, since adding goes by way of teaspoons and grams and can leave 1.125 a hair
-            // under. An amount the cook judges is only words, so the first says it for all.
+            // One amount goes as it is, since adding goes by way of millilitres and grams and can leave 1.125 a
+            // hair under. An amount the cook judges is only words, so the first says it for all.
             let isAlone = group.count == 1 || first.judged != nil
             let total = isAlone ? first.amount : UnitConversion.combine(group.map(\.amount)) ?? first.amount
             let amount = UnitConversion.amountText(in: unitSystem, quantity: total.quantity.map { $0 * scaleFactor }, unit: first.unit)
