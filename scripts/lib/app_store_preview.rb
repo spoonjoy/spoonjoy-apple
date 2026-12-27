@@ -42,6 +42,9 @@ module AppStorePreview
 
         sleep waits.shift
         retry
+      rescue JSON::ParserError, IOError, SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError => e
+        # Only the kind of trouble: a broken answer's message quotes the answer.
+        raise AppStoreListing::Error, "GET #{path} could not be read (#{e.class})"
       end
     end
   end
@@ -234,7 +237,7 @@ module AppStorePreview
   def self.reason(error)
     return error.message[/\A.*? answered HTTP \d+/m] || error.message if error.is_a?(AppStoreListing::Error)
 
-    "#{error.class} at #{error.backtrace_locations&.find { |place| place.path == __FILE__ }&.lineno || 'an unknown line'} of #{File.basename(__FILE__)}"
+    "#{error.class} at line #{error.backtrace_locations&.find { |place| place.path == __FILE__ }&.lineno || '?'} of #{File.basename(__FILE__)}"
   end
 
   # Apple's copy of a picture, from its public image server, without our key; nil when it can't be had.
@@ -251,7 +254,7 @@ module AppStorePreview
   # The page for the run's summary. Every value from Apple or the listing is escaped.
   def self.page(results, commit:)
     lines = ["# What the listing would change on the App Store", "", "Our side is `listing.json` and the screenshots of #{commit}. Nothing was changed. " \
-             "What's New isn't compared, because each version gets its own. Nor are price, availability and the header art, which the App Store workflow doesn't send.", ""]
+             "What's New isn't compared, because each version gets its own. Nor are price, availability and the header art, which the App Store workflow doesn't send. Two pictures of ours that only look alike would hold a release, and that isn't checked here.", ""]
     results.each do |result|
       lines << "## #{NAMES.fetch(result.platform)}" << ""
       lines << "Compared with Apple's #{result.against}." << "" if result.against
