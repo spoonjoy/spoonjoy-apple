@@ -42,3 +42,49 @@ stateDiagram-v2
   class s1 blue
   class s2 teal
 ```
+
+## A change made before any sync has named the account
+
+`WhoseChange.tla` follows one change. Ari signs in with no connection and makes it, so the app doesn't know which account is Ari's. Ari may sign out, and Bo may sign in on the same device, any number of times. It mirrors `NativeMutationQueueParking`, `NativeSyncStore.giveEdits` and `bootstrapAndDrain`.
+
+| Rule | In your words |
+|---|---|
+| `OnlyEverSentAsAri` | The change is never sent as Bo. |
+| `NeverInBosQueue` | Bo's screens never show it. |
+| `ItsMakerGetsItBack` | Once a sync has named Ari, the change is Ari's to send. |
+| `NeverDeleted` | The change stays until it is sent. |
+
+- `WhoseChange.cfg`: the change is filed under Ari's sign-in. Every rule holds. A change that was waiting when the app was updated is filed under nobody: it is kept and never sent.
+- `WhoseChangeBefore.cfg`: the change is filed under nobody, and the next account a sync names takes it. `NeverInBosQueue` and `OnlyEverSentAsAri` break. `ChangesBeforeFirstSyncTests` has both paths as tests: a change made on this version, and one from before the update.
+
+The model takes "the same sign-in" as given. A password or Apple sign-in is the same for the same person each time. A browser sign-in is new each time, so for the model it is another person.
+
+```mermaid
+---
+title: "A change Ari made before any sync, on a device Bo uses too"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: done
+    lg1: waiting
+    lg2: idle
+  }
+  class lg0 teal
+  class lg1 blue
+  class lg2 tan
+  s0: No change yet
+  s1: Kept, nobody knows whose
+  s2: Waiting for Ari's sign-in
+  s3: In Ari's queue
+  s4: Saved on the server as Ari
+  [*] --> s0
+  [*] --> s1
+  s0 --> s2: Ari makes a change
+  s2 --> s3: a sync names Ari
+  s3 --> s4: the sync sends it as Ari
+  class s0 tan
+  class s1 blue
+  class s2 blue
+  class s3 blue
+  class s4 teal
+```

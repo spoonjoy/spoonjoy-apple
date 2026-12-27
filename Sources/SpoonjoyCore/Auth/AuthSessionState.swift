@@ -36,13 +36,27 @@ public struct AuthSession: Equatable, Codable, Sendable {
 
     /// Whose saved work this is: the account, or this sign-in until a sync has named the account.
     public var savedWorkOwner: String {
-        accountID ?? unnamedWorkOwner ?? "unbound:\(clientID)"
+        accountID ?? unnamedQueueOwner
+    }
+
+    static let unnamedOwnerPrefix = "unbound:"
+
+    /// What this sign-in's queued edits are filed under until a sync names the account. A session stored before the app
+    /// kept `signInID` uses the client id: only that one session has none, as every later sign-in gets its own.
+    var unnamedQueueOwner: String {
+        unnamedWorkOwner ?? "\(Self.unnamedOwnerPrefix)\(clientID)"
+    }
+
+    /// Whether signing in again can lead back to `owner`: a password or Apple sign-in gives one person the same ID each
+    /// time, and a browser sign-in gives a new one.
+    static func canSignInAgain(asOwner owner: String?) -> Bool {
+        ["password-", "apple-"].contains { owner?.hasPrefix(unnamedOwnerPrefix + $0) == true }
     }
 
     /// Who owns the work saved after this sign-in and before a sync named the account. Nil when nothing tells this
     /// sign-in's work from someone else's.
     var unnamedWorkOwner: String? {
-        signInID.map { "unbound:\($0)" }
+        signInID.map { "\(Self.unnamedOwnerPrefix)\($0)" }
     }
 
     public var authorizationHeader: String {

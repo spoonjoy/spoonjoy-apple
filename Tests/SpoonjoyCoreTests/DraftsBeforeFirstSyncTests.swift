@@ -9,9 +9,15 @@ struct DraftsBeforeFirstSyncTests {
     private nonisolated static let now = Date(timeIntervalSince1970: 1_780_010_000)
 
     /// The server as this phone meets it: which account the session belongs to, or the error every sync gets.
-    private actor Server {
+    actor Server {
         var account = "chef_ari"
         var failure: (any Error)?
+        /// Every change taken, and the account it was taken as.
+        private(set) var sent: [String] = []
+
+        func record(_ mutation: NativeQueuedMutation) {
+            sent.append("\(account): \(mutation.clientMutationID)")
+        }
 
         func answer(for account: String) {
             self.account = account
@@ -50,13 +56,14 @@ struct DraftsBeforeFirstSyncTests {
         }
 
         func send(_ mutation: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
-            .success(serverRevision: .updatedAt(mutation.createdAt))
+            await server.record(mutation)
+            return .success(serverRevision: .updatedAt(mutation.createdAt))
         }
     }
 
     /// One phone: its files, its Keychain, and the app running on it.
     @MainActor
-    private final class Phone {
+    final class Phone {
         let directory: URL
         let vault = InMemoryTokenVault()
         let server = Server()
@@ -65,6 +72,7 @@ struct DraftsBeforeFirstSyncTests {
         var duringFirstSync: (@MainActor () -> Void)?
 
         var appStateFile: URL { directory.appendingPathComponent("native-app-state.json") }
+        var syncFile: URL { directory.appendingPathComponent(NativeProcessSyncStore.syncStoreFileName) }
         var content: NativeShellContentState { app.bootstrapState.contentState }
 
         init() throws {
@@ -76,7 +84,7 @@ struct DraftsBeforeFirstSyncTests {
         /// A new app process over the same files and Keychain.
         func launch() throws {
             let clock: @Sendable () -> Date = { DraftsBeforeFirstSyncTests.now }
-            let syncStore = try FileBackedNativeSyncStore(fileURL: directory.appendingPathComponent("sync.json"))
+            let syncStore = try FileBackedNativeSyncStore(fileURL: syncFile)
             let engine = NativeSyncEngine(store: syncStore, transport: Transport(server: server), clock: clock)
             let configuration = APIClientConfiguration.spoonjoyProduction
             let appStateStore = NativeAppStateStore(fileURL: appStateFile)
@@ -100,15 +108,15 @@ struct DraftsBeforeFirstSyncTests {
             duringFirstSync = nil
         }
 
+        private nonisolated static let tokens = OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
+
         private func repository() -> NativeAuthSessionRepository {
             NativeAuthSessionRepository(
                 vault: vault,
                 clientName: "Spoonjoy Apple Tests",
                 registerClient: { _, _ in "client_live" },
-                exchangeCode: { _, _, _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
-                exchangePasswordCredential: { _ in
-                    OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
-                },
+                exchangeCode: { _, _, _, _ in Self.tokens },
+                exchangePasswordCredential: { _ in Self.tokens },
                 refresh: { _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
                 revoke: { _, _ in },
                 now: { DraftsBeforeFirstSyncTests.now }
@@ -116,12 +124,19 @@ struct DraftsBeforeFirstSyncTests {
         }
 
         /// Signs in while online, and syncs, unless the connection goes before the first sync.
-        func signIn(as account: String, thenOffline: Bool = false) async throws {
+        func signIn(as account: String, inBrowser: Bool = false, thenOffline: Bool = false) async throws {
             await server.answer(for: account)
             if thenOffline {
                 await server.fail(with: URLError(.badServerResponse))
             }
-            _ = try await repository().handlePasswordSignInCredential(NativePasswordSignInCredential(emailOrUsername: account, password: "pw"))
+            if inBrowser {
+                let state = try #require(OAuthState(rawValue: "state"))
+                _ = try await repository().startSignIn(state: state, codeChallenge: "challenge")
+                let callback = try #require(URL(string: "\(NativeAuthSession.redirectURI.absoluteString)?code=code&state=state"))
+                _ = try await repository().handleOAuthCallback(callback, expectedState: state, codeVerifier: "verifier")
+            } else {
+                _ = try await repository().handlePasswordSignInCredential(NativePasswordSignInCredential(emailOrUsername: account, password: "pw"))
+            }
             await app.bootstrap()
         }
 

@@ -340,6 +340,8 @@ public struct NativeShellContentState {
     public let captureDraft: CaptureDraft?
     /// How many captures wait behind `captureDraft`.
     public let waitingCaptureCount: Int
+    /// Changes on this device that aren't this person's, as far as the app can tell. Settings says they are here.
+    public let unclaimedChanges: NativeUnclaimedChanges
     public let cookProgressByRecipeID: [String: CookModeProgress]
     public let spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]
     public let queuedMutations: [NativeQueuedMutation]
@@ -438,7 +440,8 @@ public struct NativeShellContentState {
                 conflicts: syncConflicts,
                 connectivity: offlineIndicatorState.display == .offline ? .offline : .online,
                 secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
-                now: now
+                now: now,
+                unclaimedChanges: unclaimedChanges
             )
         }
 
@@ -447,7 +450,8 @@ public struct NativeShellContentState {
             return SettingsSurfaceViewModel.signedOut(
                 environment: environment,
                 offline: offlineState,
-                secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL)
+                secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
+                unclaimedChanges: unclaimedChanges
             )
         }
 
@@ -472,7 +476,9 @@ public struct NativeShellContentState {
             secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
             now: now,
             accountNotLoaded: true,
-            sessionEnded: sessionEnded
+            sessionEnded: sessionEnded,
+            unclaimedChanges: unclaimedChanges,
+            unnamedSession: authSessionState.session.flatMap { $0.accountID == nil ? $0 : nil }
         )
     }
 
@@ -1093,6 +1099,7 @@ public struct NativeShellContentState {
         shoppingList: ShoppingListState? = nil,
         captureDraft: CaptureDraft?? = nil,
         waitingCaptureCount: Int? = nil,
+        unclaimedChanges: NativeUnclaimedChanges? = nil,
         cookProgressByRecipeID: [String: CookModeProgress]? = nil,
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]? = nil,
         queuedMutations: [NativeQueuedMutation]? = nil,
@@ -1115,6 +1122,7 @@ public struct NativeShellContentState {
             shoppingList: shoppingList ?? self.shoppingList,
             captureDraft: captureDraft ?? self.captureDraft,
             waitingCaptureCount: waitingCaptureCount ?? self.waitingCaptureCount,
+            unclaimedChanges: unclaimedChanges ?? self.unclaimedChanges,
             cookProgressByRecipeID: cookProgressByRecipeID ?? self.cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID ?? self.spoonCookLogDraftsByRecipeID,
             queuedMutations: queuedMutations ?? self.queuedMutations,
@@ -1741,6 +1749,7 @@ public struct NativeShellContentState {
         shoppingList: ShoppingListState?,
         captureDraft: CaptureDraft?,
         waitingCaptureCount: Int = 0,
+        unclaimedChanges: NativeUnclaimedChanges = .none,
         cookProgressByRecipeID: [String: CookModeProgress],
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState],
         queuedMutations: [NativeQueuedMutation],
@@ -1764,6 +1773,7 @@ public struct NativeShellContentState {
         self.shoppingList = shoppingList
         self.captureDraft = captureDraft
         self.waitingCaptureCount = waitingCaptureCount
+        self.unclaimedChanges = unclaimedChanges
         self.cookProgressByRecipeID = cookProgressByRecipeID
         self.spoonCookLogDraftsByRecipeID = spoonCookLogDraftsByRecipeID
         self.queuedMutations = queuedMutations
@@ -1892,7 +1902,8 @@ public final class NativeLiveAppStore: ObservableObject {
             configuration: configuration,
             scope: NativeSyncExecutionScope(
                 expectedAccountID: trustedAccountID(for: currentContentState.authSessionState),
-                environment: cacheEnvironment
+                environment: cacheEnvironment,
+                unnamedOwner: currentContentState.authSessionState.session?.unnamedQueueOwner
             )
         )
     }
@@ -2146,13 +2157,17 @@ public final class NativeLiveAppStore: ObservableObject {
     private func wipeLocalAccountStores(of authSessionState: NativeAuthSessionState) async {
         let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
         let signedOutScope = accountID(for: .signedOut)
-        if let queue = try? await dependencies.syncStore.loadQueue() {
-            dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: queue.mutations)
-        }
-        // Empty the queue inside the account's own scope first. Leaving a scope parks its edits for a later sign-in
-        // (see `NativeMutationQueueParking`), so saving straight into the signed-out scope would keep them.
-        if let syncSnapshot = try? await dependencies.syncStore.loadSnapshot() {
-            try? await dependencies.syncStore.saveQueue(NativeMutationQueue(), accountID: syncSnapshot.accountID, environment: syncSnapshot.environment, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
+        // Empty the account's own queue first, and what this sign-in made before a sync named it. Leaving a scope parks
+        // its edits for a later sign-in (see `NativeMutationQueueParking`), so saving straight into the signed-out scope
+        // would keep them. Anyone else's edits stay parked.
+        if let session = authSessionState.session {
+            let served = try? await dependencies.syncStore.loadSnapshot()
+            for owner in Set([session.savedWorkOwner, session.unnamedQueueOwner]) {
+                for environment in Set([cacheEnvironment, served?.accountID == owner ? served?.environment : cacheEnvironment]) {
+                    let emptied = try? await dependencies.syncStore.emptyQueue(accountID: owner, environment: environment)
+                    dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: emptied ?? [])
+                }
+            }
         }
         try? await dependencies.syncStore.saveQueue(NativeMutationQueue(), accountID: nil, environment: nil, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
         try? await dependencies.syncStore.clearCheckpoint()
@@ -3193,13 +3208,12 @@ public final class NativeLiveAppStore: ObservableObject {
     /// sign-in has no account id until its first sync), there is no account: the store keeps those edits apart, without
     /// touching the stored account's queue, and they join the account that sync confirms. Signed out, there is no
     /// session at all, so edits get no scope and never join whichever account signs in next.
+    /// Whose queue a change made now goes into: the account's, or this sign-in's until a sync has named the account.
     private func currentQueueScope() -> (accountID: String?, environment: NativeCacheEnvironment?) {
-        switch currentContentState.authSessionState {
-        case .signedOut:
+        guard let session = currentContentState.authSessionState.session else {
             return (nil, nil)
-        case .authenticated, .refreshRequired:
-            return (trustedAccountID(for: currentContentState.authSessionState), cacheEnvironment)
         }
+        return (session.savedWorkOwner, cacheEnvironment)
     }
 
     private func finishLaunchRestore() {
@@ -3857,6 +3871,8 @@ public final class NativeLiveAppStore: ObservableObject {
 
         let record = try loadOrCreateCacheSnapshot(authSessionState: authSessionState)
         let syncSnapshot = try await scopedSyncSnapshot(authSessionState: authSessionState)
+        let unclaimedChanges = try await dependencies.syncStore.loadSnapshot()
+            .unclaimedChanges(besides: authSessionState.session, environment: cacheEnvironment)
         let appSnapshot = loadAppSnapshot(
             authSessionState: authSessionState,
             savedAt: savedAt
@@ -3882,7 +3898,7 @@ public final class NativeLiveAppStore: ObservableObject {
             configuration: configuration,
             optimisticMutations: optimisticMutations,
             offlineIndicatorState: OfflineIndicatorState(display: display, dismissal: record.value.dismissedIndicators.first)
-        )
+        ).copy(unclaimedChanges: unclaimedChanges)
         if !isStaleSyncPass {
             restoredRoute = appSnapshot?.lastOpenedRoute
                 .flatMap(AppRoute.init(stateIdentifier:))?
@@ -3917,6 +3933,11 @@ public final class NativeLiveAppStore: ObservableObject {
             expectedAccountID: trustedAccountID(for: authSessionState),
             expectedEnvironment: cacheEnvironment
         )
+        if let session = authSessionState.session, session.accountID == nil {
+            // No saved kitchen can be shown before a sync names the account, but this sign-in's own changes can.
+            let queue = snapshot.queue(accountID: session.savedWorkOwner, environment: cacheEnvironment)
+            return NativeSyncSnapshot(checkpoint: nil, queue: try dependencies.stagedMediaDirectory.map(queue.resolvingStagedMedia(using:)) ?? queue)
+        }
         guard let expectedAccountID = trustedAccountID(for: authSessionState),
               snapshot.accountID == expectedAccountID,
               snapshot.environment == cacheEnvironment else {
