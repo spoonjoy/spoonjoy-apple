@@ -170,6 +170,8 @@ public struct NativeLiveAppStoreDependencies {
     public let cookSessionPushDelay: Duration
     /// The app's pause: a tap on an ingredient, then another, then a step go together.
     public static let standardCookSessionPushDelay: Duration = .milliseconds(800)
+    /// Makes the transport that reads the meal plan, with a refresher for an expired session. Nil reads no plan.
+    public let mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
     /// The features the server has switched off (`NativeKillSwitchCenter.current`), read each time a feature starts.
     public let killSwitches: @Sendable () -> NativeKillSwitches
     public let now: @Sendable () -> Date
@@ -201,6 +203,7 @@ public struct NativeLiveAppStoreDependencies {
             URLSessionCookSessionClient(configuration: configuration)
         },
         cookSessionPushDelay: Duration = NativeLiveAppStoreDependencies.standardCookSessionPushDelay,
+        mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
         killSwitches: @escaping @Sendable () -> NativeKillSwitches = { .allOn },
         now: @escaping @Sendable () -> Date
     ) {
@@ -226,6 +229,7 @@ public struct NativeLiveAppStoreDependencies {
         self.bootstrapMode = bootstrapMode
         self.cookSessionClient = cookSessionClient
         self.cookSessionPushDelay = cookSessionPushDelay
+        self.mealPlanTransport = mealPlanTransport
         self.killSwitches = killSwitches
         self.now = now
     }
@@ -328,6 +332,8 @@ public struct NativeShellContentState {
     public let cachedProfiles: [NativeCachedProfile]
     public let kitchen: KitchenFixtureState
     public let shoppingList: ShoppingListState?
+    /// The meal plan with the changes still queued made to it. Nil until it was read or something was planned here.
+    public let mealPlan: MealPlan?
     public let captureDraft: CaptureDraft?
     public let cookProgressByRecipeID: [String: CookModeProgress]
     public let spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]
@@ -1074,6 +1080,7 @@ public struct NativeShellContentState {
         cookbooks: [Cookbook]? = nil,
         cachedProfiles: [NativeCachedProfile]? = nil,
         shoppingList: ShoppingListState? = nil,
+        mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?? = nil,
         cookProgressByRecipeID: [String: CookModeProgress]? = nil,
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]? = nil,
@@ -1095,6 +1102,7 @@ public struct NativeShellContentState {
             cachedProfiles: cachedProfiles ?? self.cachedProfiles,
             kitchen: kitchen,
             shoppingList: shoppingList ?? self.shoppingList,
+            mealPlan: mealPlan ?? self.mealPlan,
             captureDraft: captureDraft ?? self.captureDraft,
             cookProgressByRecipeID: cookProgressByRecipeID ?? self.cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID ?? self.spoonCookLogDraftsByRecipeID,
@@ -1223,6 +1231,7 @@ public struct NativeShellContentState {
                 shoppingList: shoppingList
             ),
             shoppingList: shoppingList,
+            mealPlan: MealPlanSync.shownPlan(in: syncSnapshot),
             captureDraft: captureDraft,
             cookProgressByRecipeID: cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID,
@@ -1719,6 +1728,7 @@ public struct NativeShellContentState {
         cachedProfiles: [NativeCachedProfile],
         kitchen: KitchenFixtureState,
         shoppingList: ShoppingListState?,
+        mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?,
         cookProgressByRecipeID: [String: CookModeProgress],
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState],
@@ -1741,6 +1751,7 @@ public struct NativeShellContentState {
         self.cachedProfiles = cachedProfiles
         self.kitchen = kitchen
         self.shoppingList = shoppingList
+        self.mealPlan = mealPlan
         self.captureDraft = captureDraft
         self.cookProgressByRecipeID = cookProgressByRecipeID
         self.spoonCookLogDraftsByRecipeID = spoonCookLogDraftsByRecipeID
@@ -2493,6 +2504,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 recipes: optimisticRecipes,
                 cookbooks: optimisticCookbooks,
                 shoppingList: optimisticShoppingList,
+                mealPlan: mutations.reduce(currentContentState.mealPlan) { plan, mutation in mutation.applying(to: plan) },
                 queuedMutations: nextQueue.mutations,
                 offlineIndicatorState: indicator
             )))
@@ -2568,6 +2580,54 @@ public final class NativeLiveAppStore: ObservableObject {
         } else {
             apply(.offlineStale(content))
         }
+    }
+
+    /// Reads the meal plan's changes, and the days of `shown` when the device doesn't have them yet, then shows them.
+    /// Throws what kept them from being read.
+    public func refreshMealPlan(showing shown: MealPlanDays? = nil) async throws {
+        guard let mealPlanTransport = dependencies.mealPlanTransport,
+              let accountID = trustedAccountID(for: currentContentState.authSessionState) else {
+            return
+        }
+        let session = try await dependencies.authSessionRepository.validSession()
+        try await MealPlanSync(
+            store: dependencies.syncStore,
+            transport: mealPlanTransport(NativeAuthSessionAPIRefresher(
+                authSessionRepository: dependencies.authSessionRepository,
+                baseURL: dependencies.configuration.baseURL
+            )),
+            configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken),
+            accountID: accountID,
+            environment: cacheEnvironment
+        ).refresh(today: MealPlanDay(dependencies.now(), in: .current), showing: shown)
+        var snapshot: NativeSyncSnapshot
+        var queuedBefore: [NativeQueuedMutation]
+        repeat {
+            // Load again if the cook changed something meanwhile, or the change would leave the screen.
+            queuedBefore = currentContentState.queuedMutations
+            snapshot = try await dependencies.syncStore.loadSnapshot()
+        } while queuedBefore != currentContentState.queuedMutations
+        // Someone may have signed out while the server answered.
+        if snapshot.accountID == trustedAccountID(for: currentContentState.authSessionState) {
+            apply(stateMatchingCurrentSeverity(with: currentContentState.copy(mealPlan: MealPlanSync.shownPlan(in: snapshot))))
+        }
+    }
+
+    /// Takes a meal off the plan. One the server refused was never on it, so its add is dropped instead, with every
+    /// change that waits for it.
+    public func removeFromMealPlan(entryID: String, clientMutationID: String) async throws {
+        let refusedAdd = currentContentState.queuedMutations.first { mutation in
+            mutation.queueableKind == .planAddEntry && mutation.refusal != nil && mutation.plannedEntryID == entryID
+        }
+        if let refusedAdd {
+            try await discardQueuedMutation(clientMutationID: refusedAdd.clientMutationID)
+            return
+        }
+        try await queueMutations([.planRemoveEntry(
+            id: entryID,
+            clientMutationID: clientMutationID,
+            createdAt: NativeLiveAppStoreClock.isoString(dependencies.now())
+        )])
     }
 
     /// Sends held changes to the server again. A change the server turned down stays in the queue with its
@@ -3972,7 +4032,7 @@ public final class NativeLiveAppStore: ObservableObject {
             authSessionState: boundAuthState
         )
         let drainedOverlayMutations = report.drainedMutations.filter {
-            !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache
+            !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesMealPlan
         }
         let restoredContent = try await restoreFromCache(
             authSessionState: boundAuthState,
@@ -4031,8 +4091,17 @@ public final class NativeLiveAppStore: ObservableObject {
         let cookExchange = Task { @MainActor [self] in
             await runCookExchange(session: session)
         }
+        let mealPlanRefresh = Task { @MainActor [self] in
+            // A failed read leaves the saved plan on screen; the next sync asks again from the same place.
+            try? await refreshMealPlan()
+        }
         await refreshSettingsAfterSync(authSessionState: boundAuthState, canReportFailure: settingsRefreshCanReportFailure)
         await cookExchange.value
+        await mealPlanRefresh.value
+        if report.drainedMutations.contains(where: { $0.queueableKind == .planShop }) {
+            // The server put the planned meals' ingredients on the shopping list after this sync had read the list.
+            try await bootstrapFromLiveAPI(session: session, trigger: trigger)
+        }
         } catch {
             NativeLiveAppStoreTelemetry.bootstrapFailed(
                 stage: "liveAPI:\(String(describing: trigger))",

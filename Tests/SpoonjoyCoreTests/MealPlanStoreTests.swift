@@ -1,0 +1,160 @@
+import Foundation
+import Testing
+@testable import SpoonjoyCore
+
+/// The meal plan as the app's store holds it, against a `FakePlanServer`.
+@MainActor
+@Suite("Meal plan in the app's store")
+struct MealPlanStoreTests {
+    /// The day the store itself takes for today, in this machine's time zone.
+    nonisolated private static let now = Date(timeIntervalSince1970: 1_780_400_000)
+    private static let today = MealPlanDay(now, in: .current)
+    private static let createdAt = "2026-06-02T09:00:00.000Z"
+
+    private static func add(_ id: String) -> NativeQueuedMutation {
+        .planAddEntry(cooking: MealPlanRecipe(id: "recipe_lemon", title: "Lemon Pasta"), id: "recipe_lemon", scaleFactor: 1, on: today, .dinner, clientMutationID: id, createdAt: createdAt)
+    }
+
+    private static func withStore(
+        readsPlan: Bool = true,
+        _ body: @MainActor (NativeLiveAppStore, FakePlanServer, CountingBootstraps) async throws -> Void
+    ) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-meal-plan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakePlanServer()
+        let transport = CountingBootstraps(server: server)
+        let configuration = APIClientConfiguration.spoonjoyProduction
+        let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+        let engine = NativeSyncEngine(store: syncStore, transport: transport, clock: { now })
+        let vault = InMemoryTokenVault()
+        try await vault.saveClientID("client_live")
+        try await vault.saveSession(try AuthSession(
+            clientID: "client_live", accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer",
+            expiresAt: now.addingTimeInterval(600), scope: NativeAuthSession.defaultScope, accountID: "chef_ari"
+        ))
+        let tokens = OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
+        let planTransport: @Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport = { refresher in
+            URLSessionAPITransport(session: server, authenticationRefresher: refresher)
+        }
+        let store = NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
+            authSessionRepository: NativeAuthSessionRepository(
+                vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
+                exchangeCode: { _, _, _, _ in tokens }, refresh: { _, _ in tokens }, revoke: { _, _ in }, now: { now }
+            ),
+            cacheStore: NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")),
+            syncStore: syncStore,
+            syncEngine: engine,
+            syncTriggerCoordinator: NativeSyncTriggerCoordinator(runner: engine, configuration: configuration),
+            appStateStoreProvider: { nil },
+            configuration: configuration,
+            cacheEnvironment: .production,
+            cookSessionClient: { _ in OffCookSessionClient() },
+            mealPlanTransport: readsPlan ? planTransport : nil,
+            now: { now }
+        ))
+        try await body(store, server, transport)
+    }
+
+    private static func plan(_ store: NativeLiveAppStore) -> MealPlan? {
+        store.bootstrapState.contentState.mealPlan
+    }
+
+    @Test("a sync shows the plan, and a week further away when it is opened")
+    func syncShowsPlan() async throws {
+        try await Self.withStore { store, server, _ in
+            await server.plan("curry", on: Self.today.text)
+            await server.plan("far", on: Self.today.adding(days: 200).text)
+            await store.bootstrap()
+            #expect(Self.plan(store)?.entries.map(\.id) == ["curry"])
+
+            let week = Self.today.adding(days: 200).week(startingOn: 1)
+            try await store.refreshMealPlan(showing: week)
+            #expect(Self.plan(store)?.isLoaded(week) == true)
+            #expect(Self.plan(store)?.entry(id: "far") != nil)
+
+            await server.setOnline(false)
+            await #expect(throws: APITransportError.self) { try await store.refreshMealPlan() }
+            #expect(Self.plan(store)?.entries.count == 2)
+        }
+    }
+
+    @Test("a store that isn't given a way to read the plan asks the server nothing")
+    func planNotRead() async throws {
+        try await Self.withStore(readsPlan: false) { store, server, _ in
+            await store.bootstrap()
+            try await store.refreshMealPlan()
+            #expect(await server.requests.isEmpty)
+            #expect(Self.plan(store) == nil)
+        }
+    }
+
+    @Test("a meal planned here shows at once, and after a sync under the server's id")
+    func planShowsAtOnce() async throws {
+        try await Self.withStore { store, server, _ in
+            await store.bootstrap()
+            try await store.queueMutation(Self.add("cm_add"))
+            #expect(Self.plan(store)?.entries.map(\.id) == [NativeQueuedMutation.localPlanEntryID(addedBy: "cm_add")])
+            await store.bootstrap()
+            #expect(Self.plan(store)?.entries.map(\.id) == ["entry_cm_add"])
+            #expect(await server.ids() == ["entry_cm_add"])
+        }
+    }
+
+    @Test("after the week goes on the shopping list, the list is read again")
+    func shoppingReadsTheList() async throws {
+        try await Self.withStore { store, server, transport in
+            await server.plan("curry", on: Self.today.text)
+            await store.bootstrap()
+            let before = await transport.count
+            try await store.queueMutation(.planShop(for: MealPlanDays(from: Self.today, to: Self.today), clientMutationID: "cm_shop", createdAt: Self.createdAt))
+            #expect(Self.plan(store)?.entry(id: "curry")?.onShoppingList == false)
+            await store.bootstrap()
+            #expect(await transport.count == before + 2)
+            #expect(Self.plan(store)?.entry(id: "curry")?.onShoppingList == true)
+        }
+    }
+
+    @Test("taking off a refused meal discards it, and any other meal is removed on the server")
+    func removing() async throws {
+        try await Self.withStore { store, server, _ in
+            await server.plan("curry", on: Self.today.text)
+            await server.refuse("cm_gone", .init(status: 409, code: "recipe_unavailable"))
+            await store.bootstrap()
+            try await store.queueMutation(Self.add("cm_gone"))
+            await store.bootstrap()
+            let local = NativeQueuedMutation.localPlanEntryID(addedBy: "cm_gone")
+            #expect(Self.plan(store)?.entry(id: local) != nil)
+            #expect(store.bootstrapState.contentState.syncConflicts.count == 1)
+
+            try await store.removeFromMealPlan(entryID: local, clientMutationID: "cm_remove_gone")
+            #expect(Self.plan(store)?.entries.map(\.id) == ["curry"])
+            #expect(store.bootstrapState.contentState.queuedMutations.isEmpty)
+            #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
+
+            try await store.removeFromMealPlan(entryID: "curry", clientMutationID: "cm_remove")
+            #expect(Self.plan(store)?.entries.isEmpty == true)
+            await store.bootstrap()
+            #expect(await server.ids().isEmpty)
+        }
+    }
+}
+
+/// `FakePlanSyncTransport`, counting the account syncs.
+private actor CountingBootstraps: NativeSyncTransport {
+    private(set) var count = 0
+    private let transport: FakePlanSyncTransport
+
+    init(server: FakePlanServer) {
+        transport = FakePlanSyncTransport(server: server)
+    }
+
+    func bootstrap(request: APIRequest, configuration: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        count += 1
+        return try await transport.bootstrap(request: request, configuration: configuration)
+    }
+
+    func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        try await transport.send(mutation, configuration: configuration)
+    }
+}
