@@ -58,6 +58,7 @@ public enum SpoonjoyFixtureKitchen {
             cacheEnvironment: .production,
             recipeEditorAPITransport: fixtures.apiTransport ?? { URLSessionAPITransport(authenticationRefresher: $0) },
             settingsSurfaceFetch: fixtures.settingsSurfaceFetch,
+            savedRecipesFetch: fixtures.savedRecipesFetch,
             bootstrapMode: bootstrapMode ?? fixtures.bootstrapMode,
             cookSessionClient: fixtures.cookSessionClient ?? { URLSessionCookSessionClient(configuration: $0) },
             cookSessionPushDelay: fixtures.cookSessionPushDelay,
