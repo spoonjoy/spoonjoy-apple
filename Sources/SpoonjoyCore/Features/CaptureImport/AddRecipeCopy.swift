@@ -37,8 +37,11 @@ public struct RecipeListAddNotice: Equatable, Sendable {
         }
     }
 
-    public static func failed(recipeTitle: String) -> RecipeListAddNotice {
-        RecipeListAddNotice(message: "Couldn't add \(recipeTitle) to your list. Try again.", isFailure: true)
+    public static func failed(recipeTitle: String, error: any Error) -> RecipeListAddNotice {
+        if error as? ShoppingMutationCoordinatorError == .unsaved {
+            return RecipeListAddNotice(message: ShoppingChangeFailure.awayFromList(error), isFailure: true)
+        }
+        return RecipeListAddNotice(message: "Couldn't add \(recipeTitle) to your list. Try again.", isFailure: true)
     }
 }
 

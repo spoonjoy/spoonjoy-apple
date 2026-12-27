@@ -195,6 +195,12 @@ struct ChangeFailureTests {
         #expect(ShoppingFailureNotice.notices(failures: [], feedback: unconfirmed, isChanging: false).first?.isUnconfirmed == true)
     }
 
+    @Test("another screen says a failed add can be tried again, and an unsaved one mustn't be")
+    func failureAwayFromTheList() {
+        #expect(ShoppingChangeFailure.awayFromList(ShoppingMutationCoordinatorError.blocked("")) == "Couldn't update your shopping list. Try again in a moment.")
+        #expect(ShoppingChangeFailure.awayFromList(ShoppingMutationCoordinatorError.unsaved).hasPrefix("It's on your shopping list but not saved yet."))
+    }
+
     @Test("a failure gives way to another change to its item, or to the same add or clear")
     func replacedFailures() {
         func check(_ item: String, _ checked: Bool) -> ShoppingChangeFailure {

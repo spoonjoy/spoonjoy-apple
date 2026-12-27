@@ -2654,7 +2654,7 @@ struct PlatformNavigationView: View {
                 let outcome = try await performShoppingAction(plan)
                 notice = .added(recipeTitle: recipe.title, outcome: outcome)
             } catch {
-                notice = .failed(recipeTitle: recipe.title)
+                notice = .failed(recipeTitle: recipe.title, error: error)
             }
             listAddNotice = notice
             AccessibilityNotification.Announcement(notice.message).post()
