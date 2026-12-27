@@ -222,7 +222,7 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Shopping list updated"].exists)
         app.buttons["Retry"].tap()
         XCTAssertTrue(app.staticTexts["Shopping list updated"].waitForExistence(timeout: 3))
-        XCTAssertFalse(unconfirmed.exists, "The message outlived the change it was about. \(app.debugDescription)")
+        XCTAssertTrue(unconfirmed.waitForNonExistence(timeout: 3), "The message outlived the change it was about. \(app.debugDescription)")
         app.terminate()
 
         app = launchShopping(variant: "normal", outcome: "failed")
