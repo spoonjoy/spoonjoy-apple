@@ -60,6 +60,38 @@ struct RecipeEditServerTests {
         #expect(try await phone.saved().isEmpty)
     }
 
+    @Test("an edit made after the held one goes after the choice, so it stands", arguments: [
+        (NativeRecipeEditChoice.theirs, true, "Their soup"), (.mine, true, "Better soup"), (.theirs, false, "Their soup"), (.mine, false, "Better soup"),
+    ])
+    func laterEditStands(choice: NativeRecipeEditChoice, whileItIsAnswered: Bool, title: String) async throws {
+        let server = RecipeEditServer(Self.opened)
+        let later = NativeRecipeEdit(
+            from: NativeRecipeFields(title: "Better soup", description: nil, servings: "4"),
+            to: NativeRecipeFields(title: "Better soup", description: nil, servings: "2"),
+            expectedUpdatedAt: await server.updatedAt
+        )
+        let phone = try await Self.holding(servings: "4", on: server, then: [
+            .recipeUpdate(recipeID: "soup", clientMutationID: "cm_later", edit: later, createdAt: "2026-12-26T00:01:00.000Z"),
+        ])
+        defer { phone.erase() }
+        let app = Seen<NativeLiveAppStore>()
+        let transport = HeldChangeTransport(Recipe.cookSyncFixture(id: "soup")) { change in
+            let answer = try await server.transport.send(change, configuration: .spoonjoyProduction)
+            // The held edit is off the queue by the time the later one is sent.
+            if !whileItIsAnswered, change.clientMutationID == "cm_later" { try await app.value?.settle(choice) }
+            return answer
+        }
+        let store = try await phone.launch(transport)
+        await app.set(store)
+        await server.changeElsewhere(title: "Soup")
+        if whileItIsAnswered { await server.beforeNextAcceptedEditIsAnswered { try await store.settle(choice) } }
+        await store.requestSync().value
+        await store.waitForSync()
+        #expect(await server.fields == NativeRecipeFields(title: title, description: nil, servings: "2"))
+        #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
+        #expect(try await phone.saved().isEmpty)
+    }
+
     @Test("a saved version changed again before the choice is sent stands, and nothing more is asked")
     func changedAgainBeforeTheChoiceIsSent() async throws {
         let server = RecipeEditServer(Self.opened)
@@ -69,6 +101,7 @@ struct RecipeEditServerTests {
         await server.changeElsewhere(title: "Newer soup")
         try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: .theirs)
         #expect(await server.fields.title == "Newer soup")
+        #expect(store.bootstrapState.contentState.recipe(id: "soup")?.title == "Newer soup", "the phone shows what the server has")
         #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
         #expect(try await phone.saved().isEmpty)
     }
@@ -104,7 +137,8 @@ private extension NativeLiveAppStore {
     /// Settles the held edit while a sync runs. Settling waits for that sync, so this waits only until the choice is made.
     func settle(_ choice: NativeRecipeEditChoice) async throws {
         Task { try? await resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: choice) }
-        for _ in 0..<2_000 where !bootstrapState.contentState.syncConflicts.isEmpty {
+        for _ in 0..<2_000 {
+            guard !bootstrapState.contentState.syncConflicts.isEmpty else { break }
             try await Task.sleep(for: .milliseconds(5))
         }
     }
@@ -125,7 +159,15 @@ actor RecipeEditServer: URLSessionPerforming {
 
     nonisolated var transport: HeldChangeTransport {
         let real = URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: self))
-        return HeldChangeTransport(Recipe.cookSyncFixture(id: "soup")) { try await real.send($0, configuration: .spoonjoyProduction) }
+        var transport = HeldChangeTransport(Recipe.cookSyncFixture(id: "soup")) { try await real.send($0, configuration: .spoonjoyProduction) }
+        transport.current = { await self.recipe }
+        return transport
+    }
+
+    var recipe: Recipe {
+        let fixture = Recipe.cookSyncFixture(id: "soup")
+        let current = NativeQueuedMutation.recipeUpdate(recipeID: "soup", clientMutationID: "server", title: fields.title, description: fields.description, servings: fields.servings, createdAt: updatedAt)
+        return current.applyingOptimisticRecipeMutation(to: [fixture], fallbackChef: fixture.chef, now: updatedAt)[0]
     }
 
     func changeElsewhere(title: String) {
