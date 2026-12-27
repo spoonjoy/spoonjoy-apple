@@ -222,6 +222,11 @@ public struct MealPlanEntry: Codable, Equatable, Identifiable, Sendable {
         recipe?.state == .available && !onShoppingList
     }
 
+    /// Whether this plans the same thing as `other`, on whatever day. Nothing but a meal's day and type ever changes.
+    func hasSameContents(as other: MealPlanEntry) -> Bool {
+        recipe?.id == other.recipe?.id && title == other.title && note == other.note && scaleFactor == other.scaleFactor
+    }
+
     func moved(to date: MealPlanDay, _ mealType: MealType, position: Int) -> MealPlanEntry {
         var copy = self
         copy.date = date
@@ -252,6 +257,21 @@ public struct MealPlan: Codable, Equatable, Sendable {
     /// already open and a change it makes. Kept until the server says the meal is gone, also when it leaves this copy
     /// for a day nobody has read.
     private(set) var serverIDs: [String: String] = [:]
+    /// What the server has said was changed since a change was sent that has no answer yet. Nil when all are answered.
+    private(set) var whileUnanswered: ChangesWhileUnanswered?
+
+    /// Tells a meal the server just made from ones that were there before, so the copy of an add whose answer was lost
+    /// can be found among meals that look the same.
+    struct ChangesWhileUnanswered: Codable, Equatable, Sendable {
+        /// The meals this copy had before.
+        let before: Set<String>
+        /// The meals the server says have changed since.
+        let changed: Set<String>
+
+        func isNew(_ id: String) -> Bool {
+            changed.contains(id) && !before.contains(id)
+        }
+    }
 
     /// Before anything was read. A meal planned offline still has somewhere to be.
     public static let unread = MealPlan(firstDayOfWeek: 1, loadedDays: [], entries: [], cursor: nil)
@@ -318,10 +338,21 @@ public struct MealPlan: Codable, Equatable, Sendable {
         return copy
     }
 
-    /// This copy, to be synced from `cursor` next time: read afresh when it is nil.
-    func askingAgain(from cursor: MealPlanCursor?) -> MealPlan {
+    /// This copy while a change has no answer: to be synced from `cursor` again next time, or read afresh when it is
+    /// nil, and knowing that `changed` came since `saved` was read.
+    func unanswered(since saved: MealPlan?, from cursor: MealPlanCursor?, changed: Set<String>) -> MealPlan {
         var copy = self
         copy.cursor = cursor
+        copy.whileUnanswered = ChangesWhileUnanswered(
+            before: saved?.whileUnanswered?.before ?? Set((saved?.entries ?? []).map(\.id)),
+            changed: changed
+        )
+        return copy
+    }
+
+    func answered() -> MealPlan {
+        var copy = self
+        copy.whileUnanswered = nil
         return copy
     }
 
@@ -378,13 +409,15 @@ public struct MealPlan: Codable, Equatable, Sendable {
         }
     }
 
-    /// This copy without the last meal in the same place with the same contents, if there is one.
-    func removingOne(like meal: MealPlanEntry) -> MealPlan {
-        let match = entries(on: meal.date).last { entry in
-            entry.mealType == meal.mealType && entry.recipe?.id == meal.recipe?.id && entry.title == meal.title
-                && entry.note == meal.note && entry.scaleFactor == meal.scaleFactor
+    /// This copy without the server's copy of `meal`, whose add has no answer yet: the same meal, wherever another
+    /// device may have moved it, among those `whileUnanswered` says are new. One still in its place goes first.
+    func hidingServerCopy(of meal: MealPlanEntry) -> MealPlan {
+        let named = Set(serverIDs.values)
+        let copies = entries.filter { entry in
+            whileUnanswered?.isNew(entry.id) == true && !named.contains(entry.id) && entry.hasSameContents(as: meal)
         }
-        return match.map { removing(id: $0.id) } ?? self
+        let copy = copies.first { ($0.date, $0.mealType) == (meal.date, meal.mealType) } ?? copies.first
+        return copy.map { removing(id: $0.id) } ?? self
     }
 
     func removing(id: String) -> MealPlan {

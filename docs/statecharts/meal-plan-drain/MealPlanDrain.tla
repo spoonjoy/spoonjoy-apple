@@ -1,7 +1,7 @@
 ---- MODULE MealPlanDrain ----
 \* Offline, you plan a meal (Add), move it to another day (Move) and put the week on the shopping list (Shop).
 \* The server can refuse the meal for good: its recipe was deleted meanwhile. Later you may take the meal off again,
-\* here or on another device. The server can also take the meal without its answer arriving.
+\* here or on another device, which may also move it. The server can also take the meal without its answer arriving.
 \* Mirrors NativeSyncEngine.bootstrapAndDrain and MealPlanSync: load the queue, handle each change in order (skip it if
 \* it left the queue meanwhile), mark a change before it is sent, save a refusal before going on, then write the drain's
 \* outcome with queueAfterDrain. Reading the plan takes turns with that. One sync at a time: the sync-drain model covers
@@ -9,10 +9,11 @@
 \* Each switch is FALSE for the way it is not built:
 \* RememberRefusal: a refusal is handled as for every other change, kept with an error, holding what is behind it.
 \* AskAgainFromBefore: reading moves the cursor on, and shows the copy it read, while an answer is still missing.
+\* FindMovedCopy: the server's copy of a meal without an answer is looked for only where the meal was planned.
 \* NeverSendLocalID: only the drain that dropped the meal knows that its move and removal must go too.
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS MaxRuns, RememberRefusal, AskAgainFromBefore, NeverSendLocalID
+CONSTANTS MaxRuns, RememberRefusal, AskAgainFromBefore, FindMovedCopy, NeverSendLocalID
 
 Changes == {"Add", "Move", "Shop", "Remove"}
 
@@ -26,13 +27,15 @@ VARIABLES
     unsent,        \* the changes this sync will write back
     hold,          \* "none", "meal" (changes to this meal wait) or "plan" (shopping waits too)
     dropped,       \* this sync dropped the meal and what waited for it
-    outcome,       \* what the write does to the saved copy: "same", "add" or "remove" the meal
+    outcome,       \* what the write does to the saved copy: "same", "add", "move" or "remove" the meal
     sawRefusal,    \* the server has refused Add at least once
     meal,          \* on the server: "never", "on" the plan, or "off" it again
+    elsewhere,     \* another device moved it to a day you didn't choose
     recorded,      \* the server still has its answer to Add, and gives it again as it was
     changes,       \* how often the server's plan changed
     cursor,        \* how many of those changes this device has read
     saved,         \* the meal, as the server has it, is in this device's copy
+    savedElsewhere, \* and this device's copy has it there
     read,          \* the plan was read just now
     asked,         \* you asked to take the meal off
     sentAgain,     \* Add was sent after its refusal was saved
@@ -41,8 +44,8 @@ VARIABLES
     lastLoaded,    \* the changes that sync had loaded
     runs
 
-server == <<meal, recorded, changes>>
-copy == <<cursor, saved>>
+server == <<meal, elsewhere, recorded, changes>>
+copy == <<cursor, saved, savedElsewhere>>
 drain == <<loaded, unsent, hold, dropped, outcome>>
 notes == <<sawRefusal, asked, sentAgain, stray, lastLoaded, runs>>
 vars == <<queued, refused, marked, named, pc, drain, server, copy, read, notes, whole>>
@@ -50,6 +53,7 @@ vars == <<queued, refused, marked, named, pc, drain, server, copy, read, notes, 
 Init ==
     /\ queued = {"Add", "Move", "Shop"} /\ refused = FALSE /\ marked = FALSE /\ named = FALSE /\ pc = "idle"
     /\ loaded = {} /\ unsent = {} /\ hold = "none" /\ dropped = FALSE /\ outcome = "same"
+    /\ elsewhere = FALSE /\ savedElsewhere = FALSE
     /\ sawRefusal = FALSE /\ meal = "never" /\ recorded = FALSE /\ changes = 0 /\ cursor = 0 /\ saved = FALSE
     /\ read = FALSE /\ asked = FALSE /\ sentAgain = FALSE /\ stray = FALSE /\ whole = FALSE /\ lastLoaded = {} /\ runs = 0
 
@@ -83,7 +87,7 @@ MealIsMarked ==
     /\ UNCHANGED <<queued, refused, named, drain, server, copy, read, notes, whole>>
 
 Sending == pc = "sending"
-Took == IF meal = "never" THEN meal' = "on" /\ recorded' = TRUE /\ changes' = changes + 1 ELSE UNCHANGED server
+Took == IF meal = "never" THEN meal' = "on" /\ recorded' = TRUE /\ changes' = changes + 1 /\ UNCHANGED elsewhere ELSE UNCHANGED server
 
 \* A repeat within a day gets the first answer again, with the meal in it even if it has been removed since. After that
 \* the server says how the meal is now.
@@ -141,8 +145,11 @@ MoveOrRemove(c) ==
           /\ UNCHANGED <<queued, server, outcome>>
        \/ /\ named
           /\ queued' = queued \ {c}
-          /\ IF c = "Remove" /\ meal = "on" THEN meal' = "off" /\ changes' = changes + 1 /\ UNCHANGED recorded ELSE UNCHANGED server
-          /\ outcome' = IF c = "Remove" THEN "remove" ELSE outcome
+          /\ IF meal = "on"
+               THEN /\ meal' = (IF c = "Remove" THEN "off" ELSE "on") /\ elsewhere' = FALSE
+                    /\ changes' = changes + 1 /\ UNCHANGED recorded
+               ELSE UNCHANGED server
+          /\ outcome' = CASE c = "Remove" -> "remove" [] outcome = "add" -> "add" [] OTHER -> "move"
           /\ UNCHANGED <<unsent, stray, hold>>
     /\ UNCHANGED <<refused, marked, named, loaded, dropped, copy, read, sawRefusal, asked, sentAgain, lastLoaded, runs, whole>>
 
@@ -161,6 +168,7 @@ DrainWritesBack ==
     /\ queued' = {c \in queued : c \notin loaded \/ c \in unsent}
     /\ refused' = (refused /\ "Add" \in queued') /\ marked' = (marked /\ "Add" \in queued')
     /\ saved' = CASE outcome = "add" -> TRUE [] outcome = "remove" -> FALSE [] OTHER -> saved
+    /\ savedElsewhere' = (savedElsewhere /\ outcome = "same")
     /\ lastLoaded' = loaded /\ pc' = "idle" /\ runs' = runs + 1
     /\ UNCHANGED <<named, drain, server, cursor, read, sawRefusal, asked, sentAgain, stray, whole>>
 
@@ -168,6 +176,7 @@ DrainWritesBack ==
 YouReadThePlan ==
     /\ pc = "idle" /\ ~read /\ read' = TRUE
     /\ saved' = IF cursor < changes THEN meal = "on" ELSE saved
+    /\ savedElsewhere' = IF cursor < changes THEN meal = "on" /\ elsewhere ELSE savedElsewhere
     /\ cursor' = IF AskAgainFromBefore /\ marked THEN cursor ELSE changes
     /\ UNCHANGED <<queued, refused, marked, named, pc, drain, server, notes, whole>>
 
@@ -179,12 +188,16 @@ YouTakeTheMealOff ==
     /\ UNCHANGED <<marked, named, pc, drain, server, copy, sawRefusal, sentAgain, stray, lastLoaded, runs, whole>>
 
 AnotherDeviceRemovesIt ==
-    /\ meal = "on" /\ meal' = "off" /\ changes' = changes + 1 /\ read' = FALSE
+    /\ meal = "on" /\ meal' = "off" /\ elsewhere' = FALSE /\ changes' = changes + 1 /\ read' = FALSE
     /\ UNCHANGED <<queued, refused, marked, named, pc, drain, recorded, copy, notes, whole>>
+
+AnotherDeviceMovesIt ==
+    /\ meal = "on" /\ ~elsewhere /\ elsewhere' = TRUE /\ changes' = changes + 1 /\ read' = FALSE
+    /\ UNCHANGED <<queued, refused, marked, named, pc, drain, meal, recorded, copy, notes, whole>>
 
 ADayPasses ==
     /\ pc = "idle" /\ recorded /\ recorded' = FALSE
-    /\ UNCHANGED <<queued, refused, marked, named, pc, drain, meal, changes, copy, read, notes, whole>>
+    /\ UNCHANGED <<queued, refused, marked, named, pc, drain, meal, elsewhere, changes, copy, read, notes, whole>>
 
 TheAppQuits ==
     /\ pc # "idle" /\ pc' = "idle" /\ whole' = FALSE /\ runs' = runs + 1
@@ -195,8 +208,8 @@ Done == pc = "idle" /\ (runs >= MaxRuns \/ queued = {}) /\ UNCHANGED vars
 Next ==
     \/ ASyncStarts \/ ChangeSkipped \/ RefusedMealIsKept \/ MealIsMarked \/ ServerAddsMeal \/ ServerRefusesMeal
     \/ RefusalIsSaved \/ MealNeverArrives \/ AnswerIsLost \/ SyncStopsEarly \/ HandlesMove \/ HandlesShopping
-    \/ HandlesRemoval \/ DrainWritesBack \/ YouReadThePlan \/ YouTakeTheMealOff \/ AnotherDeviceRemovesIt \/ ADayPasses
-    \/ TheAppQuits \/ Done
+    \/ HandlesRemoval \/ DrainWritesBack \/ YouReadThePlan \/ YouTakeTheMealOff \/ AnotherDeviceRemovesIt
+    \/ AnotherDeviceMovesIt \/ ADayPasses \/ TheAppQuits \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -212,7 +225,9 @@ MissingMealDoesNotStopShopping == (Finished /\ "Shop" \in lastLoaded) => "Shop" 
 RemovedMealLeavesNothing ==
     (Finished /\ sawRefusal /\ {"Add", "Remove"} \subseteq lastLoaded) => queued \cap {"Add", "Move", "Remove"} = {}
 \* The meal never shows as both the copy waiting here and the one read from the server.
-MealShowsOnce == ~("Add" \in queued /\ saved /\ ~(AskAgainFromBefore /\ marked))
-\* With nothing left to send, reading the plan shows the meal if the server has it, and only then.
-PlanReadIsPlanShown == (read /\ pc = "idle" /\ queued = {}) => (saved <=> meal = "on")
+MealShowsOnce ==
+    ~("Add" \in queued /\ saved /\ ~(AskAgainFromBefore /\ marked /\ (FindMovedCopy \/ ~savedElsewhere)))
+\* With nothing left to send, reading the plan shows the meal if the server has it, where it has it, and only then.
+PlanReadIsPlanShown ==
+    (read /\ pc = "idle" /\ queued = {}) => ((saved <=> meal = "on") /\ (saved => (savedElsewhere <=> elsewhere)))
 ====

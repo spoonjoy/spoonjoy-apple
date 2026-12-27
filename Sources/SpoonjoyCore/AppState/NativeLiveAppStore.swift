@@ -2613,6 +2613,17 @@ public final class NativeLiveAppStore: ObservableObject {
         }
     }
 
+    /// A meal planned before the plan was ever read is sent only after trying to read it. If the answer is then lost,
+    /// the server's copy can be told from meals that were already there.
+    private func readMealPlanBeforeFirstAdd() async {
+        guard let snapshot = try? await dependencies.syncStore.loadSnapshot(),
+              snapshot.queue.mutations.contains(where: { $0.queueableKind == .planAddEntry }),
+              MealPlanSync.savedPlan(in: snapshot)?.cursor == nil else {
+            return
+        }
+        try? await refreshMealPlan()
+    }
+
     /// Takes a meal off the plan. One the server refused was never on it, so its add is dropped instead, with every
     /// change that waits for it.
     public func removeFromMealPlan(entryID: String, clientMutationID: String) async throws {
@@ -3984,6 +3995,7 @@ public final class NativeLiveAppStore: ObservableObject {
         trigger: NativeSyncTriggerEvent
     ) async throws {
         do {
+        await readMealPlanBeforeFirstAdd()
         let report = try await syncTriggerCoordinator.handle(trigger)
         for request in report.shoppingEntityPurgeRequests {
             await purgeShoppingEntityIdentifiers(

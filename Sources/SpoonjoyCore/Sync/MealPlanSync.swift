@@ -35,13 +35,14 @@ struct MealPlanSync {
             }
             let saved = Self.savedPlan(in: snapshot)
             var plan = saved?.forgettingDays() ?? .unread
-            var isCursorKnown = true
+            var changes: Set<String>?
             if let saved, let cursor = saved.cursor {
                 do {
-                    plan = try await changed(saved, since: cursor)
+                    let answer = try await changed(saved, since: cursor)
+                    plan = answer.plan
+                    changes = answer.ids
                 } catch let error as APITransportError where error.apiError?.code == "invalid_cursor" {
                     // The server can't say what changed since then, so read the days again.
-                    isCursorKnown = false
                 }
             }
             for days in [Self.standingDays(around: today), shown].compactMap({ $0 }) {
@@ -50,7 +51,14 @@ struct MealPlanSync {
                 }
             }
             if snapshot.queue.mutations.contains(where: \.mayBeOnServer) {
-                plan = plan.askingAgain(from: isCursorKnown ? saved?.cursor : nil)
+                // Without a cursor, any meal may have changed.
+                plan = plan.unanswered(
+                    since: saved,
+                    from: changes == nil ? nil : saved?.cursor,
+                    changed: changes ?? Set(plan.entries.map(\.id))
+                )
+            } else {
+                plan = plan.answered()
             }
             // Someone else may have signed in while the server answered.
             guard plan != saved, isOurs(try await store.loadSnapshot()) else {
@@ -67,17 +75,19 @@ struct MealPlanSync {
         snapshot.accountID == accountID && snapshot.environment == environment
     }
 
-    private func changed(_ plan: MealPlan, since cursor: MealPlanCursor) async throws -> MealPlan {
+    private func changed(_ plan: MealPlan, since cursor: MealPlanCursor) async throws -> (plan: MealPlan, ids: Set<String>) {
         var plan = plan
+        var ids = Set<String>()
         var cursor = cursor
         var hasMore = true
         while hasMore {
             let page = try await send(MealPlanRequests.sync(since: cursor), decode: MealPlanSyncData.self)
             plan = plan.applying(page)
+            ids.formUnion(page.changes.map(\.id))
             cursor = page.nextCursor
             hasMore = page.hasMore && !page.changes.isEmpty
         }
-        return plan
+        return (plan, ids)
     }
 
     private func send<Value: Decodable & Equatable>(_ request: APIRequestBuilder, decode type: Value.Type) async throws -> Value {
@@ -100,7 +110,7 @@ struct MealPlanSync {
             .filter { $0.refusal == nil || $0.queueableKind == .planAddEntry }
             .map { $0.replacingResourceIDs(saved?.serverIDs ?? [:]) }
         let plan = changes.filter(\.mayBeOnServer).reduce(saved) { plan, mutation in
-            mutation.addedMeal.map { plan?.removingOne(like: $0) } ?? plan
+            mutation.addedMeal.map { plan?.hidingServerCopy(of: $0) } ?? plan
         }
         return changes.reduce(plan) { plan, mutation in mutation.applying(to: plan) }
     }
