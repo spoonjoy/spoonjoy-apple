@@ -414,14 +414,17 @@ struct SpoonjoyRootView: View {
                     }
                     .accessibilityIdentifier("settings.close")
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task {
-                            await liveStore.bootstrap()
-                            applyRestoredRouteIfNeeded()
+                // On the sign-in screen there is no sync to retry.
+                if syncFailureMessage != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            Task {
+                                await liveStore.bootstrap()
+                                applyRestoredRouteIfNeeded()
+                            }
+                        } label: {
+                            Label("Retry", systemImage: "arrow.clockwise")
                         }
-                    } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
                     }
                 }
             }

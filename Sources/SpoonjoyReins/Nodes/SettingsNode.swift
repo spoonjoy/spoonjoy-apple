@@ -45,6 +45,8 @@ extension SpoonjoyReinsShell {
             "connectivity": .string(disabled ? "offline" : "online"),
             "rows": .array(rows.map(ReinsValue.string)),
             "disabled": .array(disabled ? ["Download my data", "Delete account…", "Sign Out"].filter(rows.contains).map(ReinsValue.string) : []),
+            "signOutOffReason": disabled && account == nil && surface.accountStatus.offersSignOut
+                ? .string(SettingsOnlineOnlyReason.logout.message) : .null,
             "message": page.settingsMessage.map(ReinsValue.string) ?? .null,
         ], actions: actions)
     }
@@ -71,7 +73,7 @@ extension SpoonjoyReinsShell {
     var confirmSignOutSheetNode: ReinsNode {
         ReinsNode("confirmSignOut", state: [
             "title": "Sign out?",
-            "message": "Spoonjoy will revoke the local session and send you through the secure sign-out flow.",
+            "message": .string(SettingsAccountStatus.signOutConfirmation),
         ], actions: [
             ReinsAction("confirm", "Sign Out") { [unowned self] in
                 self.sheet = nil

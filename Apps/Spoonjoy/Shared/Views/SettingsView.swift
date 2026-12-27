@@ -372,45 +372,10 @@ struct SettingsView: View {
                     .settingsCardText()
                 }
             }
-        } else if let primaryAuthAction = surface.primaryAuthAction {
-            KitchenTableSection(title: "Session") {
-                OuroCard {
-                    Button {
-                        openSecureHandoff(primaryAuthAction)
-                    } label: {
-                        settingsRowLabel("Sign In", systemImage: "person.crop.circle.badge.checkmark", prominence: .primary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .settingsCardText()
-            }
         } else {
-            KitchenTableSection(title: "Account") {
+            KitchenTableSection(title: surface.accountStatus == .signedOut ? "Session" : "Account") {
                 OuroCard {
-                    if surface.accountStatus == .sessionEnded {
-                        accountNote(
-                            "You need to sign in again.",
-                            detail: "Your session on this device has ended. Go back to sign in, or sign out here to leave this account."
-                        )
-                    } else {
-                        accountNote(
-                            "Account sync has not finished yet.",
-                            detail: "Spoonjoy is signed in, but the latest sync did not finish loading your profile, security, and notification settings."
-                        )
-                        if let syncFailureDiagnosticText {
-                            Text(syncFailureDiagnosticText)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(KitchenTableTheme.ink2)
-                                .textSelection(.enabled)
-                        }
-                        Button {
-                            Task { await onRetrySync() }
-                        } label: {
-                            Label("Try Sync Again", systemImage: "arrow.clockwise")
-                        }
-                        .buttonStyle(.ouro(.solid, fullWidth: true))
-                    }
-                    signOutRow(surface: surface)
+                    accountStatusContent(surface: surface)
                 }
                 .settingsCardText()
             }
@@ -469,12 +434,57 @@ struct SettingsView: View {
         }
     }
 
+    /// Settings without the account's details: nobody is signed in, no sync has brought them yet, or the session ended.
+    @ViewBuilder private func accountStatusContent(surface: SettingsSurfaceViewModel) -> some View {
+        switch surface.accountStatus {
+        case .signedOut:
+            if let primaryAuthAction = surface.primaryAuthAction {
+                Button {
+                    openSecureHandoff(primaryAuthAction)
+                } label: {
+                    settingsRowLabel("Sign In", systemImage: "person.crop.circle.badge.checkmark", prominence: .primary)
+                }
+                .buttonStyle(.plain)
+            }
+        case .sessionEnded:
+            accountNote(
+                "You need to sign in again.",
+                detail: "Your session on this device has ended. Sign in again to go on, or sign out here to leave this account."
+            )
+        case .loaded, .notLoaded:
+            accountNote(
+                "Account sync has not finished yet.",
+                detail: "Spoonjoy is signed in, but the latest sync did not finish loading your profile, security, and notification settings."
+            )
+            if let syncFailureDiagnosticText {
+                Text(syncFailureDiagnosticText)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(KitchenTableTheme.ink2)
+                    .textSelection(.enabled)
+            }
+            Button {
+                Task { await onRetrySync() }
+            } label: {
+                Label("Try Sync Again", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.ouro(.solid, fullWidth: true))
+        }
+        if surface.accountStatus.offersSignOut {
+            signOutRow(surface: surface)
+            if onlineOnlyActionsDisabled(surface) {
+                Text(SettingsOnlineOnlyReason.logout.message)
+                    .font(KitchenTableTheme.bodyNote)
+                    .foregroundStyle(KitchenTableTheme.ink2)
+            }
+        }
+    }
+
     private func signOutRow(surface: SettingsSurfaceViewModel) -> some View {
         Button(role: .destructive) {
             confirmSettingsAction(
                 .logout,
                 title: "Sign out?",
-                message: "Spoonjoy will revoke the local session and send you through the secure sign-out flow.",
+                message: SettingsAccountStatus.signOutConfirmation,
                 confirmButtonTitle: "Sign Out"
             )
         } label: {

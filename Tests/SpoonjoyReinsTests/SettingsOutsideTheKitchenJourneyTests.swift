@@ -81,6 +81,17 @@ struct SettingsOutsideTheKitchenJourneyTests {
         }
     }
 
+    @Test("after a first sync that failed with no connection, Settings says why Sign Out is off")
+    func saysWhySignOutIsOffWithNoConnection() async throws {
+        let offline = APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+        try await headless {
+            let app = try await launch(offline, vault: try FixtureTokenVault.signedIn())
+            try await app.journey.do("openSettings", until: { $0.focus == "settings" })
+            #expect(app.screen.state["disabled"] == ["Sign Out"])
+            #expect(app.screen.state["signOutOffReason"] == "Connect to the internet to sign out securely.")
+        }
+    }
+
     @Test("over the sign-in screen, a session the server ended can be signed out, and nothing else is offered")
     func signsOutOfAnEndedSession() async throws {
         let vault = try FixtureTokenVault.signedIn()

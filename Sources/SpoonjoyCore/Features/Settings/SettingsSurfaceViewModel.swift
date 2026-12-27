@@ -549,6 +549,9 @@ public enum SettingsAccountStatus: Equatable, Sendable {
 
     /// There is an account on this device to sign out of.
     public var offersSignOut: Bool { self != .signedOut }
+
+    /// What "Sign out?" says will happen.
+    public static let signOutConfirmation = "Spoonjoy will sign out on this device, then open the website so you can sign out there too."
 }
 
 public struct SettingsSurfaceViewModel: Sendable {
