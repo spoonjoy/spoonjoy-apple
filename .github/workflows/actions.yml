@@ -39,6 +39,8 @@ jobs:
         with:
           node-version: '22.18'
       - name: Check the generator, the declaration and the generated actions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: scripts/check-actions-drift.sh
       - name: Write the action claims report
         run: |
