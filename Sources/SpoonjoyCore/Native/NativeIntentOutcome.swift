@@ -81,6 +81,8 @@ public enum NativeIntentResultCatalog {
 public enum NativeIntentSyncOutcome: Equatable, Sendable {
     /// The server accepted every queued edit.
     case synced
+    /// The server put planned meals on the shopping list, and said how many.
+    case shopped(MealPlanShopAnswer)
     /// The edit is still queued, because the device is offline, the server was slow, or the send failed. The app
     /// sends it on its next sync, as it does for edits made in the app.
     case pending
@@ -99,6 +101,9 @@ public enum NativeIntentWriteSync {
             return .rejected(message: conflict.message)
         }
         if !queued.isEmpty, queued.isSubset(of: Set(report.drainedClientMutationIDs)) {
+            if let last = clientMutationIDs.last, let answer = report.planShopAnswers[last] {
+                return .shopped(answer)
+            }
             return .synced
         }
         return .pending
@@ -150,7 +155,7 @@ public enum NativeIntentDialog {
     /// can make.
     public static func confirmation(_ done: String, sync: NativeIntentSyncOutcome, waiting: String? = nil) -> String {
         switch sync {
-        case .synced:
+        case .synced, .shopped:
             done
         case .pending:
             waiting ?? "\(done) \(pendingSyncSuffix)"
@@ -163,6 +168,9 @@ public enum NativeIntentDialog {
     public static func failureMessage(for error: any Error) -> String? {
         if error is CancellationError {
             return nil
+        }
+        if let failure = error as? MealPlanReadFailure {
+            return failure.message
         }
         if let error = error as? NativeIntentActionError {
             return error == .authRequired ? signInRequired : error.description

@@ -1286,19 +1286,16 @@ struct ReadMealPlanIntent: AppIntent {
     var day: Date?
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
-        let message: String
         do {
             let day = day.map { MealPlanDay($0, in: .current) } ?? .current
-            let week = try await SpoonjoyIntentStateWriter().mealPlanWeek(of: day)
+            let plan = try await SpoonjoyIntentStateWriter().mealPlan(of: day)
+            let message = try NativeIntentDialog.plannedMeals(on: day, in: plan)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
-            message = NativeIntentDialog.plannedMeals(on: day, in: week)
+            return .result(value: message, dialog: IntentDialog(stringLiteral: message))
         } catch {
-            guard let failure = NativeIntentDialog.failureMessage(for: error) else {
-                throw error
-            }
-            message = failure
+            // An error, never the action's text: a shortcut would pass that on as the plan.
+            throw MealPlanReadFailure(error) ?? error
         }
-        return .result(value: message, dialog: IntentDialog(stringLiteral: message))
     }
 }
 
@@ -1320,17 +1317,19 @@ struct PlanRecipeIntent: AppIntent {
         do {
             let createdAt = SpoonjoyIntentClock.timestamp()
             let day = MealPlanDay(day, in: .current)
-            let (title, mealType, today) = (recipe.descriptor.title, meal.mealType, MealPlanDay.current)
-            let week = try await SpoonjoyIntentStateWriter().mealPlanWeek(of: day)
-            guard let action = try NativeIntentActionResolver().planRecipe(
-                recipe: recipe.descriptor, on: day, mealType, in: week, createdAt: createdAt
-            ) else {
-                return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.alreadyPlannedRecipe(recipeTitle: title, on: day, mealType, today: today)))
-            }
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let (title, mealType) = (recipe.descriptor.title, meal.mealType)
+            let plan = try await SpoonjoyIntentStateWriter().mealPlan(of: day)
+            let step = try NativeIntentActionResolver().planRecipe(
+                recipe: recipe.descriptor, on: day, mealType, in: plan, createdAt: createdAt
+            )
+            let sent = try await SpoonjoyIntentOutcome.sent(step, savedAt: createdAt)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
-            let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.plannedRecipe(recipeTitle: title, on: day, mealType, today: today), queued: queued)
-            return .result(dialog: dialog)
+            guard let sent else {
+                return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.alreadyPlannedRecipe(recipeTitle: title, on: day, mealType, today: plan.week.today)))
+            }
+            return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.plannedRecipe(
+                recipeTitle: title, on: day, mealType, in: plan, wasWaiting: sent.wasWaiting, sync: sent.sync
+            )))
         } catch {
             return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
         }
@@ -1348,14 +1347,14 @@ struct ShopForWeekIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
             let createdAt = SpoonjoyIntentClock.timestamp()
-            let planned = try await SpoonjoyIntentStateWriter().mealPlanWeek(of: week.day)
-            guard let action = NativeIntentActionResolver().shopForWeek(planned, createdAt: createdAt) else {
-                return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.nothingToShopFor(planned)))
-            }
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let plan = try await SpoonjoyIntentStateWriter().mealPlan(of: week.day)
+            let step = try NativeIntentActionResolver().shopForWeek(plan, createdAt: createdAt)
+            let sent = try await SpoonjoyIntentOutcome.sent(step, savedAt: createdAt)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
-            let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.shoppedForWeek(planned), queued: queued, waiting: NativeIntentDialog.shoppingForWeekWaits(planned))
-            return .result(dialog: dialog)
+            guard let sent else {
+                return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.nothingToShopFor(plan.week)))
+            }
+            return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.shoppedForWeek(plan.week, wasWaiting: sent.wasWaiting, sync: sent.sync)))
         } catch {
             return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
         }
@@ -2155,14 +2154,29 @@ private func spoonjoyIntentIsOffline(_ code: URLError.Code) -> Bool {
 /// How a write intent finishes in place: it sends what it queued and says what happened, or says why it failed.
 @available(iOS 27.0, macOS 27.0, *)
 private enum SpoonjoyIntentOutcome {
-    static func finished(_ message: String, queued clientMutationIDs: [String], waiting: String? = nil) async -> IntentDialog {
+    static func finished(_ message: String, queued clientMutationIDs: [String]) async -> IntentDialog {
         let sync: NativeIntentSyncOutcome
         if let stateWriter = try? SpoonjoyIntentStateWriter() {
             sync = await stateWriter.syncQueued(clientMutationIDs)
         } else {
             sync = .pending
         }
-        return IntentDialog(stringLiteral: NativeIntentDialog.confirmation(message, sync: sync, waiting: waiting))
+        return IntentDialog(stringLiteral: NativeIntentDialog.confirmation(message, sync: sync))
+    }
+
+    /// Queues a change to the meal plan, or takes the one still waiting from before, and sends it. Nil when there is
+    /// nothing to change.
+    static func sent(_ step: MealPlanIntentStep, savedAt: String) async throws -> (wasWaiting: Bool, sync: NativeIntentSyncOutcome)? {
+        let writer = try SpoonjoyIntentStateWriter()
+        switch step {
+        case .queue(let action):
+            let queued = try await writer.apply(action, savedAt: savedAt)
+            return (false, await writer.syncQueued(queued))
+        case .send(let waiting):
+            return (true, await writer.syncQueued(waiting))
+        case .nothing:
+            return nil
+        }
     }
 
     /// The dialog for a failed write. A cancelled intent ends without one.
@@ -2282,7 +2296,7 @@ private struct SpoonjoyIntentStateWriter {
     }
 
     /// The week `day` is in, as the Plan page would show it.
-    func mealPlanWeek(of day: MealPlanDay) async throws -> MealPlanWeek {
+    func mealPlan(of day: MealPlanDay) async throws -> MealPlanIntentPlan {
         guard let authVault else {
             throw NativeIntentActionError.authRequired
         }
@@ -2293,7 +2307,7 @@ private struct SpoonjoyIntentStateWriter {
             transport: URLSessionAPITransport(authenticationRefresher: refresher),
             accountID: scope.accountID,
             environment: scope.environment
-        ).week(of: day, today: .current) { try await refresher.validConfiguration() }
+        ).plan(of: day, today: .current) { try await refresher.validConfiguration() }
     }
 
     func currentAccountID() async throws -> String {

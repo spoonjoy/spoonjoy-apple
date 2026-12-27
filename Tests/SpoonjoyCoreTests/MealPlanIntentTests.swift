@@ -40,6 +40,10 @@ struct MealPlanIntentTests {
         return MealPlanWeek(showing: day, today: today, plan: plan, queuedMutations: queued, recipes: [], locale: english)
     }
 
+    private static func plan(_ week: MealPlanWeek, queued: [NativeQueuedMutation] = [], failure: MealPlanReadFailure? = nil) -> MealPlanIntentPlan {
+        MealPlanIntentPlan(week: week, queuedMutations: queued, failure: failure)
+    }
+
     private static func recipe() throws -> RecipeEntityDescriptor {
         try RecipeEntityDescriptor(recipe: try #require(try RecipeFixtureCatalog.decodeFromBundle().recipe(id: "recipe_lemon_pantry_pasta")))
     }
@@ -51,47 +55,64 @@ struct MealPlanIntentTests {
         let server = FakePlanServer()
         await server.plan("curry", on: "2026-06-02")
         let queued = NativeQueuedMutation.planAddEntry(noting: "Leftovers", note: "", on: Self.today, .lunch, clientMutationID: "cm_note", createdAt: Self.createdAt)
-        let week = try await Self.reader(Self.store(queue: [queued]), server).week(of: Self.today, today: Self.today, locale: Self.english) { Self.configuration }
-        #expect(week.isRead)
-        #expect(week.schedule[1].meals.map(\.entry.mealType) == [.lunch, .dinner])
+        let plan = try await Self.reader(Self.store(queue: [queued]), server).plan(of: Self.today, today: Self.today, locale: Self.english) { Self.configuration }
+        #expect(plan.failure == nil)
+        #expect(plan.queuedMutations == [queued])
+        #expect(plan.week.isRead)
+        #expect(plan.week.schedule[1].meals.map(\.entry.mealType) == [.lunch, .dinner])
     }
 
-    @Test("with no connection, or a server that takes too long, Siri answers from this device's copy")
+    @Test("with no connection, or a server that takes too long, Siri answers from this device's copy and knows it")
     func answersFromTheCopy() async throws {
         let plan = MealPlan(firstDayOfWeek: 1, loadedDays: [Self.today.week(startingOn: 1)], entries: [Self.meal("a", "Tomato Toast")], cursor: nil)
         let server = FakePlanServer()
         await server.setOnline(false)
-        let offline = try await Self.reader(Self.store(plan), server).week(of: Self.today, today: Self.today) { Self.configuration }
-        #expect(offline.schedule[1].meals.map(\.title) == ["Tomato Toast"])
+        let offline = try await Self.reader(Self.store(plan), server).plan(of: Self.today, today: Self.today) { Self.configuration }
+        #expect(offline.failure == .offline)
+        #expect(offline.week.schedule[1].meals.map(\.title) == ["Tomato Toast"])
 
-        let slow = try await Self.reader(Self.store(plan), FakePlanServer()).week(of: Self.today, today: Self.today, sleep: { _ in }) {
+        let slow = try await Self.reader(Self.store(plan), FakePlanServer()).plan(of: Self.today, today: Self.today, patience: .milliseconds(1)) {
             try await Task.sleep(for: .seconds(60))
             return Self.configuration
         }
-        #expect(slow.schedule[1].meals.map(\.title) == ["Tomato Toast"])
+        #expect(slow.failure == .failed)
+        #expect(slow.week.schedule[1].meals.map(\.title) == ["Tomato Toast"])
         #expect(MealPlanIntentReader.patience == .seconds(3))
+    }
+
+    @Test("a server without a meal planner is named before anything is planned on it")
+    func noPlanner() async throws {
+        let server = FakePlanServer()
+        await server.dropPlanner()
+        let store = try await Self.store()
+        await #expect(throws: MealPlanReadFailure.noPlanner) {
+            try await Self.reader(store, server).plan(of: Self.today, today: Self.today) { Self.configuration }
+        }
+        #expect(try await store.loadSnapshot().queue.mutations.isEmpty)
+        #expect(String(localized: MealPlanReadFailure.noPlanner.localizedStringResource) == "This server has no meal planner.")
     }
 
     @Test("another account's plan is never read")
     func otherAccount() async throws {
         let store = try await Self.store()
         await #expect(throws: NativeIntentActionError.authRequired) {
-            try await Self.reader(store, FakePlanServer(), accountID: "chef_other").week(of: Self.today, today: Self.today) { Self.configuration }
+            try await Self.reader(store, FakePlanServer(), accountID: "chef_other").plan(of: Self.today, today: Self.today) { Self.configuration }
         }
     }
 
-    @Test("a day's meals are said in the order they are eaten, and an empty or unread day says so")
-    func saysTheDay() {
+    @Test("a day's meals are said in the order they are eaten, and an empty day says so")
+    func saysTheDay() throws {
         let both = [Self.meal("b", "Tomato Toast"), Self.meal("a", "Porridge", .breakfast)]
-        func said(_ week: MealPlanWeek, _ day: MealPlanDay = Self.today) -> String {
-            NativeIntentDialog.plannedMeals(on: day, in: week, locale: Self.english)
+        func said(_ week: MealPlanWeek, _ day: MealPlanDay = Self.today, failure: MealPlanReadFailure? = nil) throws -> String {
+            try NativeIntentDialog.plannedMeals(on: day, in: Self.plan(week, failure: failure), locale: Self.english)
         }
-        #expect(said(Self.week(both)) == "Today: Porridge for breakfast and Tomato Toast for dinner.")
+        #expect(try said(Self.week(both)) == "Today: Porridge for breakfast and Tomato Toast for dinner.")
         let thursday = Self.today.adding(days: 2)
-        #expect(said(Self.week([Self.meal("a", "Salad", on: thursday, .side)]), thursday) == "On Thursday: Salad as a side.")
-        #expect(said(Self.week(both), thursday) == "Nothing is planned on Thursday.")
-        #expect(said(Self.week([], isRead: false)) == "Spoonjoy couldn't get your plan. Try again in a moment.")
-        #expect(said(Self.week([both[0]], isRead: false)) == "Today: Tomato Toast for dinner. There may be more: Spoonjoy couldn't get the whole plan.")
+        #expect(try said(Self.week([Self.meal("a", "Salad", on: thursday, .side)]), thursday) == "On Thursday: Salad as a side.")
+        // This device holds the whole week, so an empty day is empty even with no connection.
+        #expect(try said(Self.week(both), thursday, failure: .offline) == "Nothing is planned on Thursday.")
+        #expect(throws: MealPlanReadFailure.offline) { try said(Self.week([], isRead: false), failure: .offline) }
+        #expect(try said(Self.week([both[0]], isRead: false), failure: .failed) == "Today: Tomato Toast for dinner. There may be more: Spoonjoy couldn't get the whole plan.")
     }
 
     @Test("today is the day it is where the cook is")
@@ -107,7 +128,10 @@ struct MealPlanIntentTests {
     func plansARecipe() throws {
         let recipe = try Self.recipe()
         let resolver = NativeIntentActionResolver()
-        let action = try #require(try resolver.planRecipe(recipe: recipe, on: Self.today, .lunch, in: Self.week([]), createdAt: Self.createdAt))
+        func step(_ mealType: MealType, in plan: MealPlanIntentPlan, on day: MealPlanDay = Self.today) throws -> MealPlanIntentStep {
+            try resolver.planRecipe(recipe: recipe, on: day, mealType, in: plan, createdAt: Self.createdAt)
+        }
+        let action = try #require(try step(.lunch, in: Self.plan(Self.week([]))).queued)
         #expect(action.route == .plan(week: nil))
         let mutation = try #require(action.nativeQueuedMutation)
         #expect(mutation.clientMutationID.hasPrefix("intent-plan-recipe-"))
@@ -117,49 +141,91 @@ struct MealPlanIntentTests {
         #expect(meal.entry.mealType == .lunch)
         #expect(meal.entry.scaleFactor == 1)
 
-        #expect(try resolver.planRecipe(recipe: recipe, on: Self.today, .lunch, in: planned, createdAt: Self.createdAt) == nil)
-        #expect(try resolver.planRecipe(recipe: recipe, on: Self.today, .dinner, in: planned, createdAt: Self.createdAt) != nil)
+        // Asked again while the first is still queued, it is sent again; once it has gone, there is nothing to do.
+        #expect(try step(.lunch, in: Self.plan(planned, queued: [mutation])) == .send([mutation.clientMutationID]))
+        #expect(try step(.lunch, in: Self.plan(planned)) == .nothing)
+        #expect(try step(.dinner, in: Self.plan(planned, queued: [mutation])).queued != nil)
         let next = Self.today.adding(days: 7)
-        #expect(try resolver.planRecipe(recipe: recipe, on: next, .lunch, in: Self.week([], of: next), createdAt: Self.createdAt)?.route == .plan(week: MealPlanDay("2026-06-08")))
+        #expect(try step(.lunch, in: Self.plan(Self.week([], of: next)), on: next).queued?.route == .plan(week: MealPlanDay("2026-06-08")))
         #expect(throws: NativeIntentActionError.unresolvedRecipeEntity) {
-            try resolver.planRecipe(recipe: .placeholder, on: Self.today, .lunch, in: planned, createdAt: Self.createdAt)
+            try resolver.planRecipe(recipe: .placeholder, on: Self.today, .lunch, in: Self.plan(planned), createdAt: Self.createdAt)
         }
     }
 
-    @Test("Siri says what it planned and when")
+    @Test("Siri says what it planned and when, what is still waiting, and when it couldn't check for the same meal")
     func saysWhatItPlanned() {
-        let tomorrow = Self.today.adding(days: 1)
-        #expect(NativeIntentDialog.plannedRecipe(recipeTitle: "Stew", on: tomorrow, .dinner, today: Self.today) == "Planned Stew for dinner tomorrow.")
+        func said(_ sync: NativeIntentSyncOutcome, wasWaiting: Bool = false, failure: MealPlanReadFailure? = nil) -> String {
+            NativeIntentDialog.plannedRecipe(
+                recipeTitle: "Stew", on: Self.today.adding(days: 1), .dinner, in: Self.plan(Self.week([]), failure: failure), wasWaiting: wasWaiting, sync: sync
+            )
+        }
+        #expect(said(.synced) == "Planned Stew for dinner tomorrow.")
+        #expect(said(.pending) == "Planned Stew for dinner tomorrow. Spoonjoy will sync it soon.")
+        #expect(said(.synced, wasWaiting: true, failure: .offline) == "Planned Stew for dinner tomorrow.")
+        #expect(said(.pending, wasWaiting: true, failure: .offline) == "Stew is already planned for dinner tomorrow. It's waiting to be sent.")
+        #expect(said(.synced, failure: .failed) == "Planned Stew for dinner tomorrow. Spoonjoy couldn't check your plan first, so it may be there twice.")
+        #expect(said(.rejected(message: "No."), failure: .failed) == "Spoonjoy couldn't save that change: No.")
         #expect(NativeIntentDialog.alreadyPlannedRecipe(recipeTitle: "Stew", on: Self.today, .snack, today: Self.today) == "Stew is already planned as a snack today.")
     }
 
     // MARK: Shopping for a week
 
-    @Test("shopping takes what is left of the week, and says which meals can't go on the list")
+    @Test("shopping takes what is left of the week, and says what was added, what was there already and what is missing")
     func shopsForTheWeek() throws {
-        let gone = Self.meal("g", "Lasagne", on: Self.today.adding(days: 1), state: .deleted)
-        let resolver = NativeIntentActionResolver()
-        let week = Self.week([Self.meal("a", "Stew")])
-        let action = try #require(resolver.shopForWeek(week, createdAt: Self.createdAt))
+        let stew = Self.meal("a", "Stew")
+        let action = try #require(try NativeIntentActionResolver().shopForWeek(Self.plan(Self.week([stew])), createdAt: Self.createdAt).queued)
         #expect(action.nativeQueuedMutation?.plannedShoppingDays == MealPlanDays(from: Self.today, to: MealPlanDay("2026-06-07")!))
-        #expect(NativeIntentDialog.shoppedForWeek(week) == "Added the ingredients for this week's meals to your shopping list.")
-        #expect(NativeIntentDialog.shoppedForWeek(Self.week([Self.meal("a", "Stew"), gone])) == "Added the ingredients for this week's meals to your shopping list. Lasagne isn't on it: its recipe is gone.")
-        #expect(NativeIntentDialog.shoppingForWeekWaits(Self.week([], of: Self.today.adding(days: 7))) == "The ingredients for next week's meals will go on your shopping list the next time Spoonjoy syncs.")
+
+        // Monday is over, so its meal is in none of these numbers.
+        let week = Self.week([
+            Self.meal("m", "Soup", on: Self.today.adding(days: -1), listed: true),
+            stew, Self.meal("b", "Curry", listed: true), Self.meal("c", "Pie", listed: true),
+            Self.meal("g", "Lasagne", on: Self.today.adding(days: 1), state: .deleted)
+        ])
+        func said(_ added: Int, _ missing: Int) -> String {
+            NativeIntentDialog.shoppedForWeek(week, wasWaiting: false, sync: .shopped(MealPlanShopAnswer(added: added, missing: missing)))
+        }
+        #expect(said(1, 1) == "Added the ingredients for 1 meal this week to your shopping list. 2 meals were already on it. Lasagne isn't on it: its recipe is gone.")
+        #expect(said(0, 1) == "Nothing new went on your shopping list for this week. 3 meals were already on it. Lasagne isn't on it: its recipe is gone.")
+        #expect(said(3, 0) == "Added the ingredients for 3 meals this week to your shopping list. 1 meal was already on it.")
+        #expect(said(4, 0) == "Added the ingredients for 4 meals this week to your shopping list.")
+    }
+
+    @Test("a trip that isn't sent yet says so, and asking again sends the one that waits")
+    func shoppingWaits() throws {
+        let next = Self.today.adding(days: 7)
+        func said(_ sync: NativeIntentSyncOutcome, wasWaiting: Bool) -> String {
+            NativeIntentDialog.shoppedForWeek(Self.week([], of: next), wasWaiting: wasWaiting, sync: sync)
+        }
+        #expect(said(.pending, wasWaiting: false) == "The ingredients for next week's meals will go on your shopping list the next time Spoonjoy syncs.")
+        #expect(said(.pending, wasWaiting: true) == "The ingredients for next week's meals are still waiting to go on your shopping list.")
+        #expect(said(.synced, wasWaiting: false) == "Sent next week's meals to your shopping list.")
+        #expect(said(.rejected(message: "No."), wasWaiting: true) == "Spoonjoy couldn't save that change: No.")
+
+        let resolver = NativeIntentActionResolver()
+        let stew = Self.meal("a", "Stew")
+        let shop = try #require(try resolver.shopForWeek(Self.plan(Self.week([stew])), createdAt: Self.createdAt).queued?.nativeQueuedMutation)
+        let later = NativeQueuedMutation.planShop(for: next.week(startingOn: 1), clientMutationID: "cm_later", createdAt: Self.createdAt)
+        let note = NativeQueuedMutation.planAddEntry(noting: "Leftovers", note: "", on: Self.today, .lunch, clientMutationID: "cm_note", createdAt: Self.createdAt)
+        let queued = [shop, later, note]
+        let waiting = Self.plan(Self.week([stew], queued: queued), queued: queued, failure: .offline)
+        #expect(waiting.week.shopping == .queued)
+        #expect(try resolver.shopForWeek(waiting, createdAt: Self.createdAt) == .send([shop.clientMutationID]))
     }
 
     @Test("with nothing to add, nothing is queued and Siri says why")
     func nothingToShopFor() throws {
-        let shop = try #require(NativeIntentActionResolver().shopForWeek(Self.week([Self.meal("a", "Stew")]), createdAt: Self.createdAt)?.nativeQueuedMutation)
+        let resolver = NativeIntentActionResolver()
         let cases = [
-            (MealPlanWeek(showing: nil, today: Self.today, plan: MealPlan(firstDayOfWeek: 1, loadedDays: [], entries: [Self.meal("a", "Stew")], cursor: nil), queuedMutations: [shop], recipes: []),
-             "The ingredients for this week's meals are already waiting to go on your shopping list."),
             (Self.week([Self.meal("a", "Stew", listed: true)]), "The ingredients for this week's meals are already on your shopping list."),
-            (Self.week([]), "There's nothing left to shop for in this week's plan."),
-            (Self.week([], isRead: false), "Spoonjoy couldn't get this week's plan. Try again in a moment.")
+            (Self.week([]), "There's nothing left to shop for in this week's plan.")
         ]
         for (week, sentence) in cases {
-            #expect(NativeIntentActionResolver().shopForWeek(week, createdAt: Self.createdAt) == nil)
+            #expect(try resolver.shopForWeek(Self.plan(week), createdAt: Self.createdAt) == .nothing)
             #expect(NativeIntentDialog.nothingToShopFor(week) == sentence)
+        }
+        #expect(throws: MealPlanReadFailure.failed) {
+            try resolver.shopForWeek(Self.plan(Self.week([], isRead: false), failure: .failed), createdAt: Self.createdAt)
         }
     }
 
@@ -171,7 +237,16 @@ struct MealPlanIntentTests {
         #expect(try await Self.store(queue: [add]).loadSnapshot().holdsNewMeals)
         #expect(try await !Self.store().loadSnapshot().holdsNewMeals)
         let read = try await Self.store(queue: [add])
-        _ = try await Self.reader(read, FakePlanServer()).week(of: Self.today, today: Self.today) { Self.configuration }
+        _ = try await Self.reader(read, FakePlanServer()).plan(of: Self.today, today: Self.today) { Self.configuration }
         #expect(try await !read.loadSnapshot().holdsNewMeals)
+    }
+}
+
+private extension MealPlanIntentStep {
+    var queued: NativeIntentAction? {
+        guard case .queue(let action) = self else {
+            return nil
+        }
+        return action
     }
 }
