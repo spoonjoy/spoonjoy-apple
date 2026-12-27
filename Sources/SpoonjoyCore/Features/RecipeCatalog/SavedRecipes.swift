@@ -54,9 +54,10 @@ public struct SavedRecipes: Codable, Equatable, Sendable {
         recipes.first { $0.summary.id == id }
     }
 
-    /// The list as it will read once the server has these changes.
-    public func applying(_ changes: [NativeQueuedMutation]) -> SavedRecipes {
-        let changed = changes.reduce(recipes) { $1.applying(toSaved: $0) }
+    /// The list as it will read once the server has these changes. `known` are the recipes on this device, for a change
+    /// that doesn't carry its recipe.
+    public func applying(_ changes: [NativeQueuedMutation], known: [Recipe] = []) -> SavedRecipes {
+        let changed = changes.reduce(recipes) { $1.applying(toSaved: $0, known: known) }
         return changed == recipes ? self : SavedRecipes(version: nil, recipes: changed)
     }
 }
@@ -122,21 +123,21 @@ public enum SavedRecipesRequests {
 }
 
 private extension NativeQueuedMutation {
-    func applying(toSaved saved: [SavedRecipe]) -> [SavedRecipe] {
+    func applying(toSaved saved: [SavedRecipe], known: [Recipe]) -> [SavedRecipe] {
         switch queueableKind {
         case .savedRecipeKeep:
-            changing(saved) { SavedRecipe(summary: $0.summary, inSaved: true, cookbookIDs: $0.cookbookIDs) }
+            changing(saved, known) { SavedRecipe(summary: $0.summary, inSaved: true, cookbookIDs: $0.cookbookIDs) }
         case .savedRecipeRemove:
-            changing(saved) { SavedRecipe(summary: $0.summary, inSaved: false, cookbookIDs: $0.cookbookIDs) }
+            changing(saved, known) { SavedRecipe(summary: $0.summary, inSaved: false, cookbookIDs: $0.cookbookIDs) }
         case .cookbookAddRecipe:
-            changing(saved) { recipe in
+            changing(saved, known) { recipe in
                 guard let cookbookID, !recipe.cookbookIDs.contains(cookbookID) else {
                     return recipe
                 }
                 return SavedRecipe(summary: recipe.summary, inSaved: recipe.inSaved, cookbookIDs: recipe.cookbookIDs + [cookbookID])
             }
         case .cookbookRemoveRecipe:
-            changing(saved, removingCookbook)
+            changing(saved, known, removingCookbook)
         case .cookbookDelete:
             saved.map(removingCookbook).filter(\.isKeptSomewhere)
         case .recipeDelete:
@@ -147,9 +148,10 @@ private extension NativeQueuedMutation {
     }
 
     /// Changes this mutation's recipe. One newly kept somewhere goes first, as the last saved; one kept nowhere goes.
-    func changing(_ saved: [SavedRecipe], _ change: (SavedRecipe) -> SavedRecipe) -> [SavedRecipe] {
+    func changing(_ saved: [SavedRecipe], _ known: [Recipe], _ change: (SavedRecipe) -> SavedRecipe) -> [SavedRecipe] {
         let index = saved.firstIndex { $0.summary.id == recipeID }
-        guard let before = index.map({ saved[$0] }) ?? savedRecipeSummary.map({ SavedRecipe(summary: $0, inSaved: false) }) else {
+        let summary = savedRecipeSummary ?? known.first { $0.id == recipeID }.map(RecipeSummary.init(recipe:))
+        guard let before = index.map({ saved[$0] }) ?? summary.map({ SavedRecipe(summary: $0, inSaved: false) }) else {
             return saved
         }
         let after = change(before)

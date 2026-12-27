@@ -38,8 +38,9 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private var versions: [String: RecipeVersion]
     private let accountID: String
     private var savedIDs: [String]
+    private var deletedIDs: Set<String> = []
     private let cookbooksOfRecipe: [String: [String]]
-    private let hasSaved: Bool
+    private var hasSaved: Bool
     private var revision = 0
     /// Recipes the server won't show the reader: deleted, or private. It answers 404 for both.
     private var hidden: Set<String> = []
@@ -149,6 +150,17 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         return try ok(url, ["organizers": [Any]()])
     }
 
+    /// The server is put back to a version from before Saved had an API.
+    public func removeSaved() {
+        hasSaved = false
+    }
+
+    /// A recipe's cook deletes it.
+    public func delete(_ recipeID: String) {
+        deletedIDs.insert(recipeID)
+        savedIDs.removeAll { $0 == recipeID }
+    }
+
     /// The recipes kept in Saved, last saved first.
     public var saved: [String] {
         savedIDs
@@ -232,6 +244,9 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
 
     private func answerSaved(_ url: URL, request: Request, recipeID: String?) throws -> (Data, URLResponse) {
         if let recipeID {
+            if request.method == "PUT", deletedIDs.contains(recipeID) {
+                return try respond(url, 404, ["ok": false, "requestId": "req_fake_404", "error": ["code": "not_found", "message": "Recipe not found", "status": 404, "details": ["resource": "recipe", "recipeId": recipeID]]])
+            }
             savedIDs.removeAll { $0 == recipeID }
             if request.method == "PUT" {
                 savedIDs.insert(recipeID, at: 0)
