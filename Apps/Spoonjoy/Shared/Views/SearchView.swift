@@ -16,6 +16,11 @@ struct SearchView: View {
     @FocusState private var isPageFieldFocused: Bool
     /// Whether the page draws the field, so focus is asked for the one field there is.
     @State private var drawsField = false
+    /// When the page opened. The page asks for the keyboard then, and not when a Duo is turned later: by then the cook may
+    /// have put it away.
+    @State private var openedAt: ContinuousClock.Instant?
+    /// Longer than the page takes to learn of the fold and draw its field.
+    private static let openingInterval: Duration = .seconds(2)
 
     private let viewModel: SearchSurfaceViewModel
     private let openRoute: (AppRoute) -> Void
@@ -26,8 +31,8 @@ struct SearchView: View {
     private let focusesFieldOnOpen: Bool
     /// The caret of the Search tab's field, which the shell owns on iPhone.
     private let searchTabFieldFocus: FocusState<Bool>.Binding?
-    /// Whether the screen has a fold down its middle, as an open iPhone Duo's does.
-    private let isOnFold: Bool
+    /// Whether this is an iPhone that folds, however it is held.
+    private let isFoldable: Bool
     private let searchTask: @MainActor @Sendable (SearchState) async -> Void
     private let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
     private let debounce = SearchSurfaceDebouncePolicy(delayMilliseconds: 350, defaultLimit: 20)
@@ -44,7 +49,7 @@ struct SearchView: View {
         cookbookCovers: [String: URL] = [:],
         focusesFieldOnOpen: Bool = true,
         searchTabFieldFocus: FocusState<Bool>.Binding? = nil,
-        isOnFold: Bool = false,
+        isFoldable: Bool = false,
         searchTask: @escaping @MainActor @Sendable (SearchState) async -> Void = { _ in },
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {}
     ) {
@@ -55,7 +60,7 @@ struct SearchView: View {
         self.cookbookCovers = cookbookCovers
         self.focusesFieldOnOpen = focusesFieldOnOpen
         self.searchTabFieldFocus = searchTabFieldFocus
-        self.isOnFold = isOnFold
+        self.isFoldable = isFoldable
         self.searchTask = searchTask
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
     }
@@ -70,6 +75,7 @@ struct SearchView: View {
         }
         .navigationTitle("Search")
         .onAppear {
+            openedAt = .now
             focusSearchFieldIfNeeded()
         }
         .onSubmit(of: .search) {
@@ -120,10 +126,10 @@ struct SearchView: View {
     }
 
     /// The name OuroTextField keeps its own focus by, so a caret in the system's field, the bar's or the Search tab's,
-    /// moves to the page's own when the phone is opened mid-search, and back when it is folded. A wide page without a fold
+    /// moves to the page's own when the phone is opened mid-search, and back when it is folded. On a device that doesn't fold, a wide page
     /// has a name of its own: an iPad window or a turned iPhone that changes width neither gives nor takes the caret.
     private var systemFieldName: String {
-        usesCompactNavigation || isOnFold ? "OuroTextField.Search Spoonjoy" : "Search.wide"
+        usesCompactNavigation || isFoldable ? "OuroTextField.Search Spoonjoy" : "Search.wide"
     }
 
     private var systemFieldFocus: FocusState<Bool>.Binding {
@@ -172,7 +178,9 @@ struct SearchView: View {
         // The page is laid out as one before it knows of the fold, so this field comes after the page has asked for focus.
         .onAppear {
             drawsField = true
-            focusSearchFieldIfNeeded(drawsField: true)
+            if openedAt.map({ $0.duration(to: .now) < Self.openingInterval }) ?? true {
+                focusSearchFieldIfNeeded(drawsField: true)
+            }
         }
         .onDisappear {
             drawsField = false

@@ -77,11 +77,8 @@ struct PlatformNavigationView: View {
     @State private var sidebarBeforePage: NavigationSplitViewVisibility?
     @State private var sidebarHiddenAt: Date?
 #endif
-    /// Closes the Search tab's search; nil while none is open.
-    @State private var closeTabSearch: DismissSearchAction?
-    /// The window grew too wide for the tabs in mid-search, and that search is being closed. The tab bar then clears its
-    /// words and goes back to the tab before, so what the tabs report is ignored.
-    @State private var isClosingTabSearch = false
+    /// Whether this is an iPhone that folds, however it is held. Read outside the shells, so a page knows it from the start.
+    @State private var isFoldable = false
 
     private let contentState: NativeShellContentState
     private let offlineIndicatorState: OfflineIndicatorState
@@ -237,22 +234,7 @@ struct PlatformNavigationView: View {
             }
         }
         .ouroKeepsState()
-#if os(iOS)
-        .onChange(of: horizontalSizeClass) { _, width in
-            guard width != .compact, !isClosingTabSearch, let closeTabSearch else { return }
-            isClosingTabSearch = true
-            // A search that selecting the tab opened goes back to the tab before when it closes; one opened by hand stays.
-            searchTabSelectedHoldingQuery = true
-            Task { await finishTabSearch(closeTabSearch) }
-        }
-        .onChange(of: isClosingTabSearch) { _, isClosing in
-            // A search that would not close holds the tabs no longer. Shut again by then, the Duo keeps them, and the way
-            // to close that search for the next opening.
-            if !isClosing, horizontalSizeClass != .compact {
-                closeTabSearch = nil
-            }
-        }
-#endif
+        .noticingHinge($isFoldable)
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
         }
@@ -1759,7 +1741,7 @@ struct PlatformNavigationView: View {
                 },
                 focusesFieldOnOpen: !routeSearch.hasQuery,
                 searchTabFieldFocus: $isSearchTabFieldFocused,
-                isOnFold: searchPageDrawsItsField,
+                isFoldable: isFoldable,
                 searchTask: performSearch,
                 onDismissOfflineIndicator: dismissOfflineIndicator
             )
