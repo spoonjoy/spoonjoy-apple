@@ -39,6 +39,7 @@ module PickMacRunner
   MAX_BUSY_LOAD = 60
   # A merge-queue run accepts any load, on an idle Mac ("loaded") too: the run before it can leave a high one behind.
   # Four jobs took 14 minutes at 122 to 140 (run 52121250102), and a hosted Mac can take an hour or never come (#599, #739).
+
   # Unfinished runs an App bundle may wait behind there.
   MAX_AHEAD = 1
   MAX_AHEAD_OF_MERGE_QUEUE = 2
