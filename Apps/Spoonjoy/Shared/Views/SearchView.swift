@@ -2,6 +2,9 @@ import SpoonjoyCore
 import Foundation
 import OuroHX
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct SearchView: View {
     private static let screenshotAccountIDEnvironmentKey = "SPOONJOY_SCREENSHOT_ACCOUNT_ID"
@@ -16,19 +19,13 @@ struct SearchView: View {
     @FocusState private var isPageFieldFocused: Bool
     /// Whether the page draws the field, so focus is asked for the one field there is.
     @State private var drawsField = false
-    /// When the page opened. The page asks for the keyboard then, and not when a Duo is turned later: by then the cook may
-    /// have put it away.
-    @State private var openedAt: ContinuousClock.Instant?
-    /// Longer than the page takes to learn of the fold and draw its field.
-    private static let openingInterval: Duration = .seconds(2)
 
     private let viewModel: SearchSurfaceViewModel
     private let openRoute: (AppRoute) -> Void
     private let recipeCovers: [String: URL]
     private let cookbookCovers: [String: URL]
-    /// False when the page opens on a query (a link, Siri's Search Spoonjoy): it shows those results, which the
-    /// keyboard would cover. The shell passes it from the route, so it is right before `search` catches up.
-    private let focusesFieldOnOpen: Bool
+    /// The caret that opening Search asks for. The shell keeps it, as folding builds this page again.
+    @Binding private var focusRequest: SearchFocusRequest
     /// The caret of the Search tab's field, which the shell owns on iPhone.
     private let searchTabFieldFocus: FocusState<Bool>.Binding?
     /// Whether this is an iPhone that folds, however it is held.
@@ -47,7 +44,7 @@ struct SearchView: View {
         openRoute: @escaping (AppRoute) -> Void,
         recipeCovers: [String: URL] = [:],
         cookbookCovers: [String: URL] = [:],
-        focusesFieldOnOpen: Bool = true,
+        focusRequest: Binding<SearchFocusRequest> = .constant(SearchFocusRequest()),
         searchTabFieldFocus: FocusState<Bool>.Binding? = nil,
         isFoldable: Bool = false,
         searchTask: @escaping @MainActor @Sendable (SearchState) async -> Void = { _ in },
@@ -58,7 +55,7 @@ struct SearchView: View {
         self.openRoute = openRoute
         self.recipeCovers = recipeCovers
         self.cookbookCovers = cookbookCovers
-        self.focusesFieldOnOpen = focusesFieldOnOpen
+        _focusRequest = focusRequest
         self.searchTabFieldFocus = searchTabFieldFocus
         self.isFoldable = isFoldable
         self.searchTask = searchTask
@@ -75,9 +72,19 @@ struct SearchView: View {
         }
         .navigationTitle("Search")
         .onAppear {
-            openedAt = .now
             focusSearchFieldIfNeeded()
         }
+        // The shell's request can come just after the page.
+        .onChange(of: focusRequest.isPending) {
+            focusSearchFieldIfNeeded()
+        }
+#if os(iOS)
+        // The field says itself that it has the caret, which uses the request up. A focus flag can't: it reads true from when
+        // the caret is asked for, field or no field.
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { _ in
+            focusRequest.end()
+        }
+#endif
         .onSubmit(of: .search) {
             Task {
                 await searchTask(search)
@@ -90,6 +97,11 @@ struct SearchView: View {
         .accessibilityValue(searchableScopeOrder.map(\.rawValue).joined(separator: ", "))
         .task(id: search.route.stateIdentifier) {
             focusSearchFieldIfNeeded()
+#if !os(iOS)
+            // A Mac field doesn't say that it has the caret until the first letter. Its bar comes with the page, so asking as
+            // the page appears and once more here is the whole request.
+            focusRequest.end()
+#endif
             await writeScreenshotProofIfNeeded()
             await ScreenshotAccessibilityProofWriter.writeIfNeeded(
                 route: "search",
@@ -179,9 +191,7 @@ struct SearchView: View {
         // The page is laid out as one before it knows of the fold, so this field comes after the page has asked for focus.
         .onAppear {
             drawsField = true
-            if openedAt.map({ $0.duration(to: .now) < Self.openingInterval }) ?? true {
-                focusSearchFieldIfNeeded(drawsField: true)
-            }
+            focusSearchFieldIfNeeded(drawsField: true)
         }
         .onDisappear {
             drawsField = false
@@ -257,8 +267,9 @@ struct SearchView: View {
             isPageFieldFocused = false
             return
         }
-        // This runs again on every keystroke, so a query leaves focus where the cook has it instead of taking it away.
-        guard focusesFieldOnOpen else { return }
+        // This runs again on every keystroke and whenever the field is drawn anew, and asks only for the caret that opening
+        // Search asked for and no field has had yet.
+        guard focusRequest.isPending else { return }
         if drawsField {
             isPageFieldFocused = true
         } else {
@@ -270,6 +281,9 @@ struct SearchView: View {
         Binding(
             get: { search.text },
             set: { text in
+                if text != search.text {
+                    focusRequest.end()
+                }
                 let hadQuery = search.hasQuery
                 search.update(query: text, scope: search.scope)
                 // The debounce plans nothing for an empty field, so its old results would stay.
@@ -286,6 +300,7 @@ struct SearchView: View {
         Binding(
             get: { search.scope },
             set: { scope in
+                focusRequest.end()
                 search.update(query: search.text, scope: scope)
                 Task {
                     await searchTask(search)
