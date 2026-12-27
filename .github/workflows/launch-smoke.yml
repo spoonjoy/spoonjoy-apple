@@ -90,12 +90,17 @@ jobs:
             # A new simulator's first-day jobs (indexing, widgets, photo analysis) can keep 3 cores busy for longer than the
             # launches take (#269). Ouro UI for Apple's script removes them, then waits for the Mac to calm down.
             # Running out of time only slows what follows. Anything else means the script is broken, and says so (#690).
-            limit 1200 python3 -I .github/scripts/calm-new-simulator.py \
-              "$RUNNER_TEMP/smoke-dd/SourcePackages/checkouts/ouro-ui-apple/scripts" "$family" "$udid" || calm=$?
+            # A rollback checks out a commit from before this script, so there it goes on without it.
+            if [[ -f .github/scripts/calm-new-simulator.py ]]; then
+              limit 1200 python3 -I .github/scripts/calm-new-simulator.py \
+                "$RUNNER_TEMP/smoke-dd/SourcePackages/checkouts/ouro-ui-apple/scripts" "$family" "$udid" || calm=$?
+            else
+              calm=142
+            fi
             case $calm in
               0) ;;
               142) echo "::warning::$family: the simulator's first-day jobs may still be running" ;;
-              *) fail "$family: could not stop the simulator's first-day jobs, so its launches would prove nothing" ;;
+              *) fail "$family: calm-new-simulator.py is broken, so the simulator's first-day jobs still run" ;;
             esac
             limit 180 xcrun simctl install "$udid" "$app" || fail "$family: Spoonjoy did not install"
             started="$(date '+%F %T')"
