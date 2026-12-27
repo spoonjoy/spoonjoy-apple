@@ -77,6 +77,8 @@ struct PlatformNavigationView: View {
 #endif
     /// Whether this is an iPhone that folds, however it is held. Read outside the shells, so a page knows it from the start.
     @State private var isFoldable = false
+    /// The layout Search is shown in, until the cook leaves it: showing again in the other one is a fold, not a new visit.
+    @State private var searchLayoutIsCompact: Bool?
 
     private let contentState: NativeShellContentState
     private let offlineIndicatorState: OfflineIndicatorState
@@ -235,6 +237,9 @@ struct PlatformNavigationView: View {
             ShoppingRecipePicker(recipes: contentState.recipes) { pickedShoppingRecipe = $0 }
         }
         .onChange(of: navigation.route) { _, route in
+            if !routeKeepsSearchFocus(route) {
+                searchLayoutIsCompact = nil
+            }
             if route != .shoppingList {
                 (isPickingShoppingRecipe, pickedShoppingRecipe) = (false, nil)
             }
@@ -1686,7 +1691,13 @@ struct PlatformNavigationView: View {
                 onDismissOfflineIndicator: dismissOfflineIndicator
             )
             .onAppear {
-                search.apply(route: routeSearch.route)
+                // A search runs a moment after the last letter, so the route can be behind the field. In a new layout the
+                // page goes on from the field; the search it has yet to run starts there.
+                let isSwap = searchLayoutIsCompact.map { $0 != usesCompactMobileShell } ?? false
+                searchLayoutIsCompact = usesCompactMobileShell
+                if !isSwap {
+                    search.apply(route: routeSearch.route)
+                }
                 if routeSearch.route != navigation.route {
                     navigation.navigate(to: routeSearch.route)
                 }
