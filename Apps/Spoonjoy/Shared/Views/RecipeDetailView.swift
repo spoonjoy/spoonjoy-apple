@@ -24,16 +24,19 @@ struct RecipePageCookLink {
 /// the signed-in account's timers.
 struct RecipePageTimerTray: View {
     let recipe: Recipe
+    /// Whose timers these are. Passed in, so the tray draws again when someone else is at the device.
+    let owner: String?
     @ObservedObject private var stepTimers: CookStepTimerRegistry
     @State private var cancelError: String?
 
-    init(recipe: Recipe) {
+    init(recipe: Recipe, owner: String?) {
         self.recipe = recipe
+        self.owner = owner
         _stepTimers = ObservedObject(wrappedValue: CookModeSessionCenter.shared.stepTimers)
     }
 
     var body: some View {
-        let timers = CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep, owner: CookModeSessionCenter.shared.owner).ordered
+        let timers = CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep, owner: owner).ordered
         if !timers.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(timers) { timer in
@@ -76,7 +79,6 @@ struct RecipePageTimerTray: View {
     }
 
     private func cancel(_ timer: CookTimerEntry) {
-        let owner = CookModeSessionCenter.shared.owner
         guard let owner, let step = recipe.steps.first(where: { CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: $0.id) == timer.id }) else {
             return
         }
@@ -476,7 +478,7 @@ struct RecipeDetailView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             // A timer a check on this page started shows here, in view and with its Cancel, wherever the cook has
             // scrolled. Cook mode, which covers the page, shows its own.
-            RecipePageTimerTray(recipe: viewModel.recipe)
+            RecipePageTimerTray(recipe: viewModel.recipe, owner: CookModeSessionCenter.shared.owner)
         }
         .onAppear {
             syncSavedCookbookStateIfNeeded()
