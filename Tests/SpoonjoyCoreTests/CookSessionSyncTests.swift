@@ -719,6 +719,14 @@ struct CookSessionSyncTests {
         #expect(cleared.completedStepIDs.isEmpty && cleared.autoStartedStepIDs.isEmpty)
         #expect(!cleared.hasStarted)
 
+        // Cleared there, then turned to another step: a cook under way again.
+        let carriedOn = try cooking.selectingStep(id: "step_1", updatedAt: "t3").applyingSyncProgress(Self.progress(step: 1), updatedAt: "t4")
+        #expect(carriedOn.hasStarted && carriedOn.completedStepIDs.isEmpty)
+
+        // The last check taken off by hand in another window of this device keeps the steps done.
+        let unchecked = cooking.applyingSyncProgress(Self.progress(step: 1), updatedAt: "t3", cleared: false)
+        #expect(unchecked.completedStepIDs == ["step_1"] && unchecked.hasStarted)
+
         // A scale picked elsewhere keeps the steps done on a cook that has checked nothing yet.
         let done = try CookModeProgress.starting(recipe: recipe, startedAt: "t0").markingStepCompleted("step_1", updatedAt: "t1")
         #expect(done.applyingSyncProgress(Self.progress(step: 0, scale: 2), updatedAt: "t2").completedStepIDs == ["step_1"])
