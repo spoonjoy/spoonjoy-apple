@@ -24,8 +24,10 @@ jobs:
     permissions:
       # Write: cancels this run when it has no build to test, so that a run that tests nothing doesn't show as a pass.
       actions: write
+      contents: read
     outputs:
       sha: ${{ steps.published.outputs.sha }}
+      kit: ${{ steps.kit.outputs.ref }}
     steps:
       # A TestFlight run also finishes without publishing: main had moved on, or the publish failed. And it finishes again
       # after each retry of its other jobs, with the publish job shown as if it had just run.
@@ -51,6 +53,29 @@ jobs:
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+      - name: Check out the script that reads Ouro UI for Apple's version
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Check out Package.swift at the published commit
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ steps.published.outputs.sha }}
+          path: tested
+          sparse-checkout: /Package.swift
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Read the version of Ouro UI for Apple it pins
+        id: kit
+        run: |
+          set -euo pipefail
+          ref="$(ruby scripts/ouro-ui-ref.rb tested/Package.swift)"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
   feel:
     name: Feel
     needs: build
@@ -58,10 +83,12 @@ jobs:
     # older one that is waiting, and leaves one that has started. In lane c it would join behind every optional job.
     concurrency:
       group: spoonjoy-phones-each-build
-    # Package.swift's commit of the kit, for the workflow and the scripts it runs.
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@8652d1c41e0d7f4c648b95fb42396132f8afa054
+    # The workflow comes from Ouro UI for Apple's main, as in our other apps, because Ouro Current can't edit a workflow. The
+    # scripts it runs come from the version Package.swift pins. It gets read access only.
+    permissions: { contents: read }
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
-      tooling-ref: 8652d1c41e0d7f4c648b95fb42396132f8afa054
+      tooling-ref: ${{ needs.build.outputs.kit }}
       app-ref: ${{ needs.build.outputs.sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj
