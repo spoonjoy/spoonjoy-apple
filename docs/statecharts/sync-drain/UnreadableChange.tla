@@ -13,6 +13,7 @@ CONSTANTS
     ForgetsDiscarded,   \* a finished sync leaves out a change you discarded while it ran
     Refusals,           \* what the phone saves when the server turns a change down: "nothing", as before; "atTheEnd"
                         \* of the sync; or "atOnce"
+    RetryKeepsRefusal,  \* a refused change that then can't be sent, or has to try later, is still a refused one
     KeepsTheRest        \* showing or discarding another held change keeps U's banner
 
 VARIABLES
@@ -62,9 +63,9 @@ SyncFindsNoConnection ==
     /\ ShownFromWhatIsSaved /\ syncs' = syncs + 1
     /\ UNCHANGED <<saved, open, online, pc, sync, known, stopped>>
 
-\* The connection goes, or the server fails, part way: nothing the sync found out is reported.
+\* The connection goes part way: nothing the sync found out is reported.
 SyncIsCutShort ==
-    /\ pc \in {"atU", "atOther", "atSame"} /\ pc' = "idle"
+    /\ pc \in {"atAhead", "atU", "atOther", "atSame"} /\ pc' = "idle"
     /\ ShownFromWhatIsSaved
     /\ UNCHANGED <<saved, open, online, sync, known, stopped, syncs>>
 
@@ -74,10 +75,11 @@ AheadIsTurnedDown ==
     /\ refused' = TRUE /\ aheadSaved' = (aheadSaved \/ Refusals = "atOnce")
     /\ UNCHANGED <<u, discarded, ahead, other, same, open, online, held, shown, stopped, syncs>>
 
+\* The server asks for it later, or the connection goes while it is sent.
 AheadIsToldToTryLater ==
     /\ pc = "atAhead" /\ ahead = "queued"
-    /\ blocked' = TRUE /\ pc' = "atU" /\ refused' = FALSE
-    /\ UNCHANGED <<u, discarded, ahead, aheadSaved, other, same, open, online, aheadHeld, held, shown, stopped, syncs>>
+    /\ blocked' = TRUE /\ pc' = "atU" /\ aheadSaved' = (aheadSaved /\ RetryKeepsRefusal)
+    /\ UNCHANGED <<u, discarded, ahead, refused, other, same, open, online, aheadHeld, held, shown, stopped, syncs>>
 
 AheadIsSent ==
     /\ pc = "atAhead" /\ ahead = "queued"
@@ -131,7 +133,7 @@ SyncEnds ==
         fromQueue == ShownFromQueue /\ (KeepsTheRest \/ ~(reportsU \/ reportsAhead))
     IN
     /\ pc = "ending" /\ pc' = "idle"
-    /\ aheadSaved' = (ahead = "queued" /\ refused /\ Refusals # "nothing")
+    /\ aheadSaved' = (ahead = "queued" /\ (aheadSaved \/ (aheadHeld /\ Refusals # "nothing")))
     /\ aheadShown' = (ahead = "queued" /\ (aheadHeld \/ aheadSaved'))
     /\ banner' = (u = "queued" /\ (held \/ fromQueue))
     /\ review' = (reportsU \/ reportsAhead)
