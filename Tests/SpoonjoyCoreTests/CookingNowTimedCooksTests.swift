@@ -167,6 +167,31 @@ struct CookingNowTimedCooksTests {
         #expect(!shown(local: [row(touched: Self.now.addingTimeInterval(-CookingNowBoard.staleInterval))], ringIn: 40), "a timer keeps a recipe past three days")
     }
 
+    @Test("a fully checked cook missing from the server's list before its 30 minutes are up ended on another device")
+    func aCheckedCookEndedElsewhere() throws {
+        let checkedAt = try #require(ISO8601DateFormatter().date(from: Self.started))
+        func row(checked: Int = 1, expiresIn minutes: Double? = nil) -> CookingNowEntry {
+            CookingNowEntry(recipeID: "pasta", title: "Pasta", stepIndex: 0, stepCount: 2, checkedCount: checked, totalCount: 1, lastTouchedAt: checkedAt, expiresAt: minutes.map { checkedAt.addingTimeInterval($0 * 60) })
+        }
+        func ended(readAfter minutes: Double, previous: [CookingNowEntry] = [], fetched: [CookingNowEntry] = [], local: CookingNowEntry? = nil) throws -> Bool {
+            CookingNowBoard.endedElsewhere(
+                previous: previous, fetched: fetched, fetchedAt: checkedAt.addingTimeInterval(minutes * 60),
+                local: [local ?? row()], progress: ["pasta": try Self.progress()]
+            ) == ["pasta"]
+        }
+        #expect(try ended(readAfter: 5))
+        #expect(try !ended(readAfter: 5, fetched: [row()]))
+        #expect(try !ended(readAfter: 1), "the server may not have heard of the last check yet")
+        #expect(try !ended(readAfter: 30), "the server's own 30 minutes ended the cook")
+        #expect(try !ended(readAfter: 5, local: row(checked: 0)))
+        // The server says when its 30 minutes are up, which can be before 30 minutes from the last change here.
+        #expect(try ended(readAfter: 9, previous: [row(expiresIn: 10)]))
+        #expect(try !ended(readAfter: 10, previous: [row(expiresIn: 10)]))
+        // A row from before everything was checked, or from an earlier cook, says nothing about this one's.
+        #expect(try !ended(readAfter: 30, previous: [row(checked: 0, expiresIn: 4320)]))
+        #expect(try ended(readAfter: 5, previous: [row(expiresIn: -60)]))
+    }
+
     @Test("the main card resumes the cook touched last, a started timer included")
     func theCounterFollowsTheTimer() throws {
         let progress = ["pasta": try Self.progress(), "soup": try Self.progress("soup", active: 1, updatedAt: "2026-10-24T10:00:00Z")]
