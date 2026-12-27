@@ -5078,7 +5078,8 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 switch result {
                 case .success(let revision, let idRemaps):
                     drainedClientMutationIDs.append(mutation.clientMutationID)
-                    drainedMutations.append(mutation.recordingIDRemaps(idRemaps))
+                    let accepted = mutation.recordingIDRemaps(idRemaps)
+                    drainedMutations.append(accepted)
                     for remap in idRemaps {
                         idReplacements[remap.localID] = remap.serverID
                     }
@@ -5087,9 +5088,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     let acceptedClientMutationID = mutation.clientMutationID
                     let replacementsSoFar = idReplacements
                     try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
-                        NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.compactMap { queued in
-                            queued.clientMutationID == acceptedClientMutationID ? nil : queued.replacingResourceIDs(replacementsSoFar)
-                        }))
+                        NativeQueueUpdate(
+                            queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.compactMap { queued in
+                                queued.clientMutationID == acceptedClientMutationID ? nil : queued.replacingResourceIDs(replacementsSoFar)
+                            }),
+                            // In the same save, so an item never leaves the screen if the app quits before this sync ends.
+                            upsertingCachedRecords: try HouseholdSync.cachedRecord(applyingSent: accepted, in: snapshot).map { [$0] } ?? []
+                        )
                     }
                     if case .tombstone(let token)? = revision {
                         try await store.appendTombstone(mutation.tombstone(token: token, at: clock()))
@@ -5658,9 +5663,6 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         }
         if let mealPlan = try MealPlanSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
             cachePatch.upserting.append(mealPlan)
-        }
-        if let households = try HouseholdSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
-            cachePatch.upserting.append(households)
         }
         return cachePatch
     }

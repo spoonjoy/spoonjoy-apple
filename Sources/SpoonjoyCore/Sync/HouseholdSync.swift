@@ -20,6 +20,8 @@ struct HouseholdSync {
     let configuration: APIClientConfiguration
     let accountID: String
     let environment: NativeCacheEnvironment
+    /// Whether the cook this was made for is still the one signed in.
+    var isSignedIn: @Sendable () async -> Bool = { true }
 
     /// Reads every household again if anything changed. A household the cook is no longer in leaves this device;
     /// the queue's next drain asks the server what became of a change still waiting for it.
@@ -30,7 +32,7 @@ struct HouseholdSync {
         var isSettled = false
         while !isSettled {
             let before = try await NativeSyncDrainTurns.run(on: store) { try await store.loadSnapshot() }
-            guard isOurs(before) else {
+            guard await isOurs(before) else {
                 return
             }
             let answer = try await transport.send(
@@ -40,14 +42,14 @@ struct HouseholdSync {
             ).data
             isSettled = try await NativeSyncDrainTurns.run(on: store) {
                 let now = try await store.loadSnapshot()
-                // Someone else may have signed in while the server answered.
-                guard isOurs(now) else {
+                // They may have signed out while the server answered.
+                guard await isOurs(now) else {
                     return true
                 }
                 guard Self.saved(in: now) == Self.saved(in: before) else {
                     return false
                 }
-                try await save(dropping: { _ in false }) { households, isUnanswered in
+                try await save(over: now, dropping: { _ in false }) { households, isUnanswered in
                     households.reading(answer, isUnanswered: isUnanswered)
                 }
                 return true
@@ -58,7 +60,8 @@ struct HouseholdSync {
     /// Sends a change that needs a connection, and saves the household as the server has it afterwards. Sent again with
     /// the same `clientMutationID`, it is made once.
     func send(_ change: HouseholdChange, clientMutationID: String) async throws -> HouseholdAnswer {
-        guard isOurs(try await store.loadSnapshot()) else {
+        let before = try await store.loadSnapshot()
+        guard await isOurs(before) else {
             throw HouseholdChangeError.notSignedIn
         }
         let answer = try await transport.send(
@@ -66,15 +69,23 @@ struct HouseholdSync {
             configuration: configuration,
             decode: HouseholdAnswer.self
         ).data
-        try await NativeSyncDrainTurns.run(on: store) {
-            guard isOurs(try await store.loadSnapshot()) else {
+        let isOvertaken = try await NativeSyncDrainTurns.run(on: store) {
+            let now = try await store.loadSnapshot()
+            guard await isOurs(now) else {
                 throw HouseholdChangeError.notSignedIn
             }
+            // The answer may be from before a change the server took meanwhile, so it doesn't replace that.
+            let isOvertaken = answer.household != nil && Self.saved(in: now) != Self.saved(in: before)
             if let householdID = change.householdID ?? answer.household?.id {
-                try await save(dropping: { change.abandons($0, for: accountID) }) { households, isUnanswered in
-                    households.replacing(householdID, with: answer.household, isUnanswered: isUnanswered)
+                try await save(over: now, dropping: { change.abandons($0, for: accountID) }) { households, isUnanswered in
+                    isOvertaken ? households.changed() : households.replacing(householdID, with: answer.household, isUnanswered: isUnanswered)
                 }
             }
+            return isOvertaken
+        }
+        if isOvertaken {
+            // The change itself is made, so a failed read here isn't its failure. The next one brings it.
+            try? await refresh()
         }
         return answer
     }
@@ -86,36 +97,61 @@ struct HouseholdSync {
         // Several can be lost in a row, but a server that never says a link isn't asked for ever.
         for _ in 1...10 {
             let answer = try await send(.invite(householdID: householdID, role: role), clientMutationID: id)
-            guard let invite = answer.invite else {
-                break
-            }
-            if let url = invite.url {
+            if let url = answer.invite?.url {
                 return url
             }
-            _ = try await send(.turnOffInvite(householdID: householdID, inviteID: invite.id), clientMutationID: "\(id)-off")
+            if let lost = answer.invite?.id {
+                _ = try await send(.turnOffInvite(householdID: householdID, inviteID: lost), clientMutationID: "\(id)-off")
+            }
             id += "-again"
         }
         throw HouseholdChangeError.noInviteLink
     }
 
-    /// Saves the copy with `change` made, without the queued changes that `isAbandoned` says the cook gave up.
-    private func save(
-        dropping isAbandoned: @Sendable (HouseholdItemChange) -> Bool,
-        _ change: @Sendable (Households, Bool) -> Households
-    ) async throws {
-        try await store.updateQueue(accountID: accountID, environment: environment) { snapshot in
-            // An item sent without an answer may be on the server under an id this device doesn't know.
-            let isUnanswered = snapshot.queue.mutations.contains { $0.queueableKind == .householdAddItem && $0.mayBeOnServer }
-            let households = change(Self.saved(in: snapshot) ?? .unread, isUnanswered)
-            return NativeQueueUpdate(
-                queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.filter { $0.householdChange.map(isAbandoned) != true }),
-                upsertingCachedRecords: [try Self.record(of: households)]
-            )
+    /// Takes the households off this device when their cook signs out. What they hadn't sent stays in the queue.
+    static func forget(on store: any NativeSyncStore) async throws {
+        try await NativeSyncDrainTurns.run(on: store) {
+            let snapshot = try await store.loadSnapshot()
+            try await store.updateQueue(accountID: snapshot.accountID, environment: snapshot.environment) { snapshot in
+                NativeQueueUpdate(queue: snapshot.queue, deletingCachedRecordKeys: ["\(NativeSyncEntryKind.households.rawValue):\(recordID)"])
+            }
         }
     }
 
-    private func isOurs(_ snapshot: NativeSyncSnapshot) -> Bool {
-        snapshot.accountID == accountID && snapshot.environment == environment
+    /// Saves the copy with `change` made, if that changes anything. Queued changes that `isAbandoned` says the cook gave up
+    /// go, and so do refused checks and removals of what is no longer there: nothing is left to say about them.
+    private func save(
+        over now: NativeSyncSnapshot,
+        dropping isAbandoned: @escaping @Sendable (HouseholdItemChange) -> Bool,
+        _ change: @escaping @Sendable (Households, Bool) -> Households
+    ) async throws {
+        let outcome: @Sendable (NativeSyncSnapshot) throws -> (households: Households, queue: NativeMutationQueue) = { snapshot in
+            // An item sent without an answer may be on the server under an id this device doesn't know.
+            let isUnanswered = snapshot.queue.mutations.contains { $0.queueableKind == .householdAddItem && $0.mayBeOnServer }
+            let households = change(Self.saved(in: snapshot) ?? .unread, isUnanswered)
+            return (households, try NativeMutationQueue(mutations: snapshot.queue.mutations.filter { mutation in
+                guard let waiting = mutation.householdChange else {
+                    return true
+                }
+                let isSettled = mutation.refusal != nil && !mutation.makesThingHere && !households.hasItem(of: waiting)
+                return !isSettled && !isAbandoned(waiting)
+            }))
+        }
+        let (households, queue) = try outcome(now)
+        guard households != Self.saved(in: now) || queue != now.queue else {
+            return
+        }
+        try await store.updateQueue(accountID: accountID, environment: environment) { snapshot in
+            let (households, queue) = try outcome(snapshot)
+            return NativeQueueUpdate(queue: queue, upsertingCachedRecords: [try Self.record(of: households)])
+        }
+    }
+
+    private func isOurs(_ snapshot: NativeSyncSnapshot) async -> Bool {
+        guard snapshot.accountID == accountID, snapshot.environment == environment else {
+            return false
+        }
+        return await isSignedIn()
     }
 
     /// The saved copy, before the changes still queued.
@@ -131,25 +167,22 @@ struct HouseholdSync {
             return nil
         }
         let waiting = snapshot.queue.mutations.filter { $0.refusal == nil }.map { $0.replacingResourceIDs(saved.serverIDs) }
-        let known = waiting.filter(\.mayBeOnServer).compactMap(\.householdChange).reduce(saved) { $0.hidingServerCopy(of: $1) }
+        let known = waiting.filter(\.mayBeOnServer).compactMap(\.householdChange).reduce(saved) { $0.recognizing($1) }
         return waiting.compactMap(\.householdChange).reduce(known) { $0.applying($1) }
     }
 
-    /// The saved copy with the changes the server just took, or nil when none of them was about a shared list. An item
-    /// that was answered without an id has been taken off since, so it is left out.
-    static func cachedRecord(applyingSent mutations: [NativeQueuedMutation], in snapshot: NativeSyncSnapshot) throws -> NativeSyncCachedRecord? {
-        let sent = mutations.filter { $0.householdChange != nil }
-        guard !sent.isEmpty, let saved = saved(in: snapshot) else {
+    /// The saved copy with the change the server just took, or nil when it wasn't about a shared list. An item that was
+    /// answered without an id has been taken off since, so it is left out.
+    static func cachedRecord(applyingSent mutation: NativeQueuedMutation, in snapshot: NativeSyncSnapshot) throws -> NativeSyncCachedRecord? {
+        guard let change = mutation.householdChange, let saved = saved(in: snapshot) else {
             return nil
         }
-        return try record(of: sent.reduce(saved.changed()) { households, mutation in
-            let localID = NativeQueuedMutation.localHouseholdItemID(addedBy: mutation.clientMutationID)
-            guard let change = mutation.householdChange, change.itemID != localID else {
-                return households
-            }
-            let changed = households.applying(change)
-            return mutation.queueableKind == .householdAddItem ? changed.naming(localID, change.itemID) : changed
-        })
+        let localID = NativeQueuedMutation.localHouseholdItemID(addedBy: mutation.clientMutationID)
+        guard change.itemID != localID else {
+            return try record(of: saved.changed())
+        }
+        let changed = saved.changed().applying(change)
+        return try record(of: mutation.queueableKind == .householdAddItem ? changed.naming(localID, change.itemID) : changed)
     }
 
     private static func record(of households: Households) throws -> NativeSyncCachedRecord {
