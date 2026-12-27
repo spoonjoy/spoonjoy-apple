@@ -306,6 +306,15 @@ enum ScreenshotAccessibilityProofWriter {
                 hierarchyAnchors: ["ShoppingListView", "shoppingHeaderTools", "shoppingReceiptComposer", "shoppingReceiptState", "TabView"],
                 declaredLayoutGuards: ["scroll-list", "text-fit", "no-tiny-clusters", "tab-bar-safe-area"]
             )
+        case ("plan", "MealPlanView"):
+            RouteAccessibilityEvidence(
+                voiceOverLabels: ["Plan", "Previous week", "Next week", "On your list"],
+                keyboardNavigationTargets: ["week buttons", "shopping button", "planned meals", "plan a meal buttons"],
+                dynamicTypeTextStyles: ["KitchenTableTheme.sectionTitle", "KitchenTableTheme.indexTitle", "KitchenTableTheme.uiLabel"],
+                contrastPairs: ["charcoal on bone", "brass on bone", "herb on bone"],
+                hierarchyAnchors: ["MealPlanView", "MealPlanWeek", "KitchenTablePage"],
+                declaredLayoutGuards: ["scroll-view", "text-fit"]
+            )
         default:
             RouteAccessibilityEvidence(
                 voiceOverLabels: ["On the counter", "Start cooking", "Your recipes", "See all", "Cookbook shelf"],
