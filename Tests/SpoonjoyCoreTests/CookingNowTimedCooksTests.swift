@@ -75,17 +75,22 @@ struct CookingNowTimedCooksTests {
     }
 
     @Test("a server list without the recipe takes off a cook the server lists, and leaves one that is only a timer")
-    func theServerIsNotToldOfTimers() {
-        func shown(stepIndex: Int = 0, checked: Int = 0, timed: Bool = true) -> Bool {
-            let row = CookingNowEntry(recipeID: "pasta", title: "Pasta", stepIndex: stepIndex, stepCount: 2, checkedCount: checked, totalCount: 3, lastTouchedAt: Self.now.addingTimeInterval(-900))
-            return !CookingNowBoard.board(
-                server: [], serverFetchedAt: Self.now, local: [row], timedCooks: timed ? ["pasta": row.lastTouchedAt] : [:], recipes: [Self.pasta], now: Self.now
+    func theServerIsNotToldOfTimers() throws {
+        let timed = ["pasta": Self.now.addingTimeInterval(-900)]
+        func shown(_ progress: CookModeProgress) -> Bool {
+            !CookingNowBoard.board(
+                server: [], serverFetchedAt: Self.now,
+                local: CookingNowBoard.localEntries(progress: ["pasta": progress], recipes: [Self.pasta], timedCooks: timed),
+                timerOnly: CookingNowBoard.timerOnlyCooks(timed, progress: ["pasta": progress]), recipes: [Self.pasta], now: Self.now
             ).isEmpty
         }
-        #expect(shown())
-        #expect(!shown(stepIndex: 1))
-        #expect(!shown(checked: 1))
-        #expect(!shown(timed: false))
+        let progress = try Self.progress()
+        #expect(shown(progress))
+        // The server doesn't list a cook for a step marked done, either.
+        #expect(shown(try Self.progress(completed: ["pasta-1"])))
+        #expect(!shown(try Self.progress(active: 1)))
+        #expect(!shown(try progress.togglingIngredient(id: "i", checked: true, updatedAt: Self.started)))
+        #expect(CookingNowBoard.timerOnlyCooks(timed, progress: [:]).isEmpty)
     }
 
     @Test("the main card resumes the cook touched last, a started timer included")
