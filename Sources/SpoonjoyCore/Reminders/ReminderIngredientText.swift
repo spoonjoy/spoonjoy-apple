@@ -25,7 +25,7 @@ public struct ReminderQuantity: Equatable, Sendable {
         guard let unit else {
             return number
         }
-        return "\(number) \(ReminderIngredientText.displayUnit(unit, value: value))"
+        return "\(number) \(ReminderIngredientText.displayUnit(unit, number: number, value: value))"
     }
 
     /// Reads text such as "2 cups", "1/2 tsp", "12" or "to taste". Any words after a number are kept as the unit.
@@ -53,11 +53,15 @@ public struct ReminderParsedText: Equatable, Sendable {
 
 /// Pure text rules for matching ingredient names against reminder titles.
 public enum ReminderIngredientText {
+    /// A bracket, with any brackets inside it: "(2 (14 oz) can)".
+    private static let bracket = #"\((?:[^()]|\([^()]*\))*\)"#
+
     // MARK: Name keys
 
     /// The comparison key for an ingredient name: lowercase, folded accents, no prep notes, singular last word.
     public static func key(for raw: String) -> String {
         var text = raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        text = replacing(bracket, in: text, with: " ")
         text = replacing(#"\([^)]*\)"#, in: text, with: " ")
         if let cut = text.firstIndex(where: { $0 == "," || $0 == ";" }) {
             text = String(text[..<cut])
@@ -163,8 +167,6 @@ public enum ReminderIngredientText {
         return table
     }()
 
-    private static let abbreviatedUnits: Set<String> = ["tbsp", "tsp", "oz", "lb", "g", "kg", "ml", "l", "gal", "qt", "pt"]
-
     static func normalizedUnit(_ raw: String?) -> String? {
         guard var unit = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
             return nil
@@ -176,18 +178,23 @@ public enum ReminderIngredientText {
         if let known = unitTable[unit] {
             return known
         }
-        // `singularized` leaves short words like "gas" alone, but a short unit takes a plain s: "2 dls".
-        return (2...3).contains(unit.count) && unit.hasSuffix("s") ? String(unit.dropLast()) : singularized(unit)
+        // "whole" is how a counted ingredient is stored, not a word a cook writes.
+        if unit == "whole" || unit == "wholes" {
+            return nil
+        }
+        // Older reminders have an s on any unit: "2 dls", "2 toes". `singularized` leaves the first alone, and takes "es"
+        // off the second as it does for potatoes.
+        let hasPlainPlural = ((2...3).contains(unit.count) && unit.hasSuffix("s")) || unit.hasSuffix("oes")
+        return hasPlainPlural ? String(unit.dropLast()) : singularized(unit)
     }
 
-    static func displayUnit(_ unit: String, value: Double) -> String {
-        guard value > 1, !abbreviatedUnits.contains(unit) else {
+    /// The unit as recipes write it beside this number: the plural of a word that has one ("2 cups"), and any other unit
+    /// as it is ("3 each", "2 large").
+    static func displayUnit(_ unit: String, number: String, value: Double) -> String {
+        guard value > 1, number != "1" else {
             return unit
         }
-        if ["ch", "sh", "s", "x"].contains(where: unit.hasSuffix) {
-            return unit + "es"
-        }
-        return unit + "s"
+        return RecipeQuantityFormatter.pluralUnits[unit] ?? unit
     }
 
     // MARK: Numbers
@@ -231,6 +238,9 @@ public enum ReminderIngredientText {
         if remainder < 0.01 {
             return String(Int(whole))
         }
+        if remainder > 0.99 {
+            return String(Int(whole) + 1)
+        }
         if let fraction = fractionGlyphs.first(where: { abs($0.0 - remainder) < 0.01 }) {
             return whole == 0 ? fraction.1 : "\(Int(whole)) \(fraction.1)"
         }
@@ -250,13 +260,13 @@ public enum ReminderIngredientText {
         return (match[1], ReminderQuantity(value: nil, unit: match[2]))
     }
 
-    private static let trailingBracket = #"^(.*?)\s*(\(([^()]*)\))$"#
+    private static let trailingBracket = "^(.*?)\\s*(\(bracket))$"
 
     /// The amounts in a title's bracket when they are Spoonjoy's, and nil for anything else a person put there: "2 for
     /// tonight + 1 for Freezer" is theirs, and stays as it is. On a reminder with Spoonjoy's notes, its amounts are in
     /// units those notes give. Without notes, they are written just as Spoonjoy writes them.
-    private static func writtenAmounts(_ text: String, notedUnits: Set<String?>?) -> [ReminderQuantity]? {
-        let texts = text.components(separatedBy: " + ")
+    private static func writtenAmounts(_ bracket: String, notedUnits: Set<String?>?) -> [ReminderQuantity]? {
+        let texts = bracket.dropFirst().dropLast().components(separatedBy: " + ")
         let quantities = texts.compactMap(ReminderQuantity.parse)
         guard quantities.count == texts.count, zip(quantities, texts).allSatisfy({ quantity, text in
             quantity.isJudged || notedUnits?.contains(quantity.unit) ?? (quantity.displayText == text && !text.contains(","))
@@ -267,8 +277,8 @@ public enum ReminderIngredientText {
     }
 
     /// Whether an earlier bracket is several of Spoonjoy's amounts. Its units may have left the notes since.
-    private static func isSeveralAmounts(_ text: String, notedUnits: Set<String?>?) -> Bool {
-        [notedUnits, nil].contains { (writtenAmounts(text, notedUnits: $0) ?? []).count > 1 }
+    private static func isSeveralAmounts(_ bracket: String, notedUnits: Set<String?>?) -> Bool {
+        [notedUnits, nil].contains { (writtenAmounts(bracket, notedUnits: $0) ?? []).count > 1 }
     }
 
     /// Splits "2 cups flour", "Flour (2 cups)", "Eggs x2", "Flour - 2 cups", "Salt (to taste)" or
@@ -292,11 +302,11 @@ public enum ReminderIngredientText {
             }
             return ReminderParsedText(quantities: [ReminderQuantity(value: value, unit: unit)], name: rest)
         }
-        if let trailing = firstMatch(trailingBracket, in: trimmed), let quantities = writtenAmounts(trailing[3], notedUnits: notedUnits) {
+        if let trailing = firstMatch(trailingBracket, in: trimmed), let quantities = writtenAmounts(trailing[2], notedUnits: notedUnits) {
             var name = trailing[1]
             // Spoonjoy once wrote the amounts again after the old ones on each send. Only the last are current.
             while let earlier = firstMatch(trailingBracket, in: name),
-                  earlier[2] == trailing[2] || (quantities.count > 1 && isSeveralAmounts(earlier[3], notedUnits: notedUnits)) {
+                  earlier[2] == trailing[2] || (quantities.count > 1 && isSeveralAmounts(earlier[2], notedUnits: notedUnits)) {
                 name = earlier[1]
             }
             guard quantities.allSatisfy(\.isJudged) else {
