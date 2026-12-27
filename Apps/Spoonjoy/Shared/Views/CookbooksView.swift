@@ -904,6 +904,7 @@ private struct CookbookDetailView: View {
                                     confirmation: .required
                                 ))
                             }
+                            .ouroScrollMark(recipe.id)
                         }
                     }
                 }
