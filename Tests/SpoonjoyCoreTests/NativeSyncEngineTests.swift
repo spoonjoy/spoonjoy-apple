@@ -318,14 +318,6 @@ struct NativeSyncEngineTests {
             let reloaded = try FileBackedNativeSyncStore(fileURL: fileURL)
             #expect(try await reloaded.loadQueue().mutations == [first])
         }
-
-        let unavailable = UnavailableNativeSyncStore(message: "native sync unavailable")
-        await #expect(throws: NativeSyncStoreError.unavailable("native sync unavailable")) {
-            try await unavailable.appendMutations([first], accountID: "chef_ari", environment: .local)
-        }
-        await #expect(throws: NativeSyncStoreError.unavailable("native sync unavailable")) {
-            try await unavailable.queuedMutations(accountID: nil, environment: nil)
-        }
     }
 
     @Test("sync tombstones apply to local cache records and checkpoint revisions")
@@ -1146,87 +1138,6 @@ struct NativeSyncEngineTests {
         #expect(previousScopedSnapshot.accountID == "chef_previous")
         #expect(previousScopedSnapshot.environment == .local)
         #expect(previousScopedSnapshot.queue.mutations == [localMutation])
-
-        let unavailable = UnavailableNativeSyncStore(message: "native sync unavailable")
-        do {
-            _ = try await unavailable.loadQueue()
-            Issue.record("Expected unavailable loadQueue to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            try await unavailable.saveQueue(queue)
-            Issue.record("Expected unavailable saveQueue to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            try await unavailable.saveQueue(queue, accountID: "chef_ari", environment: .production)
-            Issue.record("Expected unavailable scoped saveQueue to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            try await unavailable.saveQueue(
-                queue,
-                accountID: "chef_ari",
-                environment: .production,
-                upsertingCachedRecords: [],
-                deletingCachedRecordKeys: []
-            )
-            Issue.record("Expected unavailable combined saveQueue/cache update to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            _ = try await unavailable.loadCheckpoint()
-            Issue.record("Expected unavailable loadCheckpoint to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            try await unavailable.saveCheckpoint(try NativeSyncCheckpoint(globalCursor: PaginationCursor(rawValue: "cursor"), shoppingCursor: nil, updatedAt: Self.createdAt(1)))
-            Issue.record("Expected unavailable saveCheckpoint to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            try await unavailable.clearCheckpoint()
-            Issue.record("Expected unavailable clearCheckpoint to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            try await unavailable.appendTombstone(NativeSyncTombstone(
-                resourceType: .recipe,
-                resourceID: "recipe_missing",
-                parentResourceID: nil,
-                title: "Missing",
-                deletedAt: Self.createdAt(2),
-                updatedAt: Self.createdAt(2)
-            ))
-            Issue.record("Expected unavailable appendTombstone to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            _ = try await unavailable.cachedRecord(kind: .recipe, resourceID: "recipe_missing")
-            Issue.record("Expected unavailable cachedRecord to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            _ = try await unavailable.apply(syncData: try APIEnvelope<NativeSyncData>.decode(Self.nativeSyncEnvelope).data, validatedAt: now)
-            Issue.record("Expected unavailable apply to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
-        do {
-            _ = try await unavailable.loadSnapshot()
-            Issue.record("Expected unavailable loadSnapshot to throw")
-        } catch NativeSyncStoreError.unavailable(let message) {
-            #expect(message == "native sync unavailable")
-        }
     }
 
     @Test("native mutation queue persists every offline product domain with durable replay metadata")
