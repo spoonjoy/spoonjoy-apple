@@ -11,6 +11,9 @@ struct SearchView: View {
     @Binding private var search: SearchState
     @State private var inFlightRequest: SearchSurfaceRequest?
     @FocusState private var isSearchFieldFocused: Bool
+    /// The field the page draws on a spread. It has a flag of its own: the system field's can still read true as that
+    /// field goes, and setting a flag to what it already is moves no caret.
+    @FocusState private var isPageFieldFocused: Bool
 
     private let viewModel: SearchSurfaceViewModel
     private let openRoute: (AppRoute) -> Void
@@ -55,7 +58,6 @@ struct SearchView: View {
                 onePage
             }
         }
-        .tint(KitchenTableTheme.herb)
         .navigationTitle("Search")
         .onAppear {
             focusSearchFieldIfNeeded()
@@ -96,6 +98,7 @@ struct SearchView: View {
                 .frame(maxWidth: 720)
         }
 #endif
+        .tint(KitchenTableTheme.herb)
         .modifier(SearchFieldChrome(
             ownsSearchField: !usesCompactNavigation,
             text: searchTextBinding,
@@ -103,6 +106,9 @@ struct SearchView: View {
             scopes: searchableScopeOrder,
             isFocused: $isSearchFieldFocused
         ))
+        // The name OuroTextField keeps its own focus by, so a caret in the system's field moves to the page's when the
+        // phone is opened mid-search, and back when it is folded.
+        .ouroKeepsFocus($isSearchFieldFocused, "OuroTextField.Search Spoonjoy")
     }
 
     /// Held open like a book, the field takes the left page and the scopes and results the right, as on the web, so
@@ -126,6 +132,11 @@ struct SearchView: View {
             }
 #endif
         }
+        .tint(KitchenTableTheme.herb)
+#if os(iOS)
+        // The shell offers a search field in the bar on every wide page; here it would be a second one.
+        .toolbar(removing: .search)
+#endif
     }
 
     private var pageField: some View {
@@ -134,8 +145,12 @@ struct SearchView: View {
                 await searchTask(search)
             }
         }
-        .focused($isSearchFieldFocused)
+        .focused($isPageFieldFocused)
         .accessibilityIdentifier("search.field")
+        // The page is laid out as one before it knows of the fold, so this field comes after the page has asked for focus.
+        .onAppear {
+            focusSearchFieldIfNeeded()
+        }
     }
 
     private var resultsHeader: some View {
@@ -199,11 +214,13 @@ struct SearchView: View {
         // On iPhone the search tab owns the field; selecting the tab activates it.
         guard shouldAutoFocusSearchField, !usesCompactNavigation else {
             isSearchFieldFocused = false
+            isPageFieldFocused = false
             return
         }
         // This runs again on every keystroke, so a query leaves focus where the cook has it instead of taking it away.
         guard focusesFieldOnOpen else { return }
         isSearchFieldFocused = true
+        isPageFieldFocused = true
     }
 
     private var searchTextBinding: Binding<String> {
