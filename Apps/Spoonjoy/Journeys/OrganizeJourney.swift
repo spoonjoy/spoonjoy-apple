@@ -93,10 +93,12 @@ final class OrganizeJourney: JourneyTestCase {
             XCTAssertTrue(has.isHittable, "The tag can't be tapped at the largest text size. Screen: \(journey.screen)")
             XCTAssertTrue(journey.element(JourneyID.filterShow).isHittable, "The button that shows the list can't be tapped at the largest text size.")
             JourneyTruncation.assertNone(journey, on: "Filter at the largest text size")
+            has.tap()
+            scrollUntilANameIsBehindTheButton(journey)
             assertNamesRunBehindTheButton(journey)
             try pictures.shootPortraitSchemes("filter-largest-text")
-            has.tap()
             journey.tap(JourneyID.filterShow)
+            XCTAssertTrue(journey.element(JourneyID.filterShow).waitForNonExistence(timeout: JourneyApp.interactionTimeout), "Filter didn't close. Screen: \(journey.screen)")
             let row = journey.element(JourneyID.recipesRow, labelContaining: soup)
             XCTAssertTrue(row.waitForExistence(timeout: JourneyApp.interactionTimeout), "The filtered list doesn't show the recipe at the largest text size. Screen: \(journey.screen)")
             journey.swipeUpUntilHittable(row)
@@ -111,15 +113,39 @@ final class OrganizeJourney: JourneyTestCase {
             journey.tap(JourneyID.recipeDetailOrganize)
             // UI: with a name typed, Add stands under the field instead of squeezing it.
             journey.enterText("Quick", into: JourneyID.organizeTagField)
+            let add = journey.element(JourneyID.organizeTagAdd)
+            XCTAssertTrue(add.waitForExistence(timeout: JourneyApp.interactionTimeout), "A typed name has no Add. Screen: \(journey.screen)")
+            journey.scrollClearOfBars(add)
+            XCTAssertTrue(add.isHittable, "Add can't be reached at the largest text size. Screen: \(journey.screen)")
+            XCTAssertGreaterThanOrEqual(add.frame.minY, journey.element(JourneyID.organizeTagField).frame.maxY, "Add doesn't stand under its field. Screen: \(journey.screen)")
             try pictures.shootPortraitSchemes("organize-largest-text")
+
+            // UI: Cancel drops the typed name.
             journey.tap(JourneyID.organizeCancel)
+            XCTAssertTrue(journey.element(JourneyID.organizeCancel).waitForNonExistence(timeout: JourneyApp.interactionTimeout), "Cancel didn't close Organize. Screen: \(journey.screen)")
+            XCTAssertTrue(line.waitForExistence(timeout: JourneyApp.interactionTimeout), "The recipe's tags are gone after Cancel. Screen: \(journey.screen)")
+            XCTAssertFalse(line.label.contains("Quick"), "Cancel kept the typed name: \(line.label)")
         }
+        let kept = try await qa.organizerNames(on: soupID, waitingFor: [tag, category])
+        XCTAssertEqual(kept, [tag, category])
+    }
+
+    /// At the largest text size a heading or a Leave out can be all the button covers, so this drags the list a little at a time.
+    private func scrollUntilANameIsBehindTheButton(_ journey: JourneyApp, dragsLeft: Int = 4) {
+        guard !nameIsBehindTheButton(journey), dragsLeft > 0 else { return }
+        let from = journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        from.press(forDuration: 0.05, thenDragTo: journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.53)))
+        scrollUntilANameIsBehindTheButton(journey, dragsLeft: dragsLeft - 1)
     }
 
     /// So the picture that follows shows what a name looks like where the button floats over it.
     private func assertNamesRunBehindTheButton(_ journey: JourneyApp, line: UInt = #line) {
+        XCTAssertTrue(nameIsBehindTheButton(journey), "No name runs behind the button that shows the list. Screen: \(journey.screen)", line: line)
+    }
+
+    private func nameIsBehindTheButton(_ journey: JourneyApp) -> Bool {
         let button = journey.element(JourneyID.filterShow).frame
         let rows = journey.app.descendants(matching: .any).matching(identifier: JourneyID.filterHas).allElementsBoundByIndex
-        XCTAssertTrue(rows.contains { $0.frame.intersects(button) }, "No name runs behind the button that shows the list. Screen: \(journey.screen)", line: line)
+        return rows.contains { $0.frame.intersects(button) }
     }
 }
