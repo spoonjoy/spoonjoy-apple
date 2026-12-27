@@ -42,5 +42,5 @@ if File.exist?(LOCAL) && File.read(LOCAL, encoding: "UTF-8") == remote
 end
 
 warn "docs/source/spoonjoy-v2-kitchen-counter.json differs from #{source_label}. Run " \
-     "ruby scripts/check-v2-kitchen-counter.rb --update, make KitchenCounterContractTests pass, and commit both."
+     "ruby scripts/v2-copies.rb update, make KitchenCounterContractTests pass, and commit both."
 exit 1

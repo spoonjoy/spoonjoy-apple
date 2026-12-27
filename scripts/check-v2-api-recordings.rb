@@ -66,5 +66,5 @@ warn "The spoonjoy-v2 API recordings in docs/source/spoonjoy-v2-api-recordings d
 changed.sort.each { |file| warn "  changed: #{file}" }
 missing.sort.each { |file| warn "  missing here: #{file}" }
 extra.sort.each { |file| warn "  not in v2: #{file}" }
-warn "Run `ruby scripts/check-v2-api-recordings.rb --update`, then fix any model the V2APIRecordingContractTests suite reports."
+warn "Run `ruby scripts/v2-copies.rb update`, then fix any model the V2APIRecordingContractTests suite reports."
 exit 1
