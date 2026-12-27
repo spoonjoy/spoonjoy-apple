@@ -515,7 +515,9 @@ struct SpoonjoyRootView: View {
                 try await NotificationAPNsDeviceBridge.shared.requestPermission()
             },
             requestDeviceRegistrationAction: { clientMutationID in
-                try await NotificationAPNsDeviceBridge.shared.registrationAction(clientMutationID: clientMutationID)
+                try await liveStore.requestDeviceRegistration {
+                    try await NotificationAPNsDeviceBridge.shared.registrationAction(clientMutationID: clientMutationID)
+                }
             },
             openNotificationSettings: {
                 NotificationAPNsDeviceBridge.shared.openNotificationSettings()

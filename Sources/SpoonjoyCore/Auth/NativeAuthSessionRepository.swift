@@ -365,6 +365,15 @@ public actor NativeAuthSessionRepository {
         return .refreshRequired(session)
     }
 
+    /// The stored session, unless another server issued it. Unlike `restoreState`, this never deletes anything.
+    func storedSession() async throws -> AuthSession? {
+        let session = try await vault.loadSession()
+        if let serverBaseURL, session?.wasIssued(elsewhereThan: serverBaseURL) == true {
+            return nil
+        }
+        return session
+    }
+
     public func validSession() async throws -> AuthSession {
         try await refreshCoordinator.validSession(at: now())
     }
