@@ -1230,6 +1230,11 @@ struct ShoppingSurfaceParityTests {
         #expect(unconfirmedForm.actionStatusMessage == nil)
         #expect(unconfirmedForm.actionFailure == nil)
         #expect(unconfirmedForm.itemName.isEmpty)
+
+        // On the list, and kept for Retry: adding it again would add it twice.
+        var unsavedForm = ShoppingAddItemFormState(itemName: "Salt")
+        await unsavedForm.submit(viewModel: viewModel, clientMutationID: "cm_form_unsaved", actionDidPlan: { _ in throw ShoppingMutationCoordinatorError.unsaved })
+        #expect(unsavedForm == ShoppingAddItemFormState())
         #expect(acceptedPlans.last?.updatedShoppingList?.item(id: "item_local_cm_form_queued")?.quantity == nil)
     }
 
