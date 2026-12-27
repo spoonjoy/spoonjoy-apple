@@ -4,8 +4,8 @@ import Testing
 @testable import SpoonjoyCore
 
 /// "Continue with Google" from the tap to the https://spoonjoy.app/oauth/callback return, with a fake browser sheet in
-/// place of ASWebAuthenticationSession. These tests run under `swift test` and on an iOS simulator (native.yml,
-/// "Browser sign-in on the iOS simulator"). The server keeps one provider sign-in per browser cookie jar (its
+/// place of ASWebAuthenticationSession. These tests run under `swift test` and on an iOS simulator 
+/// (browser-sign-in-simulator.yml). The server keeps one provider sign-in per browser cookie jar (its
 /// `__oauth` cookie) and answers a callback without it with `invalid_state`, so the app must never have two server
 /// starts open at once, and must check each return against the attempt that started it.
 @MainActor

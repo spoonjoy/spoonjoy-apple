@@ -59,7 +59,8 @@ class OptionalChecksWaitTest < Minitest::Test
       next if name == "native.yml"
 
       doc = YAML.safe_load(File.read(path))
-      next unless runs_on_macos?(doc)
+      called = doc.fetch("jobs").values.filter_map { |job| job["uses"] }.grep(%r{\A\./}).map { |uses| workflow(File.basename(uses)) }
+      next unless [doc, *called].any? { |candidate| runs_on_macos?(candidate) }
 
       fix = "#{name} runs on macOS: drop its pull_request trigger, add workflow_call, and call it from after-testflight.yml"
       events = triggers(doc).keys

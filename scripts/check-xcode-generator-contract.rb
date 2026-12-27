@@ -165,6 +165,7 @@ xray_job = YAML.safe_load(ROOT.join(".github/workflows/app-intents-xray.yml").re
 xray_steps = xray_job.fetch("steps").map { |step| step["run"].to_s }.join("\n")
 fail_check("app-intents-xray.yml must build ouro-ax-skills") unless xray_steps.include?("--package-path .build/checkouts/ouro-ui-apple --product ouro-ax-skills")
 fail_check("app-intents-xray.yml must lint Apps/Spoonjoy/Shared/Skills.skillsbundle with --strict") unless xray_steps.include?("ouro-ax-skills lint Apps/Spoonjoy/Shared/Skills.skillsbundle --strict")
+fail_check("app-intents-xray.yml must hold the report to config/xray-expected.json") unless xray_steps.include?("ruby scripts/check-xray.rb")
 fail_check("native workflow must not pipe xcodebuild -version into grep -q") if workflow.include?("xcodebuild -version | grep") || select_xcode.include?("xcodebuild -version | grep")
 fail_check("local matrix must not pipe xcodebuild -version into grep -q") if matrix.include?("xcodebuild -version | grep")
 fail_check("local matrix missing captured xcodebuild version check") unless matrix.include?('xcode_version="$(xcodebuild -version)"') &&
