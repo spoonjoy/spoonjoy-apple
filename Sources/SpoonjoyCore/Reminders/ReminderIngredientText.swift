@@ -72,7 +72,8 @@ public enum ReminderIngredientText {
     public static func key(for raw: String) -> String {
         var text = raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         text = replacing(bracket, in: text, with: " ")
-        text = replacing(#"\([^)]*(?:\)|$)"#, in: text, with: " ")
+        // Then one that never closes, unless the name is inside it.
+        text = replacing(#"\([^)]*\)|(?<=[a-z0-9])\s*\([^)]*$"#, in: text, with: " ")
         if let cut = text.firstIndex(where: { $0 == "," || $0 == ";" }) {
             text = String(text[..<cut])
         }
@@ -291,10 +292,14 @@ public enum ReminderIngredientText {
         return quantities
     }
 
-    /// Whether an earlier bracket is several of Spoonjoy's amounts. Its units may have left the notes since.
+    /// Whether an earlier bracket is several of Spoonjoy's amounts. Its units may have left the notes since, so units
+    /// recipes commonly use count too. "1 for the kids + 1 for work" is a person's.
     private static func isSeveralAmounts(_ bracket: String, notedUnits: Set<String?>?) -> Bool {
-        [notedUnits, nil].contains { (writtenAmounts(bracket, notedUnits: $0) ?? []).count > 1 }
+        [notedUnits ?? knownUnits, knownUnits].contains { (writtenAmounts(bracket, notedUnits: $0) ?? []).count > 1 }
     }
+
+    /// The units recipes commonly use, and none at all.
+    private static let knownUnits: Set<String?> = Set((Array(unitTable.values) + Array(RecipeQuantityFormatter.pluralUnits.keys)).map(Optional.some) + [nil])
 
     /// Splits "2 cups flour", "Flour (2 cups)", "Eggs x2", "Flour - 2 cups", "Salt (to taste)" or
     /// "Butter (2 tbsp + 1 stick)" into its quantities and a name. `notedUnits` are the units in the reminder's notes from

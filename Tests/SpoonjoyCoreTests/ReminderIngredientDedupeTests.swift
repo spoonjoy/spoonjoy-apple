@@ -24,7 +24,7 @@ struct ReminderIngredientKeyTests {
         ("salt & pepper", "salt and pepper"), ("Crème fraîche", "creme fraiche"),
         ("peas", "pea"), ("oats", "oat"), ("lentils", "lentil"), ("bananas", "banana"),
         ("salt to taste", "salt"), ("Salt, to taste", "salt"), ("salt (to taste)", "salt"), ("to taste", "to taste"),
-        ("Salt (kosher (Diamond)", "salt"), ("tomatoes (2 (14 oz can + 1 cup)", "tomato"),
+        ("Salt (kosher (Diamond)", "salt"), ("tomatoes (2 (14 oz can + 1 cup)", "tomato"), ("(fresh basil", "basil"),
         ("gas", "gas"), ("a", "a"), ("", ""), ("   ", "")
     ])
     func keys(raw: String, expected: String) {
@@ -716,6 +716,23 @@ struct ReminderSyncPlannerTests {
             list = apply(ReminderSyncPlanner.plan(incoming: sent.0, existing: list, source: sent.1), to: list)
             #expect(list.map(\.title) == ["Eggs (\(typed) + 1 lb)"], "after \(sends)")
         }
+    }
+
+    @Test("amounts a person typed over Spoonjoy's own title stay when a recipe adds several", arguments: ["1 for the kids + 1 for work", "2 for the kids + 1 for work"])
+    func keepsTypedAmountsOverSeveral(typed: String) {
+        let milk = [ingredient("milk", 1, "cup"), ingredient("milk", 2, "tbsp")]
+        for notes in ["1 cup · Carbonara [sj:recipe-1]", nil] {
+            var list = [existing("a", "Milk (\(typed)) (1 cup + 2 tbsp)", notes: notes)]
+            for sends in 1...3 {
+                list = apply(ReminderSyncPlanner.plan(incoming: milk, existing: list, source: recipe), to: list)
+                #expect(list.count == 1 && list[0].title.contains("(\(typed))"), "after \(sends): \(list.map(\.title))")
+            }
+        }
+    }
+
+    @Test("an ingredient whose name starts with an unclosed bracket is still sent")
+    func sendsNameWithUnclosedBracket() {
+        #expect(sendAll([([ingredient("(fresh basil", 1, "cup")], recipe)]).map(\.title) == ["(fresh basil (1 cup)"])
     }
 
     @Test("recipes that spell a unit differently add up, under the shorter spelling, whichever is sent first")
