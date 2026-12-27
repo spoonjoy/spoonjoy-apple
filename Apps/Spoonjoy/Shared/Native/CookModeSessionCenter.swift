@@ -70,8 +70,9 @@ final class CookModeSessionCenter {
     }
 
     /// Each running alarm's end date, length and pause state, which the registry does not keep. It outlives cook
-    /// mode with the alarms, so a reopened session still shows how long each timer has left.
-    private(set) var timerClock: CookTimerClock = {
+    /// mode with the alarms, so a reopened session still shows how long each timer has left. The kitchen's list follows
+    /// `$timerClock`, since a started timer puts its recipe on the stove.
+    @Published private(set) var timerClock: CookTimerClock = {
         guard let data = UserDefaults.standard.data(forKey: CookModeSessionCenter.timerClockDefaultsKey),
               let clock = try? JSONDecoder().decode(CookTimerClock.self, from: data) else {
             return CookTimerClock()
@@ -309,7 +310,7 @@ final class CookModeSessionCenter {
                         throw CookModeSessionError.notCooking
                     }
                     return try await CookStepTimers.start(
-                        timer, recipe: recipe, step: step, owner: owner, registry: self.stepTimers, alarms: Self.alarms, now: Date.init,
+                        timer, recipe: recipe, step: step, owner: owner, cook: cook, registry: self.stepTimers, alarms: Self.alarms, now: Date.init,
                         updateClock: self.updateTimerClock
                     )
                 },
@@ -420,7 +421,7 @@ enum CookModeInAppTimers {
         let clock = center.timerClock
         let live = clock.liveAlarmIDs(at: now)
         center.stepTimers.reconcile(activeAlarmIDs: live)
-        center.updateTimerClock { $0.retain(activeAlarmIDs: live) }
+        center.updateTimerClock { $0.retain(activeAlarmIDs: live, now: now) }
         for alarmID in live {
             if let record = clock.records[alarmID.uuidString], record.pausedRemaining == nil {
                 arm(alarmID, after: record.endsAt.timeIntervalSince(now))
@@ -451,7 +452,7 @@ enum CookModeInAppTimers {
             NSApp.requestUserAttention(.informationalRequest)
         }
         center.stepTimers.forget(alarmID: alarmID)
-        center.updateTimerClock { $0.retain(activeAlarmIDs: Set(center.stepTimers.alarmIDsByStep.values)) }
+        center.updateTimerClock { $0.retain(activeAlarmIDs: Set(center.stepTimers.alarmIDsByStep.values), now: Date()) }
     }
 
     /// Asks once whether Spoonjoy may notify, without holding up the timer, and schedules the end's notification if so.

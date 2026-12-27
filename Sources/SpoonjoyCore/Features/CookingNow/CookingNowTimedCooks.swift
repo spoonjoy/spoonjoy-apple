@@ -1,0 +1,32 @@
+import Foundation
+
+extension CookingNowBoard {
+    /// The recipes whose current cook had a step timer started by `owner`, and when the latest was started. A started
+    /// timer is cooking even with nothing checked and no page turned, while it runs and after it rings; one cancelled
+    /// before its end no longer counts (`CookTimerClock.end`).
+    ///
+    /// Only the cook in `progress` counts: finishing it, starting over or clearing it makes the next one, which a timer
+    /// from before says nothing about, even one still running. As the server does with its own rows, a cook `owner`
+    /// logged after the timer was started means that cook is over.
+    public static func timedCooks(
+        clock: CookTimerClock,
+        owner: String?,
+        progress: [String: CookModeProgress],
+        recipes: [Recipe]
+    ) -> [String: Date] {
+        let starts = clock.cookStarts.values.filter { $0.owner == owner && progress[$0.recipeID]?.startedAt == $0.cook }
+        var timed = Dictionary(starts.map { ($0.recipeID, $0.at) }, uniquingKeysWith: max)
+        for recipe in recipes {
+            guard let startedAt = timed[recipe.id] else {
+                continue
+            }
+            let wasLogged = recipe.recentSpoons.contains { spoon in
+                spoon.chefID == owner && spoon.deletedAt == nil && date(spoon.createdAt).map { $0 >= startedAt } == true
+            }
+            if wasLogged {
+                timed[recipe.id] = nil
+            }
+        }
+        return timed
+    }
+}

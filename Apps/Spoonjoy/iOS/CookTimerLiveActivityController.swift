@@ -188,7 +188,7 @@ final class CookTimerAlarmHost {
         let active = Set(alarms.map(\.id))
         let center = CookModeSessionCenter.shared
         center.stepTimers.reconcile(activeAlarmIDs: active)
-        center.updateTimerClock { $0.retain(activeAlarmIDs: active) }
+        center.updateTimerClock { $0.retain(activeAlarmIDs: active, now: Date()) }
     }
 
     private func handle(_ command: SpoonjoyCookActivityCommand) async {
@@ -214,7 +214,7 @@ final class CookTimerAlarmHost {
             }
             try? coordinator.stop(alarmID: alarmID)
             center.stepTimers.forget(alarmID: alarmID)
-            center.updateTimerClock { $0.retain(activeAlarmIDs: Set(center.stepTimers.alarmIDsByStep.values)) }
+            center.updateTimerClock { $0.end(alarmID: alarmID, now: Date()) }
         case .nextStep(let recipeID, let alarmID):
             // Cook mode owns step state. After the user left it there is no session, so open the recipe in cook mode instead.
             // Cook mode open on another recipe, or another account's, is not this timer's session either.
