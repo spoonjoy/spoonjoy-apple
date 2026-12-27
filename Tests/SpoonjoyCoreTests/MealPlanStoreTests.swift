@@ -85,6 +85,35 @@ struct MealPlanStoreTests {
         }
     }
 
+    @Test("a server without a meal planner is told from one that couldn't answer, so the page can say so")
+    func noPlanner() async throws {
+        try await Self.withStore { store, server, _ in
+            await Self.sync(store)
+            await server.dropPlanner()
+            let error = try #require(await #expect(throws: APITransportError.self) { try await store.refreshMealPlan() })
+            #expect(MealPlanReadFailure(error) == .noPlanner)
+            #expect(MealPlanReadFailure.noPlanner.message == "This server has no meal planner.")
+        }
+    }
+
+    @Test("why the plan couldn't be read is worked out from the error, and a reading called off is no failure")
+    func readFailures() {
+        func transport(_ kind: APITransportErrorKind) -> APITransportError {
+            APITransportError(kind: kind, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+        }
+        #expect(MealPlanReadFailure(transport(.offline)) == .offline)
+        #expect(MealPlanReadFailure(transport(.networkFailure)) == .failed)
+        #expect(MealPlanReadFailure(transport(.cancelled)) == nil)
+        #expect(MealPlanReadFailure(CancellationError()) == nil)
+        #expect(MealPlanReadFailure(NativeIntentActionError.authRequired) == .signedOut)
+        #expect(MealPlanReadFailure(TokenRefreshError.missingSession) == .signedOut)
+        #expect(MealPlanReadFailure(TokenRefreshError.refreshInconclusive) == .failed)
+        #expect(MealPlanReadFailure(MealPlanReadFailure.noPlanner) == .noPlanner)
+        #expect(MealPlanReadFailure.signedOut.message == "Sign in to Spoonjoy to use your meal plan.")
+        #expect(MealPlanReadFailure.offline.message == "You're offline, and that part of your plan isn't on this device yet. Connect and try again.")
+        #expect(MealPlanReadFailure.failed.message == "Spoonjoy couldn't get your plan. Try again in a moment.")
+    }
+
     @Test("a store that isn't given a way to read the plan asks the server nothing")
     func planNotRead() async throws {
         try await Self.withStore(readsPlan: false) { store, server, _ in
