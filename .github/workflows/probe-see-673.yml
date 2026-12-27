@@ -12,7 +12,8 @@ permissions:
 
 env:
   SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
-  SPOONJOY_V2_REF: 3e8dae4199a6600fcc58dd0f0648362709d8f52b
+  # What ghcr.io/spoonjoy/spoonjoy:latest was built from on 27 December (2026.12.27-6bb7280). The one from 26 November no longer builds (#712).
+  SPOONJOY_V2_REF: 6bb7280722a5734b71913b9ad1974c27e5453564
 
 jobs:
   see:
@@ -27,10 +28,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: 272, with every fix
-            commit: cef99aa22862dec2ed24a7b41d1ec25a0f04d507
+          - build: 275, the newest, with every fix
+            commit: 731450ac6f77b5862a80ce73db68e3eacbe9f4cd
             walks: cook screens feel server duo
-          - build: 271, before the fixes in 272
+          - build: 271, before the fixes 272 brought
             commit: 3570667ad78bed3f27282078b3df8ea226518c70
             walks: screens duo
           - build: 270, before the finished cook fix
@@ -78,6 +79,9 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.28.1 --activate
           pnpm install --frozen-lockfile
+          # Or the server would say it was built from this repository's commit.
+          SPOONJOY_SOURCE_SHA="$(git rev-parse HEAD)"
+          export SPOONJOY_SOURCE_SHA
           pnpm run build > "$RUNNER_TEMP/see-out/server-build.log" 2>&1
           (cd self-host && npm ci --omit=dev --no-audit --no-fund)
           echo '{"type":"module"}' > build/server/package.json
@@ -86,8 +90,9 @@ jobs:
             APP_DIR="$PWD" DATA_DIR="$RUNNER_TEMP/server-$1" PORT="$2" NODE_ENV=production nohup env "${@:3}" node self-host/server.mjs > "$RUNNER_TEMP/see-out/server-$1.log" 2>&1 &
           }
           # One as it comes, which calls itself local, and one whose owner had it call itself production.
-          start local 8080 SPOONJOY_BACKUP_SCHEDULE=off
-          start production 8082 SPOONJOY_BACKUP_SCHEDULE=off SPOONJOY_NATIVE_ENVIRONMENT=production
+          # Neither registers with Spoonjoy's push relay: they go with the Mac.
+          start local 8080 SPOONJOY_BACKUP_SCHEDULE=off SPOONJOY_PUSH_RELAY_URL=off
+          start production 8082 SPOONJOY_BACKUP_SCHEDULE=off SPOONJOY_PUSH_RELAY_URL=off SPOONJOY_NATIVE_ENVIRONMENT=production
           for one in local:8080 production:8082; do
             for _ in $(seq 1 120); do curl -sf -o /dev/null "http://localhost:${one#*:}/health/ready" && break; sleep 1; done
             curl -sf "http://localhost:${one#*:}/api/v1/health"; echo
