@@ -39,7 +39,8 @@ class AppStoreWorkflowTest < Minitest::Test
       "pr merge") [[ "$3" == 7 && "$4" == --auto ]] ;;
       "api /users/ouro-current[bot]") echo 42 ;;
       "api graphql")
-        [[ " $* " == *" owner=spoonjoy "*" name=spoonjoy-apple "*" number=7 "* ]]
+        # GitHub takes the number only as a number, which is -F and not -f.
+        [[ " $* " == *" -F owner=spoonjoy "*"-F name=spoonjoy-apple "*"-F number=7 "*"{ isInMergeQueue }"* ]] || { echo "bad query" >&2; exit 1; }
         [[ -f "$GH_STATE/queued" ]] && queued=true || queued=false
         if [[ -f "$GH_STATE/joins" ]]; then mv "$GH_STATE/joins" "$GH_STATE/queued"; fi
         echo "{\"data\":{\"repository\":{\"pullRequest\":{\"isInMergeQueue\":$queued}}}}" | jq -r "${@: -1}" ;;
@@ -187,7 +188,7 @@ class AppStoreWorkflowTest < Minitest::Test
       assert_match(/#7 is in the merge queue, so it was left alone/, result.first)
       assert_equal first, branch_sha
 
-      # The queue merges it, and GitHub deletes its branch.
+      # The queue merges it, and its branch is deleted.
       FileUtils.rm([@lock, File.join(@state, "queued"), File.join(@state, "open")])
       git("switch", "-q", "main")
       git("cherry-pick", first)
@@ -205,9 +206,12 @@ class AppStoreWorkflowTest < Minitest::Test
     write_tale("live", "A tale told again.")
     commit("tell it again")
     git("push", "-q", "origin", "main")
-    FileUtils.touch(File.join(@state, "queued"))
-    assert_ran run_retire
-    assert_equal first, branch_sha
+    refute run_retire.last.success?, "a refusal for another reason still fails"
+    %w[joins queued].each do |state|
+      FileUtils.touch(File.join(@state, state))
+      assert_ran run_retire
+      assert_equal first, branch_sha
+    end
   end
 
   def test_a_push_refused_for_another_reason_still_fails
