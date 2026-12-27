@@ -629,9 +629,10 @@ struct RecipeIndex: View {
                         openRecipe(recipe.id)
                     }
                     .accessibilityIdentifier("kitchen.recipe")
-                    .ouroScrollMark(recipe.id)
+                    .marksPlace(recipe.id)
                 }
             }
+            .marksList("recipes")
         } accessory: {
             Button("See all", action: seeAll)
                 .font(KitchenTableTheme.control)

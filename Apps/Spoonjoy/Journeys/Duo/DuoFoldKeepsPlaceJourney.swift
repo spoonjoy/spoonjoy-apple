@@ -8,9 +8,11 @@ import XCTest
 /// account with DuoFoldKeepsWorkJourney.
 @MainActor
 final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
-    /// Enough recipes that neither layout shows the middle one from the top, whichever end the book starts from.
-    private static let bookLength = 19
-    private static let middleRecipe = "Fold Plate 10"
+    /// The recipe scrolled to is the sixth in the book, whichever end the book starts from: a row's label begins with its
+    /// place. It is out of sight from the top. Closed, the cover is above it, and open it isn't, so a page that only came back
+    /// as far down as before would be past it.
+    private static let bookLength = 15
+    private static let recipeLabel = NSPredicate(format: "label BEGINSWITH %@", "6. Fold Plate")
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -80,7 +82,7 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         }
     }
 
-    /// A long cookbook is scrolled to its middle recipe.
+    /// A long cookbook is scrolled to its sixth recipe.
     func testFoldKeepsTheCookbooksScrollPlaceJourney() async throws {
         let account = try JourneyAccounts.account(3)
         let token = try JourneyAccounts.runToken()
@@ -93,18 +95,12 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         journey.openLink(cookbookLink)
         let cover = journey.element(JourneyID.cookbookDetailHero)
         XCTAssertTrue(journey.comesIntoView(cover), "The cookbook did not open at its cover. Screen: \(journey.screen)")
-        // Each row's remove button names its recipe.
-        let row = journey.element(JourneyID.cookbookRecipeRemove, labelContaining: Self.middleRecipe)
-        XCTAssertFalse(row.isHittable, "The middle recipe shows without scrolling, so its place proves nothing. Screen: \(journey.screen)")
+        let row = journey.app.buttons.matching(Self.recipeLabel).firstMatch
+        XCTAssertFalse(row.isHittable, "The sixth recipe shows without scrolling, so its place proves nothing. Screen: \(journey.screen)")
         drag(journey, until: row, dragsLeft: 16)
-        XCTAssertTrue(row.isHittable, "The middle recipe did not scroll into view. Screen: \(journey.screen)")
-        // Near the top, since what is kept is the top of the screen.
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 0.1,
-            thenDragTo: journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.5
-        )
+        XCTAssertTrue(row.isHittable, "The sixth recipe did not scroll into view. Screen: \(journey.screen)")
+        bringNearTheTop(row, in: journey)
+        XCTAssertTrue(row.isHittable, "The sixth recipe left the screen. Screen: \(journey.screen)")
         try capture("fold-cookbook-1-closed")
 
         // UI: opened, the contents on the right page show that recipe.
@@ -112,7 +108,7 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         try capture("fold-cookbook-2-opened")
         XCTAssertTrue(
             journey.comesIntoView(row),
-            "After opening the Duo, \(Self.middleRecipe) is not in view. Screen: \(journey.screen)"
+            "After opening the Duo, the sixth recipe is not in view. Screen: \(journey.screen)"
         )
 
         // UI: shut again, the page is on that recipe, not back at the cover.
@@ -120,7 +116,7 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         try capture("fold-cookbook-3-closed-again")
         XCTAssertTrue(
             journey.comesIntoView(row),
-            "After shutting the Duo, \(Self.middleRecipe) is not in view. Screen: \(journey.screen)"
+            "After shutting the Duo, the sixth recipe is not in view. Screen: \(journey.screen)"
         )
 
         // A cold start is a new visit: the cookbook opens at its cover.
@@ -144,7 +140,7 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         )
     ]
 
-    /// Adds the recipes "Fold Plate 01" to "Fold Plate 19" to the cookbook, in that order.
+    /// Adds the recipes "Fold Plate 01" to "Fold Plate 15" to the cookbook, in that order.
     private static func fill(_ cookbookID: String, from number: Int, with qa: JourneyQAClient) async throws {
         guard number <= bookLength else {
             return
@@ -166,6 +162,19 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
             thenHoldForDuration: 0.2
         )
         drag(journey, until: row, dragsLeft: dragsLeft - 1)
+    }
+
+    /// What is kept is the top of the screen. A row already near it stays, as a drag that hardly moved would be a tap.
+    private func bringNearTheTop(_ row: XCUIElement, in journey: JourneyApp) {
+        guard row.frame.midY > journey.app.frame.height * 0.4 else {
+            return
+        }
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1,
+            thenDragTo: journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.5
+        )
     }
 
     /// Shuts the Duo and launches the app signed in, as DuoFoldKeepsWorkJourney does.

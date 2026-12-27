@@ -903,10 +903,11 @@ private struct CookbookDetailView: View {
                                     confirmation: .required
                                 ))
                             }
-                            .ouroScrollMark(recipe.id)
+                            .marksPlace(recipe.id)
                         }
                     }
                 }
+                .marksList("contents")
                 .accessibilityIdentifier("cookbookContentsIndex")
             }
         }
