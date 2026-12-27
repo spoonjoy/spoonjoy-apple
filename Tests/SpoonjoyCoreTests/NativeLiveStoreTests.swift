@@ -5541,7 +5541,7 @@ struct NativeLiveStoreTests {
             let queueFailureStore = Self.liveStore(
                 directory: directory,
                 vault: InMemoryTokenVault(),
-                syncStore: UnavailableNativeSyncStore(message: "sync store unavailable"),
+                syncStore: FileBackedNativeSyncStore(openingOnUse: directory),
                 transport: ScriptedLiveStoreSyncTransport()
             )
             let mutation = NativeQueuedMutation.shoppingAddItem(
@@ -5558,14 +5558,14 @@ struct NativeLiveStoreTests {
                 try await queueFailureStore.queueMutation(mutation)
                 Issue.record("Expected queueMutation to throw when sync store is unavailable.")
             } catch {
-                #expect(String(describing: error).contains("sync store unavailable"))
+                #expect(String(describing: error).contains("Could not open Spoonjoy sync store"))
             }
 
             guard case .syncFailed(let queueContent, let queueMessage) = queueFailureStore.bootstrapState else {
                 Issue.record("Expected queue failure to produce syncFailed; got \(queueFailureStore.bootstrapState)")
                 return
             }
-            #expect(queueMessage.contains("sync store unavailable"))
+            #expect(queueMessage.contains("Could not open Spoonjoy sync store"))
             #expect(queueContent.offlineIndicatorState.display == .syncFailure(errorID: "queue", retryAfter: nil))
 
             let signedInVault = try await Self.signedInVault(accountID: "chef_ari")

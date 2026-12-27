@@ -294,3 +294,108 @@ stateDiagram-v2
   class s3 blue
   class s4 teal
 ```
+
+## The file of unsent changes
+
+`UnsentFile.tla` follows one unsent change when the file it is saved in is shut for a while (the phone is locked) or damaged for good. It mirrors `FileBackedNativeSyncStore`, which opens its file when it is used.
+
+| Rule | In your words |
+|---|---|
+| `TryAgainWorks` | Once the file can be read, Try Again opens the kitchen, even if the file is damaged. |
+| `OnlyDamagedIsPutAside` | A file is put aside only when it is damaged, never because it is shut, and the app says so. |
+
+- `UnsentFile.cfg`: the app now. Both rules hold.
+- `UnsentFileBefore.cfg`: the app opens the file once, when it starts, and refuses a damaged one. `TryAgainWorks` breaks.
+- `UnsentFileShutTakenForDamaged.cfg`: a file that is only shut is taken for a damaged one. `OnlyDamagedIsPutAside` breaks.
+
+`UnsentChangesFileTests` has these paths as tests.
+
+```sh
+statechart UnsentFile.tla --config UnsentFile.cfg --view unsent-file-view.mjs --out /tmp/unsent-file
+```
+
+```mermaid
+---
+title: "A change saved in a file that is shut or damaged"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: stuck
+    lg1: aside
+    lg2: waiting
+    lg3: done
+  }
+  class lg0 orange
+  class lg1 purple
+  class lg2 blue
+  class lg3 teal
+  s0: App closed, your change waits
+  s1: App closed, your change waits, file damaged
+  s2: Kitchen open, your change waits
+  s3: App closed, your change waits, file shut
+  s4: Kitchen open, your change is kept aside, and the app says so
+  s5: We couldn't load your kitchen, your change waits
+  s6: Kitchen open, your change is sent
+  s7: Kitchen open, your change is kept aside
+  s8: App closed, your change is kept aside, notice waiting
+  s9: App closed, your change is sent
+  s10: App closed, your change is kept aside
+  s11: App closed, your change is kept aside, file shut, notice waiting
+  s12: App closed, your change is sent, file shut
+  s13: App closed, your change is kept aside, file shut
+  s14: We couldn't load your kitchen, your change is kept aside
+  s15: We couldn't load your kitchen, your change is sent
+  [*] --> s0
+  s0 --> s1: the file is damaged
+  s0 --> s2: you open the app
+  s0 --> s3: the phone locks
+  s1 --> s4: you open the app
+  s2 --> s0: you close the app
+  s2 --> s6: a sync sends it
+  s3 --> s0: the phone unlocks
+  s3 --> s5: you open the app
+  s4 --> s7: you say OK
+  s4 --> s8: you close the app
+  s5 --> s3: you close the app
+  s6 --> s9: you close the app
+  s7 --> s10: you close the app
+  s8 --> s4: you open the app
+  s8 --> s11: the phone locks
+  s5 --> s0: you close the app
+  s5 --> s2: you try again
+  s9 --> s6: you open the app
+  s9 --> s12: the phone locks
+  s10 --> s7: you open the app
+  s10 --> s13: the phone locks
+  s11 --> s8: the phone unlocks
+  s11 --> s14: you open the app
+  s12 --> s9: the phone unlocks
+  s12 --> s15: you open the app
+  s13 --> s10: the phone unlocks
+  s13 --> s14: you open the app
+  s14 --> s11: you close the app
+  s15 --> s12: you close the app
+  s14 --> s13: you close the app
+  s14 --> s4: you try again
+  s14 --> s8: you close the app
+  s15 --> s6: you try again
+  s15 --> s9: you close the app
+  s14 --> s7: you try again
+  s14 --> s10: you close the app
+  class s0 blue
+  class s1 blue
+  class s2 blue
+  class s3 blue
+  class s4 purple
+  class s5 orange
+  class s6 teal
+  class s7 purple
+  class s8 purple
+  class s9 teal
+  class s10 purple
+  class s11 purple
+  class s12 teal
+  class s13 purple
+  class s14 orange
+  class s15 orange
+```

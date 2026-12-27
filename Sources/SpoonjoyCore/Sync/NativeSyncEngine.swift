@@ -344,6 +344,15 @@ public protocol NativeSyncStore: Actor {
     ) throws -> NativeQueueUpdate
     /// The changes queued now for one account, in order and without their staged photos, also while the store serves another.
     func queuedMutations(accountID: String?, environment: NativeCacheEnvironment?) throws -> [NativeQueuedMutation]
+    /// Whether a damaged file of saved changes was put aside and nobody has been told yet.
+    func hasUnseenDamagedFile() -> Bool
+    /// The person has been told. The files stay.
+    func markDamagedFilesSeen() throws
+}
+
+public extension NativeSyncStore {
+    func hasUnseenDamagedFile() -> Bool { false }
+    func markDamagedFilesSeen() throws {}
 }
 
 /// What one `updateQueue` step writes: the next queue and the cache records that change with it.
@@ -671,6 +680,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
 }
 
 public actor FileBackedNativeSyncStore: NativeSyncStore {
+    private let fileURL: URL
     private let store: JSONFileStore<NativeSyncSnapshot>
     private let mediaResolver: (any NativeStagedMediaResolving)?
     private var accountID: String?
@@ -680,14 +690,77 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     private var records: [String: NativeSyncCachedRecord]
     private var tombstones: [NativeSyncTombstone]
     private var parkedQueues: [NativeParkedMutationQueue]
+    private var isOpen: Bool
+
+    /// A store that opens its file the first time it is used. While the file can't be read, every call fails and leaves
+    /// the file as it is, and the next call tries again. A file that can be read but is damaged is moved aside, never
+    /// deleted, and the store starts empty.
+    public init(openingOnUse fileURL: URL, mediaResolver: (any NativeStagedMediaResolving)? = nil) {
+        self.fileURL = fileURL
+        self.store = JSONFileStore<NativeSyncSnapshot>(fileURL: fileURL)
+        self.mediaResolver = mediaResolver
+        self.queue = NativeMutationQueue()
+        self.records = [:]
+        self.tombstones = []
+        self.parkedQueues = []
+        self.isOpen = false
+    }
+
+    private func open() throws {
+        guard !isOpen else {
+            return
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile {
+            isOpen = true
+            return
+        } catch {
+            throw NativeSyncStoreError.unavailable("Could not open Spoonjoy sync store: \(error)")
+        }
+        if let snapshot = try? JSONDecoder().decode(NativeSyncSnapshot.self, from: data) {
+            accountID = snapshot.accountID
+            environment = snapshot.environment
+            checkpoint = snapshot.checkpoint
+            queue = snapshot.queue
+            records = Dictionary(snapshot.cachedRecords.map { ($0.cacheKey, $0) }, uniquingKeysWith: { $1 })
+            tombstones = snapshot.tombstones
+            parkedQueues = snapshot.parkedQueues
+        } else {
+            let keptURL = fileURL.deletingLastPathComponent().appendingPathComponent(damagedFilePrefix + UUID().uuidString)
+            try FileManager.default.moveItem(at: fileURL, to: keptURL)
+        }
+        isOpen = true
+    }
+
+    private var damagedFilePrefix: String { "\(fileURL.lastPathComponent).damaged-" }
+    private static let seenExtension = "seen"
+
+    private func unseenDamagedFiles() -> [URL] {
+        let files = try? FileManager.default.contentsOfDirectory(at: fileURL.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+        return (files ?? []).filter { $0.lastPathComponent.hasPrefix(damagedFilePrefix) && $0.pathExtension != Self.seenExtension }
+    }
+
+    public func hasUnseenDamagedFile() -> Bool {
+        !unseenDamagedFiles().isEmpty
+    }
+
+    public func markDamagedFilesSeen() throws {
+        for file in unseenDamagedFiles() {
+            try FileManager.default.moveItem(at: file, to: file.appendingPathExtension(Self.seenExtension))
+        }
+    }
 
     public init(
         fileURL: URL,
         mediaResolver: (any NativeStagedMediaResolving)? = nil,
         fallback: NativeSyncSnapshot = .empty
     ) throws {
+        self.fileURL = fileURL
         self.store = JSONFileStore<NativeSyncSnapshot>(fileURL: fileURL)
         self.mediaResolver = mediaResolver
+        self.isOpen = true
 
         let snapshot = try store.load()?.value ?? fallback
         self.accountID = snapshot.accountID
@@ -700,6 +773,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     public func loadQueue() throws -> NativeMutationQueue {
+        try open()
         if let mediaResolver {
             return try queue.resolvingStagedMedia(using: mediaResolver)
         }
@@ -707,6 +781,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     public func saveQueue(_ queue: NativeMutationQueue) throws {
+        try open()
         if let mediaResolver {
             self.queue = try queue.resolvingStagedMedia(using: mediaResolver)
         } else {
@@ -726,6 +801,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         upsertingCachedRecords cachedRecords: [NativeSyncCachedRecord],
         deletingCachedRecordKeys deletedCacheKeys: Set<String>
     ) throws {
+        try open()
         var queue = queue
         if self.accountID != accountID || self.environment != environment {
             enterScope(accountID: accountID, environment: environment)
@@ -778,6 +854,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     public func loadCheckpoint() throws -> NativeSyncCheckpoint {
+        try open()
         guard let checkpoint else {
             throw NativeSyncStoreError.missingCheckpoint
         }
@@ -785,25 +862,30 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     public func saveCheckpoint(_ checkpoint: NativeSyncCheckpoint) throws {
+        try open()
         self.checkpoint = checkpoint
         try persist()
     }
 
     public func clearCheckpoint() throws {
+        try open()
         checkpoint = nil
         try persist()
     }
 
     public func appendTombstone(_ tombstone: NativeSyncTombstone) throws {
+        try open()
         tombstones.append(tombstone)
         try persist()
     }
 
     public func cachedRecord(kind: NativeSyncEntryKind, resourceID: String) throws -> NativeSyncCachedRecord? {
-        records["\(kind.rawValue):\(resourceID)"]
+        try open()
+        return records["\(kind.rawValue):\(resourceID)"]
     }
 
     public func apply(syncData: NativeSyncData, validatedAt: Date) throws -> NativeSyncApplyResult {
+        try open()
         if shouldResetForIncomingSyncData(syncData) {
             enterScope(accountID: syncData.freshness.accountID, environment: syncData.freshness.environment)
         }
@@ -861,7 +943,8 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     public func loadSnapshot() throws -> NativeSyncSnapshot {
-        snapshot()
+        try open()
+        return snapshot()
     }
 
     @discardableResult
@@ -870,6 +953,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         environment: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
+        try open()
         let scopeMatches = self.accountID == accountID && self.environment == environment
         if !scopeMatches && NativeMutationQueueParking.isUnnamed(accountID) {
             let update = try transform(NativeSyncSnapshot(
@@ -895,7 +979,8 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         )
     }
 
-    public func queuedMutations(accountID: String?, environment: NativeCacheEnvironment?) -> [NativeQueuedMutation] {
+    public func queuedMutations(accountID: String?, environment: NativeCacheEnvironment?) throws -> [NativeQueuedMutation] {
+        try open()
         let isServed = self.accountID == accountID && self.environment == environment
         let queued = isServed ? queue : NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues).queue
         return queued.mutations
@@ -922,76 +1007,6 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             return true
         }
         return accountID != syncData.freshness.accountID || environment != syncData.freshness.environment
-    }
-}
-
-public actor UnavailableNativeSyncStore: NativeSyncStore {
-    private let message: String
-
-    public init(message: String) {
-        self.message = message
-    }
-
-    public func loadQueue() throws -> NativeMutationQueue {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func saveQueue(_: NativeMutationQueue) throws {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func saveQueue(_: NativeMutationQueue, accountID _: String?, environment _: NativeCacheEnvironment?) throws {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func saveQueue(
-        _: NativeMutationQueue,
-        accountID _: String?,
-        environment _: NativeCacheEnvironment?,
-        upsertingCachedRecords _: [NativeSyncCachedRecord],
-        deletingCachedRecordKeys _: Set<String>
-    ) throws {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func loadCheckpoint() throws -> NativeSyncCheckpoint {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func saveCheckpoint(_: NativeSyncCheckpoint) throws {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func clearCheckpoint() throws {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func appendTombstone(_: NativeSyncTombstone) throws {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func cachedRecord(kind _: NativeSyncEntryKind, resourceID _: String) throws -> NativeSyncCachedRecord? {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func apply(syncData _: NativeSyncData, validatedAt _: Date) throws -> NativeSyncApplyResult {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func loadSnapshot() throws -> NativeSyncSnapshot {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func updateQueue(
-        accountID _: String?,
-        environment _: NativeCacheEnvironment?,
-        _: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
-    ) throws -> NativeQueueUpdate {
-        throw NativeSyncStoreError.unavailable(message)
-    }
-
-    public func queuedMutations(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> [NativeQueuedMutation] {
-        throw NativeSyncStoreError.unavailable(message)
     }
 }
 

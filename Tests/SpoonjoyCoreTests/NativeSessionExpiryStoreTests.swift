@@ -275,12 +275,12 @@ struct NativeSessionExpiryStoreTests {
             syncStore = UnreadableSnapshotSyncStore()
         }
         if lockedSyncFile {
-            // The file is there, but this launch can't open it, so the app falls back as NativeProcessSyncStore does.
+            // The file is there, but this launch can't open it.
             let fileURL = directory.appendingPathComponent("sync.json")
             try await FileBackedNativeSyncStore(fileURL: fileURL).saveQueue(seededQueue, accountID: "chef_ari", environment: .production)
             try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: fileURL.path)
             #expect(throws: (any Error).self) { _ = try FileBackedNativeSyncStore(fileURL: fileURL) }
-            syncStore = UnavailableNativeSyncStore(message: "sync store locked")
+            syncStore = FileBackedNativeSyncStore(openingOnUse: fileURL)
         }
         let failure = FailureSwitch()
         let engine = NativeSyncEngine(store: syncStore, transport: EmptyTransport(failure: failure), clock: clock)
