@@ -29,6 +29,20 @@ public struct AuthSession: Equatable, Codable, Sendable {
     /// The origin of the server that issued these tokens (`https://spoonjoy.app`). Nil for a session stored before
     /// the app kept it.
     public let serverOrigin: String?
+    /// Which sign-in this session came from. Unlike the client id, which everyone using the app shares, it tells one
+    /// person's sign-in from the next one's on the same device. Nil for a session stored before the app kept it.
+    public let signInID: String?
+
+    /// Whose saved work this is: the account, or this sign-in until a sync has named the account.
+    public var savedWorkOwner: String {
+        accountID ?? unnamedWorkOwner ?? "unbound:\(clientID)"
+    }
+
+    /// Who owns the work saved after this sign-in and before a sync named the account. Nil when nothing tells this
+    /// sign-in's work from someone else's.
+    var unnamedWorkOwner: String? {
+        signInID.map { "unbound:\($0)" }
+    }
 
     public var authorizationHeader: String {
         "\(tokenType) \(accessToken)"
@@ -42,7 +56,8 @@ public struct AuthSession: Equatable, Codable, Sendable {
         expiresAt: Date,
         scope: String,
         accountID: String? = nil,
-        serverOrigin: String? = nil
+        serverOrigin: String? = nil,
+        signInID: String? = nil
     ) throws {
         let clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         let accessToken = accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,6 +96,7 @@ public struct AuthSession: Equatable, Codable, Sendable {
         self.scope = scope
         self.accountID = accountID?.isEmpty == true ? nil : accountID
         self.serverOrigin = serverOrigin
+        self.signInID = signInID
     }
 
     /// True when another server issued this session than the one at `serverBaseURL`. A session without a stored
@@ -121,7 +137,8 @@ public struct AuthSession: Equatable, Codable, Sendable {
             expiresAt: receivedAt.addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
             accountID: accountID,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            signInID: signInID
         )
     }
 
@@ -134,7 +151,8 @@ public struct AuthSession: Equatable, Codable, Sendable {
             expiresAt: expiresAt,
             scope: scope,
             accountID: accountID,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            signInID: signInID
         )
     }
 
@@ -147,7 +165,8 @@ public struct AuthSession: Equatable, Codable, Sendable {
             expiresAt: expiresAt,
             scope: scope,
             accountID: accountID,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            signInID: signInID
         )
     }
 }

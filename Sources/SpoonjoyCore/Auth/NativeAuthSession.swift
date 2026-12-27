@@ -19,6 +19,15 @@ public enum NativeAuthSessionState: Equatable, Sendable {
 }
 
 extension NativeAuthSessionState {
+    var session: AuthSession? {
+        switch self {
+        case .signedOut:
+            nil
+        case .authenticated(let session), .refreshRequired(let session):
+            session
+        }
+    }
+
     /// The state a session that can no longer refresh (expired or revoked) is shown under. A stored session keeps
     /// its account, so every writer keeps using that account's snapshot and queue; with no stored session there
     /// is no account to keep.
