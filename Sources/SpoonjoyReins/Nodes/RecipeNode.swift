@@ -98,6 +98,9 @@ extension SpoonjoyReinsShell {
         })
         state["x-unmodelled"] = "the Serves popover's open and closed states, cook log, cookbooks and shopping actions"
 
+        state["offers"] = .array(screen.actions.availableActionIDs.map { .string($0.rawValue) })
+        state["signInLine"] = isGuest ? .string(GuestCopy.signInLine) : .null
+
         let ingredientIDs = screen.stepSections.flatMap { $0.ingredients.map(\.id) }
         var actions = [
             ReinsAction("startCooking", "Start cooking") { [unowned self] in self.startCooking(recipe.id) },
@@ -131,6 +134,9 @@ extension SpoonjoyReinsShell {
                 try self.cook.cancelTimer(recipe: recipe, step: step)
             }.narrowed(.object(properties: ["step": .oneOf(timedSteps.map(\.id))], required: ["step"])))
         }
+        if isGuest {
+            actions.append(ReinsAction("signIn", GuestCopy.signInLine) { [unowned self] in self.guestPages.open(.kitchen) })
+        }
         if let editRoute = screen.ownerTools.editRoute {
             actions.append(ReinsAction("edit", "Edit the recipe") { [unowned self] in self.navigate(to: editRoute) })
         }
@@ -153,14 +159,15 @@ extension SpoonjoyReinsShell {
                 availableCookbooks: content.cookbooks.map { RecipeCookbookSaveOption(id: $0.id, title: $0.title) },
                 savedInCookbookIDs: Set(recipe.cookbooks.map(\.id)),
                 hasIngredientsInShoppingList: false,
-                now: fixtures.now()
+                now: fixtures.now(),
+                isGuest: isGuest
             )
         )
     }
 
     /// `RecipeDetailView`'s cook: the progress the page and cook mode share, read against the recipe as it is now.
     private func pageCook(_ recipe: Recipe) -> CookModeProgress {
-        CookModeProgress.current(for: recipe, saved: content.cookProgress(for: recipe.id), startedAt: timestamp())
+        CookModeProgress.current(for: recipe, saved: savedCook(recipe.id), startedAt: timestamp())
     }
 
     /// `RecipeDetailView`'s checks and scale: the cook's own, as in cook mode, so a check that completes a timed step

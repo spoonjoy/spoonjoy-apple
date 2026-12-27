@@ -482,6 +482,24 @@ struct ParityCapture {
         )
     }
 
+    /// The rice with nobody signed in: its page, whose sign-in line stands in for what an account does, then cook mode,
+    /// then the sign-in screen's row back to that cook.
+    func guestPages(_ kitchen: Kitchen, on journey: JourneyApp) throws {
+        journey.openLink(try link("recipes/\(kitchen.recipeID)"))
+        wait(journey.element(JourneyID.guestSignIn), "The link did not open the recipe with nobody signed in.")
+        try shootBothSchemes("guest-recipe")
+        journey.tap(JourneyID.recipeDetailCook)
+        wait(journey.element(JourneyID.cookStepText), "Cook did not open cook mode with nobody signed in.")
+        let rice = journey.element(JourneyID.cookIngredient, labelContainingIgnoringCase: Self.shoppingItem)
+        wait(rice, "Cook mode does not list \(Self.shoppingItem).")
+        journey.swipeUpUntilHittable(rice)
+        rice.tap()
+        try shootPortraitSchemes("guest-cook")
+        journey.openLink(try link("shopping-list"))
+        wait(journey.element(JourneyID.signedOutContinueCooking), "The sign-in screen does not offer the unfinished cook.")
+        try shootPortraitSchemes("guest-continue")
+    }
+
     private func link(_ path: String) throws -> URL {
         try XCTUnwrap(URL(string: "spoonjoy://\(path)"))
     }
