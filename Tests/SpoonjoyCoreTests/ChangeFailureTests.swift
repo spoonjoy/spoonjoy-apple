@@ -195,10 +195,15 @@ struct ChangeFailureTests {
         #expect(ShoppingFailureNotice.notices(failures: [], feedback: unconfirmed, isChanging: false).first?.isUnconfirmed == true)
     }
 
-    @Test("another screen says a failed add can be tried again, and an unsaved one mustn't be")
+    @Test("another screen says which add failed and what to do, and that an unsaved one is on the list")
     func failureAwayFromTheList() {
-        #expect(ShoppingChangeFailure.awayFromList(ShoppingMutationCoordinatorError.blocked("")) == "Couldn't update your shopping list. Try again in a moment.")
-        #expect(ShoppingChangeFailure.awayFromList(ShoppingMutationCoordinatorError.unsaved).hasPrefix("It's on your shopping list but not saved yet."))
+        let recipe = ShoppingSurfaceAction.addRecipeIngredients(recipeID: "recipe_toast", scaleFactor: 1, recipeIngredients: [], clientMutationID: "a")
+        let limes = ShoppingSurfaceAction.addItem(name: "Limes", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "a")
+        let gone = APITransportError(kind: .apiError, requestID: nil, statusCode: 404, apiError: nil, retryDecision: .doNotRetry)
+        #expect(ShoppingChangeFailure.awayFromList(limes, error: TokenRefreshError.refreshInconclusive) == "Couldn't add Limes. Try again in a moment.")
+        #expect(ShoppingChangeFailure.awayFromList(recipe, recipeTitle: "Tomato Toast", error: gone)
+            == "Couldn't add Tomato Toast to your list. The recipe was deleted or is no longer shared with you. Choose another recipe.")
+        #expect(ShoppingChangeFailure.awayFromList(limes, error: ShoppingMutationCoordinatorError.unsaved) == ShoppingChangeFailure.unsavedAwayFromList)
     }
 
     @Test("a failure gives way to another change to its item, or to the same add or clear")
