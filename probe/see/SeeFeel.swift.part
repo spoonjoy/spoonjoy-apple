@@ -1,0 +1,15 @@
+
+/// Throwaway for spoonjoy-apple#673: the walk's first entry as #650 left it, and as it was, on the same app.
+extension FeelUITests {
+    func testSeeLaunchEntry() {
+        openApp()
+        let feel = OuroFeel(app)
+        feel.expect(feel.wayBack(from: [FeelEntry.launch], follow: Self.follow, depth: 1, limit: 3))
+    }
+
+    func testSeeOldKitchenEntry() {
+        openApp()
+        let feel = OuroFeel(app)
+        feel.expect(feel.wayBack(from: [FeelEntry("Kitchen") { _ in }], follow: Self.follow, depth: 1, limit: 3))
+    }
+}
