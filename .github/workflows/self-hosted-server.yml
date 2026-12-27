@@ -6,8 +6,8 @@ name: Self-hosted server
 # signs in, sees and renames a recipe only that server holds, and is still there after a relaunch.
 #
 # The server is built from source, at the commit ghcr.io/spoonjoy/spoonjoy:latest was made from, because GitHub's macOS
-# runners have no Docker to run the image itself. The build does what self-host/Dockerfile does (the production Worker build, the
-# self-host runtime's npm install, build/server as an ES module), run under Node instead of inside the image.
+# runners have no Docker to run the image itself. The build does what self-host/Dockerfile does (the production Worker
+# build, the self-host runtime's npm install, build/server as an ES module), run under Node instead of inside the image.
 on:
   # self-hosted-daily.yml runs this on main once a day. Start it by hand to check a branch.
   workflow_call:
@@ -74,8 +74,9 @@ jobs:
       - name: Start the self-hosted server, and a web server that isn't Spoonjoy
         timeout-minutes: 5
         env:
-          # A new server registers itself with Spoonjoy's push relay. This one is gone within the hour, so it doesn't.
+          # A new server registers itself with Spoonjoy's push relay. This one goes with the runner, so it doesn't.
           SPOONJOY_PUSH_RELAY_URL: 'off'
+          RELEASED_SHA: ${{ steps.server.outputs.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/self-hosted/data" "$RUNNER_TEMP/self-hosted/not-spoonjoy"
@@ -88,7 +89,8 @@ jobs:
             sleep 1
           done
           [ -n "$ready" ] || { tail -n 60 "$RUNNER_TEMP/self-hosted/server.log"; echo "::error::The self-hosted server did not become ready on $SERVER_URL"; exit 1; }
-          curl -sf "$SERVER_URL/api/v1/health"; echo
+          running="$(curl -sf "$SERVER_URL/api/v1/health" | jq -r .data.sourceSha)"
+          [ -n "$RELEASED_SHA" ] && [ "$running" = "$RELEASED_SHA" ] || { echo "::error::The server runs commit '$running', not the released '$RELEASED_SHA'"; exit 1; }
           [ "$(curl -s -o /dev/null -w '%{http_code}' "$NOT_SPOONJOY_URL/api/v1/health")" = "404" ] || { echo "::error::The not-Spoonjoy server is not answering 404"; exit 1; }
       - name: Create the journey account on the self-hosted server
         run: scripts/self-hosted-journey-account.sh --base-url "$SERVER_URL" --out "$RUNNER_TEMP/self-hosted-secrets/accounts.json"
