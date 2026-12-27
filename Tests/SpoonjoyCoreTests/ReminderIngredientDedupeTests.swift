@@ -80,6 +80,7 @@ struct ReminderQuantityParsingTests {
         Case(text: "Tomatoes (the ripe ones)", value: nil, unit: nil, name: "Tomatoes (the ripe ones)"),
         Case(text: "Ginger (1 1-inch piece)", value: 1, unit: "1-inch piece", name: "Ginger"),
         Case(text: "Butter (2-3 tbsp + 1 stick)", value: nil, unit: nil, name: "Butter (2-3 tbsp + 1 stick)"),
+        Case(text: "Milk (1 jug, organic)", value: nil, unit: nil, name: "Milk (1 jug, organic)"),
         Case(text: "Milk (1 Oatly + 2 Lidl)", value: nil, unit: nil, name: "Milk (1 Oatly + 2 Lidl)"),
         Case(text: "2", value: 2, unit: nil, name: ""),
         Case(text: "2 cups", value: 2, unit: "cup", name: ""),
@@ -639,10 +640,22 @@ struct ReminderSyncPlannerTests {
         #expect(after.map(\.title) == ["butter (3 tbsp + 1 stick)"])
     }
 
-    @Test("one amount whose unit holds a number is written once too")
-    func resendsUnitWithANumber() {
-        let ginger = ([ingredient("ginger", 1, "1-inch piece")], recipe)
-        #expect(sendAll([ginger, ginger, ginger]).map(\.title) == ["ginger (1 1-inch piece)"])
+    @Test("amounts near one, short units and units with a number are written once too", arguments: [
+        ("flour (1.0 cup + 2 tbsp)", 0.999, "cup"), ("flour (1 cups + 2 tbsp)", 1.005, "cup"),
+        ("flour (2 dls + 2 tbsp)", 2, "dl"), ("flour (1 1-inch piece + 2 tbsp)", 1, "1-inch piece"), ("flour (1 1-inch piece)", 1, "1-inch piece")
+    ] as [(String, Double, String)])
+    func resendsAwkwardAmounts(title: String, quantity: Double, unit: String) {
+        let second = title.contains("+") ? [ingredient("flour", 2, "tbsp")] : []
+        let sent = ([ingredient("flour", quantity, unit)] + second, recipe)
+        for sends in 1...3 {
+            #expect(sendAll(Array(repeating: sent, count: sends)).map(\.title) == [title], "after \(sends)")
+        }
+    }
+
+    @Test("a name with two sets of these words is one reminder, however often it is sent")
+    func twoSetsOfWordsInTheName() {
+        let sent = ([ingredient("salt to taste as needed", 1)], recipe)
+        #expect(sendAll([sent, sent, sent]).map(\.title) == ["salt to taste (as needed)"])
     }
 
     @Test("a completed to-taste reminder reopens under the same name")
