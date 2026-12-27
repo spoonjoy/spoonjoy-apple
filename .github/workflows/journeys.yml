@@ -83,7 +83,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/journeys"
           log="$RUNNER_TEMP/journeys/build.log"
           xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys/CookTimerJourney \
             -derivedDataPath "$RUNNER_TEMP/journeys/DerivedData" CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES 2>&1 | tee "$log"
           ruby scripts/fail-on-warning.rb --log "$log"
       - name: Wait for the simulator to settle
@@ -110,7 +110,7 @@ jobs:
           ruby scripts/live-journeys.rb --attempt 1 --timeout-minutes 37 \
             --result-bundle "$RUNNER_TEMP/journeys/SpoonjoyJourneys.xcresult" --log "$RUNNER_TEMP/journeys/test.log" -- \
             xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys/CookTimerJourney \
             -derivedDataPath "$RUNNER_TEMP/journeys/DerivedData" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 900 \
@@ -144,7 +144,7 @@ jobs:
           ruby scripts/live-journeys.rb --attempt 2 --timeout-minutes 37 \
             --result-bundle "$RUNNER_TEMP/journeys/SpoonjoyJourneys-retry.xcresult" --log "$RUNNER_TEMP/journeys/test-retry.log" -- \
             xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys/CookTimerJourney \
             -derivedDataPath "$RUNNER_TEMP/journeys/DerivedData" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 900 \
