@@ -10,45 +10,9 @@ require_relative "../lib/green_commit"
 
 class GreenCommitTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
-  SHA = "a" * 40
-
-  def run_for(sha: SHA, branch: "main", event: "push", number: 1, attempt: 1, id: 10, conclusion: "success", status: "completed")
-    { "id" => id, "head_sha" => sha, "head_branch" => branch, "event" => event, "path" => ".github/workflows/native.yml",
-      "run_number" => number, "run_attempt" => attempt, "status" => status, "conclusion" => conclusion }
-  end
 
   def green_jobs(names = GreenCommit::REQUIRED_CHECKS)
     names.map { |name| { "name" => name, "status" => "completed", "conclusion" => "success" } }
-  end
-
-  def test_the_latest_exact_push_run_wins
-    runs = [run_for(id: 1, number: 1), run_for(id: 2, number: 2, attempt: 2), run_for(id: 3, number: 2, attempt: 1),
-            run_for(id: 4, event: "pull_request", number: 9), run_for(id: 5, branch: "other", number: 9),
-            run_for(id: 6, sha: "b" * 40, number: 9)]
-    assert_equal 2, GreenCommit.latest_run(runs, sha: SHA)["id"]
-    error = assert_raises(GreenCommit::NotGreen) { GreenCommit.latest_run(runs, sha: "c" * 40) }
-    assert_match(/no Native push run on main/, error.message)
-  end
-
-  def test_a_green_run_with_every_required_check_passes
-    assert GreenCommit.require_green!(run_for, green_jobs)
-  end
-
-  def test_a_red_or_unfinished_run_is_refused
-    assert_match(/completed\/failure, not green/, assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for(conclusion: "failure"), green_jobs) }.message)
-    assert_match(/in_progress\/pending/, assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for(status: "in_progress", conclusion: nil), green_jobs) }.message)
-  end
-
-  # A skipped job leaves the run green, so each required check is read on its own.
-  def test_a_missing_skipped_or_doubled_check_is_refused
-    GreenCommit::REQUIRED_CHECKS.each do |name|
-      missing = green_jobs.reject { |job| job["name"] == name }
-      assert_match(/no #{name} job/, assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, missing) }.message)
-      skipped = green_jobs.map { |job| job["name"] == name ? job.merge("conclusion" => "skipped") : job }
-      assert_match(/#{name} did not pass/, assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, skipped) }.message)
-    end
-    doubled = green_jobs + green_jobs.first(1)
-    assert_match(/has 2 Swift tests jobs/, assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, doubled) }.message)
   end
 
   # An explicit TestFlight rollback may select a main commit from before Reins journeys (#212).
@@ -56,7 +20,6 @@ class GreenCommitTest < Minitest::Test
     old = green_jobs(GreenCommit::REQUIRED_CHECKS - ["Reins journeys"])
     assert_equal GreenCommit::REQUIRED_CHECKS - ["Reins journeys"], GreenCommit.required_for(old, rollback: true)
     assert_equal GreenCommit::REQUIRED_CHECKS, GreenCommit.required_for(old)
-    assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, old) }
     failed = old + [{ "name" => "Reins journeys", "status" => "completed", "conclusion" => "failure" }]
     assert_includes GreenCommit.required_for(failed, rollback: true), "Reins journeys"
     verifier = File.read(File.join(ROOT, "scripts/verify-testflight-release-candidate.rb"))

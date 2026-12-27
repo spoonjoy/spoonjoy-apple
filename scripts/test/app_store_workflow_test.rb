@@ -255,15 +255,43 @@ class AppStoreWorkflowTest < Minitest::Test
     BASH
     make = step("release", "Make the screenshots")
     { "bad" => %w[mac], "good" => %w[ios mac] }.each do |ios, folders|
-      env = @env.merge("RUNNER_TEMP" => File.join(@tmp, ios), "IOS_SHA" => ios, "MAC_SHA" => "good", "IOS_RUN" => "1", "MAC_RUN" => "")
+      env = @env.merge("RUNNER_TEMP" => File.join(@tmp, ios), "IOS_SHA" => ios, "MAC_SHA" => "good", "IOS_RUN" => "1", "MAC_RUN" => "",
+                       "IOS_KEY" => "k", "MAC_KEY" => "k")
       _, status = Open3.capture2e(env, "bash", "-c", make["run"], chdir: @repo)
       assert_equal ios == "good", status.success?, "only a whole set is kept for the next run"
       assert_equal folders, Dir.children(File.join(@tmp, ios, "store-pictures")).sort
     end
     assert_equal true, make["continue-on-error"], "the action says why it held the version"
     { "iPhone and iPad" => "ios", "Mac" => "mac" }.each do |name, folder|
-      assert_equal "${{ runner.temp }}/store-pictures/#{folder}", step("release", name)["with"]["screenshots"]
+      asked = step("release", name)["with"]
+      assert_equal "${{ runner.temp }}/store-pictures/#{folder}", asked["screenshots"]
+      assert_equal [true, "${{ inputs.preview || false }}"], asked.values_at("whole-listing", "preview"), "a preview must send nothing"
     end
+  end
+
+  # Whatever goes wrong before the action, it still runs, because only the action says why a version is held.
+  def test_nothing_about_pictures_or_reports_can_stop_the_action
+    steps = WORKFLOW.dig("jobs", "release", "steps")
+    first = steps.index { |found| found["id"] == "candidate" } + 1
+    last = steps.index { |found| found["name"] == "iPhone and iPad" }
+    before = steps[first...last]
+    assert_operator before.length, :>=, 5
+    before.each { |found| assert_equal true, found["continue-on-error"], found["name"] }
+    limited = steps[(steps.index { |found| found["id"] == "pictures" })..(last - 2)]
+    limited.each { |found| assert_operator found["timeout-minutes"], :<=, 12, found["name"] }
+  end
+
+  def test_photographs_that_cannot_be_found_leave_the_other_platforms_alone
+    File.write(File.join(@tmp, "bin", "node"), <<~'BASH', perm: 0o755)
+      #!/bin/bash
+      [[ "$*" != *"--rev bad"* ]] && printf 'run=1
+key=k
+'
+    BASH
+    env = @env.merge("RUNNER_TEMP" => @tmp, "GITHUB_OUTPUT" => File.join(@tmp, "found"), "IOS_SHA" => "bad", "MAC_SHA" => "good")
+    _, status = Open3.capture2e(env, "bash", "-c", step("release", "Find the photographs of each build's commit")["run"], chdir: @repo)
+    refute status.success?
+    assert_equal "mac_run=1\nmac_key=k\n", File.read(File.join(@tmp, "found"))
   end
 
   def test_screenshots_without_photographs_open_one_issue_and_close_it_when_they_have_some

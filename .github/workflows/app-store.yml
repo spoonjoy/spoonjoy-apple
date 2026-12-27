@@ -3,8 +3,8 @@ name: App Store
 # Every build of main that TestFlight recorded as fit goes on to App Review by itself, on iPhone and Mac, and goes
 # live when Apple approves it. A version already with App Review keeps its place, and the newest build goes after it.
 # A rejection, or anything else Apple refuses, becomes an `app-review` issue here, for agents. Nobody sends a build by
-# hand. The listing and the screenshots go with it, from the build's own commit. Afterwards the What's New tales that are live are retired from changes/ by a pull request the workflow opens
-# itself. How the shared action works:
+# hand. The listing and the screenshots go with it, from the build's own commit. Afterwards the What's New tales that
+# are live are retired from changes/ by a pull request the workflow opens itself. How the shared action works:
 # https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store
 # What Spoonjoy adds before it: docs/apple-distribution.md#every-green-build-reaches-the-app-store
 on:
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       preview:
-        description: Send nothing, and say what the next release would change on each platform's App Store page
+        description: Send nothing, and say what the next release would change on each platform's App Store page. Live tales are still retired
         required: false
         default: false
         type: boolean
@@ -40,7 +40,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     # New screenshots are framed and uploaded, and Apple takes up to a few minutes over each platform's.
-    timeout-minutes: 45
+    timeout-minutes: 75
     environment: internal-testflight
     outputs:
       # The commit of each platform's live build; empty when nothing is live or it has no record.
@@ -76,6 +76,9 @@ jobs:
           sed 's/^/mac_/' "$RUNNER_TEMP/mac.out" >> "$GITHUB_OUTPUT"
       # One issue per live build, opened or closed, so closing it is the end of it. It says no counts: this is public.
       - name: Report a live build that crashes
+        if: ${{ !inputs.preview }}
+        # Neither report may hold back a release.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           IOS: ${{ steps.candidate.outputs.ios_live_crashed }}
@@ -92,46 +95,60 @@ jobs:
           }
           report iPhone "$IOS"
           report Mac "$MAC"
-      # The next three steps make $RUNNER_TEMP/store-pictures/ios and mac. One that fails leaves its folder out, and the
-      # action then holds that platform's version and opens the "stuck" issue, so old pictures never go out unnoticed.
+      # The next three steps make $RUNNER_TEMP/store-pictures/ios and mac. A failure leaves out that platform's folder, and
+      # the action then holds its version and opens the "stuck" issue, so old pictures never go out unnoticed. The time
+      # limits keep a hang from ending the job before the action can say so.
       - name: Find the photographs of each build's commit
         id: pictures
         continue-on-error: true
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           IOS_SHA: ${{ steps.candidate.outputs.ios_sha }}
           MAC_SHA: ${{ steps.candidate.outputs.mac_sha }}
         run: |
-          set -euo pipefail
-          node scripts/store-frames/release-pictures.mjs find --rev "$IOS_SHA" --listing "$RUNNER_TEMP/app-store-ios.json" > "$RUNNER_TEMP/ios.pictures"
-          node scripts/store-frames/release-pictures.mjs find --rev "$MAC_SHA" --listing "$RUNNER_TEMP/app-store-mac.json" > "$RUNNER_TEMP/mac.pictures"
-          sed 's/^/ios_/' "$RUNNER_TEMP/ios.pictures" >> "$GITHUB_OUTPUT"
-          sed 's/^/mac_/' "$RUNNER_TEMP/mac.pictures" >> "$GITHUB_OUTPUT"
+          failed=0
+          find_for() {
+            if node scripts/store-frames/release-pictures.mjs find --rev "$2" --listing "$RUNNER_TEMP/app-store-$1.json" > "$RUNNER_TEMP/$1.pictures"; then
+              sed "s/^/$1_/" "$RUNNER_TEMP/$1.pictures" >> "$GITHUB_OUTPUT"
+            else failed=1; fi
+          }
+          find_for ios "$IOS_SHA"
+          find_for mac "$MAC_SHA"
+          exit "$failed"
       - name: Reuse the screenshots of an earlier run
         id: made
         if: steps.pictures.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/store-pictures
           key: store-pictures-${{ steps.pictures.outputs.ios_key }}-${{ steps.pictures.outputs.mac_key }}
       - name: Make the screenshots
         id: make
-        if: steps.pictures.outcome == 'success' && steps.made.outputs.cache-hit != 'true'
+        if: steps.made.outputs.cache-hit != 'true'
         continue-on-error: true
+        timeout-minutes: 12
         env:
           GH_TOKEN: ${{ github.token }}
           IOS_SHA: ${{ steps.candidate.outputs.ios_sha }}
           MAC_SHA: ${{ steps.candidate.outputs.mac_sha }}
           IOS_RUN: ${{ steps.pictures.outputs.ios_run }}
           MAC_RUN: ${{ steps.pictures.outputs.mac_run }}
+          IOS_KEY: ${{ steps.pictures.outputs.ios_key }}
+          MAC_KEY: ${{ steps.pictures.outputs.mac_key }}
         run: |
           failed=0
-          make() { node scripts/store-frames/release-pictures.mjs make --rev "$2" --listing "$RUNNER_TEMP/app-store-$1.json" --run "$3" --out "$RUNNER_TEMP/store-pictures/$1" || failed=1; }
-          make ios "$IOS_SHA" "$IOS_RUN"
-          make mac "$MAC_SHA" "$MAC_RUN"
+          # A platform with no key failed the step before, so its folder stays out. The Mac's takes a moment, so it is first.
+          make() { [[ -n "$4" ]] && node scripts/store-frames/release-pictures.mjs make --rev "$2" --listing "$RUNNER_TEMP/app-store-$1.json" --run "$3" --out "$RUNNER_TEMP/store-pictures/$1" || failed=1; }
+          make mac "$MAC_SHA" "$MAC_RUN" "$MAC_KEY"
+          make ios "$IOS_SHA" "$IOS_RUN" "$IOS_KEY"
           exit "$failed"
       - name: Keep the screenshots for the next run
         if: steps.make.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/store-pictures
@@ -139,7 +156,8 @@ jobs:
       # A set with no photographs keeps Apple's pictures and holds nothing back: photographs take a Mac for hours, and one
       # red Store scenes run once held 1.3 back for 9 days. So it says so here, until there are some.
       - name: Report screenshots that need new photographs
-        if: steps.pictures.outcome == 'success' && steps.make.outcome != 'failure'
+        if: ${{ !inputs.preview && steps.pictures.outcome == 'success' && steps.make.outcome != 'failure' }}
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

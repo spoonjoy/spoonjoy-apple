@@ -15,20 +15,6 @@ module GreenCommit
   # A main commit from before Reins journeys (#212, 2026-11-06) that an explicit TestFlight rollback selects has no
   # such job; there it may be absent, never skipped or failed. Everything else on main needs every check.
   ADDED_LATER = ["Reins journeys"].freeze
-  NATIVE_WORKFLOW_PATH = ".github/workflows/native.yml"
-  SHA = /\A[0-9a-f]{40}\z/.freeze
-
-  class NotGreen < StandardError; end
-
-  # The latest Native push run for sha on main, from the workflow runs API's "workflow_runs".
-  def self.latest_run(runs, sha:)
-    exact = Array(runs).select do |run|
-      run["head_sha"] == sha && run["head_branch"] == "main" && run["event"] == "push" && run["path"] == NATIVE_WORKFLOW_PATH
-    end
-    raise NotGreen, "#{sha} has no Native push run on main; publish only a commit that landed there" if exact.empty?
-
-    exact.max_by { |run| [run["run_number"].to_i, run["run_attempt"].to_i, run["id"].to_i] }
-  end
 
   # The checks a commit's Native run must carry. rollback: an explicit, reasoned rollback to an older main commit.
   def self.required_for(jobs, rollback: false)
@@ -36,24 +22,5 @@ module GreenCommit
 
     names = Array(jobs).map { |job| job["name"] }
     REQUIRED_CHECKS.reject { |name| ADDED_LATER.include?(name) && !names.include?(name) }
-  end
-
-  # Raises NotGreen unless the run finished green and every required check in it passed.
-  def self.require_green!(run, jobs, required: REQUIRED_CHECKS)
-    unless run["status"] == "completed" && run["conclusion"] == "success"
-      raise NotGreen, "Native run #{run['id']} for #{run['head_sha']} is #{run['status']}/#{run['conclusion'] || 'pending'}, not green"
-    end
-
-    required.each do |name|
-      matching = Array(jobs).select { |job| job["name"] == name }
-      raise NotGreen, "Native run #{run['id']} has no #{name} job" if matching.empty?
-      raise NotGreen, "Native run #{run['id']} has #{matching.length} #{name} jobs" if matching.length > 1
-
-      job = matching.first
-      next if job["status"] == "completed" && job["conclusion"] == "success"
-
-      raise NotGreen, "#{name} did not pass in Native run #{run['id']} (#{job['conclusion'] || job['status']})"
-    end
-    run
   end
 end

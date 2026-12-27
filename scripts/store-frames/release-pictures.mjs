@@ -10,13 +10,14 @@
 //
 // A set in the frames spec is framed from Store scenes; any other set (the Mac's) is the checked-in pictures. The
 // scenes are the ones photographed for this commit's own scene key, or else the newest from a commit it contains. That is
-// what lets a new caption go out without a Mac: photographs take hours, and one set of them serves many releases.
+// what lets a new caption go out without a Mac: photographs take hours, and one set of them serves many releases. The run
+// warns when the screens have changed since, because a caption must stay true of the picture under it.
 // DIR appears only when all of it is made, so a failure can't look like a set that has no pictures.
 //
 // Runs in a whole clone, and reads GitHub through gh.
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -40,14 +41,17 @@ function contains(rev, commit) {
 
 /** Only main's own Store scenes runs count: any pull request can upload an artifact with the same name. */
 function findRun(rev) {
+  const spec = JSON.parse(git("show", `${rev}:distribution/app-store/frames/spec.json`));
+  if (!sets.some((set) => spec.sets[set] && !spec.sets[set].scenes_from)) return undefined;
   const key = sceneKey(rev, ROOT);
   let earlier;
   for (const { id, head_sha } of gh("workflows/store-scenes.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=50").workflow_runs) {
     const scenes = scenesOf(id);
     if (scenes?.name === key) return id;
-    if (scenes && earlier === undefined && contains(rev, head_sha)) earlier = id;
+    if (scenes && earlier === undefined && contains(rev, head_sha)) earlier = { id, head_sha };
   }
-  return earlier;
+  if (earlier) console.error(`::warning title=Older photographs::The screens have changed since these photographs, which show ${earlier.head_sha.slice(0, 7)} and go under ${rev.slice(0, 7)}'s captions. Run Store scenes if they no longer show the app.`);
+  return earlier?.id;
 }
 
 async function make({ rev, sets, id, out }) {
@@ -71,9 +75,11 @@ async function make({ rev, sets, id, out }) {
     const frames = join(work, "frames");
     if (framed.length) {
       const renderer = join(source, "scripts/store-frames");
-      run("npm", ["ci", "--no-audit", "--no-fund"], { cwd: renderer, stdio: "inherit" });
-      run("npx", ["playwright", "install", "chromium"], { cwd: renderer, stdio: "inherit" });
-      run("node", [join(renderer, "render.mjs"), "--scenes", scenes, "--out", frames, "--sets", framed.join(",")], { cwd: source, stdio: "inherit" });
+      // Downloaded code needs no GitHub token, and no install script of its own.
+      const { GH_TOKEN: _token, ...env } = process.env;
+      run("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: renderer, env, stdio: "inherit" });
+      run("npx", ["playwright", "install", "chromium"], { cwd: renderer, env, stdio: "inherit" });
+      run("node", [join(renderer, "render.mjs"), "--scenes", scenes, "--out", frames, "--sets", framed.join(",")], { cwd: source, env, stdio: "inherit" });
     }
     const made = join(work, "made");
     mkdirSync(made);
@@ -86,6 +92,7 @@ async function make({ rev, sets, id, out }) {
     renameSync(made, out);
   } finally {
     git("worktree", "remove", "--force", source);
+    rmSync(work, { recursive: true, force: true });
   }
 }
 
