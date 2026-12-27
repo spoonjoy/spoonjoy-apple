@@ -149,16 +149,15 @@ class ParitySheetTest < Minitest::Test
     assert_includes ParitySheet.index_html(pairs, title: "t"), "product gaps: native: The app has no meal planner yet"
   end
 
-  def test_the_apps_missing_plan_tab_is_a_product_gap_and_its_unshot_recipes_tab_capture_debt
+  def test_a_missing_plan_shot_fails_and_an_unshot_recipes_tab_is_capture_debt
     pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
-    assert_equal :product, ParitySheet.classify(pair.call("plan", "iphone", "/w.png", nil))
-    # The Mac app has no planner either, so the product gap outranks the Mac's capture debt.
-    assert_equal :product, ParitySheet.classify(pair.call("plan", "desktop", "/w.png", nil))
-    assert_equal "native: The app has no meal planner yet (spoonjoy/spoonjoy-apple#534)", ParitySheet.gap_label("native", "plan", "ipad")
+    assert_equal :missing, ParitySheet.classify(pair.call("plan", "iphone", "/w.png", nil))
+    assert_equal :capture, ParitySheet.classify(pair.call("plan", "desktop", "/w.png", nil))
     assert_equal :capture, ParitySheet.classify(pair.call("recipes", "ipad", "/w.png", nil))
     pairs = ParitySheet.pairs(web: { "plan-iphone-light" => "/w/p.png", "recipes-iphone-light" => "/w/r.png" }, native: {})
     failures = ParitySheet.strict_failures(pairs)
-    refute(failures.any? { |failure| failure.start_with?("plan-iphone-light:", "recipes-iphone-light:") })
+    assert(failures.any? { |failure| failure.start_with?("plan-iphone-light:") })
+    refute(failures.any? { |failure| failure.start_with?("recipes-iphone-light:") })
   end
 
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
