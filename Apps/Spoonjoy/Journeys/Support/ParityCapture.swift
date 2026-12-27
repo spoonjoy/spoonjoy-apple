@@ -14,6 +14,8 @@ struct ParityCapture {
     static let recipeTitle = "Lemon Herb Rice"
     static let soupTitle = "Roasted Tomato Soup"
     static let cookbookTitle = "Weeknight Dinners"
+    /// The rice's last step folds in step 1's cooked rice; cook mode lists it under "For this step", as the web does.
+    static let riceOutputUse = "Step 1: Cook the rice"
     static let shoppingItem = "jasmine rice"
     /// The Search page's own line naming the query. On an iPhone it is the only place the query shows: the field sits
     /// in the tab bar.
@@ -50,6 +52,13 @@ struct ParityCapture {
     static func seed(_ account: JourneyAccount) async throws -> Kitchen {
         let qa = try await JourneyQAClient.signIn(account)
         let riceID = try await qa.createRecipe(title: recipeTitle, servings: "4", steps: riceSteps)
+        // In the web's seed (spoonjoy-v2 scripts/seed-qa-kitchen.mjs) the rice's last step folds in step 1's cooked rice. A
+        // rice QA holds otherwise would put a different recipe beside the web's in the recipe, recipe-checked and
+        // cook-finish shots, so the seed stops here, before any of them.
+        let combine = try XCTUnwrap(riceSteps.last)
+        if let mismatch = SeededRecipeReadback.mismatch(of: combine, among: riceSteps, in: try await qa.recipeAnswer(riceID)) {
+            throw JourneyQAClientError.seededRecipe(mismatch)
+        }
         let soupID = try await qa.createRecipe(title: soupTitle, servings: "4", steps: soupSteps)
         let weeknightID = try await qa.createCookbook(title: cookbookTitle)
         try await qa.addRecipe(riceID, toCookbook: weeknightID)
@@ -395,6 +404,7 @@ struct ParityCapture {
         wait(lastStep, "Cook mode did not turn to the last step.")
         let finish = journey.element(JourneyID.cookFinish)
         wait(finish, "The last step has no Finish cooking.")
+        wait(label(containing: Self.riceOutputUse), "The last step does not list \(Self.riceOutputUse), as the web's does.")
         journey.swipeUpUntilHittable(finish)
         XCTAssertTrue(finish.isHittable, "Finish cooking cannot be reached on the last step. Screen: \(journey.screen)")
         try shootBothSchemes("cook-finish")
