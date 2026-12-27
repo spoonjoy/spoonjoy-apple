@@ -373,6 +373,26 @@ struct MealPlanSyncTests {
         #expect(try await device.shown()?.entries(on: Self.today).map(\.id) == ["entry_cm_one", Self.local("cm_two")])
     }
 
+    @Test("a meal planned for a week never opened can still be moved by the id its page has")
+    func changeInAWeekNeverRead() async throws {
+        let day = Self.today.adding(days: 200)
+        let device = try Device([Self.add("cm_add", on: day)])
+        try await device.refresh()
+        try await device.drain()
+        try await device.refresh()
+        try await device.queue(Self.move("cm_move", entry: Self.local("cm_add"), to: day.adding(days: 1)))
+        try await device.drain()
+        #expect(await device.server.day(of: "entry_cm_add") == day.adding(days: 1).text)
+        // Still known when the days must be read again.
+        await device.server.forgetChanges()
+        await device.server.move("entry_cm_add", to: day.text)
+        await device.server.forgetChanges()
+        try await device.refresh()
+        try await device.queue(Self.remove("cm_remove", entry: Self.local("cm_add")))
+        try await device.drain()
+        #expect(await device.server.ids().isEmpty)
+    }
+
     @Test("a meal sent again a day later is still the same meal")
     func lostAddAfterADay() async throws {
         let device = try Device([Self.add("cm_add"), Self.move("cm_move", entry: Self.local("cm_add"))])
