@@ -287,9 +287,9 @@ struct DraftsBeforeFirstSyncTests {
         }
 
         /// A new app process over the same files and Keychain.
-        func launch() throws {
+        func launch(syncStore: (any NativeSyncStore)? = nil) throws {
             let clock: @Sendable () -> Date = { DraftsBeforeFirstSyncTests.now }
-            let syncStore = try FileBackedNativeSyncStore(fileURL: syncFile)
+            let syncStore = try syncStore ?? FileBackedNativeSyncStore(fileURL: syncFile)
             let configuration = APIClientConfiguration.spoonjoyProduction
             let refresher = NativeAuthSessionAPIRefresher(authSessionRepository: repository(), baseURL: configuration.baseURL)
             let engine = NativeSyncEngine(store: syncStore, transport: Transport(server: server, refresher: refresher), clock: clock)

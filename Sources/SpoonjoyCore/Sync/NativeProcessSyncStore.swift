@@ -13,25 +13,21 @@ public enum NativeProcessSyncStore {
 
     private static let stores = Mutex<[String: FileBackedNativeSyncStore]>([:])
 
-    /// The shared store for `appDirectory`, opened on first use. If the file cannot be opened, returns a store that
-    /// reports the failure on every call, and tries again on the next request instead of caching the failure.
+    /// The shared store for `appDirectory`. It opens its file when it is first used, and tries again on the next use while
+    /// the file can't be read.
     public static func shared(appDirectory: URL) -> any NativeSyncStore {
         let fileURL = appDirectory.appendingPathComponent(syncStoreFileName)
         let key = fileURL.standardizedFileURL.path
-        return stores.withLock { stores -> any NativeSyncStore in
+        return stores.withLock { stores in
             if let store = stores[key] {
                 return store
             }
-            do {
-                let store = try FileBackedNativeSyncStore(
-                    fileURL: fileURL,
-                    mediaResolver: stagedMediaDirectory(appDirectory: appDirectory)
-                )
-                stores[key] = store
-                return store
-            } catch {
-                return UnavailableNativeSyncStore(message: "Could not open Spoonjoy sync store: \(error)")
-            }
+            let store = FileBackedNativeSyncStore(
+                openingOnUse: fileURL,
+                mediaResolver: stagedMediaDirectory(appDirectory: appDirectory)
+            )
+            stores[key] = store
+            return store
         }
     }
 
