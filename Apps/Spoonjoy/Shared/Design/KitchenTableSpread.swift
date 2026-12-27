@@ -135,8 +135,9 @@ struct KitchenTableSpreadPage<Content: View>: View {
             .spreadPagePadding(side, top: 20, bottom: bottomReserve)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // The right page holds most of what the one column scrolls through, so it takes about that column's place when the
-        // phone is folded or opened, and gives it back (`KitchenTablePage`).
+        // The right page holds most of what the one column scrolls through, so it takes that column's place when the phone
+        // is folded or opened, and gives it back (`KitchenTablePage`): to the row where the page marks its rows
+        // (`ouroScrollMark`), and to about as far down where it doesn't.
         .ouroKeepsScroll(side == .trailing ? "page" : "page.leading")
         .background(KitchenTableTheme.page.ignoresSafeArea())
         .paperTopEdge()

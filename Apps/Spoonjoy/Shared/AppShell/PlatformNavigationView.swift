@@ -21,6 +21,9 @@ struct PlatformNavigationView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
     @FocusState private var isSearchFieldFocused: Bool
+    /// Whether the Search tab's field has the caret. The Search page hands it to the wide layout's field when a Duo opens,
+    /// and gives it back when the Duo shuts; nothing else sets it, as selecting the tab focuses the field by itself.
+    @FocusState private var isSearchTabFieldFocused: Bool
     @State private var compactTabs: CompactTabNavigation
     // One cover-zoom namespace per tab stack: a cover tapped in a tab zooms into the recipe that tab pushes.
     @Namespace private var kitchenRecipeZoom
@@ -819,6 +822,7 @@ struct PlatformNavigationView: View {
             // the page and hid "Results for …".
             stack
                 .searchable(text: searchText, prompt: "Search Spoonjoy")
+                .searchFocused($isSearchTabFieldFocused)
                 .onSubmit(of: .search) {
                     Task {
                         await performSearch(search)
@@ -1747,6 +1751,7 @@ struct PlatformNavigationView: View {
                     covers[cookbook.id] = cookbook.cover.primaryImageURL
                 },
                 focusesFieldOnOpen: !routeSearch.hasQuery,
+                searchTabFieldFocus: $isSearchTabFieldFocused,
                 searchTask: performSearch,
                 onDismissOfflineIndicator: dismissOfflineIndicator
             )
