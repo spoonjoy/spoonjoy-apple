@@ -103,26 +103,37 @@ extension NativeIntentActionResolver {
         ))
     }
 
-    /// Puts the ingredients of what is left of a week on the shopping list. Throws when the week couldn't be read, so
-    /// nobody knows whether there is anything to add.
+    /// Puts the ingredients of what is left of a week on the shopping list. When the plan couldn't be read, this device's
+    /// copy can't say there is nothing to add, so the server is asked anyway: it skips the meals it already added.
     public func shopForWeek(_ plan: MealPlanIntentPlan, createdAt: String) throws -> MealPlanIntentStep {
         switch plan.week.shopping {
         case .offer(let days, _):
-            return .queue(planAction(
-                .planShop(for: days, clientMutationID: "intent-plan-shop-\(stableToken(createdAt))", createdAt: createdAt), plan.week
-            ))
+            return shop(for: days, plan.week, createdAt)
         case .queued:
-            return sending(plan.queuedMutations.filter { shop in
-                shop.plannedShoppingDays.map { $0.from <= plan.week.days.to && plan.week.days.from <= $0.to } == true
-            })
-        case .done:
-            return .nothing
-        case .nothing:
-            if let failure = plan.failure, !plan.week.isRead {
-                throw failure
+            return waitingTrip(in: plan)
+        case .done, .nothing:
+            switch plan.failure {
+            case nil:
+                return .nothing
+            case .signedOut:
+                throw MealPlanReadFailure.signedOut
+            case .offline, .noPlanner, .failed:
+                let waiting = waitingTrip(in: plan)
+                return waiting == .nothing ? shop(for: plan.week.daysLeft, plan.week, createdAt) : waiting
             }
-            return .nothing
         }
+    }
+
+    private func shop(for days: MealPlanDays, _ week: MealPlanWeek, _ createdAt: String) -> MealPlanIntentStep {
+        .queue(planAction(
+            .planShop(for: days, clientMutationID: "intent-plan-shop-\(stableToken(createdAt))", createdAt: createdAt), week
+        ))
+    }
+
+    private func waitingTrip(in plan: MealPlanIntentPlan) -> MealPlanIntentStep {
+        sending(plan.queuedMutations.filter { shop in
+            shop.plannedShoppingDays.map { $0.from <= plan.week.days.to && plan.week.days.from <= $0.to } == true
+        })
     }
 
     private func sending(_ changes: [NativeQueuedMutation]) -> MealPlanIntentStep {
@@ -179,23 +190,28 @@ extension NativeIntentDialog {
         "\(recipeTitle) is already planned \(mealType.purpose) \(MealPlanDates(today: today, locale: locale).when(day))."
     }
 
-    /// What came of shopping for a week, from the server's own count: the meals it added, those already on the list, and
-    /// those left out because their recipe is gone. `wasWaiting` as in `plannedRecipe`.
-    public static func shoppedForWeek(_ week: MealPlanWeek, wasWaiting: Bool, sync: NativeIntentSyncOutcome) -> String {
+    /// What came of shopping for a week: how many meals the server added, how many had been added before, and which it
+    /// left out because their recipe is gone. `wasWaiting` as in `plannedRecipe`.
+    ///
+    /// The server remembers that it added a meal even when the cook clears the list, so this never says a meal is on it.
+    public static func shoppedForWeek(_ plan: MealPlanIntentPlan, wasWaiting: Bool, sync: NativeIntentSyncOutcome) -> String {
+        let week = plan.week
         guard case .shopped(let answer) = sync else {
             let waiting = wasWaiting
                 ? "The ingredients for \(week.spokenName)'s meals are still waiting to go on your shopping list."
+                : plan.failure != nil
+                ? "Spoonjoy couldn't check your plan. Anything still to add for \(week.spokenName) will go on your shopping list the next time it syncs."
                 : "The ingredients for \(week.spokenName)'s meals will go on your shopping list the next time Spoonjoy syncs."
             return confirmation("Sent \(week.spokenName)'s meals to your shopping list.", sync: sync, waiting: waiting)
         }
-        let days = MealPlanDays(from: max(week.today, week.days.from), to: week.days.to)
-        let recipes = week.schedule.filter { days.contains($0.day) }.flatMap(\.meals).filter { !$0.isRefused && $0.entry.kind == .recipe }
-        let alreadyThere = recipes.count - answer.added - answer.missing
+        let days = week.daysLeft
+        let addedBefore = week.schedule.filter { days.contains($0.day) }.flatMap(\.meals)
+            .filter { $0.onList == .yes && $0.entry.recipe?.state == .available }.count
         var said = answer.added == 0
             ? "Nothing new went on your shopping list for \(week.spokenName)."
             : "Added the ingredients for \(answer.added) \(answer.added == 1 ? "meal" : "meals") \(week.spokenName) to your shopping list."
-        if alreadyThere > 0 {
-            said += alreadyThere == 1 ? " 1 meal was already on it." : " \(alreadyThere) meals were already on it."
+        if addedBefore > 0 {
+            said += addedBefore == 1 ? " 1 meal was already added." : " \(addedBefore) meals were already added."
         }
         return answer.missing == 0 ? said : "\(said) \(answer.leftOut(gone: week.goneRecipes(in: days)))"
     }
@@ -203,12 +219,17 @@ extension NativeIntentDialog {
     /// Why there was nothing to add.
     public static func nothingToShopFor(_ week: MealPlanWeek) -> String {
         week.shopping == .done
-            ? "The ingredients for \(week.spokenName)'s meals are already on your shopping list."
+            ? "The ingredients for \(week.spokenName)'s meals were already added to your shopping list."
             : "There's nothing left to shop for in \(week.spokenName)'s plan."
     }
 }
 
 extension MealPlanWeek {
+    /// The days still to shop for: Siri shops for this week or the next, and neither is over.
+    fileprivate var daysLeft: MealPlanDays {
+        MealPlanDays(from: max(today, days.from), to: days.to)
+    }
+
     /// Siri shops for this week or the next, no other.
     fileprivate var spokenName: String {
         isThisWeek ? "this week" : "next week"
