@@ -7774,10 +7774,10 @@ private final class FakeAppleDevice {
     private(set) lazy var notifications = NativeDeviceNotifications(
         register: { [unowned self] in try await askApple() },
         stopAccepting: { [unowned self] in
+            // Stopping again changes nothing.
+            timesStopped += isAccepting ? 1 : 0
             isAccepting = false
-            timesStopped += 1
-        },
-        isAccepting: { [unowned self] in isAccepting }
+        }
     )
 
     /// The app's vault: signing out of it is what tells the device to stop.
@@ -10274,21 +10274,67 @@ extension NativeLiveStoreTests {
         try await withTemporaryLiveStoreDirectory { directory in
             let device = FakeAppleDevice()
             device.acceptFromEarlierLaunch()
+            let api = DeviceNotificationsAPI()
             let vault = SlowReadTokenVault(try await device.vault(Self.signedInVault(accountID: "chef_ari")))
-            let store = try Self.sharedPhone(
-                directory: directory, vault: vault, device: device, api: DeviceNotificationsAPI(), syncsAs: ["chef_ari"]
-            )
+            let store = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"])
             await store.bootstrap()
             await store.deviceRenewal?.value
             // Nobody has notifications on here, so whatever an earlier launch left running is stopped.
             #expect(!device.isAccepting)
 
+            // The check finishes after Apple has answered Turn On and before the server has.
             device.notifications.signedOut()
-            await vault.afterNextRead { try await device.turnOn(in: store) }
+            let (sending, isSending) = AsyncStream.makeStream(of: Void.self)
+            await api.duringNextRequest {
+                isSending.finish()
+                await store.deviceRenewal?.value
+            }
+            let (startTurningOn, start) = AsyncStream.makeStream(of: Void.self)
+            let turningOn = Task { @MainActor in
+                var starts = startTurningOn.makeAsyncIterator()
+                await starts.next()
+                try await device.turnOn(in: store)
+            }
+            await vault.afterNextRead {
+                start.finish()
+                for await _ in sending {}
+            }
             store.renewDeviceNotificationsIfNeeded()
             await store.deviceRenewal?.value
+            try await turningOn.value
 
             #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+            #expect(await api.requests == [Self.register])
+        }
+    }
+
+    @MainActor
+    @Test("a Turn On that fails leaves the device off, so it doesn't start someone else's notifications again")
+    func failedTurnOnLeavesTheDeviceOff() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let api = DeviceNotificationsAPI()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_sam"))
+            let store = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_sam"])
+            await store.bootstrap()
+            await store.deviceRenewal?.value
+
+            await api.refuseNextRequest()
+            await #expect(throws: APITransportError.self) { try await device.turnOn(in: store) }
+            #expect(!Self.notificationsAreOn(store))
+            #expect(!device.isAccepting)
+
+            // Apple never answers, and an earlier registration is still there.
+            device.acceptFromEarlierLaunch()
+            device.failNextRequest()
+            await #expect(throws: NotificationAPNsNativeBridgeError.deviceTokenRequestTimedOut) { try await device.turnOn(in: store) }
+            #expect(!device.isAccepting)
+
+            // Turned on already, so a second try that fails changes nothing.
+            try await device.turnOn(in: store)
+            device.failNextRequest()
+            await #expect(throws: NotificationAPNsNativeBridgeError.deviceTokenRequestTimedOut) { try await device.turnOn(in: store) }
             #expect(device.isAccepting)
         }
     }
