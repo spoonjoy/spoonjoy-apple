@@ -13,7 +13,16 @@ extension SpoonjoyReinsShell {
         ])
     }
 
-    /// Settings over the sign-in screen (SpoonjoyRootView.settingsContent), whose Kitchen button leaves it.
+    /// The first sync failed with nothing to show (SpoonjoyRootView.syncFailedView).
+    func syncFailedNode(_ message: String) -> ReinsNode {
+        ReinsNode("syncFailed", state: ["title": "We couldn't load your kitchen", "message": .string(message)], actions: [
+            trySyncAgain,
+            ReinsAction("openSettings", "Settings") { [unowned self] in self.navigate(to: .settings) },
+        ])
+    }
+
+    /// Settings outside the kitchen, over the sign-in screen or after a failed sync (SpoonjoyRootView.settingsContent),
+    /// whose Kitchen button leaves it.
     var standaloneSettingsNode: ReinsNode {
         ReinsNode("standaloneSettings", state: [:], lends: [
             ReinsAction("closeSettings", "Back to the kitchen") { [unowned self] in
