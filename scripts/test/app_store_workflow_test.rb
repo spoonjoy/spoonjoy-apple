@@ -187,27 +187,29 @@ class AppStoreWorkflowTest < Minitest::Test
       assert_match(/#7 is in the merge queue, so it was left alone/, result.first)
       assert_equal first, branch_sha
 
-      # The queue merges it, and GitHub deletes its branch.
+      # The queue merges it. Its branch stays until this workflow deletes it or pushes over it.
       FileUtils.rm([@lock, File.join(@state, "queued"), File.join(@state, "open")])
       git("switch", "-q", "main")
       git("cherry-pick", first)
-      git("push", "-q", "origin", "main", ":#{BRANCH}")
+      git("push", "-q", "origin", "main")
       assert_ran run_retire(ios: live, mac: live)
       assert_equal "changes/second.md\nchanges/waiting.md", git("diff", "--name-only", "main", branch_sha)
       assert_equal 2, calls("pr create").length
     end
   end
 
-  def test_a_queued_branch_is_not_deleted_when_nothing_is_left_to_retire
-    assert_ran run_retire
-    first = branch_sha
-    another_tale_goes_live_and_the_branch_is_locked
-    write_tale("live", "A tale told again.")
-    commit("tell it again")
-    git("push", "-q", "origin", "main")
-    FileUtils.touch(File.join(@state, "queued"))
-    assert_ran run_retire
-    assert_equal first, branch_sha
+  %w[queued joins].each do |state|
+    define_method("test_a_queued_branch_is_not_deleted_when_nothing_is_left_to_retire_#{state}") do
+      assert_ran run_retire
+      first = branch_sha
+      another_tale_goes_live_and_the_branch_is_locked
+      write_tale("live", "A tale told again.")
+      commit("tell it again")
+      git("push", "-q", "origin", "main")
+      FileUtils.touch(File.join(@state, state))
+      assert_ran run_retire
+      assert_equal first, branch_sha
+    end
   end
 
   def test_a_push_refused_for_another_reason_still_fails

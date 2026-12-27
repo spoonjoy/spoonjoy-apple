@@ -170,11 +170,13 @@ jobs:
             echo "Pull request #$number is in the merge queue, so it was left alone. A later run takes out any other live tales." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           }
+          # A push, unless the pull request joined the queue since the last look. Any other refusal still fails the run.
+          push() { git push -q "$@" || { if queued; then leave_queued; fi; exit 1; }; }
           if queued; then leave_queued; fi
           if [[ -z "$(git status --porcelain -- changes)" ]]; then
             # Nothing is left to retire, so a branch from an earlier run is merged or out of date. Deleting it closes
             # a pull request that is still open.
-            if on_remote; then git push origin --delete "$BRANCH"; fi
+            if on_remote; then push origin --delete "$BRANCH"; fi
             exit 0
           fi
           git add -A changes
@@ -188,8 +190,7 @@ jobs:
             git config user.email "$id+${APP_SLUG}[bot]@users.noreply.github.com"
             git switch -q -C "$BRANCH"
             git commit -q -m "$TITLE"
-            # It may have joined the queue since the check above. Any other refusal still fails the run.
-            git push -q --force origin "$BRANCH" || { if queued; then leave_queued; fi; exit 1; }
+            push --force origin "$BRANCH"
           fi
           if [[ -z "$number" ]]; then
             number="$(gh pr create --base main --head "$BRANCH" --title "$TITLE" --label no-user-facing-change \
