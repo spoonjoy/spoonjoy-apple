@@ -823,7 +823,8 @@ struct NativeRefreshClientIDTests {
         func isChosen(_ url: URL) -> Bool { lock.withLock { self.url == url } }
     }
 
-    /// The app's repository for one of the servers the person can choose; `whileSigningIn` runs before the server answers.
+    /// The app's repository for one of the servers the person can choose; `whileSigningIn` runs before the server answers a
+    /// sign-in or a refresh.
     private static func repository(
         vault: any TokenVault,
         chosen: ChosenServer,
@@ -849,7 +850,10 @@ struct NativeRefreshClientIDTests {
             },
             exchangeAppleCredential: { _ in try await answer() },
             exchangePasswordCredential: { _ in try await answer() },
-            refresh: { _, _ in response() },
+            refresh: { _, _ in
+                try await whileSigningIn()
+                return response()
+            },
             revoke: { _, _ in },
             serverBaseURL: serverBaseURL,
             isChosenServer: { chosen.isChosen(serverBaseURL) },
@@ -1036,6 +1040,36 @@ struct NativeRefreshClientIDTests {
         #expect(try await vault.loadSession() == saved)
         try await old.signOut { _, _ in }
         #expect(try await vault.loadSession() == saved)
+    }
+
+    @Test("the app's repository changes nothing saved once another server is chosen while it refreshes")
+    func lateRefreshInTheAppsRepositorySavesNothing() async throws {
+        let vault = InMemoryTokenVault()
+        let saved = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old")
+        try await vault.saveSession(saved)
+        let chosen = ChosenServer(Self.productionURL)
+        let old = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.productionURL) {
+            chosen.choose(Self.qaURL)
+        }
+
+        #expect(try await old.validSession().accessToken == "sj_access_new")
+        #expect(try await vault.loadSession() == saved)
+        try await old.revokeAndLogout()
+        #expect(try await vault.loadSession() == saved)
+    }
+
+    @Test("a sync that learns whose session it was doesn't write that over a new sign-in to the same server")
+    func lateBindingLeavesANewSignIn() async throws {
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in")
+        let window = Self.repository(vault: vault, serverBaseURL: Self.productionURL) { _, _ in
+            try await vault.saveSession(signedIn)
+            return Self.response()
+        }
+
+        await #expect(throws: TokenRefreshError.missingSession) { try await window.bindAccountID("chef_ari") }
+        #expect(try await vault.loadSession() == signedIn)
     }
 
     @Test("a refresh in one window doesn't bring back a session that Siri or another window signed out", arguments: [nil, RefreshLock()])
