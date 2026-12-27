@@ -1288,6 +1288,7 @@ struct NativeSyncEngineTests {
             "recipe.ingredient.add": ["recipeId", "stepId", "quantity", "unit", "name"],
             "recipe.ingredient.delete": ["recipeId", "stepId", "ingredientId"],
             "recipe.outputUses.replace": ["recipeId", "inputStepId", "outputStepNums"],
+            "recipe.organize": ["recipeId", "organizerChange"],
             "cookbook.create": ["title"],
             "cookbook.update": ["cookbookId", "title"],
             "cookbook.delete": ["cookbookId"],
@@ -5335,7 +5336,8 @@ struct NativeSyncEngineTests {
             .recipeStepReorder(recipeID: "recipe_lemon", stepID: "step_two", toStepNum: 1, clientMutationID: "cm_step_reorder", createdAt: createdAt(7)),
             try .recipeIngredientAdd(recipeID: "recipe_lemon", stepID: "step_two", clientMutationID: "cm_ingredient_add", quantity: 2, unit: "cloves", name: "garlic", createdAt: createdAt(8)),
             .recipeIngredientDelete(recipeID: "recipe_lemon", stepID: "step_two", ingredientID: "ingredient_garlic", clientMutationID: "cm_ingredient_delete", createdAt: createdAt(9)),
-            .recipeOutputUsesReplace(recipeID: "recipe_lemon", inputStepID: "step_two", outputStepNums: [1, 3], clientMutationID: "cm_output_uses", createdAt: createdAt(10))
+            .recipeOutputUsesReplace(recipeID: "recipe_lemon", inputStepID: "step_two", outputStepNums: [1, 3], clientMutationID: "cm_output_uses", createdAt: createdAt(10)),
+            try .recipeOrganize(recipeID: "recipe_lemon", clientMutationID: "cm_recipe_organize", change: RecipeOrganizerChange(added: [], removed: []), createdAt: createdAt(10))
         ]
         let cookbook: [NativeQueuedMutation] = [
             .cookbookCreate(clientMutationID: "cm_cookbook_create", title: "Weeknights", createdAt: createdAt(11)),
