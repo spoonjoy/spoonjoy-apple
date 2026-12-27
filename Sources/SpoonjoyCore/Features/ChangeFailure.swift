@@ -130,6 +130,11 @@ public struct ShoppingChangeFailure: Equatable, Sendable {
         let failure = ChangeFailure("Couldn't \(change)", reason: reason, error: error, gone: gone)
         (title, message, canRetry) = (failure.title, failure.message, failure.canRetry)
     }
+
+    /// Whether starting `other` takes this failure's place: another change to the same item, or the same add or clear.
+    public func isReplaced(by other: ShoppingChangeFailure) -> Bool {
+        itemID == nil ? change == other.change : itemID == other.itemID
+    }
 }
 
 /// A failure the shopping list shows, and what its Retry does.
@@ -160,10 +165,7 @@ public struct ShoppingFailureNotice: Equatable, Identifiable, Sendable {
         feedback: ShoppingMutationFeedback?,
         isChanging: Bool
     ) -> [ShoppingFailureNotice] {
-        var unsaved: [String] = []
-        if case .persistAlreadyAppliedBatch(let changes)? = feedback?.retryIntent { unsaved = changes }
-        // An unsaved change is on the list already: making it again would add it twice.
-        let own = failures.filter { !unsaved.contains($0.clientMutationID) }.map(ShoppingFailureNotice.init)
+        let own = failures.map(ShoppingFailureNotice.init)
         guard let feedback, feedback.isFinishedByRecovery || own.isEmpty && !isChanging else { return own }
         return [ShoppingFailureNotice(feedback)] + own
     }
