@@ -107,7 +107,7 @@ class OuroUIPinTest < Minitest::Test
       assert_equal "kit", reading.last["id"], name
       reading.each do |step|
         refute step.key?("continue-on-error"), "#{name}: #{step["name"]}"
-        assert_equal call["if"]&.sub("needs.#{reads}.outputs", "steps.select.outputs"), step["if"], "#{name}: read whenever the phones run"
+        assert_equal call["if"].to_s.sub("needs.#{reads}.outputs", "steps.select.outputs"), step["if"].to_s, "#{name}: read whenever the phones run"
       end
       app = call.dig("with", "app-ref")[/outputs\.(\w+)/, 1]
       commit = jobs.dig(reads, "outputs", app)
