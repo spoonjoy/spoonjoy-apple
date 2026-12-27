@@ -343,6 +343,8 @@ public struct NativeShellContentState {
     public let recipes: [Recipe]
     public let cookbooks: [Cookbook]
     public let cachedProfiles: [NativeCachedProfile]
+    /// The cook's tags, categories and tools. Nil until they are first read, and on a server that has none.
+    public let organizers: KitchenOrganizers?
     public let kitchen: KitchenFixtureState
     public let shoppingList: ShoppingListState?
     /// The meal plan with the changes still queued made to it. Nil until it was read or something was planned here.
@@ -378,6 +380,12 @@ public struct NativeShellContentState {
 
     public var currentChefID: String? {
         trustedAccountID
+    }
+
+    /// My Recipes with `filter`, before any search.
+    public func myRecipesCatalog(filteredBy filter: OrganizerFilter) -> RecipeCatalogPage {
+        let page = myRecipesCatalog
+        return organizers.map { personalRecipeCatalogPage(rows: filter.applied(to: page.rows, organizers: $0)) } ?? page
     }
 
     public var myRecipesCatalog: RecipeCatalogPage {
@@ -1107,6 +1115,7 @@ public struct NativeShellContentState {
         recipes: [Recipe]? = nil,
         cookbooks: [Cookbook]? = nil,
         cachedProfiles: [NativeCachedProfile]? = nil,
+        organizers: KitchenOrganizers? = nil,
         shoppingList: ShoppingListState? = nil,
         mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?? = nil,
@@ -1130,6 +1139,7 @@ public struct NativeShellContentState {
             recipes: recipes ?? self.recipes,
             cookbooks: cookbooks ?? self.cookbooks,
             cachedProfiles: cachedProfiles ?? self.cachedProfiles,
+            organizers: organizers ?? self.organizers,
             kitchen: kitchen,
             shoppingList: shoppingList ?? self.shoppingList,
             mealPlan: mealPlan ?? self.mealPlan,
@@ -1181,6 +1191,7 @@ public struct NativeShellContentState {
             recipes: [],
             cookbooks: [],
             cachedProfiles: [],
+            organizers: nil,
             kitchen: KitchenFixtureState(
                 status: .bootstrap,
                 leadObject: .recipe(id: "live-empty", title: "Spoonjoy"),
@@ -1256,6 +1267,7 @@ public struct NativeShellContentState {
             recipes: recipes,
             cookbooks: cookbooks,
             cachedProfiles: cachedProfiles,
+            organizers: KitchenOrganizers.cached(in: syncSnapshot.cachedRecords)?.applying(syncSnapshot.queue.mutations),
             kitchen: restoredKitchen(
                 cacheSnapshot: cacheSnapshot,
                 recipes: recipes,
@@ -1759,6 +1771,7 @@ public struct NativeShellContentState {
         recipes: [Recipe],
         cookbooks: [Cookbook],
         cachedProfiles: [NativeCachedProfile],
+        organizers: KitchenOrganizers?,
         kitchen: KitchenFixtureState,
         shoppingList: ShoppingListState?,
         mealPlan: MealPlan? = nil,
@@ -1784,6 +1797,7 @@ public struct NativeShellContentState {
         self.recipes = recipes
         self.cookbooks = cookbooks
         self.cachedProfiles = cachedProfiles
+        self.organizers = organizers
         self.kitchen = kitchen
         self.shoppingList = shoppingList
         self.mealPlan = mealPlan
@@ -2597,6 +2611,7 @@ public final class NativeLiveAppStore: ObservableObject {
             apply(.queuedWork(currentContentState.copy(
                 recipes: optimisticRecipes,
                 cookbooks: optimisticCookbooks,
+                organizers: currentContentState.organizers.map { $0.applying(mutations) },
                 shoppingList: optimisticShoppingList,
                 mealPlan: mutations.reduce(currentContentState.mealPlan) { plan, mutation in mutation.applying(to: plan) },
                 queuedMutations: nextQueue.mutations,
@@ -4334,7 +4349,7 @@ public final class NativeLiveAppStore: ObservableObject {
             )
         }
         let drainedOverlayMutations = report.drainedMutations.filter {
-            !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesMealPlan
+            !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesMealPlan && !$0.mutatesOrganizersCache
         }
         let restoredContent: NativeShellContentState
         do {
@@ -4405,9 +4420,13 @@ public final class NativeLiveAppStore: ObservableObject {
             // A failed read leaves the saved plan on screen; the next sync asks again from the same place.
             try? await refreshMealPlan()
         }
+        let organizers = Task { @MainActor [self] in
+            await refreshOrganizers()
+        }
         await refreshSettingsAfterSync(authSessionState: boundAuthState, canReportFailure: settingsRefreshCanReportFailure)
         await cookExchange.value
         await mealPlanRefresh.value
+        await organizers.value
         if report.drainedMutations.contains(where: { $0.queueableKind == .planShop }) {
             // The server put the planned meals' ingredients on the shopping list after this sync had read the list.
             try await bootstrapFromLiveAPI(session: session, trigger: trigger)
@@ -4478,6 +4497,18 @@ public final class NativeLiveAppStore: ObservableObject {
                 contentState: currentContentState
             )
         }
+    }
+
+    /// Reads the cook's tags, categories and tools after the kitchen is on screen, then updates what is shown. A failure
+    /// keeps the saved copy, and the next sync reads again.
+    private func refreshOrganizers() async {
+        let scope = currentQueueScope()
+        guard let accountID = scope.accountID, let environment = scope.environment,
+              let organizers = try? await dependencies.syncEngine.refreshOrganizers(configuration: configuration, accountID: accountID, environment: environment),
+              currentQueueScope() == scope else {
+            return
+        }
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(organizers: organizers)))
     }
 
     private func refreshSettingsSurfaceCache(authSessionState: NativeAuthSessionState) async throws -> SettingsSurfaceResult? {

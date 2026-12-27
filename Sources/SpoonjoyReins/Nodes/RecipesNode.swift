@@ -11,6 +11,7 @@ extension SpoonjoyReinsShell {
         let scope = Self.scopes.first { $0.route == route }?.name ?? "mine"
         let state = page.recipeCatalogs[route.stateIdentifier] ?? recipeCatalogViewModel(for: route).state
         let ids = state.rows.map(\.id)
+        let filtering = route == .recipes ? content.myRecipesFiltering(page.recipesFilter) : nil
         var actions = [
             ReinsAction("chooseScope", "Show my recipes, saved recipes or everyone's", input: RecipesScope.self) { [unowned self] input in
                 guard let next = Self.scopes.first(where: { $0.name == input.scope })?.route else { return }
@@ -26,6 +27,12 @@ extension SpoonjoyReinsShell {
         if route == .recipes {
             actions.append(ReinsAction("addRecipe", "Add a recipe") { [unowned self] in self.presentAddRecipe() })
         }
+        if filtering != nil {
+            actions.append(ReinsAction("filter", "Filter my recipes by tag, category or tool") { [unowned self] in self.sheet = .filterRecipes })
+        }
+        if filtering?.summary != nil, state.rows.isEmpty {
+            actions.append(ReinsAction("clearFilters", "Clear filters") { [unowned self] in await self.setRecipesFilter(OrganizerFilter()) })
+        }
         return ReinsNode("recipes", state: [
             "scope": .string(scope),
             "rows": .array(state.rows.map { row -> ReinsValue in
@@ -37,8 +44,8 @@ extension SpoonjoyReinsShell {
                 ]
                 return .object(fields)
             }),
-            "count": .string(state.resultCountLabel),
-            "empty": state.emptyState.map { .string($0.title) } ?? .null,
+            "count": .string(filtering?.subtitle(countLabel: state.resultCountLabel) ?? state.resultCountLabel),
+            "empty": (state.rows.isEmpty ? filtering?.emptyState(query: state.query) ?? state.emptyState : nil).map { .string($0.title) } ?? .null,
         ], actions: actions)
     }
 
@@ -57,7 +64,7 @@ extension SpoonjoyReinsShell {
             page = content.savedRecipesCatalog
             repository = content.personalRecipeCatalogRepository(page: page)
         default:
-            page = content.myRecipesCatalog
+            page = content.myRecipesCatalog(filteredBy: self.page.recipesFilter)
             repository = content.personalRecipeCatalogRepository(page: page)
         }
         let viewModel = RecipeCatalogViewModel(repository: repository)

@@ -106,6 +106,8 @@ public struct SpoonjoyReinsPageState {
     public internal(set) var editors = SpoonjoyReinsEditorPages()
     /// Each Recipes list as it last loaded, by route (Nodes/RecipesNode.swift).
     public internal(set) var recipeCatalogs: [String: RecipeCatalogState] = [:]
+    /// My Recipes' filter (Nodes/OrganizeNode.swift).
+    var recipesFilter = OrganizerFilter()
     /// The Search tab's last run (Nodes/SearchNode.swift).
     public internal(set) var search: SearchSurfaceViewModel?
     /// The link typed into Add a recipe (Nodes/AddRecipeNode.swift).
@@ -139,6 +141,10 @@ public enum SpoonjoyReinsSheet: Equatable {
     case deleteAccount(AccountDeletionForm)
     /// Settings' "Sign out?" confirmation.
     case confirmSignOut
+    /// A recipe's Organize (OrganizeRecipeSheet).
+    case organize(RecipeOrganizeForm)
+    /// My Recipes' Filter (RecipesFilterSheet).
+    case filterRecipes
 
     var name: String {
         switch self {
@@ -149,6 +155,8 @@ public enum SpoonjoyReinsSheet: Equatable {
         case .blockedChefs: "blockedChefs"
         case .deleteAccount: "deleteAccount"
         case .confirmSignOut: "confirmSignOut"
+        case .organize: "organize"
+        case .filterRecipes: "filterRecipes"
         }
     }
 }
@@ -243,6 +251,8 @@ extension SpoonjoyReinsShell: ReinsDrivable {
         case .blockedChefs: blockedChefsSheetNode
         case .deleteAccount(let form): deleteAccountSheetNode(form)
         case .confirmSignOut: confirmSignOutSheetNode
+        case .organize(let form): organizeNode(form)
+        case .filterRecipes: filterRecipesNode
         }
     }
 

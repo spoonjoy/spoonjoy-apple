@@ -66,6 +66,7 @@ extension SpoonjoyReinsShell {
             }),
             "status": remindersStatus(for: recipe),
             "canEdit": .bool(screen.ownerTools.editRoute != nil),
+            "organizers": (screen.ownerTools.editRoute == nil ? nil : content.organizers?.line(on: recipe.id)).map(ReinsValue.string) ?? .null,
             "heldChange": held.map { held in
                 [
                     "title": .string(NativeRecipeEditConflict.heldChangeTitle(held.recipeEdit)),
@@ -139,12 +140,23 @@ extension SpoonjoyReinsShell {
         }
         if let editRoute = screen.ownerTools.editRoute {
             actions.append(ReinsAction("edit", "Edit the recipe") { [unowned self] in self.navigate(to: editRoute) })
+            if let organizers = content.organizers {
+                actions.append(ReinsAction("organize", "Organize: set this recipe's tags, categories and tools") { [unowned self] in
+                    self.sheet = .organize(RecipeOrganizeForm(recipeID: recipe.id, organizers: organizers))
+                })
+            }
         }
         if let held, held.recipeEdit != nil {
             // `HeldChangeBanner`'s Keep My Edit and Use Saved Version, through the shell's `resolveRecipeEditConflict`.
             actions.append(ReinsAction("resolveHeldChange", "Keep my edit, or use the version saved elsewhere", input: HeldChangeChoice.self) { [unowned self] input in
                 try await self.store.resolveRecipeEditConflict(clientMutationID: held.localClientMutationID, keeping: input.choice == "mine" ? .mine : .theirs)
             }.narrowed(.object(properties: ["choice": .oneOf(["mine", "theirs"])], required: ["choice"])))
+        }
+        if let held, held.recipeEdit == nil {
+            // `HeldChangeBanner`'s Discard Change on a change that isn't a recipe edit.
+            actions.append(ReinsAction("discardHeldChange", "Discard Change") { [unowned self] in
+                try await self.store.discardQueuedMutation(clientMutationID: held.localClientMutationID)
+            })
         }
         actions += remindersActions(for: recipe) + moderationActions(for: recipe)
         return ReinsNode("recipe", state: .object(state), actions: actions, child: remindersListPicker(for: recipe.id))
