@@ -5296,7 +5296,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     planShopAnswers[mutation.clientMutationID] = planShop
                     drainedClientMutationIDs.append(mutation.clientMutationID)
                     // A downloaded recipe that already has the edit can have newer values too, so the edit isn't written over it.
-                    if try await !downloadedRecipe(changedBy: mutation, isAtLeast: savedAt) {
+                    if await !downloadedRecipe(changedBy: mutation, isAtLeast: savedAt) {
                         drainedMutations.append(
                             (saved.map(mutation.replacingRecipeEdit) ?? mutation).recordingIDRemaps(idRemaps).recordingAddedShoppingItems(addedItems)
                         )
@@ -6021,9 +6021,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         return snapshot.checkpoint
     }
 
-    private func downloadedRecipe(changedBy mutation: NativeQueuedMutation, isAtLeast version: String?) async throws -> Bool {
+    private func downloadedRecipe(changedBy mutation: NativeQueuedMutation, isAtLeast version: String?) async -> Bool {
         guard let version, let recipeID = mutation.recipeID,
-              let recipe = try await store.cachedRecord(kind: .recipe, resourceID: recipeID)?.payload.decoded(Recipe.self) else {
+              let recipe = try? await store.cachedRecord(kind: .recipe, resourceID: recipeID)?.payload.decoded(Recipe.self) else {
             return false
         }
         return recipe.updatedAt >= version
@@ -6055,7 +6055,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 return nil
             }
             let answer = try await transport.send(resend, configuration: configuration)
-            if case .success(let revision, let idRemaps, _, nil, let savedAt) = answer {
+            if case .success(let revision, let idRemaps, _, _, nil, let savedAt) = answer {
                 return (resend, .success(serverRevision: revision, idRemaps: idRemaps, saved: whole, savedAt: savedAt))
             }
             return (resend, answer)
