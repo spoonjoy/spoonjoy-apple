@@ -79,6 +79,57 @@ struct AppStateTests {
         #expect(search.route == .search(query: "", scope: .chefs))
     }
 
+    @Test("a search cancelled right after opening stays cancelled")
+    func cancelledSearchStaysCancelled() {
+        var sync = SearchFieldSync()
+        var request = SearchFocusRequest()
+        #expect(!sync.isVisiting)
+        request.pageAppeared(isNewVisit: !sync.isVisiting, wantsCaret: true)
+        _ = sync.fills(from: .search(query: "", scope: .all))
+        #expect(request.isPending)
+
+        // The field takes the caret, and the cook cancels at once: whatever is drawn next leaves the keyboard away.
+        request.end()
+        #expect(!request.isPending)
+        request.pageAppeared(isNewVisit: !sync.isVisiting, wantsCaret: true)
+        #expect(!request.isPending, "a fold or a turn builds the page again without opening Search again")
+
+        sync.leave()
+        request.pageAppeared(isNewVisit: !sync.isVisiting, wantsCaret: true)
+        #expect(request.isPending, "opening Search again asks again")
+    }
+
+    @Test("a search field that appears late still gets the caret")
+    func lateSearchFieldGetsTheCaret() {
+        var sync = SearchFieldSync()
+        var request = SearchFocusRequest()
+        request.pageAppeared(isNewVisit: !sync.isVisiting, wantsCaret: true)
+        _ = sync.fills(from: .search(query: "", scope: .all))
+
+        // The page is laid out as one, then as two, before any field has taken the caret.
+        request.pageAppeared(isNewVisit: !sync.isVisiting, wantsCaret: true)
+        #expect(request.isPending, "the field drawn now asks for it")
+
+        // Leaving first ends it, and a search that opens on its results never asks.
+        request.end()
+        sync.leave()
+        request.pageAppeared(isNewVisit: !sync.isVisiting, wantsCaret: false)
+        #expect(!request.isPending)
+    }
+
+    @Test("Search chosen in the sidebar gets the caret, though its search is recorded before its page appears")
+    func searchChosenInTheSidebarGetsTheCaret() {
+        let route = AppRoute.search(query: "", scope: .all)
+        var sync = SearchFieldSync()
+        var request = SearchFocusRequest()
+
+        request.pageAppeared(isNewVisit: true, wantsCaret: true)
+        sync.searched(route)
+        #expect(sync.isVisiting)
+        request.pageAppeared(isNewVisit: !sync.isVisiting, wantsCaret: true)
+        #expect(request.isPending, "the page that appears keeps the sidebar's request")
+    }
+
     @Test("a Search page built again keeps the letters typed since the last search")
     func searchPageBuiltAgainKeepsNewerLetters() {
         let tom = AppRoute.search(query: "tom", scope: .all)
