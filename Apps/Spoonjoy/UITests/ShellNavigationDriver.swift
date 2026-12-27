@@ -96,15 +96,6 @@ struct ShellNavigationDriver {
         return matches.first { $0.frame.maxX <= column && $0.isHittable } ?? matches.first ?? app.otherElements["missing sidebar row \(title)"]
     }
 
-    /// Puts away a sidebar that stays beside the page, as a wide iPad keeps it, with the system's own button.
-    func hideSidebar(file: StaticString = #filePath, line: UInt = #line) {
-        guard sidebarShows else { return }
-        sidebarToggle.tap()
-        XCTAssertTrue(waitUntil(10) { !sidebarShows }, "The sidebar button did not put the sidebar away.", file: file, line: line)
-        // The page then widens to the whole window; let it settle so the next touch lands where it aims.
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-    }
-
     func showSidebar(file: StaticString = #filePath, line: UInt = #line) {
         if sidebarShows {
             return
@@ -224,6 +215,8 @@ struct ShellNavigationDriver {
             XCTAssertTrue(home().waitForExistence(timeout: 15), "\(name): the starting page did not show.", file: file, line: line)
             open()
             XCTAssertTrue(page().waitForExistence(timeout: 15), "\(name): the page did not open.", file: file, line: line)
+            // Beside a sidebar the screen's edge isn't the page's, so a swipe there did nothing (#625).
+            XCTAssertTrue(waitUntil(5) { !sidebarShows }, "\(name): the sidebar stayed beside the page.", file: file, line: line)
             if way == "the back button" {
                 XCTAssertTrue(
                     backButton.waitForExistence(timeout: 5) && backButton.isHittable,
@@ -231,9 +224,6 @@ struct ShellNavigationDriver {
                 )
                 backButton.tap()
             } else {
-                // Beside an open sidebar the screen's edge belongs to the sidebar, not the page, so a swipe there
-                // isn't meant to go back (#625).
-                hideSidebar(file: file, line: line)
                 edgeSwipe()
             }
             XCTAssertTrue(
