@@ -26,8 +26,10 @@ module V2File
       rescue *NETWORK_ERRORS => e
         problem = "#{url}: #{e.class}: #{e.message}"
       end
-      from_api = fetch_from_api(url, get)
+      from_api, api_problem = fetch_from_api(url, get)
       return from_api if from_api
+
+      problem = [problem, api_problem].compact.join("; ")
       raise problem unless wait
 
       warn "#{problem}; trying again in #{wait} s"
@@ -35,21 +37,25 @@ module V2File
     end
   end
 
-  # The same file from GitHub's API, or nil when the API can't give it either. Without a GITHUB_TOKEN the API allows 60 calls
-  # an hour for everyone at one address, and GitHub's machines share theirs, so a workflow should pass its token.
+  # The same file from GitHub's API, or nil and why not. Without a GITHUB_TOKEN the API allows 60 calls an hour for everyone
+  # at one address, and GitHub's machines share theirs, so a workflow should pass its token.
   def fetch_from_api(url, get)
     file = RAW_FILE.match(url) or return
     response = get.call(URI("https://api.github.com/repos/#{file[:repo]}/contents/#{file[:path]}?ref=#{file[:ref]}"))
-    response.body.dup.force_encoding(Encoding::UTF_8) if response.is_a?(Net::HTTPSuccess)
-  rescue *NETWORK_ERRORS
-    nil
+    return [nil, "GitHub's API answered #{response.code}"] unless response.is_a?(Net::HTTPSuccess)
+
+    response.body.dup.force_encoding(Encoding::UTF_8)
+  rescue *NETWORK_ERRORS => e
+    [nil, "GitHub's API: #{e.class}: #{e.message}"]
   end
 
+  # The limits keep every try together under the Actions check's 5 minutes, even when both hosts take the call and say nothing.
   def get(uri)
     headers = { "User-Agent" => "spoonjoy-apple-v2-check", "Accept" => "application/vnd.github.raw+json, */*" }
     token = ENV["GITHUB_TOKEN"].to_s
     headers["Authorization"] = "Bearer #{token}" if uri.host == "api.github.com" && !token.empty?
-    Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 15, read_timeout: 30) do |http|
+    Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 10, read_timeout: 15, max_retries: 0) do |http|
+      http.ignore_eof = false # A download that stops early is an error, not a shorter file.
       http.get(uri.request_uri, headers)
     end
   end
