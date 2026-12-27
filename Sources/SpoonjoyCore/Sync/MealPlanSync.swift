@@ -21,54 +21,81 @@ struct MealPlanSync {
     }
 
     /// Asks for what changed since the last sync, then reads the days this copy still lacks: the standing days, and the
-    /// week on screen when it lies outside them. Takes its turn with the queue's drains, so it never saves over a
-    /// change one of them just had accepted.
+    /// week on screen when it lies outside them.
+    ///
+    /// Only looking at the queue and saving take a turn with the queue's drains. The server can take its time to answer,
+    /// and nobody's shopping list waits for that. When a drain ran meanwhile and may have changed the plan, the answer is
+    /// dropped and the plan read again, so this never saves over a change the server just accepted.
     ///
     /// While the server may have made a change whose answer never came, the cursor stays where it was. That answer can
     /// come up to a day late and say how the meal was then, so once it is in, the next sync must ask again from before
     /// the change. The plan is still read meanwhile.
     func refresh(today: MealPlanDay, showing shown: MealPlanDays? = nil) async throws {
-        try await NativeSyncDrainTurns.run(on: store) {
-            let snapshot = try await store.loadSnapshot()
+        var isSettled = false
+        while !isSettled {
+            let (turn, snapshot) = try await NativeSyncDrainTurns.run(on: store) {
+                (NativeSyncDrainTurns.givenCount(on: store), try await store.loadSnapshot())
+            }
             guard isOurs(snapshot) else {
                 return
             }
-            let saved = Self.savedPlan(in: snapshot)
-            var plan = saved?.forgettingDays() ?? .unread
-            var changes: Set<String>?
-            if let saved, let cursor = saved.cursor {
-                do {
-                    let answer = try await changed(saved, since: cursor)
-                    plan = answer.plan
-                    changes = answer.ids
-                } catch let error as APITransportError where error.apiError?.code == "invalid_cursor" {
-                    // The server can't say what changed since then, so read the days again.
-                }
+            let plan = try await read(from: snapshot, today: today, showing: shown)
+            isSettled = try await NativeSyncDrainTurns.run(on: store) {
+                let wasAlone = NativeSyncDrainTurns.givenCount(on: store) == turn + 1
+                return try await save(plan, readFrom: snapshot, wasAlone: wasAlone)
             }
-            for days in [Self.standingDays(around: today), shown].compactMap({ $0 }) {
-                for missing in plan.missingDays(in: days).flatMap({ $0.pieces(of: MealPlanRequests.longestRead) }) {
-                    plan = plan.reading(missing, from: try await send(MealPlanRequests.read(missing), decode: MealPlanReadData.self))
-                }
-            }
-            if snapshot.queue.mutations.contains(where: \.mayBeOnServer) {
-                // Without a cursor, any meal may have changed.
-                plan = plan.unanswered(
-                    since: saved,
-                    from: changes == nil ? nil : saved?.cursor,
-                    changed: changes ?? Set(plan.entries.map(\.id))
-                )
-            } else {
-                plan = plan.answered()
-            }
-            // Someone else may have signed in while the server answered.
-            guard plan != saved, isOurs(try await store.loadSnapshot()) else {
-                return
-            }
+        }
+    }
+
+    /// Saves what was read, or returns false when the plan must be read again.
+    private func save(_ plan: MealPlan, readFrom snapshot: NativeSyncSnapshot, wasAlone: Bool) async throws -> Bool {
+        let latest = try await store.loadSnapshot()
+        // Someone else may have signed in while the server answered.
+        guard isOurs(latest) else {
+            return true
+        }
+        let saved = Self.savedPlan(in: latest)
+        let hadChanges = (snapshot.queue.mutations + latest.queue.mutations).contains(where: \.mutatesMealPlan)
+        guard saved == Self.savedPlan(in: snapshot), wasAlone || !hadChanges else {
+            return false
+        }
+        if plan != saved {
             let record = try Self.record(of: plan)
             try await store.updateQueue(accountID: accountID, environment: environment) { snapshot in
                 NativeQueueUpdate(queue: snapshot.queue, upsertingCachedRecords: [record])
             }
         }
+        return true
+    }
+
+    /// The plan as the server has it now, on top of the copy in `snapshot`.
+    private func read(from snapshot: NativeSyncSnapshot, today: MealPlanDay, showing shown: MealPlanDays?) async throws -> MealPlan {
+        let saved = Self.savedPlan(in: snapshot)
+        var plan = saved?.forgettingDays() ?? .unread
+        var changes: Set<String>?
+        if let saved, let cursor = saved.cursor {
+            do {
+                let answer = try await changed(saved, since: cursor)
+                plan = answer.plan
+                changes = answer.ids
+            } catch let error as APITransportError where error.apiError?.code == "invalid_cursor" {
+                // The server can't say what changed since then, so read the days again.
+            }
+        }
+        for days in [Self.standingDays(around: today), shown].compactMap({ $0 }) {
+            for missing in plan.missingDays(in: days).flatMap({ $0.pieces(of: MealPlanRequests.longestRead) }) {
+                plan = plan.reading(missing, from: try await send(MealPlanRequests.read(missing), decode: MealPlanReadData.self))
+            }
+        }
+        guard snapshot.queue.mutations.contains(where: \.mayBeOnServer) else {
+            return plan.answered()
+        }
+        // Without a cursor, any meal may have changed.
+        return plan.unanswered(
+            since: saved,
+            from: changes == nil ? nil : saved?.cursor,
+            changed: changes ?? Set(plan.entries.map(\.id))
+        )
     }
 
     private func isOurs(_ snapshot: NativeSyncSnapshot) -> Bool {
