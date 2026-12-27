@@ -162,8 +162,8 @@ extension SpoonjoyReinsShell: ReinsDrivable {
         // The root view's `.onChange(of: trustedAccountID, initial: true) { moderation.useAccount($0) }`.
         moderation.useAccount(content.trustedAccountID)
         // And its `.onChange(of: timerOwner) { guest.follow(...) }`.
-        guest.follow(store.bootstrapState, timers: cook.registry)
-        guest.handOver(to: store, timers: cook.registry)
+        guest.follow(store.bootstrapState, timers: cook.registry, cancelAlarm: cook.alarms.cancel)
+        guest.handOver(to: store)
         var tabbed = ReinsNode.tabs(selected: compactTabs.selectedTab.rawValue, tabs: CompactTab.allCases.map(\.rawValue), select: { [unowned self] in
             if let tab = CompactTab(rawValue: $0) { self.select(tab) }
         }, child: tabStack)
