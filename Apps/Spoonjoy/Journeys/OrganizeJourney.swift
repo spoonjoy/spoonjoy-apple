@@ -19,6 +19,9 @@ final class OrganizeJourney: JourneyTestCase {
         _ = try await qa.createRecipe(title: toast, steps: [step])
 
         let journey = JourneyApp.launchFresh()
+        let pictures = ParityCapture(journey: journey, device: ParityCapture.deviceName) { [self] name in
+            journey.attachScreenshot(named: name, to: self)
+        }
         journey.signIn(as: account.username, password: account.password)
         XCTAssertTrue(
             journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
@@ -30,18 +33,18 @@ final class OrganizeJourney: JourneyTestCase {
         journey.tap(JourneyID.recipeDetailOrganize)
         journey.enterText(tag, into: JourneyID.organizeTagField)
         journey.enterText(category, into: JourneyID.organizeCategoryField)
-        journey.attachScreenshot(named: "organize-typed", to: self)
+        try pictures.shootPortraitSchemes("organize")
         // UI: names typed but not added go along with Save.
         journey.tap(JourneyID.organizeSave)
         XCTAssertTrue(
             journey.element(JourneyID.recipeDetailOrganizers, labelContaining: tag).waitForExistence(timeout: JourneyApp.interactionTimeout),
             "The recipe page doesn't show its new tag. Screen: \(journey.screen)"
         )
-        journey.attachScreenshot(named: "organize-recipe-page", to: self)
+        try pictures.shootPortraitSchemes("organized-recipe")
         let stored = try await qa.organizerNames(on: soupID, waitingFor: [tag, category])
         XCTAssertEqual(stored, [tag, category])
 
-        verifyAfterRelaunch(journey) {
+        try verifyAfterRelaunch(journey) {
             journey.openTab(JourneyCopy.recipesTab)
             XCTAssertTrue(
                 journey.element(JourneyID.recipesRow, labelContaining: toast).waitForExistence(timeout: JourneyApp.networkTimeout),
@@ -51,14 +54,28 @@ final class OrganizeJourney: JourneyTestCase {
             let has = journey.element(JourneyID.filterHas, labelContaining: tag)
             XCTAssertTrue(has.waitForExistence(timeout: JourneyApp.networkTimeout), "Filter doesn't offer the tag. Screen: \(journey.screen)")
             has.tap()
-            journey.attachScreenshot(named: "organize-filter", to: self)
+            try pictures.shootPortraitSchemes("filter")
             journey.tap(JourneyID.filterShow)
             XCTAssertTrue(
                 journey.element(JourneyID.recipesRow, labelContaining: toast).waitForNonExistence(timeout: JourneyApp.interactionTimeout),
                 "A recipe without the tag still shows. Screen: \(journey.screen)"
             )
             XCTAssertTrue(journey.element(JourneyID.recipesRow, labelContaining: soup).exists, "The recipe with the tag is gone. Screen: \(journey.screen)")
-            journey.attachScreenshot(named: "organize-filtered", to: self)
+            try pictures.shootPortraitSchemes("filtered-recipes")
+        }
+
+        // UI: at the largest text size the filter's names wrap, and a row and the button that shows the list stay reachable.
+        journey.useLargestAccessibilityTextOnNextLaunch()
+        try verifyAfterRelaunch(journey) {
+            journey.openTab(JourneyCopy.recipesTab)
+            journey.tap(JourneyID.recipesFilter)
+            let has = journey.element(JourneyID.filterHas, labelContaining: tag)
+            XCTAssertTrue(has.waitForExistence(timeout: JourneyApp.networkTimeout), "Filter doesn't offer the tag at the largest text size. Screen: \(journey.screen)")
+            journey.swipeUpUntilHittable(has)
+            XCTAssertTrue(has.isHittable, "The tag can't be tapped at the largest text size. Screen: \(journey.screen)")
+            XCTAssertTrue(journey.element(JourneyID.filterShow).isHittable, "The button that shows the list can't be tapped at the largest text size.")
+            JourneyTruncation.assertNone(journey, on: "Filter at the largest text size")
+            try pictures.shootPortraitSchemes("filter-largest-text")
         }
     }
 }
