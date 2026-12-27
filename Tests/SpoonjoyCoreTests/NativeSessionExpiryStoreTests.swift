@@ -1026,6 +1026,37 @@ struct NativeSessionExpiryStoreTests {
         guest.handOver(to: fixture.store)
         #expect(theirs("soup") == soup)
 
+        // The account cleared its cook of the soup, so there is none to keep.
+        fixture.store.recordCookProgress(soup.clearingProgress(at: stamp))
+        let later = try cook("soup", on: "three")
+        guest.record(later)
+        guest.signingIn(from: "soup")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("soup") == later)
+
+        // A cook the guest cleared is none to go on with. Only its servings go: a step would be a cook under way to the
+        // server, and a cook replaced now would hide one the account has on another device.
+        let cleared = try cook("beans", on: "two").clearingProgress(at: stamp)
+        guest.record(cleared)
+        guest.signingIn(from: "beans")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("beans") == nil)
+        guest.record(cleared.settingScaleFactor(3, updatedAt: stamp))
+        guest.signingIn(from: "beans")
+        guest.handOver(to: fixture.store)
+        let beans = try #require(theirs("beans"))
+        #expect(beans.scaleFactor == 3)
+        #expect(!beans.syncProgress.holdsACook)
+        #expect(CookingNowBoard.endedCooks(progress: ["beans": beans]).isEmpty)
+
+        // The account's own step stays where its cook left it.
+        fixture.store.recordCookProgress(cleared)
+        guest.record(CookModeProgress(recipeID: "beans", stepIDs: ["one", "two", "three"], startedAt: stamp).settingScaleFactor(2, updatedAt: stamp))
+        guest.signingIn(from: "beans")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("beans")?.currentStepID == "two")
+        #expect(theirs("beans")?.scaleFactor == 2)
+
         // A finished cook is over, so there is nothing to take.
         guest.record(try cook("stock", on: "two").finishing(at: stamp))
         guest.signingIn(from: "stock")
