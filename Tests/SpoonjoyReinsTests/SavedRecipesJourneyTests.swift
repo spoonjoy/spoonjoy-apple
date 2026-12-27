@@ -180,14 +180,14 @@ struct SavedRecipesJourney {
             // Something changed on the website, so the answer held back is a new list, without the save about to be made.
             await api.keepInSaved(Self.tart)
             await gate.close()
-            let first = Task { try await app.shell.store.bootstrap() }
+            let first = Task { await app.shell.store.bootstrap() }
             await gate.waitUntilHeld()
             let save = Task { try await app.journey.do("setInSaved") }
             while await api.saved.first != Self.soup || app.shell.content.savedRecipes?.recipe(id: Self.soup) == nil {
                 try await Task.sleep(for: .milliseconds(5))
             }
             await gate.open()
-            _ = try await first.value
+            await first.value
             _ = try await save.value
             try await openSaved(app, expecting: ["Jules Soup", "Jules Stew"])
         }
