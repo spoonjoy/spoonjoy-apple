@@ -70,7 +70,7 @@ REQUIRED_TOKENS = {
     "layout.indexedRecipes",
     "RecipeIndexRow(recipe:",
     "recipe.servings",
-    "KitchenTablePage",
+    "KitchenTableFoldPage",
     "KitchenTableSection",
     "RecipeCoverImage(",
     "KitchenTableTheme"
