@@ -68,6 +68,7 @@ struct CookModeRouteView: View {
             } else if let guestSignIn, let guestFailure {
                 KitchenTableRouteErrorView(guest: guestFailure, systemImage: "fork.knife", signIn: guestSignIn) {
                     self.guestFailure = nil
+                    errorMessage = nil
                     Task { await loadRecipe() }
                 }
             } else if let errorMessage {

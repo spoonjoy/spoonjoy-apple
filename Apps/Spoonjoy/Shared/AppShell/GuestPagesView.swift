@@ -16,6 +16,10 @@ extension GuestRecipeStore {
     }
 }
 
+private func guestTimestamp() -> String {
+    ISO8601DateFormatter().string(from: Date())
+}
+
 /// The app for someone with no account: the sign-in screen, with the public recipes they open and cook mode over it.
 /// Sign-in from a recipe is the next page, so Back returns to the recipe. The recipe page and cook mode are the ones an
 /// account sees; `\.guestSignIn` tells them to leave out what needs one.
@@ -75,7 +79,7 @@ struct GuestPagesView<SignIn: View>: View {
             shoppingViewModel: Self.noShoppingList,
             context: { _ in Self.context },
             actionPlanner: { viewModel, context in
-                RecipeActionsViewModel(recipe: viewModel.recipe, context: context, connectivity: .online, now: { Self.timestamp() })
+                RecipeActionsViewModel(recipe: viewModel.recipe, context: context, connectivity: .online, now: { guestTimestamp() })
             },
             spoonCookLogViewModel: { viewModel, summary in
                 SpoonCookLogViewModel(
@@ -85,13 +89,14 @@ struct GuestPagesView<SignIn: View>: View {
                     queuedMutations: [],
                     conflicts: [],
                     connectivity: .online,
-                    now: { Self.timestamp() }
+                    now: { guestTimestamp() }
                 )
             },
             spoonCookLogDraft: { _ in nil },
             openRoute: { pages.open($0) },
             performRecipeAction: { _ in },
             performSpoonCookLogAction: { _ in },
+            serverCooksDidLoad: { _ in },
             recordSpoonCookLogDraft: { _, _ in },
             discardSpoonCookLogConflict: { _ in },
             performShoppingAction: { _ in .synced },
@@ -104,7 +109,7 @@ struct GuestPagesView<SignIn: View>: View {
             recipeID: id,
             repository: repository,
             initialRecipe: store.recipe(id),
-            progress: { SpoonjoyShell.cookProgress(for: $0, saved: store.progress(for: $0.id), startedAt: Self.timestamp()) },
+            progress: { SpoonjoyShell.cookProgress(for: $0, saved: store.progress(for: $0.id), startedAt: guestTimestamp()) },
             progressDidChange: { store.record($0) },
             shoppingViewModel: Self.noShoppingList,
             close: { pages.goBack() }
@@ -145,10 +150,6 @@ struct GuestPagesView<SignIn: View>: View {
     }
 
     private static var noShoppingList: ShoppingSurfaceViewModel {
-        ShoppingSurfaceViewModel(shoppingList: nil, queuedMutations: [], conflicts: [], connectivity: .online, now: { timestamp() })
-    }
-
-    nonisolated private static func timestamp() -> String {
-        ISO8601DateFormatter().string(from: Date())
+        ShoppingSurfaceViewModel(shoppingList: nil, queuedMutations: [], conflicts: [], connectivity: .online, now: { guestTimestamp() })
     }
 }
