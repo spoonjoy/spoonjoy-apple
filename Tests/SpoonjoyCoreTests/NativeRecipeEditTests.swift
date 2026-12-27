@@ -486,7 +486,8 @@ struct NativeRecipeEditTests {
             rebased: NativeRecipeEdit(
                 changes: [NativeRecipeFieldChange(field: .title, value: "Better Soup", base: NativeRecipeFieldBase("Soup"))],
                 expectedUpdatedAt: Self.serverUpdatedAt
-            )
+            ),
+            saved: Self.edit(title: "Better Soup")
         ))
         #expect(bodies == [["clientMutationId": "cm_edit", "title": "Better Soup", "expectedUpdatedAt": Self.baseUpdatedAt]])
     }
