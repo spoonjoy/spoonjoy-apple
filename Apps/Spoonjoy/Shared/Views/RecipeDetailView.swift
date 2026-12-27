@@ -1480,9 +1480,19 @@ struct RecipeDetailView: View {
         viewModel.actions.availableActionIDs.contains(id)
     }
 
+    private func cookbookTitle(for action: RecipeAction) -> String? {
+        switch action {
+        case .saveToCookbook(let id, _), .removeFromCookbook(let id, _):
+            viewModel.cookbookSave.availableCookbooks.first { $0.id == id }?.title
+        case .fork, .setInSaved, .deleteRecipe:
+            nil
+        }
+    }
+
     /// Under its row while the Save sheet is open, and otherwise on the page, which the sheet would cover.
     private func showFailure(of action: RecipeAction, reason: String? = nil, error: (any Error)? = nil) {
-        if isCookbookSaveSheetPresented, let failure = RecipeSaveFailure(action, reason: reason, error: error) {
+        if isCookbookSaveSheetPresented,
+           let failure = RecipeSaveFailure(action, cookbookTitle: cookbookTitle(for: action), reason: reason, error: error) {
             withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) { saveFailure = failure }
         } else {
             actionStatusMessage = nil

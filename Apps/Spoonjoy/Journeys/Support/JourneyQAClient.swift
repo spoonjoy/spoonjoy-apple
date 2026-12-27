@@ -221,6 +221,16 @@ struct JourneyQAClient: Sendable {
         throw JourneyQAClientError.missingCookbookID
     }
 
+    /// Deletes a cookbook as this account, the way its cook would on another device.
+    func deleteCookbook(_ cookbookID: String) async throws {
+        let builder = try CookbookWriteRequests.deleteCookbook(
+            id: cookbookID,
+            clientMutationID: "journey-\(UUID().uuidString.lowercased())",
+            idempotency: .query
+        )
+        _ = try await Self.send(builder, configuration: configuration)
+    }
+
     /// Puts a recipe this account owns into a cookbook it owns.
     func addRecipe(_ recipeID: String, toCookbook cookbookID: String) async throws {
         let builder = try CookbookWriteRequests.addRecipe(
@@ -348,6 +358,16 @@ struct JourneyQAClient: Sendable {
             categoryKey: nil,
             iconKey: nil,
             clientMutationID: "journey-\(UUID().uuidString.lowercased())"
+        )
+        _ = try await Self.send(builder, configuration: configuration)
+    }
+
+    /// Takes an item off this account's shopping list, the way its cook would on another device.
+    func deleteShoppingItem(_ itemID: String) async throws {
+        let builder = try ShoppingListRequests.deleteItem(
+            id: itemID,
+            clientMutationID: "journey-\(UUID().uuidString.lowercased())",
+            idempotency: .header
         )
         _ = try await Self.send(builder, configuration: configuration)
     }

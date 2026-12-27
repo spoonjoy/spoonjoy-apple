@@ -42,6 +42,7 @@
 		121D5CCCB6765E470C5BBB9B062A811E /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B64BE22CA78C034D1925CDFFEFCF325 /* JourneyTestCase.swift */; };
 		12EE8D5805254069A135DFFA5A46DBA0 /* CookSyncJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 712822F737D04D598CC36C4CE5D5A722 /* CookSyncJourney.swift */; };
 		F5F7F531318D1E049BFF0D9A849451CE /* SavedRecipesJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89B1564AAF073472513D22857E398E24 /* SavedRecipesJourney.swift */; };
+		A7062F531318D1E049BFF0D9A8494501 /* RefusedChangesJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = A706564AAF073472513D22857E398E02 /* RefusedChangesJourney.swift */; };
 		138BF81F4E1D7E588F8868BFFEA6AA32 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9929DBBCE66B6CC5B1A14587789EFCE /* JourneyTruncation.swift */; };
 		13E5744EB744018B50AD7F42BF479B30 /* SpoonjoyDiagnosticsReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8F52E757841F804BA0906EB4581A1C /* SpoonjoyDiagnosticsReporter.swift */; };
 		156BF8F29E9C2E37FE19A3A2A620A986 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = E9FEEAA0E1F48455053DC5B43740214A /* SpoonjoyCore */; };
@@ -563,6 +564,7 @@
 		701913E9604129FBFCDC57646B4C826E /* TwoPhonesJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TwoPhonesJourney.swift; sourceTree = "<group>"; };
 		712822F737D04D598CC36C4CE5D5A722 /* CookSyncJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookSyncJourney.swift; sourceTree = "<group>"; };
 		89B1564AAF073472513D22857E398E24 /* SavedRecipesJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedRecipesJourney.swift; sourceTree = "<group>"; };
+		A706564AAF073472513D22857E398E02 /* RefusedChangesJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RefusedChangesJourney.swift; sourceTree = "<group>"; };
 		72865D89AEE1526199CF2F5D839161C4 /* KitchenTableTheme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenTableTheme.swift; sourceTree = "<group>"; };
 		744E99B41B8383B8C1770B0C017614DB /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		792FA5C01FD81BF053AE3F7E8FF42A5C /* SpoonjoyWideJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyWideJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1107,6 +1109,7 @@
 				8BC0DDC0ED9FF8256E425C0F94EA9ED5 /* CookbooksJourney.swift */,
 				712822F737D04D598CC36C4CE5D5A722 /* CookSyncJourney.swift */,
 				89B1564AAF073472513D22857E398E24 /* SavedRecipesJourney.swift */,
+				A706564AAF073472513D22857E398E02 /* RefusedChangesJourney.swift */,
 				7A8B9E1055DCE4283295714AB0ED2958 /* Duo */,
 				E8E3AFAF24571756BFBD2B293D70008C /* EditorJourney.swift */,
 				6EDD668EB8A500D673C0271C7FB0DF67 /* Parity */,
@@ -1993,6 +1996,7 @@
 				6F35665BE9F55A00B5548250D1D84C89 /* CookbooksJourney.swift in Sources */,
 				12EE8D5805254069A135DFFA5A46DBA0 /* CookSyncJourney.swift in Sources */,
 				F5F7F531318D1E049BFF0D9A849451CE /* SavedRecipesJourney.swift in Sources */,
+				A7062F531318D1E049BFF0D9A8494501 /* RefusedChangesJourney.swift in Sources */,
 				456EEEECDE7A577F9B9FAB44361CC396 /* DuoHinge.swift in Sources */,
 				CAEF5FE86D956DEEDEFFB0105124A14E /* EditorJourney.swift in Sources */,
 				81ACD5E7A7D53F5C5F545FF34B19C72E /* JourneyAccounts.swift in Sources */,
