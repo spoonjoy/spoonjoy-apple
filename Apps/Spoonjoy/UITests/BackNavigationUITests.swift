@@ -76,6 +76,34 @@ final class BackNavigationUITests: XCTestCase {
         )
     }
 
+    /// Sideways, an iPad keeps the sidebar beside a page chosen in it. A page opened from that one takes the whole
+    /// window, so a swipe from the screen's edge goes back, and then the sidebar is as it was (#625).
+    func testAPageOpenedBesideTheSidebarGoesBackByEdgeSwipe() throws {
+        openApp()
+        try XCTSkipUnless(shell.usesSidebar, "The phone layout has no sidebar.")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        shell.showSidebar()
+        shell.sidebarRow("Cookbooks").tap()
+        for sidebar in ["open", "put away"] {
+            let shelf = shell.element("cookbookShelf")
+            XCTAssertTrue(shelf.waitForExistence(timeout: 15), "Cookbooks did not open.")
+            if sidebar == "put away" {
+                shell.sidebarToggle.tap()
+            }
+            XCTAssertTrue(shell.waitUntil(10) { shell.sidebarShows == (sidebar == "open") }, "The sidebar is not \(sidebar).")
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            shell.text("Weeknights").firstMatchTap()
+            let contents = shell.element("cookbookContentsIndex")
+            XCTAssertTrue(contents.waitForExistence(timeout: 15) && shell.waitUntil(5) { !shell.sidebarShows }, "The cookbook did not take the whole window.")
+            shell.edgeSwipe()
+            XCTAssertTrue(shell.waitUntil(15) { !contents.exists && shelf.exists }, "With the sidebar \(sidebar), an edge swipe did not go back.")
+            // Long enough for a sidebar that comes back late to be seen.
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            XCTAssertEqual(shell.sidebarShows, sidebar == "open", "Going back did not leave the sidebar \(sidebar).")
+        }
+    }
+
     /// A recipe found in Search goes back to the results (#225: the page had no back button and no swipe).
     func testARecipeFoundInSearchGoesBackToTheResults() {
         openApp()
