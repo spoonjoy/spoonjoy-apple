@@ -73,10 +73,14 @@ class OuroUIPinTest < Minitest::Test
     end
   end
 
+  def test_a_pin_in_a_comment_is_not_read
+    assert_equal "v1.22.0", OuroUIPin.ref(%(// .package(url: "#{OuroUIPin::URL}", exact: "0.4.0")\n#{package(%(exact: "1.22.0"))}))
+  end
+
   # An empty ref would check out main, so a version nobody can read stops the build.
   def test_a_version_that_cannot_be_read_stops_the_phone_checks
     CALLERS.each_key do |name|
-      [package(%(branch: "main")), "let package = 1", "", nil].each do |package_swift|
+      [package(%(branch: "main")), package(%(exact: "1.0.0")) * 2, "let package = 1", "", nil].each do |package_swift|
         passed, handed_on, said = read_version(name, package_swift)
         refute passed, "#{name} with #{package_swift.inspect}"
         assert_empty handed_on
@@ -96,9 +100,20 @@ class OuroUIPinTest < Minitest::Test
       assert_equal({ "contents" => "read" }, call.fetch("permissions"), "main's workflow could use any access given here")
       refute call.key?("secrets"), name
       assert_equal "${{ steps.kit.outputs.ref }}", jobs.dig(reads, "outputs", "kit")
-      tested = jobs.dig(reads, "steps").find { |step| step.dig("with", "path") == "tested" }
+      steps = jobs.dig(reads, "steps")
+      tested = steps.find { |step| step.dig("with", "path") == "tested" }
+      # A read that's skipped or allowed to fail hands on an empty ref.
+      reading = steps.last(3)
+      assert_equal "kit", reading.last["id"], name
+      reading.each do |step|
+        refute step.key?("continue-on-error"), "#{name}: #{step["name"]}"
+        assert_equal call["if"]&.sub("needs.#{reads}.outputs", "steps.select.outputs"), step["if"], "#{name}: read whenever the phones run"
+      end
       app = call.dig("with", "app-ref")[/outputs\.(\w+)/, 1]
-      assert_equal jobs.dig(reads, "outputs", app), tested.dig("with", "ref"), "the version of the commit the phones test"
+      commit = jobs.dig(reads, "outputs", app)
+      # Main's workflow needs scripts an old build's version lacks, so a rollback runs today's.
+      commit = commit.sub("${{ ", "${{ inputs.allow_rollback && github.sha || ") if name == "testflight.yml"
+      assert_equal commit, tested.dig("with", "ref"), "the version of the commit the phones test"
     end
   end
 end
