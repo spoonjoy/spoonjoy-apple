@@ -44,15 +44,16 @@ struct OrganizerStoreTests {
 
     // MARK: A saved change this build can't read (docs/statecharts/sync-drain/UnreadableChange.tla)
 
-    /// The saved queue of a phone whose newer build organized Tom yum, then toast, then Tom yum again.
-    private static func savedQueue(in directory: URL) throws -> URL {
+    /// The saved queue of a phone whose newer build organized Tom yum, then toast, then Tom yum again, after any change
+    /// `ahead` of them.
+    private static func savedQueue(in directory: URL, ahead: [NativeQueuedMutation] = []) throws -> URL {
         let file = directory.appendingPathComponent("sync.json")
         func organize(_ recipeID: String, _ id: String) throws -> NativeQueuedMutation {
             try .recipeOrganize(recipeID: recipeID, clientMutationID: id, change: RecipeOrganizerChange(added: [KitchenOrganizersTests.weeknight], removed: []), createdAt: "2026-12-26T00:00:00.000Z")
         }
         try JSONFileStore<NativeSyncSnapshot>(fileURL: file).save(NativeSyncSnapshot(
             accountID: "chef_ari", environment: .production, checkpoint: nil,
-            queue: try NativeMutationQueue(mutations: [
+            queue: try NativeMutationQueue(mutations: ahead + [
                 RecipeOrganizeSendTests.unreadable(organize("tom-yum", "cm_unreadable")), organize("toast", "cm_toast"), organize("tom-yum", "cm_later"),
             ])
         ))
@@ -60,9 +61,9 @@ struct OrganizerStoreTests {
     }
 
     /// Opens the app on what is saved in `directory`, and waits for its first sync.
-    private static func launch(_ directory: URL, _ file: URL, online: Bool = true) async throws -> (NativeLiveAppStore, OrganizerSyncTransport) {
+    private static func launch(_ directory: URL, _ file: URL, online: Bool = true, turningDown: String? = nil) async throws -> (NativeLiveAppStore, OrganizerSyncTransport) {
         let transport = try OrganizerSyncTransport(
-            recipes: [curry, Recipe.cookSyncFixture(id: "toast")], answers: [], server: OrganizerServer(states: [KitchenOrganizersTests.kitchen]), online: online
+            recipes: [curry, Recipe.cookSyncFixture(id: "toast")], answers: [], server: OrganizerServer(states: [KitchenOrganizersTests.kitchen]), online: online, turningDown: turningDown
         )
         let store = try await store(directory, transport, FileBackedNativeSyncStore(fileURL: file))
         await store.bootstrap()
@@ -114,6 +115,24 @@ struct OrganizerStoreTests {
         try await store.discardQueuedMutation(clientMutationID: "cm_unreadable")
         #expect(store.bootstrapState.contentState.recipeEditorConflict(for: "tom-yum") == nil)
         #expect(try await FileBackedNativeSyncStore(fileURL: file).loadQueue().mutations.map(\.clientMutationID) == ["cm_later"])
+    }
+
+    @Test("behind another held change to its recipe, it still offers Discard once that one is discarded")
+    func unreadableChangeBehindAnotherHeldChange() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = try Self.savedQueue(in: directory, ahead: [.recipeUpdate(
+            recipeID: "tom-yum", clientMutationID: "cm_ahead", title: "Tom yum goong", description: nil, servings: nil, createdAt: "2026-12-25T00:00:00.000Z"
+        )])
+
+        // The sync never reaches the unreadable change: the one ahead of it on the same recipe is held first.
+        let (store, _) = try await Self.launch(directory, file, turningDown: "cm_ahead")
+        #expect(store.bootstrapState.contentState.syncConflicts.map(\.clientMutationID) == ["cm_ahead", "cm_unreadable"])
+        #expect(store.bootstrapState.contentState.recipeEditorConflict(for: "tom-yum")?.message == "The server said no.")
+        try await store.discardQueuedMutation(clientMutationID: "cm_ahead")
+        #expect(store.bootstrapState.contentState.recipeEditorConflict(for: "tom-yum")?.message == Self.unreadableMessage)
+        try await store.discardQueuedMutation(clientMutationID: "cm_unreadable")
+        #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
     }
 
     @Test("discarded while a sync runs, it isn't something to review when that sync ends")
@@ -173,18 +192,20 @@ struct OrganizerStoreTests {
 }
 
 /// Syncs `recipes`, and answers a read of the names with each of `answers` in turn, then with nothing new. It takes every
-/// change, or sends it to `server` the way the app does. Not `online`, nothing gets through.
+/// change but `turningDown`, or sends it to `server` the way the app does. Not `online`, nothing gets through.
 private actor OrganizerSyncTransport: NativeSyncTransport {
     private let data: NativeSyncData
     private var answers: [KitchenOrganizersAnswer]
     private let sender: URLSessionNativeSyncTransport?
     private let online: Bool
+    private let turningDown: String?
     private var before: [String: @Sendable () async -> Void] = [:]
     private(set) var sent: [String] = []
 
-    init(recipes: [Recipe], answers: [KitchenOrganizersAnswer], server: OrganizerServer? = nil, online: Bool = true) throws {
+    init(recipes: [Recipe], answers: [KitchenOrganizersAnswer], server: OrganizerServer? = nil, online: Bool = true, turningDown: String? = nil) throws {
         self.answers = answers
         self.online = online
+        self.turningDown = turningDown
         sender = server.map { URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: $0)) }
         data = NativeSyncData(
             freshness: NativeSyncFreshness(
@@ -212,6 +233,9 @@ private actor OrganizerSyncTransport: NativeSyncTransport {
 
     func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
         await before[mutation.clientMutationID]?()
+        guard mutation.clientMutationID != turningDown else {
+            return .conflict(kind: .validation, serverRevision: nil, message: "The server said no.")
+        }
         let result = try await sender?.send(mutation, configuration: configuration) ?? .success(serverRevision: nil)
         if case .success = result {
             sent.append(mutation.clientMutationID)
