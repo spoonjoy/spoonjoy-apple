@@ -281,7 +281,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SPOONJOY_LOCAL_MAC: ${{ vars.SPOONJOY_LOCAL_MAC }}
-        run: ruby scripts/pick-mac-runner.rb
+        run: printf "mac=local\nswift=local\n" >> "$GITHUB_OUTPUT"
 
   app-bundle:
     name: App bundle
