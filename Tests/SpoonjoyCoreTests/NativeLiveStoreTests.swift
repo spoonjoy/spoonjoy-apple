@@ -7646,6 +7646,7 @@ private extension NativeLiveStoreTests {
             URLSessionAPITransport(authenticationRefresher: refresher)
         },
         settingsSurfaceFetch: NativeSettingsSurfaceFetchOperation? = nil,
+        savedRecipesFetch: NativeSavedRecipesFetchOperation? = nil,
         stagedMediaDirectory: NativeStagedMediaDirectory? = nil,
         shoppingEntityIndexPurge: @escaping NativeShoppingEntityIndexPurgeOperation = { _ in },
         spoonEntityIndexPurge: @escaping NativeSpoonEntityIndexPurgeOperation = { _ in },
@@ -7673,6 +7674,7 @@ private extension NativeLiveStoreTests {
             fixtureFallbackPolicy: fixtureFallbackPolicy,
             recipeEditorAPITransport: recipeEditorAPITransport,
             settingsSurfaceFetch: settingsSurfaceFetch,
+            savedRecipesFetch: savedRecipesFetch,
             stagedMediaDirectory: stagedMediaDirectory,
             shoppingEntityIndexPurge: shoppingEntityIndexPurge,
             spoonEntityIndexPurge: spoonEntityIndexPurge,
@@ -9277,6 +9279,176 @@ extension NativeLiveStoreTests {
             #expect(liveStore.bootstrapState.contentState.searchSurfaceSnapshots.map(\.query) == expected)
 
             #expect(persistedRecords.first?.id == recipeRecord.id)
+        }
+    }
+}
+
+/// Gives the next answer each time Saved is asked for, and remembers the version it was asked about.
+private actor SavedAnswers {
+    private var answers: [@Sendable () async throws -> SavedRecipesAnswer] = []
+    private(set) var versions: [String?] = []
+
+    func then(_ answer: @escaping @Sendable () async throws -> SavedRecipesAnswer) {
+        answers.append(answer)
+    }
+
+    func answer(_ version: String?) async throws -> SavedRecipesAnswer {
+        versions.append(version)
+        guard !answers.isEmpty else {
+            throw URLError(.notConnectedToInternet)
+        }
+        return try await answers.removeFirst()()
+    }
+}
+
+extension NativeLiveStoreTests {
+    private static func saved(_ version: String, _ ids: String...) throws -> SavedRecipes {
+        SavedRecipes(version: version, recipes: try ids.map { SavedRecipe(summary: try SavedRecipesTests.summary($0), inSaved: true) })
+    }
+
+    /// A signed-in kitchen holding the cook's own pasta and someone else's soup, whose Saved comes from `answers`.
+    @MainActor
+    private static func savingStore(
+        in directory: URL,
+        syncStore: InMemoryNativeSyncStore,
+        answers: SavedAnswers,
+        telemetry: NativeTelemetryRecorder = NativeTelemetryRecorder()
+    ) async throws -> NativeLiveAppStore {
+        let syncData = try sampleSyncData(recipe: sampleRecipe(id: "pasta", title: "Pasta"), shoppingItem: nil, accountID: "chef_ari")
+        return liveStore(
+            directory: directory,
+            vault: try await signedInVault(accountID: "chef_ari"),
+            syncStore: syncStore,
+            transport: ScriptedLiveStoreSyncTransport(bootstraps: [.result(.syncData(syncData))]),
+            recipeEditorAPITransport: { refresher in
+                RecordingSettingsActionAPITransport(refresher: refresher, recorder: SettingsActionAPITransportRecorder())
+            },
+            savedRecipesFetch: { _, version in try await answers.answer(version) },
+            nativeTelemetryReport: { event, configuration in await telemetry.record(event, configuration: configuration) }
+        )
+    }
+
+    @MainActor
+    private static func savedTitles(_ store: NativeLiveAppStore) -> [String]? {
+        store.bootstrapState.contentState.savedRecipes?.recipes.map(\.summary.title)
+    }
+
+    @MainActor
+    @Test("each sync reads Saved, keeps the last list while the server can't answer, and drops it on a server without one")
+    func savedRecipesFollowTheServer() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let answers = SavedAnswers()
+            let telemetry = NativeTelemetryRecorder()
+            let store = try await Self.savingStore(
+                in: directory,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                answers: answers,
+                telemetry: telemetry
+            )
+            let list = try Self.saved("v1", "tart", "soup")
+
+            await answers.then { .list(list) }
+            await store.bootstrap()
+            #expect(Self.savedTitles(store) == ["tart", "soup"])
+            #expect(store.bootstrapState.contentState.savedRecipesCatalog.rows.map(\.id) == ["tart", "soup"])
+
+            await answers.then { .unchanged }
+            await store.bootstrap()
+            #expect(Self.savedTitles(store) == ["tart", "soup"])
+
+            await answers.then { throw URLError(.notConnectedToInternet) }
+            await store.bootstrap()
+            await answers.then { throw APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry) }
+            await store.bootstrap()
+            #expect(Self.savedTitles(store) == ["tart", "soup"])
+            #expect(await telemetry.recordedEvents().filter { $0.stage == "savedRecipes" }.isEmpty, "being offline is no news")
+
+            await answers.then { throw APITransportError(kind: .apiError, requestID: "req_saved", statusCode: 500, apiError: nil, retryDecision: .doNotRetry) }
+            await store.bootstrap()
+            #expect(Self.savedTitles(store) == ["tart", "soup"])
+            let failures = await telemetry.recordedEvents().filter { $0.stage == "savedRecipes" }
+            #expect(failures.map(\.name) == [.syncFailed])
+            #expect(failures.first?.requestID == "req_saved")
+
+            await answers.then { .unavailable }
+            await store.bootstrap()
+            #expect(store.bootstrapState.contentState.savedRecipes == nil)
+            #expect(await answers.versions == [nil, "v1", "v1", "v1", "v1", "v1"])
+        }
+    }
+
+    @MainActor
+    @Test("a recipe saved online shows in Saved even when the list can't be read again")
+    func onlineSaveShowsAtOnce() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let answers = SavedAnswers()
+            let store = try await Self.savingStore(
+                in: directory,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                answers: answers
+            )
+            let list = try Self.saved("v1", "tart")
+            await answers.then { .list(list) }
+            await store.bootstrap()
+
+            await answers.then { throw URLError(.notConnectedToInternet) }
+            try await store.executeRecipeEditorRequest(
+                try SavedRecipesRequests.keep(recipeID: "soup", clientMutationID: "a"),
+                making: .savedRecipeKeep(recipe: try SavedRecipesTests.summary("soup"), clientMutationID: "a", createdAt: SavedRecipesTests.at)
+            )
+            #expect(Self.savedTitles(store) == ["soup", "tart"])
+        }
+    }
+
+    @MainActor
+    @Test("a save the server takes while Saved is being read isn't lost to the older answer")
+    func saveDuringTheRead() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let answers = SavedAnswers()
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let store = try await Self.savingStore(in: directory, syncStore: syncStore, answers: answers)
+            let list = try Self.saved("v1", "tart")
+            await answers.then { .list(list) }
+            await store.bootstrap()
+
+            let older = try Self.saved("v2", "tart", "stew")
+            let keep = NativeQueuedMutation.savedRecipeKeep(recipe: try SavedRecipesTests.summary("soup"), clientMutationID: "a", createdAt: SavedRecipesTests.at)
+            await answers.then {
+                try await store.recordSentChanges([keep])
+                return .list(older)
+            }
+            await store.bootstrap()
+            #expect(Self.savedTitles(store) == ["soup", "tart"])
+        }
+    }
+
+    @MainActor
+    @Test("only someone else's recipe can be kept in Saved, and only once the server has a Saved")
+    func whichRecipesCanBeKept() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let answers = SavedAnswers()
+            let store = try await Self.savingStore(
+                in: directory,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                answers: answers
+            )
+            let own = Self.sampleRecipe(id: "pasta", title: "Pasta")
+            func others(_ id: String) -> Recipe {
+                Recipe(
+                    id: id, title: id, description: nil, servings: nil,
+                    chef: ChefSummary(id: "chef_jules", username: "jules"), coverImageURL: nil, coverProvenanceLabel: nil, coverSourceType: nil, coverVariant: nil,
+                    href: own.href, canonicalURL: own.canonicalURL, attribution: own.attribution,
+                    createdAt: own.createdAt, updatedAt: own.updatedAt, steps: [], cookbooks: []
+                )
+            }
+            #expect(store.bootstrapState.contentState.inSaved(others("soup")) == nil)
+
+            let list = try Self.saved("v1", "soup")
+            await answers.then { .list(list) }
+            await store.bootstrap()
+            #expect(store.bootstrapState.contentState.inSaved(others("soup")) == true)
+            #expect(store.bootstrapState.contentState.inSaved(others("stew")) == false)
+            #expect(store.bootstrapState.contentState.inSaved(own) == nil)
         }
     }
 }
