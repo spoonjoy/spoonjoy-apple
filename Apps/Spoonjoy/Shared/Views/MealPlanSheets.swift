@@ -35,6 +35,11 @@ final class MealPlanner {
     }
 }
 
+extension EnvironmentValues {
+    /// False once the server has said it has no meal planner: then nothing offers to plan a meal.
+    @Entry var serverHasMealPlanner = true
+}
+
 extension View {
     /// Plans and moves meals over this view, for the Plan page and a recipe's own page.
     func mealPlanSheets(

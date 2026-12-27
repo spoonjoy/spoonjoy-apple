@@ -56,6 +56,7 @@ struct MealPlanView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.spoonjoyCompactNavigation) private var usesCompactNavigation
+    @Environment(\.serverHasMealPlanner) private var serverHasMealPlanner
 
     var body: some View {
         let week = contentState.mealPlanWeek(showing: showing, today: today)
@@ -65,7 +66,7 @@ struct MealPlanView: View {
                 KitchenTableHeader(title: "Plan", hidesTitleInCompactNavigation: true) { EmptyView() }
             }
             // With no planner on the server there is no week to show, only meals that were planned here before it was known.
-            let showsWeek = canPlan || week.schedule.contains { !$0.meals.isEmpty }
+            let showsWeek = serverHasMealPlanner || week.schedule.contains { !$0.meals.isEmpty }
             if showsWeek {
                 weekBar(week)
             }
@@ -77,10 +78,10 @@ struct MealPlanView: View {
                 if case .failed(let message) = shopOutcome {
                     problem(message)
                 }
-                if !week.isRead || !canPlan {
+                if !week.isRead || !serverHasMealPlanner {
                     readState(week)
                 }
-                if canPlan {
+                if serverHasMealPlanner {
                     shopping(week)
                 }
             }
@@ -110,6 +111,10 @@ struct MealPlanView: View {
         .onChange(of: week.shopping) { _, shopping in
             // The result stands for as long as it is the last thing that happened.
             if case .offer = shopping, case .sent = shopTrip?.outcome { shopTrip = nil }
+        }
+        .onChange(of: serverHasMealPlanner) { _, hasPlanner in
+            // A sync found that the server has a planner now; the week on screen may still be unread.
+            if hasPlanner { Task { await read(week.days) } }
         }
         .onChange(of: shopOutcome) { _, outcome in
             switch outcome {
@@ -148,10 +153,6 @@ struct MealPlanView: View {
         } message: { meal in
             Text(meal.removalQuestion ?? "")
         }
-    }
-
-    private var canPlan: Bool {
-        readFailure != .noPlanner
     }
 
     private var isWide: Bool {
@@ -204,18 +205,18 @@ struct MealPlanView: View {
 
     @ViewBuilder private func readState(_ week: MealPlanWeek) -> some View {
         switch readFailure {
-        case .offline:
-            quietLine("Connect to see this week", systemImage: "wifi.slash")
-        case .noPlanner:
+        case _ where !serverHasMealPlanner:
             quietLine(MealPlanReadFailure.noPlanner.message, systemImage: "calendar")
                 .accessibilityIdentifier("plan.noPlanner")
+        case .offline:
+            quietLine("Connect to see this week", systemImage: "wifi.slash")
         case .failed, .signedOut:
             VStack(alignment: .leading, spacing: 4) {
                 problem("Couldn't get this week.")
                 Button("Try again") { Task { await read(week.days) } }
                     .buttonStyle(.ouro(.outline, tone: .secondary))
             }
-        case nil:
+        case .noPlanner, nil:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Getting this week")
@@ -358,7 +359,7 @@ struct MealPlanView: View {
             ForEach(day.meals) { meal in
                 row(meal)
             }
-            if canPlan {
+            if serverHasMealPlanner {
                 Button { planner.sheet = .add(day.day) } label: {
                     Label("Plan a meal", systemImage: "plus")
                         .font(KitchenTableTheme.control)
@@ -534,13 +535,9 @@ struct MealPlanView: View {
     }
 
     private func read(_ days: MealPlanDays) async {
-        if canPlan {
-            // A server without a planner is asked again, but the page doesn't blink back to an empty week meanwhile.
-            readFailure = nil
-        }
+        readFailure = nil
         do {
             try await actions.refresh(days)
-            readFailure = nil
         } catch {
             guard !Task.isCancelled else {
                 return

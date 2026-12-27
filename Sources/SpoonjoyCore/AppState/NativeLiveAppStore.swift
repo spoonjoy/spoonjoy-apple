@@ -1870,6 +1870,9 @@ public final class NativeLiveAppStore: ObservableObject {
     @Published public private(set) var bootstrapState: NativeAppBootstrapState
     @Published public private(set) var restoredRoute: AppRoute?
     @Published public private(set) var shoppingMutationFeedback: ShoppingMutationFeedback?
+    /// False once the server has said it has no meal planner, until it answers with a plan. Every sync asks again. A
+    /// store has one server for life, so on another server nothing is known yet.
+    @Published public private(set) var serverHasMealPlanner = true
 
     private let dependencies: NativeLiveAppStoreDependencies
     private var configuration: APIClientConfiguration
@@ -2655,16 +2658,21 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
         let session = try await dependencies.authSessionRepository.validSession()
-        try await MealPlanSync(
-            store: dependencies.syncStore,
-            transport: mealPlanTransport(NativeAuthSessionAPIRefresher(
-                authSessionRepository: dependencies.authSessionRepository,
-                baseURL: dependencies.configuration.baseURL
-            )),
-            configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken),
-            accountID: accountID,
-            environment: cacheEnvironment
-        ).refresh(today: MealPlanDay(dependencies.now(), in: .current), showing: shown)
+        do {
+            try await MealPlanSync(
+                store: dependencies.syncStore,
+                transport: mealPlanTransport(NativeAuthSessionAPIRefresher(
+                    authSessionRepository: dependencies.authSessionRepository,
+                    baseURL: dependencies.configuration.baseURL
+                )),
+                configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken),
+                accountID: accountID,
+                environment: cacheEnvironment
+            ).refresh(today: MealPlanDay(dependencies.now(), in: .current), showing: shown)
+        } catch {
+            if serverHasMealPlanner, MealPlanReadFailure(error) == .noPlanner { serverHasMealPlanner = false }
+            throw error
+        }
         var snapshot: NativeSyncSnapshot
         var queuedBefore: [NativeQueuedMutation]
         repeat {
@@ -2674,6 +2682,7 @@ public final class NativeLiveAppStore: ObservableObject {
         } while queuedBefore != currentContentState.queuedMutations
         // Someone may have signed out while the server answered.
         if snapshot.accountID == trustedAccountID(for: currentContentState.authSessionState) {
+            if !serverHasMealPlanner { serverHasMealPlanner = true }
             apply(stateMatchingCurrentSeverity(with: currentContentState.copy(mealPlan: MealPlanSync.shownPlan(in: snapshot))))
         }
     }
