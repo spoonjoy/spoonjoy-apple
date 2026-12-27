@@ -53,11 +53,11 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "runner.environment == 'self-hosted'", local["if"]
   end
 
-  # A skipped job skips every job downstream whose if has no status function, so a Mac runner job skipped on pull
-  # requests skipped all the optional jobs behind App bundle.
+  # A skipped job skips every job downstream whose if has no status function, and TestFlight needs the
+  # release note behind App bundle.
   def test_the_mac_runner_job_never_skips
     job = native.fetch("jobs").fetch("mac-runner")
-    refute job.key?("if"), "Mac runner must not skip, or the optional jobs behind App bundle skip with it"
+    refute job.key?("if"), "Mac runner must not skip, or the release note TestFlight needs skips with it"
     assert_equal "ubuntu-24.04", job.fetch("runs-on")
     assert_equal true, job.fetch("steps").last.fetch("continue-on-error"), "a failed pick falls back to hosted"
   end

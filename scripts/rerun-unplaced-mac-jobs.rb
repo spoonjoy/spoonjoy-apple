@@ -17,8 +17,8 @@
 # With --sweep (after every Native run, same workflow) it also catches a job GitHub neither places nor cancels: on
 # 2026-11-24 #460's Reins journeys sat queued with no runner for over an hour while other macos-26 jobs were placed. A
 # pull request's Native run whose required macOS job has been queued for a runner over STUCK_MINUTES, while fewer than
-# HOSTED_MAC_CAP hosted macOS jobs run, is cancelled and its failed jobs rerun. The optional checks wait hours for
-# their lanes, and GitHub counts that wait in started_at, so they can't be told from stuck ones and are never
+# HOSTED_MAC_CAP hosted macOS jobs run, is cancelled and its failed jobs rerun. The optional checks on main wait hours
+# for their lane, and GitHub counts that wait in started_at, so they can't be told from stuck ones and are never
 # restarted: no merge waits on them. A stuck merge-queue run is left alone too, because cancelling it would drop its
 # pull request from the queue. A Native run whose pull request is closed, or has a newer commit, is cancelled:
 # GitHub runs no pull_request workflow for a conflicted pull request, closing included, so neither pr-closed.yml nor

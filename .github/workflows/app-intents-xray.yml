@@ -1,7 +1,7 @@
 name: App Intents X-ray
 
-# Ouro AX's X-ray (ourostack/ouro-ui-apple, the version Package.swift pins): the behaviour stage, then the metadata stage,
-# which holds what Xcode compiled to config/xray-expected.json.
+# Ouro AX's X-ray (ourostack/ouro-ui-apple, the version Package.swift pins): the metadata stage, which holds what Xcode
+# compiled to config/xray-expected.json, then the behaviour stage.
 on:
   # main runs this from after-testflight.yml, once TestFlight has had the runners.
   workflow_call:
@@ -32,6 +32,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/select-xcode
       - name: Build the iOS app, and the X-ray at the version Package.swift pins
+        id: build
         run: |
           set -euo pipefail
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
@@ -40,12 +41,40 @@ jobs:
           swift package resolve
           swift build -c release --package-path .build/checkouts/ouro-ui-apple --product ouro-ax-xray
           swift build -c release --package-path .build/checkouts/ouro-ui-apple --product ouro-ax-skills
+      # The source bundle, strict, so a warning (a tool named by its type) fails here.
+      - name: Lint the Siri AI app skills
+        run: .build/checkouts/ouro-ui-apple/.build/release/ouro-ax-skills lint Apps/Spoonjoy/Shared/Skills.skillsbundle --strict
+      - name: X-ray metadata stage, held to config/xray-expected.json
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # Only the app's own metadata, Info.plist and skills bundles: the report is about those.
+          app="$RUNNER_TEMP/dd/Build/Products/BootstrapDebug-iphonesimulator/Spoonjoy.app"
+          out="$RUNNER_TEMP/xray-input/Spoonjoy.app"
+          mkdir -p "$out"
+          cp "$app/Info.plist" "$out/"
+          cp -R "$app/Metadata.appintents" "$out/"
+          (cd "$app" && find . -name '*.skillsbundle' -type d -prune -exec rsync -R -a {} "$out/" \;)
+          .build/checkouts/ouro-ui-apple/.build/release/ouro-ax-xray --app "$out" \
+            --name Spoonjoy --commit "${GITHUB_SHA::7}" --out "$RUNNER_TEMP/xray-report" --format text
+          ruby scripts/check-xray.rb "$RUNNER_TEMP/xray-report/report.json"
+      - name: Upload the metadata report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: app-intents-xray-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/xray-report
+          if-no-files-found: ignore
+      # The behaviour stage can hang until the job's time limit, so it comes last; a failed metadata stage doesn't stop it.
       - name: Create a disposable QA chef and its kitchen
+        id: chef
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           set -euo pipefail
           scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/xray-secrets/accounts.json"
           scripts/xray-qa-kitchen.sh --accounts "$RUNNER_TEMP/xray-secrets/accounts.json" --vault "$RUNNER_TEMP/xray-secrets/debug-auth-session.json"
       - name: X-ray behaviour stage (signed in to QA, disposable)
+        if: ${{ !cancelled() && steps.chef.outcome == 'success' }}
         run: |
           set -euo pipefail
           cd .build/checkouts/ouro-ui-apple
@@ -83,29 +112,4 @@ jobs:
         with:
           name: app-intents-xray-behaviour-${{ github.sha }}
           path: ${{ runner.temp }}/xray-behaviour
-          if-no-files-found: ignore
-      # The source bundle, strict, so a warning (a tool named by its type) fails here.
-      - name: Lint the Siri AI app skills
-        if: ${{ !cancelled() }}
-        run: .build/checkouts/ouro-ui-apple/.build/release/ouro-ax-skills lint Apps/Spoonjoy/Shared/Skills.skillsbundle --strict
-      - name: X-ray metadata stage, held to config/xray-expected.json
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          # Only the app's own metadata, Info.plist and skills bundles: the report is about those.
-          app="$RUNNER_TEMP/dd/Build/Products/BootstrapDebug-iphonesimulator/Spoonjoy.app"
-          out="$RUNNER_TEMP/xray-input/Spoonjoy.app"
-          mkdir -p "$out"
-          cp "$app/Info.plist" "$out/"
-          cp -R "$app/Metadata.appintents" "$out/"
-          (cd "$app" && find . -name '*.skillsbundle' -type d -prune -exec rsync -R -a {} "$out/" \;)
-          .build/checkouts/ouro-ui-apple/.build/release/ouro-ax-xray --app "$out" \
-            --name Spoonjoy --commit "${GITHUB_SHA::7}" --out "$RUNNER_TEMP/xray-report" --format text
-          ruby scripts/check-xray.rb "$RUNNER_TEMP/xray-report/report.json"
-      - name: Upload the metadata report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: app-intents-xray-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/xray-report
           if-no-files-found: ignore
