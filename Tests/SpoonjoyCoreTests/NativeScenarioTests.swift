@@ -824,6 +824,7 @@ struct NativeScenarioTests {
         let settingsEntitiesPath = "Apps/Spoonjoy/Shared/Native/SpoonjoySettingsEntities.swift"
         let spotlightPath = "Apps/Spoonjoy/Shared/Native/SpoonjoySpotlightIndexer.swift"
         let appTokenVaultPath = "Apps/Spoonjoy/Shared/Native/SpoonjoyAppTokenVault.swift"
+        let deviceBridgePath = "Apps/Spoonjoy/Shared/Native/NotificationAPNsDeviceBridge.swift"
         let rootViewPath = "Apps/Spoonjoy/Shared/AppShell/SpoonjoyRootView.swift"
         let platformNavigationPath = "Apps/Spoonjoy/Shared/AppShell/PlatformNavigationView.swift"
         let appIntentsSource = SourceContractText.withoutParameterDescriptions(try readRepoFile(appIntentsPath))
@@ -1054,7 +1055,7 @@ struct NativeScenarioTests {
         #expect(platformNavigationSource.contains("indexer.replaceAll("))
         #expect(platformNavigationSource.contains("spotlightIndexIdentity"))
 
-        try assertSwiftSourcesTypecheck([appEntitiesPath, shoppingEntitiesPath, spoonEntitiesPath, captureDraftEntitiesPath, chefProfileEntitiesPath, settingsEntitiesPath, cookSessionPath, cookStepEntityPath, appIntentsPath, generatedActionsPath, spotlightPath, appTokenVaultPath])
+        try assertSwiftSourcesTypecheck([appEntitiesPath, shoppingEntitiesPath, spoonEntitiesPath, captureDraftEntitiesPath, chefProfileEntitiesPath, settingsEntitiesPath, cookSessionPath, cookStepEntityPath, appIntentsPath, generatedActionsPath, spotlightPath, appTokenVaultPath, deviceBridgePath])
         try assertSwiftSourcesTypecheck([
             appEntitiesPath,
             shoppingEntitiesPath,
@@ -1067,7 +1068,8 @@ struct NativeScenarioTests {
             appIntentsPath,
             generatedActionsPath,
             spotlightPath,
-            appTokenVaultPath
+            appTokenVaultPath,
+            deviceBridgePath
         ])
     }
 

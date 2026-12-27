@@ -172,6 +172,8 @@ public struct NativeLiveAppStoreDependencies {
     public static let standardCookSessionPushDelay: Duration = .milliseconds(800)
     /// The features the server has switched off (`NativeKillSwitchCenter.current`), read each time a feature starts.
     public let killSwitches: @Sendable () -> NativeKillSwitches
+    /// This device's registration with Apple, shared by every store in the app. Nil where there is no device to register.
+    public let deviceNotifications: NativeDeviceNotifications?
     public let now: @Sendable () -> Date
 
     public init(
@@ -202,6 +204,7 @@ public struct NativeLiveAppStoreDependencies {
         },
         cookSessionPushDelay: Duration = NativeLiveAppStoreDependencies.standardCookSessionPushDelay,
         killSwitches: @escaping @Sendable () -> NativeKillSwitches = { .allOn },
+        deviceNotifications: NativeDeviceNotifications? = nil,
         now: @escaping @Sendable () -> Date
     ) {
         self.authSessionRepository = authSessionRepository
@@ -227,6 +230,7 @@ public struct NativeLiveAppStoreDependencies {
         self.cookSessionClient = cookSessionClient
         self.cookSessionPushDelay = cookSessionPushDelay
         self.killSwitches = killSwitches
+        self.deviceNotifications = deviceNotifications
         self.now = now
     }
 }
@@ -1907,6 +1911,8 @@ public final class NativeLiveAppStore: ObservableObject {
     private var deviceTurningOn: String?
     /// How many times notifications were turned off for this device, so a renewal can tell that it was overtaken.
     private var deviceStopCount = 0
+    /// The device registration a sync started, while it runs. Nothing waits for it: Apple can take seconds to answer.
+    private(set) var deviceRenewal: Task<Void, Never>?
     /// Apple's token can arrive while signing out, and must not register the device again.
     private var isSigningOut = false
     @TaskLocal private static var syncPassAuthGeneration: Int?
@@ -1953,6 +1959,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 }
             } while queueVersion != versionAtStart
             activeSync = nil
+            renewDeviceNotificationsIfNeeded()
         }
         activeSync = task
         return task
@@ -2922,7 +2929,11 @@ public final class NativeLiveAppStore: ObservableObject {
         guard try await submitDeviceNotifications(plan), generation == authGeneration else {
             return
         }
-        deviceStopCount += change.isOn ? 0 : 1
+        if change.isOn {
+            dependencies.deviceNotifications?.markUpToDate()
+        } else {
+            deviceStopCount += 1
+        }
         // The change is made, so a failed cache write must not report it as failed.
         try? rememberDeviceNotifications(change)
     }
@@ -2942,22 +2953,46 @@ public final class NativeLiveAppStore: ObservableObject {
         return true
     }
 
-    /// Registers this device again if notifications are on for it. Call it once per launch: Apple can change a device's
-    /// token at any time, and an old token gets nothing.
-    public func renewDeviceNotifications(_ registration: @MainActor () async throws -> NotificationAPNsAction) async {
-        guard deviceNotifications?.connectivity == .online, let action = try? await registration(),
+    /// Runs after every sync, and registers this device again once per launch, because Apple can change its token at any
+    /// time, and once after each sign-in, because signing out made it turn notifications away. A try that fails goes
+    /// again after the next sync.
+    private func renewDeviceNotificationsIfNeeded() {
+        guard let device = dependencies.deviceNotifications, !device.isUpToDate, deviceRenewal == nil,
+              deviceNotifications != nil else {
+            return
+        }
+        deviceRenewal = Task { @MainActor [self] in
+            let signOutCount = device.signOutCount
+            // Siri or another window may have signed out, and this store only finds out at its next sync.
+            let stored = try? await dependencies.authSessionRepository.restoreState()
+            let isStillSignedIn = stored.flatMap(trustedAccountID(for:)) == trustedAccountID(for: currentContentState.authSessionState)
+            let isDone = isStillSignedIn ? await renewDeviceNotifications(device.register) : false
+            deviceRenewal = nil
+            if signOutCount != device.signOutCount {
+                // Someone signed out meanwhile, and may have signed back in while this was in the way.
+                renewDeviceNotificationsIfNeeded()
+            } else if isDone {
+                device.markUpToDate()
+            }
+        }
+    }
+
+    /// Registers this device again if notifications are on for it. False when it should be tried again.
+    @discardableResult
+    func renewDeviceNotifications(_ registration: @MainActor () async throws -> NotificationAPNsAction) async -> Bool {
+        guard !isSigningOut, !sessionExpired, deviceNotifications?.connectivity == .online, let action = try? await registration(),
               // Asking Apple for the token takes a moment, and they may have been turned off meanwhile.
               !isSigningOut, let viewModel = deviceNotifications, let device = viewModel.apnsRegistration,
               let plan = try? viewModel.actionPlanner.plan(action) else {
-            return
+            return false
         }
         let stopCount = deviceStopCount
-        // If it fails, the next launch tries again.
-        _ = try? await submitDeviceNotifications(plan)
+        let answer = try? await submitDeviceNotifications(plan)
         // Turned off while this was sent: the server may have handled this one last, so tell it to stop again.
         if deviceStopCount != stopCount {
             await stopDeviceNotifications(deviceID: device.deviceID)
         }
+        return answer != nil
     }
 
     /// Nil when notifications are off for this device.

@@ -6,8 +6,16 @@ import SpoonjoyCore
 /// A Release build keeps the session in the keychain. A debug build keeps it where its launch environment says (a file
 /// by default), and Siri has to read it from there too: with a keychain vault of their own, the intents found no
 /// session in a debug build and answered as if the cook were signed out (Journeys run 43113155646).
+///
+/// Every sign-out goes through this vault, so this is where the device learns to stop taking notifications.
 enum SpoonjoyAppTokenVault {
     static func current(environment: [String: String] = ProcessInfo.processInfo.environment) -> any TokenVault {
+        SignOutReportingTokenVault(stored(environment: environment)) {
+            await NotificationAPNsDeviceBridge.deviceNotifications.signedOut()
+        }
+    }
+
+    private static func stored(environment: [String: String]) -> any TokenVault {
 #if DEBUG
         screenshotValidationVault(environment: environment) ?? debugVault(
             environment: environment,
