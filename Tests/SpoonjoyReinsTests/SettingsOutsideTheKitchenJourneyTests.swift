@@ -43,10 +43,13 @@ struct SettingsOutsideTheKitchenJourneyTests {
         try await app.journey.do("confirm", until: { $0.focus == "settings" && $0.state["accountStatus"] == "signedOut" })
         #expect(try await vault.loadSession() == nil, "the account has left this device")
         #expect(app.screen.state["rows"] == ["Sign In"], "there is nothing left to sign out of")
-        try await app.journey.do("closeSettings", until: { $0.focus == "signIn" })
+        try await app.journey.do("signIn", until: { $0.focus == "signIn" && $0.state["title"] == "Sign in" })
+        #expect(app.shell.page.openedURLs.map(\.lastPathComponent) == ["logout"], "Sign In opens no website")
 
         try await app.relaunch()
         try await app.journey.expect("signIn", describing: "the app stayed signed out after the relaunch")
+        try await app.journey.do("openSettings", until: { $0.focus == "settings" })
+        try await app.journey.do("signIn", until: { $0.focus == "signIn" })
     }
 
     @Test("after a first sync that failed, Settings signs the account out")
@@ -81,7 +84,18 @@ struct SettingsOutsideTheKitchenJourneyTests {
         }
     }
 
-    @Test("over the sign-in screen, a session the server ended can be signed out, and nothing else is offered")
+    @Test("after a first sync that failed with no connection, Settings says why Sign Out is off")
+    func saysWhySignOutIsOffWithNoConnection() async throws {
+        let offline = APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+        try await headless {
+            let app = try await launch(offline, vault: try FixtureTokenVault.signedIn())
+            try await app.journey.do("openSettings", until: { $0.focus == "settings" })
+            #expect(app.screen.state["disabled"] == ["Sign Out"])
+            #expect(app.screen.state["signOutOffReason"] == "Connect to the internet to sign out securely.")
+        }
+    }
+
+    @Test("over the sign-in screen, a session the server ended can be signed in again or signed out")
     func signsOutOfAnEndedSession() async throws {
         let vault = try FixtureTokenVault.signedIn()
         try await headless {
@@ -90,7 +104,7 @@ struct SettingsOutsideTheKitchenJourneyTests {
             #expect(try await vault.loadSession() != nil, "the ended session is still on this device")
             try await app.journey.do("openSettings", until: { $0.focus == "settings" })
             #expect(app.screen.state["accountStatus"] == "sessionEnded")
-            #expect(app.screen.state["rows"] == ["Sign Out"])
+            #expect(app.screen.state["rows"] == ["Sign In", "Sign Out"])
             try await signOut(app, vault: vault)
             #expect(!app.shell.content.isSessionExpired)
         }

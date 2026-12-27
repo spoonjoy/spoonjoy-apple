@@ -219,7 +219,7 @@ extension SpoonjoyReinsShell: ReinsDrivable {
         case .search(let query, let scope): searchNode(query: query, scope: scope)
         case .shoppingList: shoppingNode
         case .capture: captureNode
-        case .settings: settingsNode
+        case .settings: settingsNode(openSignIn: nil)
         case .chefs, .profile, .profileGraph: unmodelled("chefs")
         case .unknownLink: notFoundNode(route)
         }
