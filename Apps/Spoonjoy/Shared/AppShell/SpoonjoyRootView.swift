@@ -431,7 +431,7 @@ struct SpoonjoyRootView: View {
         }
     }
 
-    /// Signing in from a recipe a guest is reading brings their cook of it along; the sign-in screen brings nothing,
+    /// Signing in from a recipe a guest is reading or cooking brings their cook of it along; the sign-in screen brings nothing,
     /// since whoever signs in there need not be whoever was cooking.
     private func signedIn() async {
         guest.signingIn(from: guestPages.recipeSigningInFrom)
