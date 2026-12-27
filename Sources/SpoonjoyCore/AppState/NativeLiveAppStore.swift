@@ -244,17 +244,21 @@ public struct NativeQueuedMutationBatchResult: Equatable, Sendable {
     public let drainedClientMutationIDs: [String]
     public let remainingSubmittedClientMutationIDs: [String]
     public let submittedConflicts: [NativeSyncConflict]
+    /// What each submitted `planShop` the server took came to, by `clientMutationID`.
+    public let planShopAnswers: [String: MealPlanShopAnswer]
 
     public init(
         submittedClientMutationIDs: [String],
         drainedClientMutationIDs: [String],
         remainingSubmittedClientMutationIDs: [String],
-        submittedConflicts: [NativeSyncConflict]
+        submittedConflicts: [NativeSyncConflict],
+        planShopAnswers: [String: MealPlanShopAnswer] = [:]
     ) {
         self.submittedClientMutationIDs = submittedClientMutationIDs
         self.drainedClientMutationIDs = drainedClientMutationIDs
         self.remainingSubmittedClientMutationIDs = remainingSubmittedClientMutationIDs
         self.submittedConflicts = submittedConflicts
+        self.planShopAnswers = planShopAnswers
     }
 
     /// True when a submitted recipe edit is held because the recipe was changed elsewhere too. The recipe
@@ -1981,6 +1985,7 @@ public final class NativeLiveAppStore: ObservableObject {
     private var newMealsWaitForPlanRead = false
     /// The plan was asked for while they waited. Whatever came of it, the next sync sends them.
     private var hasTriedReadingPlan = false
+    private var planShopAnswers: [String: MealPlanShopAnswer] = [:]
 
     /// Asks the store to sync and drain the queue. If a sync is already running, this request joins it. The run
     /// goes once more if an edit was queued while it ran, so that edit is still sent. Views call this
@@ -2588,7 +2593,8 @@ public final class NativeLiveAppStore: ObservableObject {
             submittedClientMutationIDs: submittedClientMutationIDs,
             drainedClientMutationIDs: drained,
             remainingSubmittedClientMutationIDs: remaining,
-            submittedConflicts: conflicts
+            submittedConflicts: conflicts,
+            planShopAnswers: planShopAnswers.filter { submitted.contains($0.key) }
         )
     }
 
@@ -4174,6 +4180,7 @@ public final class NativeLiveAppStore: ObservableObject {
             )
         }
         dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations)
+        planShopAnswers.merge(report.planShopAnswers) { $1 }
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
         clearDrainedCaptureImports(
             Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),

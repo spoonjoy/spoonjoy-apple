@@ -68,12 +68,13 @@ struct SceneRouteBookTests {
         let remembered: [AppRoute] = [
             .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .recipeDetail(id: "r", presentation: .cook),
             .recipeDetail(id: "r", presentation: .detail), .cookbooks, .cookbookDetail(id: "c"), .chefs,
-            .profile(identifier: "ari"), .shoppingList
+            .profile(identifier: "ari"), .plan(week: nil), .shoppingList
         ]
         let forgotten: [AppRoute] = [
             .recipeEditor(id: nil), .recipeEditor(id: "r"), .recipeCoverControls(id: "r"),
             .profileGraph(identifier: "ari", direction: .fellowChefs, page: 1),
-            .search(query: "basil", scope: .all), .capture, .settings, .unknownLink
+            .search(query: "basil", scope: .all), .capture, .settings, .unknownLink,
+            .plan(week: MealPlanDay(number: 20_000))
         ]
         #expect(remembered.allSatisfy(SceneRestoration.remembers))
         #expect(!forgotten.contains(where: SceneRestoration.remembers))
