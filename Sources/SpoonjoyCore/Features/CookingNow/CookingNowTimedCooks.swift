@@ -29,4 +29,15 @@ extension CookingNowBoard {
         }
         return timed
     }
+
+    /// The timed cooks the server has nothing to list for: it lists a cook once something is checked or its step is past
+    /// the first, and knows neither its timers nor its done marks.
+    public static func timerOnlyCooks(_ timedCooks: [String: Date], progress: [String: CookModeProgress]) -> Set<String> {
+        Set(timedCooks.keys.filter { recipeID in
+            guard let cook = progress[recipeID] else {
+                return false
+            }
+            return !cook.hasStarted || cook.activeStepIndex == 0 && cook.checkedIngredientIDs.isEmpty && cook.checkedStepOutputUseIDs.isEmpty
+        })
+    }
 }

@@ -206,13 +206,13 @@ public enum CookingNowBoard {
     /// server reported. A row only this device has is kept unless a server list read after it was touched left it out,
     /// which means the server cleared it (Clear progress, a logged cook, or another device's rules). A server row last
     /// touched before the cook ended here is the ended cook, read before the server heard. The server is never told of
-    /// timers, so its list says nothing about a cook that is only a started timer, and that row stays.
+    /// timers, so its list says nothing about a cook that is only a started timer (`timerOnly`), and that row stays.
     public static func merge(
         server: [CookingNowEntry],
         serverFetchedAt: Date?,
         local: [CookingNowEntry],
         ended: [String: Date] = [:],
-        timedCooks: [String: Date] = [:],
+        timerOnly: Set<String> = [],
         now: Date
     ) -> [CookingNowEntry] {
         let server = server.filter { row in
@@ -224,7 +224,7 @@ public enum CookingNowBoard {
         for entry in local {
             if let known = byRecipe[entry.recipeID] {
                 byRecipe[entry.recipeID] = entry.lastTouchedAt >= known.lastTouchedAt ? entry.carryingTimers(from: known) : known.showingCover(entry.coverURL)
-            } else if timedCooks[entry.recipeID] != nil && entry.stepIndex == 0 && entry.checkedCount == 0 {
+            } else if timerOnly.contains(entry.recipeID) {
                 byRecipe[entry.recipeID] = entry
             } else if serverFetchedAt.map({ entry.lastTouchedAt > $0.addingTimeInterval(-pushAllowance) }) ?? true {
                 byRecipe[entry.recipeID] = entry

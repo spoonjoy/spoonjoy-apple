@@ -99,7 +99,10 @@ final class CookingNowCenter {
     private func publish() {
         let timed = CookingNowBoard.timedCooks(clock: timerClock, owner: accountID, progress: progress, recipes: recipes)
         let local = CookingNowBoard.localEntries(progress: progress, recipes: recipes, timedCooks: timed)
-        let merged = CookingNowBoard.board(server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended, timedCooks: timed, recipes: recipes, now: Date())
+        let merged = CookingNowBoard.board(
+            server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended,
+            timerOnly: CookingNowBoard.timerOnlyCooks(timed, progress: progress), recipes: recipes, now: Date()
+        )
         if timed != timedCooks {
             timedCooks = timed
         }
