@@ -77,6 +77,8 @@ struct PlatformNavigationView: View {
     @State private var sidebarBeforePage: NavigationSplitViewVisibility?
     @State private var sidebarHiddenAt: Date?
 #endif
+    /// Whether this is an iPhone that folds, however it is held. Read outside the shells, so a page knows it from the start.
+    @State private var isFoldable = false
 
     private let contentState: NativeShellContentState
     private let offlineIndicatorState: OfflineIndicatorState
@@ -232,6 +234,7 @@ struct PlatformNavigationView: View {
             }
         }
         .ouroKeepsState()
+        .noticingHinge($isFoldable)
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
         }
@@ -1707,7 +1710,7 @@ struct PlatformNavigationView: View {
                 },
                 focusesFieldOnOpen: !routeSearch.hasQuery,
                 searchTabFieldFocus: $isSearchTabFieldFocused,
-                isOnFold: searchPageDrawsItsField,
+                isFoldable: isFoldable,
                 searchTask: performSearch,
                 onDismissOfflineIndicator: dismissOfflineIndicator
             )

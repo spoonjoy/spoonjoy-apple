@@ -173,6 +173,7 @@ private struct PlaceMark<ID: Hashable & Sendable>: ViewModifier {
     let start: ID
     let end: ID?
     @State private var isShown = false
+    @State private var visit = 0
 
     private static var isOnPhone: Bool {
 #if os(iOS)
@@ -188,7 +189,10 @@ private struct PlaceMark<ID: Hashable & Sendable>: ViewModifier {
             .background(alignment: .bottom) {
                 if let end { mark(end) }
             }
-            .onAppear { isShown = Self.isOnPhone }
+            .onAppear {
+                isShown = Self.isOnPhone
+                visit += 1
+            }
             .onDisappear { isShown = false }
     }
 
@@ -199,6 +203,8 @@ private struct PlaceMark<ID: Hashable & Sendable>: ViewModifier {
             Color.clear
                 .frame(height: 0)
                 .ouroScrollMark(id)
+                // A new mark even where SwiftUI never drew the page without it.
+                .id(visit)
         }
     }
 }
@@ -351,6 +357,19 @@ extension View {
         readingFold(Binding(
             get: { FoldReading(division: division.wrappedValue) },
             set: { division.wrappedValue = $0.division }
+        ))
+    }
+
+    /// Turns `isFoldable` on once the system reports a hinge or a fold, and leaves it on. An iPhone without one, an iPad
+    /// and a Mac never do.
+    func noticingHinge(_ isFoldable: Binding<Bool>) -> some View {
+        readingFold(Binding(
+            get: { FoldReading() },
+            set: { reading in
+                if !isFoldable.wrappedValue, reading != FoldReading() {
+                    isFoldable.wrappedValue = true
+                }
+            }
         ))
     }
 
