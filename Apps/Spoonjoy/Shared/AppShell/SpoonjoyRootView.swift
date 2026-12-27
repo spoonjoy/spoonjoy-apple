@@ -310,6 +310,7 @@ struct SpoonjoyRootView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     sessionExpiredBanner(contentState: liveStore.bootstrapState.contentState)
+                    unsentChangesNotice(contentState: liveStore.bootstrapState.contentState)
                     // Each draws nothing unless a timer of its recipe's is running.
                     if liveStore.bootstrapState.isFindingAccount {
                         ForEach(guest.recipes, id: \.id) {
@@ -368,6 +369,29 @@ struct SpoonjoyRootView: View {
             .background(KitchenTableTheme.page)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("session.signedOutBanner")
+        }
+    }
+
+    /// The file of changes that hadn't synced was damaged. Nothing can bring them back here, so this only says so.
+    @ViewBuilder private func unsentChangesNotice(contentState: NativeShellContentState) -> some View {
+        if contentState.unsentChangesMayBeMissing {
+            HStack(spacing: 12) {
+                Text(NativeShellContentState.unsentChangesNotice)
+                    .font(KitchenTableTheme.bodyNote)
+                    .foregroundStyle(KitchenTableTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("OK") {
+                    Task { await liveStore.dismissUnsentChangesNotice() }
+                }
+                .buttonStyle(.ouro(.outline, tone: .secondary))
+                .accessibilityIdentifier("unsentChanges.ok")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(KitchenTableTheme.page)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("unsentChanges.notice")
         }
     }
 
