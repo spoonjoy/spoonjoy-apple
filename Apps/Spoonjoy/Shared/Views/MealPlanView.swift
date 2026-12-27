@@ -448,7 +448,7 @@ struct MealPlanView: View {
                 switch meal.onList {
                 case .no: EmptyView()
                 case .queued: Text("Waiting to go on your list").foregroundStyle(KitchenTableTheme.ink2)
-                case .yes: Label("On your list", systemImage: "checkmark").foregroundStyle(KitchenTableTheme.herb)
+                case .yes: Label("Added to your list", systemImage: "checkmark").foregroundStyle(KitchenTableTheme.herb)
                 }
                 if let problem = meal.problem {
                     Text(problem).foregroundStyle(meal.isRefused ? KitchenTableTheme.tomato : KitchenTableTheme.ink2)
