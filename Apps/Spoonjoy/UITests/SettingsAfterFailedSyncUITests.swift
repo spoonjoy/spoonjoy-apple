@@ -3,10 +3,10 @@ import XCTest
 /// "We couldn't load your kitchen" tells the cook to open Settings to sign out. That screen's Sign Out was missing, or
 /// asked "Sign out?" and then did nothing (#704).
 ///
-/// The app opens signed in to a plain http address, which iOS refuses to call, so its first sync really fails and
-/// nothing is sent. (A closed port or an unknown host counts as offline, which opens the kitchen instead.) The session
-/// is the screenshot fixture's, held in memory: no account is used. The Shopping UI tests job in journeys.yml runs this
-/// with the rest of the target.
+/// The app opens signed in to a plain http address, which iOS refuses to call, so its first sync really fails without
+/// reaching a server. (A closed port or an unknown host counts as offline, which opens the kitchen instead.) The
+/// session is the screenshot fixture's, held in memory: no account is used. The Shopping UI tests job in journeys.yml
+/// runs this with the rest of the target.
 @MainActor
 final class SettingsAfterFailedSyncUITests: XCTestCase {
     private var launchedApp: XCUIApplication?
