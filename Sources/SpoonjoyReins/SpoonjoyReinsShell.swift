@@ -98,6 +98,8 @@ public struct SpoonjoyReinsPageState {
     var settingsMessage: String?
     /// The search typed into a cookbook page's "Search this cookbook" field.
     var cookbookQuery = ""
+    /// The servings a recipe was opened from the plan at, while its page offers them (RecipeDetailView's `offeredServings`).
+    var plannedServings: PlannedServings?
     /// Web pages the app handed to Safari (a secure sign-out, a hand-off), in order.
     public internal(set) var openedURLs: [URL] = []
     /// The cook's units when the shell has no kitchen folder to keep them in (Nodes/UnitSystemReins.swift).
@@ -111,6 +113,9 @@ public enum SpoonjoyReinsSheet: Equatable {
     case addRecipe
     /// Shopping's Add from recipe (ShoppingRecipePicker).
     case pickShoppingRecipe
+    /// The plan's Plan a meal for a day (MealPlanAddSheet), and Move for a planned one (MealPlanMoveSheet).
+    case planMeal(MealPlanDay)
+    case moveMeal(String)
     /// The report sheet (ReportContentSheet): the reason picked so far, and whether the report was sent.
     case report(ContentReportTarget, subject: String, reason: ContentReportReason?, sent: Bool)
     /// The Block <chef> confirmation.
@@ -126,6 +131,8 @@ public enum SpoonjoyReinsSheet: Equatable {
         switch self {
         case .addRecipe: "addRecipe"
         case .pickShoppingRecipe: "pickShoppingRecipe"
+        case .planMeal: "planMeal"
+        case .moveMeal: "moveMeal"
         case .report: "report"
         case .blockChef: "blockChef"
         case .blockedChefs: "blockedChefs"
@@ -198,6 +205,8 @@ extension SpoonjoyReinsShell: ReinsDrivable {
         switch sheet {
         case .addRecipe: addRecipeNode
         case .pickShoppingRecipe: pickShoppingRecipeNode
+        case .planMeal(let day): planMealNode(day)
+        case .moveMeal(let id): moveMealNode(id)
         case .report(let target, let subject, let reason, let sent): reportSheetNode(target, subject: subject, reason: reason, sent: sent)
         case .blockChef(let chef, let target): blockChefSheetNode(chef, from: target)
         case .blockedChefs: blockedChefsSheetNode
@@ -217,6 +226,7 @@ extension SpoonjoyReinsShell: ReinsDrivable {
         case .cookbooks: cookbooksNode
         case .cookbookDetail(let id): cookbookNode(id)
         case .search(let query, let scope): searchNode(query: query, scope: scope)
+        case .plan(let week): planNode(week)
         case .shoppingList: shoppingNode
         case .capture: captureNode
         case .settings: settingsNode(openSignIn: nil)

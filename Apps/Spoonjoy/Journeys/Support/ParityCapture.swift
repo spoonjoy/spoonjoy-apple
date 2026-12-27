@@ -236,6 +236,17 @@ struct ParityCapture {
         try shootBothSchemes("cookbooks")
     }
 
+    /// The plan with nothing planned, as the web's shot has it, once the week has been read.
+    func plan() throws {
+        journey.openLink(try link("plan"))
+        wait(journey.element(JourneyID.planRoot), "The Plan page did not open.")
+        XCTAssertTrue(
+            journey.copy(JourneyCopy.planReading).waitForNonExistence(timeout: JourneyApp.networkTimeout),
+            "The Plan page never read its week. Screen: \(journey.screen)"
+        )
+        try shootBothSchemes("plan")
+    }
+
     func cookbook(_ kitchen: Kitchen) throws {
         journey.openLink(try link("cookbooks/\(kitchen.cookbookID)"))
         wait(journey.element(JourneyID.cookbookDetailHero), "The cookbook page did not open.")

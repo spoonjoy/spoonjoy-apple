@@ -112,6 +112,12 @@ extension SpoonjoyReinsShell {
                 self.editRecipePage(recipe) { $0.scaleFactor = serves.steppedDown($0.scaleFactor) }
             })
         }
+        if let planned = page.plannedServings, planned.recipeID == recipe.id {
+            actions.append(ReinsAction("usePlannedServings", "Switch to the plan: \(serves.label(scale: planned.scaleFactor).lowercased())") { [unowned self] in
+                self.page.plannedServings = nil
+                self.editRecipePage(recipe) { $0.scaleFactor = planned.scaleFactor }
+            })
+        }
         actions.append(pickUnitsAction("pickUnits", "Pick the units amounts are written in, under Serves"))
         if !ingredientIDs.isEmpty {
             actions.append(ReinsAction("toggleIngredient", "Check or uncheck an ingredient", input: IngredientID.self) { [unowned self] input in
@@ -161,6 +167,18 @@ extension SpoonjoyReinsShell {
     /// `RecipeDetailView`'s cook: the progress the page and cook mode share, read against the recipe as it is now.
     private func pageCook(_ recipe: Recipe) -> CookModeProgress {
         CookModeProgress.current(for: recipe, saved: content.cookProgress(for: recipe.id), startedAt: timestamp())
+    }
+
+    /// `RecipeDetailView.usePlannedServings()`.
+    func usePlannedServings(for id: String) {
+        guard let planned = page.plannedServings, let recipe = content.recipe(id: id) else { return }
+        switch planned.use(in: pageCook(recipe)) {
+        case .apply:
+            page.plannedServings = nil
+            editRecipePage(recipe) { $0.scaleFactor = planned.scaleFactor }
+        case .offer: break
+        case .nothing: page.plannedServings = nil
+        }
     }
 
     /// `RecipeDetailView`'s checks and scale: the cook's own, as in cook mode, so a check that completes a timed step

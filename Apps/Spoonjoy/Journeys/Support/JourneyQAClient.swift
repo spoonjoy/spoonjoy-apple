@@ -12,6 +12,7 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
     case cookSessionNotSynced(String)
     case blockNotStored(username: String)
     case cookNotStored(username: String)
+    case mealNotPlanned(String)
 
     var description: String {
         switch self {
@@ -29,6 +30,8 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
             "QA never listed @\(username) among this account's blocks."
         case .cookNotStored(let username):
             "QA never listed a cook of the recipe by @\(username)."
+        case .mealNotPlanned(let last):
+            "QA never had the expected meal planned. Last reading: \(last)."
         case .recipeTitleNotSynced(let expected, let last):
             "QA's recipe title never became \"\(expected)\". Last reading: \"\(last)\"."
         case .missingIngredient(let name):
@@ -129,6 +132,22 @@ struct JourneyQAClient: Sendable {
             )
         )
         _ = try await Self.send(builder, configuration: configuration)
+    }
+
+    /// Waits for the app's change to the plan to reach QA: reads `day` once a second, up to `attempts` times, until it
+    /// holds a meal that `isExpected`.
+    func plannedMeal(on day: MealPlanDay, attempts: Int = 30, where isExpected: @Sendable (MealPlanEntry) -> Bool) async throws -> MealPlanEntry {
+        let days = MealPlanDays(from: day, to: day)
+        let data = try await Self.send(MealPlanRequests.read(days), configuration: configuration)
+        let entries = try APIEnvelope<MealPlanReadData>.decode(data).data.entries
+        if let meal = entries.first(where: isExpected) {
+            return meal
+        }
+        guard attempts > 1 else {
+            throw JourneyQAClientError.mealNotPlanned(String(describing: entries))
+        }
+        try await Task.sleep(for: .seconds(1))
+        return try await plannedMeal(on: day, attempts: attempts - 1, where: isExpected)
     }
 
     /// The recipe's title as QA holds it now.

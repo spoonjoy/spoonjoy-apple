@@ -940,6 +940,8 @@ struct SignedOutSetupView: View {
             case .kitchenVisitors:
                 "Opening Kitchen Visitors after sign-in"
             }
+        case .plan:
+            "Opening Plan after sign-in"
         case .shoppingList:
             "Opening Shopping List after sign-in"
         case .chefs:
