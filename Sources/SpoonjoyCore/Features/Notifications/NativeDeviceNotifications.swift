@@ -10,6 +10,8 @@ public final class NativeDeviceNotifications {
     private var upToDateAccountID: String?
     /// Tells a registration that someone signed out while it was on its way.
     private(set) var signOutCount = 0
+    /// How many Turn Ons are being asked for or sent, from every window.
+    private var turnOnsUnderWay = 0
 
     /// `register` asks Apple for this device's token; `stopAccepting` makes the device turn Spoonjoy's notifications
     /// away until it registers again, and does no harm when it already does.
@@ -30,6 +32,17 @@ public final class NativeDeviceNotifications {
     func markUpToDate(for accountID: String) {
         upToDateAccountID = accountID
     }
+
+    /// The next sync, in any window, sets this device up again for whoever is signed in.
+    func needsSettingUp() {
+        upToDateAccountID = nil
+    }
+
+    func turnOnStarted() { turnOnsUnderWay += 1 }
+    func turnOnEnded() { turnOnsUnderWay -= 1 }
+
+    /// While this is true a failed Turn On must not stop the device, because another one still needs it.
+    var isTurningOn: Bool { turnOnsUnderWay > 0 }
 
     func stop() {
         stopAccepting()
