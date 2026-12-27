@@ -1354,7 +1354,7 @@ struct ShopForWeekIntent: AppIntent {
             guard let sent else {
                 return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.nothingToShopFor(plan.week)))
             }
-            return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.shoppedForWeek(plan.week, wasWaiting: sent.wasWaiting, sync: sent.sync)))
+            return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.shoppedForWeek(plan, wasWaiting: sent.wasWaiting, sync: sent.sync)))
         } catch {
             return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
         }
