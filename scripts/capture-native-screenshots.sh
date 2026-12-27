@@ -1664,8 +1664,9 @@ wait_for_accessibility_proof() {
   local expected_platform="$3"
   local output_path="$4"
   local source_override="${5:-}"
+  local refusal=""
   for _ in $(seq 1 "$proof_attempts"); do
-    if ruby -rjson -rfileutils -e '
+    if refusal="$(ruby -rjson -rfileutils -e '
       path, expected_route, expected_platform, output_path, source_override = ARGV
       proof = JSON.parse(File.read(path))
       expected_source = case expected_route
@@ -1848,12 +1849,13 @@ wait_for_accessibility_proof() {
       abort("#{expected_platform} accessibility proof severityCorrect mismatch") unless offline.fetch("severityCorrect") == true
       FileUtils.mkdir_p(File.dirname(output_path))
       File.write(output_path, JSON.pretty_generate(proof) + "\n")
-    ' "$proof_path" "$expected_route" "$expected_platform" "$output_path" "$source_override" >/dev/null 2>&1; then
+    ' "$proof_path" "$expected_route" "$expected_platform" "$output_path" "$source_override" 2>&1 >/dev/null)"; then
       return 0
     fi
     sleep "$proof_sleep_seconds"
   done
   printf 'proof wait timed out for accessibility proof %s expected route %s platform %s\n' "$proof_path" "$expected_route" "$expected_platform" >> "$capture_log"
+  printf 'last refusal: %s\n' "${refusal:-none}" >> "$capture_log"
   return 1
 }
 
