@@ -4616,8 +4616,9 @@ public struct NativeSyncIDRemap: Equatable, Sendable {
 }
 
 public enum NativeSyncMutationResult: Equatable, Sendable {
-    /// `saved` is a recipe edit as it turned out, when some of it gave way to what the server has.
-    case success(serverRevision: NativeServerRevision?, idRemaps: [NativeSyncIDRemap] = [], saved: NativeRecipeEdit? = nil)
+    /// `saved` is a recipe edit as it turned out, when some of it gave way to what the server has. `savedAt` is the
+    /// version a recipe edit made, when the server had saved it before and only answers it again.
+    case success(serverRevision: NativeServerRevision?, idRemaps: [NativeSyncIDRemap] = [], saved: NativeRecipeEdit? = nil, savedAt: String? = nil)
     case conflict(kind: NativeSyncConflictKind, serverRevision: NativeServerRevision?, message: String)
     case authFailure(message: String)
     case blocked(NativeSyncMutationBlocker, message: String)
@@ -4683,12 +4684,11 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
             do {
                 let envelope = try await apiTransport.send(builder, configuration: configuration, decode: JSONValue.self)
                 NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: "ok")
-                if mutation.recipeEdit != nil, Self.isRepeatedAnswer(envelope.data) {
-                    // The server saved this edit before the recipe was last downloaded, so that copy has it, and maybe
-                    // newer values too.
-                    return .success(serverRevision: nil, saved: NativeRecipeEdit(changes: [], expectedUpdatedAt: nil))
-                }
-                return .success(serverRevision: nil, idRemaps: mutation.idRemaps(from: envelope.data))
+                return .success(
+                    serverRevision: nil,
+                    idRemaps: mutation.idRemaps(from: envelope.data),
+                    savedAt: mutation.recipeEdit.flatMap { _ in Self.versionSavedBefore(envelope.data) }
+                )
             } catch let error as APITransportError {
                 NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: Self.diagnosticOutcome(for: error))
                 throw error
@@ -4698,12 +4698,14 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
         }
     }
 
-    /// True when the server had already saved this change and only answers it again.
-    private static func isRepeatedAnswer(_ data: JSONValue) -> Bool {
-        guard case .object(let data) = data, case .object(let mutation)? = data["mutation"] else {
-            return false
+    /// The version of the recipe the edit made, when the server had already saved it and only answers it again.
+    private static func versionSavedBefore(_ data: JSONValue) -> String? {
+        guard case .object(let data) = data,
+              case .object(let mutation)? = data["mutation"], mutation["replayed"] == .bool(true),
+              case .object(let recipe)? = data["recipe"], case .string(let updatedAt)? = recipe["updatedAt"] else {
+            return nil
         }
-        return mutation["replayed"] == .bool(true)
+        return updatedAt
     }
 
     /// A recipe edit the server turned down because the recipe changed after the edit read it. When nobody
@@ -5200,9 +5202,12 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     continue
                 }
                 switch result {
-                case .success(let revision, let idRemaps, let saved):
+                case .success(let revision, let idRemaps, let saved, let savedAt):
                     drainedClientMutationIDs.append(mutation.clientMutationID)
-                    drainedMutations.append((saved.map(mutation.replacingRecipeEdit) ?? mutation).recordingIDRemaps(idRemaps))
+                    // A downloaded recipe that already has the edit can have newer values too, so the edit isn't written over it.
+                    if try await !downloadedRecipe(changedBy: mutation, isAtLeast: savedAt) {
+                        drainedMutations.append((saved.map(mutation.replacingRecipeEdit) ?? mutation).recordingIDRemaps(idRemaps))
+                    }
                     for remap in idRemaps {
                         idReplacements[remap.localID] = remap.serverID
                     }
@@ -5922,6 +5927,14 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         return snapshot.checkpoint
     }
 
+    private func downloadedRecipe(changedBy mutation: NativeQueuedMutation, isAtLeast version: String?) async throws -> Bool {
+        guard let version, let recipeID = mutation.recipeID,
+              let recipe = try await store.cachedRecord(kind: .recipe, resourceID: recipeID)?.payload.decoded(Recipe.self) else {
+            return false
+        }
+        return recipe.updatedAt >= version
+    }
+
     /// Sends `mutation` and says what was sent last. A recipe edit that goes on top of a newer version is saved that way,
     /// then sent once more. If the recipe changes again between the two, a clash is held and anything else waits for the
     /// next sync. Nil when the cook settled or discarded the edit before it could be sent again.
@@ -5948,8 +5961,8 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 return nil
             }
             let answer = try await transport.send(resend, configuration: configuration)
-            if case .success(let revision, let idRemaps, nil) = answer {
-                return (resend, .success(serverRevision: revision, idRemaps: idRemaps, saved: whole))
+            if case .success(let revision, let idRemaps, nil, let savedAt) = answer {
+                return (resend, .success(serverRevision: revision, idRemaps: idRemaps, saved: whole, savedAt: savedAt))
             }
             return (resend, answer)
         } catch is RecipeCoverImageNormalizationError {
