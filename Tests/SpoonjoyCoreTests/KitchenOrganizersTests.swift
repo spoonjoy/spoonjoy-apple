@@ -290,14 +290,14 @@ struct RecipeOrganizeSendTests {
     func waitsForTheServer(answer: OrganizerServer.Answer) async throws {
         let lunch = try #require(Organizer(typed: "Lunch", kind: .tag))
         let read = OrganizerServer(states: [Fixture.kitchen], reads: [answer])
-        guard case .retry(5, _, _) = try await Self.send(Self.mutation(added: [lunch]), to: read) else {
+        guard case .retry(5, _, _, _) = try await Self.send(Self.mutation(added: [lunch]), to: read) else {
             Issue.record("A read without an answer should wait 5 seconds")
             return
         }
         #expect(await read.paths == ["/api/v1/organizers"], "nothing is written without a read")
 
         let write = OrganizerServer(states: [Fixture.kitchen], answers: [answer])
-        guard case .retry(5, _, _) = try await Self.send(Self.mutation(added: [lunch]), to: write) else {
+        guard case .retry(5, _, _, _) = try await Self.send(Self.mutation(added: [lunch]), to: write) else {
             Issue.record("A write without an answer should wait 5 seconds")
             return
         }
