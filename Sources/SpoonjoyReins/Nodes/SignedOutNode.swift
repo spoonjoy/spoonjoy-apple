@@ -22,14 +22,15 @@ extension SpoonjoyReinsShell {
     }
 
     /// Settings outside the kitchen, over the sign-in screen or after a failed sync (SpoonjoyRootView.settingsContent),
-    /// whose Kitchen button leaves it.
+    /// whose back button leaves it.
     var standaloneSettingsNode: ReinsNode {
         ReinsNode("standaloneSettings", state: [:], lends: [
-            ReinsAction("closeSettings", "Back to the kitchen") { [unowned self] in
-                // SpoonjoyRootView.openKitchenFromStandaloneSettings.
-                self.navigate(to: .kitchen)
-                self.store.recordingOpenedRoute(.kitchen)
-            },
-        ], child: settingsNode)
+            ReinsAction("closeSettings", "Back") { [unowned self] in self.openKitchenFromStandaloneSettings() },
+        ], child: settingsNode(openSignIn: { [unowned self] in self.openKitchenFromStandaloneSettings() }))
+    }
+
+    private func openKitchenFromStandaloneSettings() {
+        navigate(to: .kitchen)
+        store.recordingOpenedRoute(.kitchen)
     }
 }

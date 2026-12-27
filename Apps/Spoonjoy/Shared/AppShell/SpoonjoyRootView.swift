@@ -391,6 +391,7 @@ struct SpoonjoyRootView: View {
                     try await liveStore.performSettingsAction(plan) { openURL($0) }
                 },
                 notificationAPNsSettingsContent: nil,
+                openSignIn: { openKitchenFromStandaloneSettings() },
                 shellOfflineIndicatorState: contentState.offlineIndicatorState,
                 syncFailureDiagnosticText: syncFailureMessage.flatMap(syncFailureDiagnosticText),
                 onRetrySync: {
@@ -410,18 +411,22 @@ struct SpoonjoyRootView: View {
                     Button {
                         openKitchenFromStandaloneSettings()
                     } label: {
-                        Label("Kitchen", systemImage: "chevron.left")
+                        // With nobody signed in, the page behind this one is the sign-in screen.
+                        Label(syncFailureMessage == nil ? "Back" : "Kitchen", systemImage: "chevron.left")
                     }
                     .accessibilityIdentifier("settings.close")
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task {
-                            await liveStore.bootstrap()
-                            applyRestoredRouteIfNeeded()
+                // On the sign-in screen there is no sync to retry.
+                if syncFailureMessage != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            Task {
+                                await liveStore.bootstrap()
+                                applyRestoredRouteIfNeeded()
+                            }
+                        } label: {
+                            Label("Retry", systemImage: "arrow.clockwise")
                         }
-                    } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
                     }
                 }
             }

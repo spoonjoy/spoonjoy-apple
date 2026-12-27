@@ -449,7 +449,7 @@ public struct NativeShellContentState {
             )
         }
 
-        return settingsWithoutAccount(sessionEnded: false, now: now)
+        return settingsWithoutAccount(sessionEnded: isSessionExpired, now: now)
     }
 
     fileprivate func settingsWithoutAccount(sessionEnded: Bool, now: @escaping @Sendable () -> Date) -> SettingsSurfaceViewModel {
@@ -469,7 +469,7 @@ public struct NativeShellContentState {
             connectivity: offlineIndicatorState.display == .offline ? .offline : .online,
             secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
             now: now,
-            showsPrimaryAuthActionWhenSignedOut: false,
+            accountNotLoaded: true,
             sessionEnded: sessionEnded
         )
     }
@@ -2091,7 +2091,8 @@ public final class NativeLiveAppStore: ObservableObject {
                 route: restoredRoute,
                 contentState: currentContentState
             )
-            let offlineContent = (try? await restoreFromCache(authSessionState: restoredForRecovery)) ?? currentContentState
+            let offlineContent = (try? await restoreFromCache(authSessionState: restoredForRecovery))
+                ?? currentContentState.copy(authSessionState: restoredForRecovery)
             apply(.offlineStale(offlineContent.copy(offlineIndicatorState: OfflineIndicatorState(display: .offline, dismissal: nil))))
         } catch TokenRefreshError.sessionExpired {
             await applySessionExpired(restoredAuthState: restoredForRecovery)
@@ -2114,9 +2115,10 @@ public final class NativeLiveAppStore: ObservableObject {
                 route: restoredRoute,
                 contentState: currentContentState
             )
-            if !hasKitchenContent(currentContentState),
-               let cached = try? await restoreFromCache(authSessionState: restoredForRecovery) {
-                currentContentState = cached
+            if !hasKitchenContent(currentContentState) {
+                // With an unreadable cache the account is still signed in, and Settings must offer to sign it out.
+                currentContentState = (try? await restoreFromCache(authSessionState: restoredForRecovery))
+                    ?? currentContentState.copy(authSessionState: restoredForRecovery)
             }
             apply(.syncFailed(
                 currentContentState.copy(offlineIndicatorState: OfflineIndicatorState(display: .syncFailure(errorID: "bootstrap", retryAfter: nil), dismissal: nil)),

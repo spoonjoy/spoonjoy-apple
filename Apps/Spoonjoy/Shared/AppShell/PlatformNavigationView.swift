@@ -1699,6 +1699,7 @@ struct PlatformNavigationView: View {
                 notificationAPNsSurfaceViewModel: contentState.notificationAPNsSurfaceViewModel,
                 performSettingsAction: performSettingsAction,
                 notificationAPNsSettingsContent: { AnyView(notificationAPNsSettingsView($0)) },
+                openSignIn: nil,
                 shellOfflineIndicatorState: offlineIndicatorState,
                 onRetrySync: retrySync,
                 onDismissOfflineIndicator: dismissOfflineIndicator

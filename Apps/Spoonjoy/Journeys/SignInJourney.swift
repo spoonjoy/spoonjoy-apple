@@ -74,7 +74,8 @@ final class SignInJourney: JourneyTestCase {
 
         // Live: sign-out ends the session.
         journey.signOut()
-        journey.closeSettings()
+        // Sign In in Settings opens the app's own sign-in screen, not the website.
+        journey.tap(JourneyID.settingsSignIn)
         XCTAssertTrue(
             journey.element(JourneyID.passwordSignIn).waitForExistence(timeout: JourneyApp.launchTimeout),
             "Signing out did not return to the sign-in screen."
