@@ -138,21 +138,22 @@ struct GuestRecipeJourneyTests {
             let soup = try #require(try Self.kitchen.recipeValues().first)
             let cook = try CookModeProgress.starting(recipe: soup, startedAt: "2026-06-01T00:00:00Z")
                 .togglingIngredient(id: "ing_onion", checked: true, updatedAt: "2026-06-01T00:00:00Z")
-            let timers = CookStepTimerRegistry()
             let guest = GuestRecipeStore(directory: directory, server: server)
             guest.read(soup)
             guest.record(cook)
             guest.signingIn(from: soup.id)
-            guest.handOver(to: try await launch().app.shell.store, timers: timers)
+            guest.handOver(to: try await launch().app.shell.store)
             #expect(guest.progress(for: soup.id) == cook, "the cook left with no account to take it")
 
             let account = try await HeadlessApp.launch(Self.kitchen).shell.store
-            GuestRecipeStore(directory: directory, server: server).handOver(to: account, timers: timers)
+            GuestRecipeStore(directory: directory, server: server).handOver(to: account)
             #expect(account.bootstrapState.contentState.cookProgress(for: soup.id)?.checkedIngredientIDs == cook.checkedIngredientIDs)
         }
     }
 
-    @Test func testSigningInFromTheSignInScreenTakesNothing() async throws {
+    /// The cook stays behind, as whoever signs in here need not be the one cooking. The timer is ringing in their hands all
+    /// the same, so they can see it and stop it.
+    @Test func testSigningInFromTheSignInScreenTakesTheTimerButNotTheCook() async throws {
         try await headless {
             let app = try await launch().app
             try await openRecipe(app)
@@ -164,7 +165,9 @@ struct GuestRecipeJourneyTests {
             app.shell.openLink(Self.link)
             try await app.journey.expect("recipe")
             #expect(checked(app.screen).isEmpty)
-            #expect(app.screen.state["timers"] == [])
+            #expect(app.screen.state["timers"]?.arrayValue?.count == 1, "a timer kept running where no one can stop it")
+            try await app.journey.do("cancelTimer", ["step": "step_chop"], until: { $0.state["timers"] == [] })
+            #expect(app.shell.cook.registry.alarmIDsByStep.isEmpty)
         }
     }
 
@@ -186,6 +189,40 @@ struct GuestRecipeJourneyTests {
         }
     }
 
+    /// The account set a timer on the step and signed out, so its alarm still runs; then a guest timed the same step.
+    @Test func testAStepTheAccountAlreadyTimesKeepsThatOneTimer() async throws {
+        try await headless {
+            let app = try await launch().app
+            try await app.journey.expect("signIn")
+            try await app.journey.do("signIn", until: { $0.focus == "kitchen" })
+            app.shell.openLink(Self.cookLink)
+            try await app.journey.expect("cook")
+            try await app.journey.do("startTimer", until: { $0.state["ring"]?["running"] == true })
+            let theirs = Set(app.shell.cook.registry.alarmIDsByStep.values)
+            try await app.journey.do("goBack", until: { $0.focus != "cook" })
+            app.shell.navigate(to: .kitchen)
+            try await app.journey.expect("kitchen")
+            try await signOut(app)
+
+            try await openRecipe(app)
+            try await cookHalfway(app)
+            #expect(app.shell.cook.registry.alarmIDsByStep.count == 2)
+            try await app.journey.do("goBack", until: { $0.focus == "recipe" })
+            try await app.journey.do("signIn", until: { $0.focus == "signIn" })
+            try await app.journey.do("signIn", until: { $0.focus == "recipe" && !$0.actionNames.contains("signIn") })
+            #expect(Set(app.shell.cook.registry.alarmIDsByStep.values) == theirs, "the guest's second alarm kept running")
+            try await app.journey.do("cancelTimer", ["step": "step_chop"], until: { $0.state["timers"] == [] })
+            #expect(app.shell.cook.registry.alarmIDsByStep.isEmpty)
+        }
+    }
+
+    private func signOut(_ app: HeadlessApp) async throws {
+        try await app.journey.do("openSettings", until: { $0.focus == "settings" })
+        try await app.journey.do("signOut", until: { $0.focus == "confirmSignOut" })
+        try await app.journey.do("confirm", until: { $0.actionNames.contains("closeSettings") })
+        try await app.journey.do("closeSettings", until: { $0.focus == "signIn" })
+    }
+
     @Test func testSigningOutClearsAGuestsCooks() async throws {
         try await headless {
             let app = try await launch().app
@@ -194,10 +231,7 @@ struct GuestRecipeJourneyTests {
             try await app.journey.do("goBack", until: { $0.focus == "recipe" })
             try await app.journey.do("goBack", until: { $0.focus == "signIn" })
             try await app.journey.do("signIn", until: { $0.focus == "kitchen" })
-            try await app.journey.do("openSettings", until: { $0.focus == "settings" })
-            try await app.journey.do("signOut", until: { $0.focus == "confirmSignOut" })
-            try await app.journey.do("confirm", until: { $0.actionNames.contains("closeSettings") })
-            try await app.journey.do("closeSettings", until: { $0.focus == "signIn" })
+            try await signOut(app)
             #expect(app.screen.state["continueCooking"] == nil)
             try await openRecipe(app)
             #expect(checked(app.screen).isEmpty)
