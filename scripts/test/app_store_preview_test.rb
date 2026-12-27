@@ -223,6 +223,7 @@ class AppStorePreviewTest < Minitest::Test
       refute whole
       assert_includes page, "Apple's 1.10 (IN_REVIEW)"
       assert_includes page, "**en-US keywords**"
+      assert_includes log, "GET /v1/appStoreVersions/i10/appStoreReviewDetail could not be read"
       assert_includes page.split("## Mac").last, "Nothing differs."
       refute_includes page + log, "their-secret-note"
     end
