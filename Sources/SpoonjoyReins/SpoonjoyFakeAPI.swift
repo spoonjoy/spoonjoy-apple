@@ -36,8 +36,9 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private var versions: [String: RecipeVersion]
     private let accountID: String
     private var savedIDs: [String]
+    private var deletedIDs: Set<String> = []
     private let cookbooksOfRecipe: [String: [String]]
-    private let hasSaved: Bool
+    private var hasSaved: Bool
     private var revision = 0
     /// With no connection every request fails, as it does in airplane mode.
     public var isOffline = false
@@ -79,6 +80,17 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
 
     public func setOffline(_ offline: Bool) {
         isOffline = offline
+    }
+
+    /// The server is put back to a version from before Saved had an API.
+    public func removeSaved() {
+        hasSaved = false
+    }
+
+    /// A recipe's cook deletes it.
+    public func delete(_ recipeID: String) {
+        deletedIDs.insert(recipeID)
+        savedIDs.removeAll { $0 == recipeID }
     }
 
     /// The recipes kept in Saved, last saved first.
@@ -144,6 +156,9 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
 
     private func answerSaved(_ url: URL, request: Request, recipeID: String?) throws -> (Data, URLResponse) {
         if let recipeID {
+            if request.method == "PUT", deletedIDs.contains(recipeID) {
+                return try respond(url, 404, ["ok": false, "requestId": "req_fake_404", "error": ["code": "not_found", "message": "Recipe not found", "status": 404, "details": ["resource": "recipe", "recipeId": recipeID]]])
+            }
             savedIDs.removeAll { $0 == recipeID }
             if request.method == "PUT" {
                 savedIDs.insert(recipeID, at: 0)

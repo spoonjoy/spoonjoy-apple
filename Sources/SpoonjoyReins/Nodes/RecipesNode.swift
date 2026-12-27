@@ -68,7 +68,7 @@ extension SpoonjoyReinsShell {
     /// `RecipesView`'s `.task` and `loadCatalog(query:)`: the list loads when it appears.
     func loadRecipeCatalog(_ route: AppRoute) async {
         let viewModel = recipeCatalogViewModel(for: route)
-        try? await viewModel.load(query: viewModel.state.query, limit: viewModel.state.limit)
+        try? await viewModel.load(query: viewModel.state.query)
         page.recipeCatalogs[route.stateIdentifier] = viewModel.state
     }
 }

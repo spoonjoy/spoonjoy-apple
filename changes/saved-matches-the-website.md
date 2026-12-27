@@ -3,4 +3,4 @@ testflight: Saved Recipes lists what you saved on the website, last saved first.
 platforms: [ios, mac]
 order: 30
 ---
-A recipe you kept in Saved on the website never reached this app: its own Saved list only searched your cookbooks and came back without it. Now both shelves hold the same recipes, last saved first. Save someone's recipe from its page, even with no connection, and it waits there until dinner.
+A recipe you kept in Saved on the website never reached this app: its own Saved list only searched your cookbooks and came back without it. Now both shelves hold the same recipes, last saved first. Save someone's recipe from its page. If the connection dies as you do, the save is kept and sent when it returns.

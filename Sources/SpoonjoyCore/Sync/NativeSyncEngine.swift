@@ -4650,6 +4650,12 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
             return .success(serverRevision: nil)
         }
 
+        // The recipe was deleted or made private before this save was sent. Saved is read again after the sync, without
+        // it. An older server that has no Saved doesn't name the recipe, and that save stays held.
+        if error.statusCode == 404, mutation.queueableKind == .savedRecipeKeep, error.apiError?.details["resource"] == .string("recipe") {
+            return .success(serverRevision: nil)
+        }
+
         if case .retrySameRequest(let afterSeconds) = error.retryDecision {
             return .retry(
                 afterSeconds: afterSeconds ?? NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: mutation.retryCount),
