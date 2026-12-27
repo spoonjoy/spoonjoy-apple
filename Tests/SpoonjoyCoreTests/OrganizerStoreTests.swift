@@ -159,7 +159,7 @@ struct OrganizerStoreTests {
         }
     }
 
-    static func store(_ directory: URL, _ transport: any NativeSyncTransport, _ saved: (any NativeSyncStore)? = nil) async throws -> NativeLiveAppStore {
+    static func store(_ directory: URL, _ transport: any NativeSyncTransport, _ saved: (any NativeSyncStore)? = nil, after seconds: TimeInterval = 0) async throws -> NativeLiveAppStore {
         let vault = InMemoryTokenVault()
         try await vault.saveClientID("client_live")
         try await vault.saveSession(try AuthSession(
@@ -167,7 +167,7 @@ struct OrganizerStoreTests {
             expiresAt: now.addingTimeInterval(600), scope: NativeAuthSession.defaultScope, accountID: "chef_ari"
         ))
         let syncStore = saved ?? InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue())
-        let engine = NativeSyncEngine(store: syncStore, transport: transport, clock: { now })
+        let engine = NativeSyncEngine(store: syncStore, transport: transport, clock: { now.addingTimeInterval(seconds) })
         return NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
             authSessionRepository: NativeAuthSessionRepository(
                 vault: vault,
