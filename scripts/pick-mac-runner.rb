@@ -1,20 +1,22 @@
 # frozen_string_literal: true
 
-# Picks where Native's Mac jobs run: Ari's Mac (the self-hosted runner labelled spoonjoy-local-mac) when it is up
-# and not too busy, otherwise a hosted xcode-27 runner. GitHub's runs-on can't say "whichever is free", so the "Mac
-# runner" job decides for App bundle, and the "Swift runner" job for the rest. App bundle waits behind one run there, and a merge-queue run's behind
-# two, so that a pull request's waiting build seldom sends the queue's to the hosted runners. In the day to 2026-12-25
-# 15:50Z no build here took over 10 minutes, and 8 sent to hosted runners because this Mac was busy were never placed.
+# Picks where Native's Mac jobs run: Ari's Mac (the self-hosted runner labelled spoonjoy-local-mac) when it is up and
+# not too busy, otherwise a hosted xcode-27 runner. GitHub's runs-on can't say "whichever is free", so the "Mac runner"
+# job decides for App bundle, and the "Swift runner" job for the rest. App bundle waits behind one run there, and a
+# merge-queue run's behind two, so that a pull request's waiting build seldom sends the queue's to the hosted runners.
+# In the day to 2026-12-25 15:50Z no build here took over 10 minutes, and 8 sent to hosted runners because this Mac was
+# busy were never placed.
 #
 # Swift tests, Reins journeys and Native scenario verifier go there only from a merge-queue run with no run ahead of it.
-# On 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle; all four
-# jobs took 15 minutes here (run 52056359957), so the next run's App bundle can still wait.
+# On 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle; all four jobs took
+# 15 minutes here (run 52056359957), so the next run's App bundle can still wait.
 #
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
 # <5-minute load>", written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted
-# runners. The job also counts this repository's other unfinished runs with a job on the local label. Anything unexpected picks hosted.
+# runners. The job also counts this repository's other unfinished runs with a job on the local label. Anything
+# unexpected picks hosted.
 #
-# Run: ruby scripts/pick-mac-runner.rb (in the workflow; tests in scripts/test/pick_mac_runner_test.rb)
+# Run: ruby scripts/pick-mac-runner.rb [swift] (in the workflow; tests in scripts/test/pick_mac_runner_test.rb)
 require "json"
 require "open3"
 require "time"
@@ -27,7 +29,7 @@ module PickMacRunner
   # The heartbeat's own limit for low-disk, which it doesn't report while the Mac is busy.
   MIN_FREE_GIB = 20
   # The highest 5-minute load a run accepts while the Mac runs something of ours ("busy"). A high load is a risk, not a
-  # certain timeout: at 85 to 190 the four builds once took 32 minutes, past the job's timeout, but others finished in
+  # certain timeout: at 85 to 190 the four builds once took 32 minutes, past the job's timeout then, but others finished in
   # about 7 while the load reached 89 and 125. A build alone reaches 56.
   MAX_BUSY_LOAD = 60
   # A merge-queue run accepts more, on an idle Mac ("loaded") too: the load is mostly the run before it, whose four jobs

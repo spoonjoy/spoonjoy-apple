@@ -335,12 +335,12 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_empty stuck([queued("Journeys / Duo journeys", 512, labels: ["xcode-27"])]), "its wait was for its lane"
     assert_empty stuck([queued("Swift tests", 120, status: "in_progress", runner: "GitHub Actions 1")])
     assert_empty stuck([queued("Contracts", 120, labels: ["ubuntu-24.04"])])
-    assert_empty stuck([queued("App bundle", 30, labels: ["spoonjoy-local-mac"])]), "it may be behind two builds"
+    assert_empty stuck([queued("App bundle", 45, labels: ["spoonjoy-local-mac"])]), "it may be behind two builds"
   end
 
   # GitHub keeps a job for a self-hosted Mac that went offline, and offers it to no other.
   def test_moves_a_build_that_waited_too_long_for_the_local_mac_in_any_run
-    build = [queued("App bundle", 31, labels: ["spoonjoy-local-mac"])]
+    build = [queued("App bundle", 46, labels: ["spoonjoy-local-mac"])]
     assert_equal build, stuck(build)
     assert_empty stuck([queued("App bundle", 120, labels: ["spoonjoy-local-mac"], status: "in_progress", runner: "spoonjoy-local-mac-m1pro")])
     %w[pull_request merge_group push].each { |event| assert_equal :restart, sweep(event: event, stuck: build, busy: 5).first, event }
