@@ -770,10 +770,13 @@ struct ShoppingListView: View {
 #endif
     }
 
-    /// A change made while others are still being sent leaves what they say alone.
-    private func clearFailures() {
-        guard changesUnderWay == 0 else { return }
+    /// A new change ends what earlier ones said. While others are still being sent, only the failure it replaces goes.
+    private func clearFailures(for change: ShoppingChangeFailure) {
         withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) {
+            guard changesUnderWay == 0 else {
+                failedChanges.removeAll { $0.failure.isReplaced(by: change) }
+                return
+            }
             failedChanges = []
             remindersErrorMessage = nil
         }
@@ -797,7 +800,10 @@ struct ShoppingListView: View {
         }
         Task { @MainActor in
             actionStatusMessage = nil
-            clearFailures()
+            clearFailures(for: ShoppingChangeFailure(
+                .addItem(name: addItemForm.itemName, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: ""),
+                in: nil
+            ))
             changesUnderWay += 1
             defer { changesUnderWay -= 1 }
             var submittedForm = addItemForm
@@ -824,10 +830,6 @@ struct ShoppingListView: View {
     /// list's own queue, and clear the form when the add came from it.
     private func registerLiveAdd() {
         ShoppingLiveAdd.host = { input in
-            actionStatusMessage = nil
-            clearFailures()
-            changesUnderWay += 1
-            defer { changesUnderWay -= 1 }
             let action = ShoppingSurfaceAction.addItem(
                 name: input.name,
                 quantity: input.quantity,
@@ -836,11 +838,20 @@ struct ShoppingListView: View {
                 iconKey: nil,
                 clientMutationID: clientMutationID(prefix: "shopping-add")
             )
+            actionStatusMessage = nil
+            clearFailures(for: ShoppingChangeFailure(action, in: viewModel.shoppingList))
+            changesUnderWay += 1
+            defer { changesUnderWay -= 1 }
             do {
                 let outcome = try await actionDidPlan(viewModel.plan(action))
                 clearForm(added: input.name)
                 addItemForm.actionStatusMessage = outcome.statusMessage
                 return outcome
+            } catch ShoppingMutationCoordinatorError.unsaved {
+                // It is on the list, and the feedback says it isn't saved.
+                clearForm(added: input.name)
+                addItemForm.actionStatusMessage = nil
+                throw ShoppingMutationCoordinatorError.unsaved
             } catch {
                 show(ShoppingChangeFailure(action, in: viewModel.shoppingList, error: error), of: action)
                 throw error
@@ -905,7 +916,7 @@ struct ShoppingListView: View {
             return
         }
         if !isRetry {
-            clearFailures()
+            clearFailures(for: ShoppingChangeFailure(action, in: viewModel.shoppingList, recipeTitle: recipeTitle))
         }
         changesUnderWay += 1
         if let pendingItemID {
@@ -928,8 +939,8 @@ struct ShoppingListView: View {
             if case .addItem(let name, _, _, _, _, _) = action {
                 clearForm(added: name)
             }
-        } catch ShoppingMutationCoordinatorError.dependencyRejected {
-            // The change it waited on failed, and the message about that one is what to act on.
+        } catch ShoppingMutationCoordinatorError.dependencyRejected, ShoppingMutationCoordinatorError.unsaved {
+            // The feedback says what to act on: the change this one waited on, or saving it.
             actionStatusMessage = nil
         } catch {
             show(ShoppingChangeFailure(action, in: viewModel.shoppingList, recipeTitle: recipeTitle, error: error), of: action, recipeTitle: recipeTitle)
