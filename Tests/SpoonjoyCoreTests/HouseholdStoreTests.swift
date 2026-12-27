@@ -1,0 +1,226 @@
+import Foundation
+import Testing
+@testable import SpoonjoyCore
+
+/// Households as the app's store holds them, against a `FakeHouseholdServer`.
+@MainActor
+@Suite("Households in the app's store")
+struct HouseholdStoreTests {
+    nonisolated private static let now = Date(timeIntervalSince1970: 1_798_000_000)
+    private static let createdAt = "2026-12-27T09:00:00.000Z"
+
+    private static func add(_ id: String, _ text: String = "milk") -> NativeQueuedMutation {
+        .householdAddItem(text, to: "list_home", in: "home", clientMutationID: id, createdAt: createdAt)
+    }
+
+    private struct App {
+        let store: NativeLiveAppStore
+        let server: FakeHouseholdServer
+        let vault: InMemoryTokenVault
+        let syncStore: InMemoryNativeSyncStore
+
+        @MainActor var households: Households? { store.bootstrapState.contentState.households }
+        @MainActor var items: [String]? { households?.household(id: "home")?.lists.flatMap(\.items).map(\.text) }
+
+        func signIn(_ accountID: String?) async throws {
+            try await vault.saveSession(try AuthSession(
+                clientID: "client_live", accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer",
+                expiresAt: now.addingTimeInterval(600), scope: NativeAuthSession.defaultScope, accountID: accountID
+            ))
+        }
+    }
+
+    private static func withApp(readsHouseholds: Bool = true, _ body: @MainActor (App) async throws -> Void) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-household-store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeHouseholdServer()
+        let configuration = APIClientConfiguration.spoonjoyProduction
+        let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+        let engine = NativeSyncEngine(store: syncStore, transport: FakePlanSyncTransport(server: server), clock: { now })
+        let vault = InMemoryTokenVault()
+        try await vault.saveClientID("client_live")
+        let tokens = OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
+        let transport: @Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport = { refresher in
+            URLSessionAPITransport(session: server, authenticationRefresher: refresher)
+        }
+        let app = App(store: NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
+            authSessionRepository: NativeAuthSessionRepository(
+                vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
+                exchangeCode: { _, _, _, _ in tokens }, refresh: { _, _ in tokens }, revoke: { _, _ in }, now: { now }
+            ),
+            cacheStore: NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")),
+            syncStore: syncStore,
+            syncEngine: engine,
+            syncTriggerCoordinator: NativeSyncTriggerCoordinator(runner: engine, configuration: configuration),
+            appStateStoreProvider: { nil },
+            configuration: configuration,
+            cacheEnvironment: .production,
+            cookSessionClient: { _ in OffCookSessionClient() },
+            householdTransport: readsHouseholds ? transport : nil,
+            now: { now }
+        )), server: server, vault: vault, syncStore: syncStore)
+        try await app.signIn("chef_ari")
+        await server.start("home", role: "owner", items: ["eggs"])
+        try await body(app)
+        await app.store.waitForSync()
+    }
+
+    @Test("a sync shows the shared lists, and a change to one shows at once and reaches everyone")
+    func syncAndChange() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            #expect(app.items == ["eggs"])
+
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            #expect(app.items == ["eggs", "milk"])
+            app.store.requestSync()
+            await app.store.waitForSync()
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+            #expect(app.items == ["eggs", "milk"])
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+
+            await app.server.add("salt", to: "home")
+            try await app.store.refreshHouseholds()
+            #expect(app.items == ["eggs", "milk", "salt"])
+        }
+    }
+
+    @Test("a household changed on its page shows as it is answered, and a refusal brings what is there now")
+    func changes() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            let home = try #require(app.households?.household(id: "home"))
+            try await app.store.changeHousehold(.rename(householdID: "home", name: "Ours", baseVersion: home.version), clientMutationID: "cm_name")
+            #expect(app.households?.household(id: "home")?.name == "Ours")
+            let link = try await app.store.inviteToHousehold(id: "home", as: .member, clientMutationID: "cm_invite")
+            #expect(link.absoluteString == "https://spoonjoy.app/join/cm_invite")
+
+            await app.store.waitForSync()
+            await app.server.add("salt", to: "home")
+            await #expect(throws: APITransportError.self) {
+                try await app.store.changeHousehold(.rename(householdID: "home", name: "Late", baseVersion: home.version), clientMutationID: "cm_late")
+            }
+            await app.store.waitForSync()
+            #expect(app.items == ["eggs", "salt"])
+        }
+    }
+
+    @Test("taken out of a household, the app stops showing it and says which item wasn't sent")
+    func takenOut() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.removeMe(from: "home")
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            app.store.requestSync()
+            await app.store.waitForSync()
+            await app.store.waitForSync()
+            let gone = "You're no longer in that household, so this wasn't added."
+            #expect(app.households?.all.isEmpty == true)
+            #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.refusal) == [gone])
+            #expect(app.store.bootstrapState.contentState.syncConflicts.map(\.message) == [gone])
+
+            // Once they have seen it, it goes.
+            try await app.store.discardQueuedMutation(clientMutationID: "cm_milk")
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+        }
+    }
+
+    @Test("leaving drops what waited for that household, with nothing left to tell")
+    func leaving() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.fail("cm_milk", .init(status: 400, code: "validation_error"))
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            app.store.requestSync()
+            await app.store.waitForSync()
+            #expect(app.store.bootstrapState.contentState.syncConflicts.count == 1)
+            try await app.store.changeHousehold(.removeMember(householdID: "home", userID: "chef_ari"), clientMutationID: "cm_leave")
+            #expect(app.households?.all.isEmpty == true)
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+            await app.store.waitForSync()
+            #expect(app.store.bootstrapState.contentState.syncConflicts.isEmpty)
+        }
+    }
+
+    @Test("someone else signing in sees nothing of the first cook's households, who gets them back with what was unsent")
+    func anotherCook() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.setOnline(false)
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            #expect(app.items == ["eggs", "milk"])
+
+            try await app.signIn("chef_sam")
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            #expect(app.households == nil)
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+
+            await app.server.setOnline(true)
+            try await app.signIn("chef_ari")
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+            #expect(app.items == ["eggs", "milk"])
+        }
+    }
+
+    @Test("without a named cook or a way to read households, none are read and no change is sent")
+    func notSignedIn() async throws {
+        try await Self.withApp(readsHouseholds: false) { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            #expect(app.households == nil)
+            await #expect(throws: HouseholdChangeError.notSignedIn) {
+                try await app.store.changeHousehold(.start(name: "Mine"), clientMutationID: "cm_start")
+            }
+        }
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            let read = await app.server.requests.count
+            // The keychain already holds someone else's session, and the store hasn't seen it yet.
+            try await app.signIn("chef_sam")
+            await #expect(throws: HouseholdChangeError.notSignedIn) {
+                try await app.store.changeHousehold(.start(name: "Mine"), clientMutationID: "cm_start")
+            }
+            await app.store.waitForSync()
+            #expect(await app.server.requests.count == read)
+        }
+    }
+
+    @Test("signing out while the households are being read shows none")
+    func signOutDuringRead() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.add("salt", to: "home")
+            await app.server.whileNextReadTravels {
+                try await app.vault.clearSession()
+                await app.store.bootstrap()
+            }
+            try? await app.store.refreshHouseholds()
+            #expect(app.households == nil)
+        }
+    }
+
+    @Test("an answer that arrives as the device's store moves to someone else changes nothing on screen")
+    func storeMovesDuringRead() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.add("salt", to: "home")
+            await app.server.whileNextReadTravels {
+                try await app.syncStore.appendMutations([], accountID: "chef_sam", environment: .production)
+            }
+            try await app.store.refreshHouseholds()
+            #expect(app.items == ["eggs"])
+        }
+    }
+}
