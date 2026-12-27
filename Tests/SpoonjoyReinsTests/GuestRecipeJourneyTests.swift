@@ -103,8 +103,11 @@ struct GuestRecipeJourneyTests {
             try await openRecipe(app)
             try await cookHalfway(app)
             app.shell.openLink(URL(string: "https://spoonjoy.app/recipes/\(Self.other)")!)
-            try await app.journey.expect("recipe", where: { $0.state["title"] == "Journey Guest Bread" }, describing: "the second recipe opened")
-            try await openRecipe(app, Self.cookLink)
+            try await app.journey.expect("recipe", describing: "the second recipe opened", until: { $0.state["title"] == "Journey Guest Bread" })
+            app.shell.openLink(Self.cookLink)
+            try await app.journey.expect("cook", describing: "the first cook, where it was", until: { $0.state["step"] == "Step 2 of 2" })
+            try await app.journey.do("goBack", until: { $0.focus == "recipe" })
+            #expect(checked(app.screen) == ["ing_onion"])
         }
     }
 
@@ -124,6 +127,28 @@ struct GuestRecipeJourneyTests {
             #expect(checked(app.screen) == ["ing_onion"])
             #expect(app.screen.state["timers"]?.arrayValue?.count == 1, "the running timer went with the cook")
             try await app.journey.do("startCooking", until: { $0.focus == "cook" && $0.state["step"] == "Step 2 of 2" })
+        }
+    }
+
+    /// The first sync after signing in can fail, and the app can close, before the account is known.
+    @Test func testACookWaitsForTheAccountItIsGoingTo() async throws {
+        try await headless {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let server = URL(string: "https://spoonjoy.app")!
+            let soup = try #require(try Self.kitchen.recipeValues().first)
+            let cook = try CookModeProgress.starting(recipe: soup, startedAt: "2026-06-01T00:00:00Z")
+                .togglingIngredient(id: "ing_onion", checked: true, updatedAt: "2026-06-01T00:00:00Z")
+            let timers = CookStepTimerRegistry()
+            let guest = GuestRecipeStore(directory: directory, server: server)
+            guest.read(soup)
+            guest.record(cook)
+            guest.signingIn(from: soup.id)
+            guest.handOver(to: try await launch().app.shell.store, timers: timers)
+            #expect(guest.progress(for: soup.id) == cook, "the cook left with no account to take it")
+
+            let account = try await HeadlessApp.launch(Self.kitchen).shell.store
+            GuestRecipeStore(directory: directory, server: server).handOver(to: account, timers: timers)
+            #expect(account.bootstrapState.contentState.cookProgress(for: soup.id)?.checkedIngredientIDs == cook.checkedIngredientIDs)
         }
     }
 
@@ -176,6 +201,7 @@ struct GuestRecipeJourneyTests {
             #expect(app.screen.state["continueCooking"] == nil)
             try await openRecipe(app)
             #expect(checked(app.screen).isEmpty)
+            #expect(app.screen.state["timers"] == [], "the next guest sees an earlier guest's timer")
         }
     }
 
@@ -201,7 +227,7 @@ struct GuestRecipeJourneyTests {
             let app = guest.app
             await guest.api.setOffline(true)
             app.shell.openLink(Self.link)
-            try await app.journey.expect("notFound", where: { $0.state["message"] == "We couldn't load this recipe." }, describing: "no copy to show")
+            try await app.journey.expect("notFound", describing: "no copy to show", until: { $0.state["message"] == "We couldn't load this recipe." })
             await guest.api.setOffline(false)
             try await app.journey.do("tryAgain", until: { $0.focus == "recipe" })
 
