@@ -78,6 +78,19 @@ struct KitchenOrganizersTests {
         #expect(Set(added.map(\.name)) == Set(kind.examples.components(separatedBy: ", ")))
     }
 
+    @Test("a change that couldn't be saved on the device says which recipe, keeps the choices and stops saying so on the next try")
+    func saveFailure() {
+        var form = RecipeOrganizeForm(recipeID: "tom-yum", organizers: Self.kitchen)
+        form.typed[.tag] = "soup"
+        let change = form.change()
+        form.saveFailed(recipeTitle: "Tom Yum")
+        #expect(form.saveFailure?.title == "Couldn't organize Tom Yum")
+        #expect(form.saveFailure?.message == "Your choices are still here. Try again in a moment.")
+        #expect(form.change() == change)
+        form.saveStarted()
+        #expect(form.saveFailure == nil)
+    }
+
     @Test("the Organize sheet lists what the recipe has first, and saving sends only what changed")
     func organizeForm() throws {
         var form = RecipeOrganizeForm(recipeID: "tom-yum", organizers: Self.kitchen)
