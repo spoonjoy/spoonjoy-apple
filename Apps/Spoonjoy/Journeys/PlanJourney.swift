@@ -59,7 +59,7 @@ final class PlanJourney: JourneyTestCase {
             "Shopping for the week never finished. Screen: \(journey.screen)"
         )
         XCTAssertFalse(journey.element(JourneyID.planShop).exists, "The week can be added to the list twice.")
-        assertMeal(in: journey, title, JourneyCopy.onYourList)
+        assertMeal(in: journey, title, JourneyCopy.addedToYourList)
         journey.attachScreenshot(named: "09b-plan-shopped", to: self)
         journey.tap(JourneyID.planOpenList)
         XCTAssertTrue(

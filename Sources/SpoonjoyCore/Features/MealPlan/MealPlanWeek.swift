@@ -45,7 +45,7 @@ public struct MealPlanWeek: Equatable, Sendable {
 
         /// What to ask before removing it. Nil when it can go at once.
         public var removalQuestion: String? {
-            onList == .no ? nil : "Its ingredients stay on your shopping list."
+            onList == .no ? nil : "What it added to your shopping list stays there."
         }
     }
 
@@ -64,7 +64,8 @@ public struct MealPlanWeek: Equatable, Sendable {
             case .offer(_, let meals): "Add \(meals) \(meals == 1 ? "meal" : "meals") to your shopping list"
             // True while it is being sent as well as with no connection: the app's offline line says which.
             case .queued: "These meals are waiting to go on your list"
-            case .done: "These meals are on your list"
+            // Not that they are on it: the cook may have cleared the list since.
+            case .done: "These meals were added to your list"
             }
         }
 
@@ -226,7 +227,7 @@ public struct MealPlanWeek: Equatable, Sendable {
         if meals.contains(where: { $0.onList == .queued }) {
             return .queued
         }
-        return meals.contains { $0.onList == .yes } ? .done : .nothing
+        return meals.contains { $0.onList == .yes && $0.entry.recipe?.state == .available } ? .done : .nothing
     }
 }
 
