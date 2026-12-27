@@ -39,9 +39,9 @@ public struct AuthSession: Equatable, Codable, Sendable {
         keptSignInID ?? SHA256.hash(data: Data(refreshToken.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Whose work saved before a sync names the account is, as far as the sign-in tells. Unlike `signInID` it is stored, and
-    /// unlike the client id, which everyone using the app shares, it tells one person from the next on the same device. Nil
-    /// for a session stored before the app kept it.
+    /// Who signed in, as far as the sign-in itself tells (`NativeAuthSession.savedWorkID`). Unlike the client id, which
+    /// everyone using the app shares, it tells one person from the next on the same device. Nil for a session stored
+    /// before the app kept it.
     public let savedWorkID: String?
 
     /// Whose saved work this is: the account, or this sign-in until a sync has named the account.
