@@ -123,7 +123,7 @@ matrix = ROOT.join("scripts/validate-native-local.sh").read
 [
   "ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1",
   "bundler-cache: true",
-  'runs-on: xcode-27',
+  "'spoonjoy-local-mac' || 'xcode-27'",
   "uses: ./.github/actions/select-xcode",
   "bundle exec ruby scripts/check-xcode-project-contract.rb",
   "bundle exec ruby scripts/check-xcode-generator-contract.rb"
@@ -146,7 +146,7 @@ Dir[ROOT.join(".github/workflows/*.yml").to_s].sort.each do |path|
     fail_check("#{File.basename(path)} must not run on macos-26 (Xcode 26 default)") unless File.basename(path) == "native.yml"
     YAML.safe_load(text).fetch("jobs").each do |job_id, job|
       next unless job["runs-on"].to_s.start_with?("macos-26")
-      fail_check("native.yml job #{job_id} may not run on macos-26") unless %w[swift-tests reins-journeys native-scenario-verifier app-intents-xray].include?(job_id)
+      fail_check("native.yml job #{job_id} may not run on macos-26") unless %w[swift-tests reins-journeys native-scenario-verifier].include?(job_id)
       job_text = job.fetch("steps").map { |step| "#{step["uses"]} #{step["run"]}" }.join("\n")
       fail_check("native.yml job #{job_id} on macos-26 must not call xcodebuild") if job_text.include?("xcodebuild")
       fail_check("native.yml job #{job_id} on macos-26 must use ./.github/actions/select-swift-toolchain") unless job_text.include?("./.github/actions/select-swift-toolchain")
@@ -161,10 +161,10 @@ Dir[ROOT.join(".github/workflows/*.yml").to_s].sort.each do |path|
   fail_check("#{File.basename(path)} still requires an Xcode 26 minimum") if text.include?('minimum_xcode_version="26')
 end
 # Siri AI app skills: the X-ray job lints the bundle both apps copy, strictly, at the pinned ouro-ui-apple.
-xray_job = YAML.safe_load(workflow).fetch("jobs").fetch("app-intents-xray")
+xray_job = YAML.safe_load(ROOT.join(".github/workflows/app-intents-xray.yml").read).fetch("jobs").fetch("app-intents-xray-behaviour")
 xray_steps = xray_job.fetch("steps").map { |step| step["run"].to_s }.join("\n")
-fail_check("native.yml app-intents-xray must build ouro-ax-skills") unless xray_steps.include?("--package-path .build/checkouts/ouro-ui-apple --product ouro-ax-skills")
-fail_check("native.yml app-intents-xray must lint Apps/Spoonjoy/Shared/Skills.skillsbundle with --strict") unless xray_steps.include?("ouro-ax-skills lint Apps/Spoonjoy/Shared/Skills.skillsbundle --strict")
+fail_check("app-intents-xray.yml must build ouro-ax-skills") unless xray_steps.include?("--package-path .build/checkouts/ouro-ui-apple --product ouro-ax-skills")
+fail_check("app-intents-xray.yml must lint Apps/Spoonjoy/Shared/Skills.skillsbundle with --strict") unless xray_steps.include?("ouro-ax-skills lint Apps/Spoonjoy/Shared/Skills.skillsbundle --strict")
 fail_check("native workflow must not pipe xcodebuild -version into grep -q") if workflow.include?("xcodebuild -version | grep") || select_xcode.include?("xcodebuild -version | grep")
 fail_check("local matrix must not pipe xcodebuild -version into grep -q") if matrix.include?("xcodebuild -version | grep")
 fail_check("local matrix missing captured xcodebuild version check") unless matrix.include?('xcode_version="$(xcodebuild -version)"') &&

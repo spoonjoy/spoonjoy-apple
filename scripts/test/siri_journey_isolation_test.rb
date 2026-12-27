@@ -79,13 +79,12 @@ class SiriJourneyIsolationTest < Minitest::Test
   end
 
   # spoonjoy has 5 macOS slots. Outside the lanes, dispatch 43113155646 took one ahead of #296's required jobs, so the
-  # Siri job queues in lane c with the other optional xcode-27 jobs, and gets its own group in the merge queue.
+  # Siri job queues in lane c with the other optional xcode-27 jobs.
   def test_the_siri_journey_job_queues_in_macos_lane_c
     job = siri_job
     concurrency = job[/^    concurrency:\n.*?(?=^    [a-z-]+:)/m]
     refute_nil concurrency, "the Siri journey job has no concurrency group"
     assert_includes concurrency, "|| 'spoonjoy-macos-lane-c3' }}"
-    assert_includes concurrency, "format('journeys-siri-journeys-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)"
     assert_includes concurrency, "queue: max"
   end
 

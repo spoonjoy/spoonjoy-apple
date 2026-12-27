@@ -2,8 +2,8 @@
 
 # Run: ruby scripts/test/draft_runs_lane_b_test.rb
 #
-# A draft pull request runs only the short required checks (no App bundle). App bundle, and every optional job that needs
-# it, waits until the pull request is marked ready, which reruns Native on the same commit. So five drafts never
+# A draft pull request runs only the short required checks (no App bundle). App bundle waits until
+# the pull request is marked ready, which reruns Native on the same commit. So five drafts never
 # fill the App bundle lane ahead of a pull request that is ready, and no ready pull request lacks an App bundle result.
 require "minitest/autorun"
 require "yaml"
@@ -30,17 +30,6 @@ class DraftRunsLaneBTest < Minitest::Test
     assert_equal "${{ !cancelled() && (#{DRAFT_SKIP}) }}", jobs.fetch("app-bundle").fetch("if")
     %w[swift-tests reins-journeys native-scenario-verifier contracts].each do |id|
       refute_includes jobs.fetch(id)["if"].to_s, "draft", "#{id} is a required check and must run on a draft"
-    end
-  end
-
-  # Every job that isn't a required check, the path check, the advisory scan or the release note is optional, and must
-  # wait for App bundle so a draft skips it.
-  NOT_OPTIONAL = %w[app-paths contracts swift-tests reins-journeys native-scenario-verifier app-bundle ruby-advisory-scan
-                    testflight-release-note mac-runner].freeze
-
-  def test_every_optional_job_needs_app_bundle
-    (jobs.keys - NOT_OPTIONAL).each do |id|
-      assert_includes Array(jobs.fetch(id)["needs"]), "app-bundle", "#{id} must wait for App bundle, so a draft skips it"
     end
   end
 end

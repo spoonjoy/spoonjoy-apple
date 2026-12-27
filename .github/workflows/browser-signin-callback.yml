@@ -22,9 +22,9 @@ jobs:
   callback:
     name: Browser sign-in callback (iPhone)
     runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml. The lane also keeps runs one at a time.
+    # The lane for runs started by hand: see the note at the top of native.yml. The lane also keeps runs one at a time.
     concurrency:
-      group: spoonjoy-macos-lane-c3
+      group: spoonjoy-macos-lane-by-hand
       queue: max
     timeout-minutes: 70
     steps:

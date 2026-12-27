@@ -5,18 +5,12 @@ name: Beta SDK
 # compilation only. It is not a required check and never feeds a shipping build: Native and TestFlight build with stable
 # Xcode 27.1, so this job now proves the next betas.
 on:
-  # Pull requests run this from Native, after every required check passes (see native.yml); main runs it from
-  # after-testflight.yml, once TestFlight has had the runners.
+  # main runs this from after-testflight.yml, once TestFlight has had the runners. Start it by hand to check a branch.
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  # A new push to a pull request cancels its superseded run, so stale runs stop holding the few xcode-27 runners.
-  # Every main commit keeps its own run: TestFlight publishes from Native's success on main.
-  group: beta-sdk-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   discover:
@@ -24,10 +18,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('beta-sdk-discover-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 5
     outputs:
@@ -65,10 +56,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('beta-sdk-beta-sdk-build-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 40
     strategy:

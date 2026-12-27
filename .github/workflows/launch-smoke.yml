@@ -4,9 +4,9 @@ name: Launch smoke
 # Release build fresh on iOS 27.2, launches it three times signed out on each device, and fails if it stops running or
 # leaves a crash report, or if its first sync fails instead of reaching the sign-in screen.
 on:
-  # Pull requests run this from Native, after every required check passes (see native.yml). TestFlight runs it for
-  # each commit of main it publishes, with `ref` naming that commit: a build goes on to the App Store only when the
-  # same commit passed here (testflight.yml, "Record the builds fit for the App Store").
+  # Start it by hand to check a branch. TestFlight runs it for each commit of main it publishes, with `ref` naming that
+  # commit: a build goes on to the App Store only when the same commit passed here (testflight.yml, "Record the builds
+  # fit for the App Store").
   workflow_call:
     inputs:
       ref:
@@ -19,22 +19,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: launch-smoke-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   launch-smoke:
     # One job on one Mac for the build and all three devices. As four jobs it needed GitHub to place four Macs, and on
     # 2026-12-24 none of the 9 TestFlight runs that published got all four, so no iPhone build could go to the App Store.
     name: Launch smoke (iPhone Duo, iPhone, iPad)
     runs-on: xcode-27
-    # Lane c on a pull request: see the note at the top of native.yml. A TestFlight run's copy takes a group of its own,
-    # like main's other jobs, because the build it judges is already on its way to people. So does a run started by hand.
+    # A TestFlight run's copy waits in no lane, because the build it judges is already on its way to people.
     concurrency:
-      group: >-
-        ${{ github.event_name == 'pull_request' && 'spoonjoy-macos-lane-c3'
-        || format('launch-smoke-{0}-{1}', github.run_id, github.run_attempt) }}
+      group: ${{ inputs.ref && format('launch-smoke-{0}-{1}', github.run_id, github.run_attempt) || 'spoonjoy-macos-lane-by-hand' }}
       queue: max
     timeout-minutes: 100
     steps:
