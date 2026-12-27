@@ -284,7 +284,7 @@ struct TestFlightAutomationContractTests {
         #expect(commands.contains("git rev-parse HEAD"))
         #expect(commands.contains("git merge-base --is-ancestor \(currentSHA) \(currentSHA)"))
         #expect(commands.contains("gh api --method GET repos/ourostack/spoonjoy-apple/git/ref/heads/main"))
-        #expect(commands.contains("repos/ourostack/spoonjoy-apple/actions/workflows/native.yml/runs -f head_sha=\(currentSHA) -f branch=main -f per_page=100"))
+        #expect(commands.contains("repos/ourostack/spoonjoy-apple/actions/workflows/native.yml/runs -f head_sha=\(currentSHA) -f per_page=100"))
         #expect(!commands.contains("status=completed"))
         #expect(commands.contains("repos/ourostack/spoonjoy-apple/actions/runs/4242/jobs"))
         #expect(commands.contains("repos/ourostack/spoonjoy-apple/actions/runs/4242/artifacts"))
