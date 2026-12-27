@@ -297,7 +297,7 @@ struct RecipeOrganizeSendTests {
         let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: try NativeMutationQueue(mutations: [Self.mutation(removed: [Fixture.spicy])]))
         let shown = try await Self.engine(OrganizerServer(states: [Fixture.kitchen]), store).refreshOrganizers(configuration: Self.configuration, accountID: "chef_ari", environment: .production)
         #expect(shown?.organizers(on: "tom-yum").map(\.name) == ["Soup"])
-        let saved = try await KitchenOrganizers.cached(in: store.loadSnapshot().cachedRecords)
+        let saved = await KitchenOrganizers.cached(in: store.loadSnapshot().cachedRecords)
         #expect(saved == Fixture.kitchen, "the saved copy is the server's, so its version can be asked about")
 
         let other = try await Self.engine(OrganizerServer(states: [Fixture.kitchen]), store).refreshOrganizers(configuration: Self.configuration, accountID: "chef_other", environment: .production)
@@ -313,7 +313,7 @@ struct RecipeOrganizeSendTests {
         let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: [try Fixture.kitchen.cachedRecord()])
         let engine = NativeSyncEngine(store: store, transport: ServerWithoutOrganizers())
         #expect(try await engine.refreshOrganizers(configuration: Self.configuration, accountID: "chef_ari", environment: .production) == nil)
-        #expect(try await KitchenOrganizers.cached(in: store.loadSnapshot().cachedRecords) == Fixture.kitchen)
+        #expect(await KitchenOrganizers.cached(in: store.loadSnapshot().cachedRecords) == Fixture.kitchen)
     }
 }
 
