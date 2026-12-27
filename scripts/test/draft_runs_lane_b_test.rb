@@ -33,10 +33,10 @@ class DraftRunsLaneBTest < Minitest::Test
     end
   end
 
-  # Every job that isn't a required check, the path check, the advisory scan or the release note is optional, and must
+  # Every job that isn't a required check, the path check or the advisory scan is optional, and must
   # wait for App bundle so a draft skips it.
   NOT_OPTIONAL = %w[app-paths contracts swift-tests reins-journeys native-scenario-verifier app-bundle ruby-advisory-scan
-                    testflight-release-note mac-runner].freeze
+                    mac-runner].freeze
 
   def test_every_optional_job_needs_app_bundle
     (jobs.keys - NOT_OPTIONAL).each do |id|

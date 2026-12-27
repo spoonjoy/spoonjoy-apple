@@ -72,33 +72,6 @@ struct TestFlightAutomationContractTests {
         )
     }
 
-    @Test("Native creates a SHA-keyed release note only after every required check")
-    func nativeCreatesSHAKeyedReleaseNoteAfterRequiredChecks() throws {
-        let workflow = try readTestFlightAutomationRepoFile(".github/workflows/native.yml")
-
-        expectTestFlightAutomationContent(
-            workflow,
-            in: ".github/workflows/native.yml",
-            contains: [
-                "testflight-release-note:",
-                "name: TestFlight release note",
-                "swift-tests",
-                "native-scenario-verifier",
-                "app-bundle",
-                "contracts",
-                "github.event_name == 'push'",
-                "github.ref == 'refs/heads/main'",
-                "testflight-release-notes-${{ github.sha }}",
-                "testflight-release-notes.json",
-                "sourceSha",
-                "nativeRunId",
-                "nativeRunAttempt",
-                "generatedAt",
-                "retention-days: 90"
-            ]
-        )
-    }
-
     @Test("Every external workflow action and distribution toolkit revision is immutable")
     func workflowDependenciesAreImmutable() throws {
         let workflowPaths = [
@@ -214,7 +187,7 @@ struct TestFlightAutomationContractTests {
         #expect(attestation["rollback"] as? Bool == false)
     }
 
-    @Test("live verifier queries and downloads evidence for the selected SHA and run")
+    @Test("live verifier queries evidence for the selected SHA and run")
     func liveVerifierUsesExactGitHubEvidenceRequests() throws {
         let fixture = try makeCandidateFixture(sourceSHA: currentSHA, mainSHA: currentSHA)
         defer { try? FileManager.default.removeItem(at: fixture) }
@@ -231,6 +204,8 @@ struct TestFlightAutomationContractTests {
               cat "$CANDIDATE_FIXTURE/checked-out-sha.txt"
             elif [[ "$1" == "cat-file" && "$2" == "-e" ]]; then
               exit 0
+            elif [[ "$1" == "log" ]]; then
+              echo "A change"
             elif [[ "$1" == "merge-base" && "$2" == "--is-ancestor" ]]; then
               [[ "$(cat "$CANDIDATE_FIXTURE/is-main-ancestor.txt")" == "true" ]]
             else
@@ -251,21 +226,9 @@ struct TestFlightAutomationContractTests {
                 repos/*/git/ref/heads/main) cat "$CANDIDATE_FIXTURE/main-ref.json" ;;
                 repos/*/actions/workflows/native.yml/runs) cat "$CANDIDATE_FIXTURE/runs.json" ;;
                 repos/*/actions/runs/4242/jobs) cat "$CANDIDATE_FIXTURE/jobs.json" ;;
-                repos/*/actions/runs/4242/artifacts) cat "$CANDIDATE_FIXTURE/artifacts.json" ;;
+                repos/*/deployments) echo '[]' ;;
                 *) echo "unexpected fake gh endpoint: $endpoint" >&2; exit 2 ;;
               esac
-            elif [[ "$1" == "run" && "$2" == "download" && "$3" == "4242" ]]; then
-              destination=""
-              while (( $# > 0 )); do
-                if [[ "$1" == "--dir" ]]; then
-                  destination="$2"
-                  break
-                fi
-                shift
-              done
-              [[ -n "$destination" ]]
-              mkdir -p "$destination"
-              cp "$CANDIDATE_FIXTURE/testflight-release-notes.json" "$destination/"
             else
               echo "unexpected fake gh arguments: $*" >&2
               exit 2
@@ -287,8 +250,7 @@ struct TestFlightAutomationContractTests {
         #expect(commands.contains("repos/ourostack/spoonjoy-apple/actions/workflows/native.yml/runs -f head_sha=\(currentSHA) -f branch=main -f per_page=100"))
         #expect(!commands.contains("status=completed"))
         #expect(commands.contains("repos/ourostack/spoonjoy-apple/actions/runs/4242/jobs"))
-        #expect(commands.contains("repos/ourostack/spoonjoy-apple/actions/runs/4242/artifacts"))
-        #expect(commands.contains("gh run download 4242 --repo ourostack/spoonjoy-apple --name testflight-release-notes-\(currentSHA)"))
+        #expect(commands.contains("repos/ourostack/spoonjoy-apple/deployments -f environment=testflight-builds"))
     }
 
     @Test("candidate verifier fails closed on unsuccessful or mismatched Native checks")
@@ -351,53 +313,6 @@ struct TestFlightAutomationContractTests {
         )
     }
 
-    @Test("candidate verifier fails closed on missing stale or unrelated notes")
-    func verifierRejectsBadReleaseNotes() throws {
-        let missing = try makeCandidateFixture(sourceSHA: currentSHA, mainSHA: currentSHA)
-        defer { try? FileManager.default.removeItem(at: missing) }
-        try FileManager.default.removeItem(at: missing.appendingPathComponent("testflight-release-notes.json"))
-        try expectVerifierFailure(
-            fixture: missing,
-            sourceSHA: currentSHA,
-            contains: "missing release note artifact payload"
-        )
-
-        let stale = try makeCandidateFixture(sourceSHA: currentSHA, mainSHA: currentSHA)
-        defer { try? FileManager.default.removeItem(at: stale) }
-        try mutateJSON(at: stale.appendingPathComponent("testflight-release-notes.json")) { json in
-            json["sourceSha"] = String(repeating: "d", count: 40)
-        }
-        try expectVerifierFailure(
-            fixture: stale,
-            sourceSHA: currentSHA,
-            contains: "release note source SHA does not match"
-        )
-
-        let unrelatedRun = try makeCandidateFixture(sourceSHA: currentSHA, mainSHA: currentSHA)
-        defer { try? FileManager.default.removeItem(at: unrelatedRun) }
-        try mutateJSON(at: unrelatedRun.appendingPathComponent("testflight-release-notes.json")) { json in
-            json["nativeRunId"] = 9999
-        }
-        try expectVerifierFailure(
-            fixture: unrelatedRun,
-            sourceSHA: currentSHA,
-            contains: "release note Native run ID does not match"
-        )
-
-        let expired = try makeCandidateFixture(sourceSHA: currentSHA, mainSHA: currentSHA)
-        defer { try? FileManager.default.removeItem(at: expired) }
-        try mutateJSON(at: expired.appendingPathComponent("artifacts.json")) { json in
-            var artifacts = json["artifacts"] as! [[String: Any]]
-            artifacts[0]["expired"] = true
-            json["artifacts"] = artifacts
-        }
-        try expectVerifierFailure(
-            fixture: expired,
-            sourceSHA: currentSHA,
-            contains: "release note artifact is expired"
-        )
-    }
-
     @Test("older main commits require an explicit reasoned rollback")
     func verifierRequiresExplicitRollback() throws {
         let ordinary = try makeCandidateFixture(sourceSHA: rollbackSHA, mainSHA: currentSHA)
@@ -417,13 +332,24 @@ struct TestFlightAutomationContractTests {
             contains: "rollback reason is required"
         )
 
+        let missingNotes = try makeCandidateFixture(sourceSHA: rollbackSHA, mainSHA: currentSHA)
+        defer { try? FileManager.default.removeItem(at: missingNotes) }
+        try expectVerifierFailure(
+            fixture: missingNotes,
+            sourceSHA: rollbackSHA,
+            allowRollback: true,
+            rollbackReason: "Restore last known-good sign-in build",
+            contains: "rollback notes are required"
+        )
+
         let accepted = try makeCandidateFixture(sourceSHA: rollbackSHA, mainSHA: currentSHA)
         defer { try? FileManager.default.removeItem(at: accepted) }
         let result = try runCandidateVerifier(
             fixture: accepted,
             sourceSHA: rollbackSHA,
             allowRollback: true,
-            rollbackReason: "Restore last known-good sign-in build"
+            rollbackReason: "Restore last known-good sign-in build",
+            rollbackNotes: "Restores the last known-good native build."
         )
         #expect(result.status == 0, "verifier failed: \(result.output)")
 
@@ -441,28 +367,7 @@ struct TestFlightAutomationContractTests {
             contains: "selected SHA is not an ancestor of main"
         )
 
-        let legacy = try makeCandidateFixture(sourceSHA: rollbackSHA, mainSHA: currentSHA)
-        defer { try? FileManager.default.removeItem(at: legacy) }
-        try mutateJSON(at: legacy.appendingPathComponent("jobs.json")) { json in
-            var jobs = json["jobs"] as! [[String: Any]]
-            jobs.removeAll { ($0["name"] as? String) == "TestFlight release note" }
-            json["jobs"] = jobs
-        }
-        try mutateJSON(at: legacy.appendingPathComponent("artifacts.json")) { json in
-            json["artifacts"] = []
-        }
-        try FileManager.default.removeItem(at: legacy.appendingPathComponent("testflight-release-notes.json"))
-        let legacyResult = try runCandidateVerifier(
-            fixture: legacy,
-            sourceSHA: rollbackSHA,
-            allowRollback: true,
-            rollbackReason: "Restore pre-containment known-good build",
-            rollbackNotes: "Restores the last known-good native build."
-        )
-        #expect(legacyResult.status == 0, "legacy rollback verifier failed: \(legacyResult.output)")
-        let generatedNote = legacy.appendingPathComponent(
-            "output/testflight-release-notes-\(rollbackSHA)/testflight-release-notes.json"
-        )
+        let generatedNote = accepted.appendingPathComponent("output/testflight-release-notes.json")
         let generatedData = try Data(contentsOf: generatedNote)
         let generated = try #require(JSONSerialization.jsonObject(with: generatedData) as? [String: Any])
         #expect(generated["sourceSha"] as? String == rollbackSHA)
@@ -700,7 +605,7 @@ struct TestFlightAutomationContractTests {
                 ".github/workflows/testflight.yml",
                 "source_sha",
                 "successful `Native` push run",
-                "testflight-release-notes-<source_sha>",
+                "testflight-release-candidate-note-<source_sha>",
                 "allow_rollback",
                 "rollback_reason",
                 "rollback_notes",
@@ -752,8 +657,7 @@ private let requiredNativeJobNames = [
     "Native scenario verifier",
     "App bundle",
     "Contracts",
-    "Reins journeys",
-    "TestFlight release note"
+    "Reins journeys"
 ]
 
 private func readTestFlightAutomationRepoFile(_ relativePath: String) throws -> String {
@@ -825,26 +729,10 @@ private func makeCandidateFixture(
         ],
         to: fixture.appendingPathComponent("jobs.json")
     )
-    try writeJSON(
-        [
-            "artifacts": [[
-                "id": 9001,
-                "name": "testflight-release-notes-\(sourceSHA)",
-                "expired": false
-            ]]
-        ],
-        to: fixture.appendingPathComponent("artifacts.json")
-    )
-    try writeJSON(
-        [
-            "schemaVersion": 1,
-            "sourceSha": sourceSHA,
-            "nativeRunId": 4242,
-            "nativeRunAttempt": 1,
-            "generatedAt": "2026-07-15T18:18:00Z",
-            "notes": "A precise candidate note for this native revision."
-        ],
-        to: fixture.appendingPathComponent("testflight-release-notes.json")
+    try "A precise candidate note for this native revision.".write(
+        to: fixture.appendingPathComponent("changelog-notes.txt"),
+        atomically: true,
+        encoding: .utf8
     )
 
     return fixture
@@ -864,6 +752,7 @@ private func runCandidateVerifier(
         testFlightAutomationRepoURL.appendingPathComponent("scripts/verify-testflight-release-candidate.rb").path,
         "--source-sha", sourceSHA,
         "--repository", "ourostack/spoonjoy-apple",
+        "--platform", "ios",
         "--allow-rollback", allowRollback ? "true" : "false",
         "--rollback-reason", rollbackReason,
         "--rollback-notes", rollbackNotes,
@@ -894,6 +783,7 @@ private func runCandidateVerifierLive(
         testFlightAutomationRepoURL.appendingPathComponent("scripts/verify-testflight-release-candidate.rb").path,
         "--source-sha", sourceSHA,
         "--repository", "ourostack/spoonjoy-apple",
+        "--platform", "ios",
         "--allow-rollback", "false",
         "--rollback-reason", "",
         "--output-dir", fixture.appendingPathComponent("live-output").path
