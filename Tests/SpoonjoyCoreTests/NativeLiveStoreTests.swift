@@ -10532,6 +10532,33 @@ extension NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("a Turn On that can't be saved on this device says so, and leaves it off until the next try")
+    func turnOnThatCannotBeSavedFails() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.launched(Self.sharedPhone(
+                directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"]
+            ))
+            try await Self.whileSavedDataIsUnreadable(in: directory) {
+                await #expect(throws: (any Error).self) { try await device.turnOn(in: store) }
+            }
+            #expect(!Self.notificationsAreOn(store))
+            #expect(!device.isAccepting)
+
+            try await device.turnOn(in: store)
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+
+            // Turned off, they are off, whether or not that could be saved.
+            try await Self.whileSavedDataIsUnreadable(in: directory) {
+                try await store.changeDeviceNotifications(NotificationAPNsActionPlanner(connectivity: .online).plan(Self.turnOff))
+            }
+        }
+    }
+
+    @MainActor
     private static func launched(_ store: NativeLiveAppStore) async -> NativeLiveAppStore {
         await store.bootstrap()
         await store.deviceRenewal?.value
