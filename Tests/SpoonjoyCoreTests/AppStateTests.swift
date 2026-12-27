@@ -168,6 +168,10 @@ struct AppStateTests {
         #expect(content.myRecipesCatalog.rows.map(\.id) == ["recipe_own", "recipe_saved_unique"])
         #expect(content.savedRecipesCatalog.rows.map(\.id) == ["recipe_saved_shared", "recipe_saved_unique"])
         #expect(content.savedRecipesCatalog.rows.map(\.id).contains("recipe_foreign_saved") == false)
+        #expect(content.recipesToPlan.map(\.id) == ["recipe_own", "recipe_saved_unique", "recipe_saved_shared"])
+        let week = content.mealPlanWeek(showing: nil, today: MealPlanDay(number: 20_000))
+        #expect(week.schedule.count == 7)
+        #expect(week.shopping == .nothing)
     }
 
     @Test("personal recipe catalogs are empty when the current chef is unavailable")
@@ -939,6 +943,8 @@ struct AppStateTests {
             (.profile(identifier: "ari space"), "profile:ari%20space", "spoonjoy://users/ari%20space"),
             (.profileGraph(identifier: "ari", direction: .fellowChefs, page: 2), "profile-graph:ari:fellow-chefs:2", "spoonjoy://users/ari/fellow-chefs?page=2"),
             (.profileGraph(identifier: "ari/space", direction: .fellowChefs, page: 2), "profile-graph:ari%2Fspace:fellow-chefs:2", "spoonjoy://users/ari%2Fspace/fellow-chefs?page=2"),
+            (.plan(week: nil), "plan", "spoonjoy://plan"),
+            (.plan(week: MealPlanDay("2026-06-08")), "plan:2026-06-08", "spoonjoy://plan?week=2026-06-08"),
             (.shoppingList, "shopping-list", "spoonjoy://shopping-list"),
             (.search(query: "", scope: .all), "search:all:", "spoonjoy://search"),
             (.search(query: "", scope: .recipes), "search:recipes:", "spoonjoy://search?scope=recipes"),
@@ -956,6 +962,7 @@ struct AppStateTests {
 
         let colonSearchRoute = AppRoute.search(query: "lemon:quick", scope: .recipes)
         #expect(AppRoute(stateIdentifier: colonSearchRoute.stateIdentifier) == colonSearchRoute)
+        #expect(AppRoute(stateIdentifier: "plan:2026-06-31") == nil)
         #expect(AppRoute(stateIdentifier: "recipe:../secret") == nil)
         #expect(AppRoute(stateIdentifier: "recipe: padded ") == nil)
         #expect(AppRoute(stateIdentifier: "recipe-covers:../secret") == nil)

@@ -43,7 +43,8 @@ struct CoverProvenanceRowsJourney {
         try await headless {
             let app = try await HeadlessApp.launch(Self.kitchen)
 
-            try await app.journey.do("selectTab", ["tab": "cookbooks"], until: { screen in
+            try await app.journey.do("selectTab", ["tab": "recipes"], until: { $0.focus == "recipes" })
+            try await app.journey.do("chooseScope", ["scope": "cookbooks"], until: { screen in
                 screen.focus == "cookbooks" && screen.state["rows"]?.arrayValue?.contains { $0["title"] == "Journey Covers CP" } == true
             })
             try await app.journey.do("openCookbook", ["id": "cookbook_cp_shelf"], until: { $0.focus == "cookbook" })
@@ -57,7 +58,9 @@ struct CoverProvenanceRowsJourney {
                 #expect(!label.contains("AI generated"), "cookbook row \(id) reads \"\(label)\"")
             }
 
-            try await app.journey.do("selectTab", ["tab": "recipes"], until: { screen in
+            // The tab still holds the cookbook page: back to the shelf, then to the cook's own recipes.
+            try await app.journey.do("goBack", until: { $0.focus == "cookbooks" })
+            try await app.journey.do("chooseScope", ["scope": "mine"], until: { screen in
                 let listed = Set((screen.state["rows"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue })
                 return screen.context["tabs"]?["selected"] == "recipes" && listed.isSuperset(of: Self.expectedLines.keys)
             })

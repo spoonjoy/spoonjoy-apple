@@ -54,8 +54,25 @@ enum JourneyID {
     static let addRecipeClose = "addRecipe.close"
     /// The capture draft on the Imports page; its text includes the draft's link.
     static let captureDraft = "capture.draft"
-    /// The Mine, Saved and Everyone control at the top of the Recipes tab.
+    /// The Mine, Saved, Everyone and Cookbooks control at the top of the Recipes tab.
     static let recipesPicker = "recipes.picker"
+    /// See all on the Kitchen's cookbook shelf, which opens the Cookbooks page.
+    static let kitchenSeeAllCookbooks = "kitchen.cookbooks.seeAll"
+
+    /// The Plan page, its buttons, and the sheets that plan and move a meal.
+    static let planRoot = "plan.root"
+    static let planMeal = "plan.meal"
+    static let planMealMore = "plan.meal.more"
+    static let planShop = "plan.shop"
+    static let planShopped = "plan.shopped"
+    static let planOpenList = "plan.openList"
+    static let planPickRecipe = "plan.pickRecipe"
+    static let planServes = "plan.serves"
+    static let planMealType = "plan.mealType"
+    static let planSave = "plan.save"
+    static let planMove = "plan.move"
+    /// The button that plans a meal on `day` ("2026-06-08").
+    static func planAdd(on day: String) -> String { "plan.add.\(day)" }
 
     static let editorTitle = "editor.title"
     static let editorServings = "editor.servings"

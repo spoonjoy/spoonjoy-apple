@@ -68,6 +68,9 @@ extension SpoonjoyReinsShell {
                 self.startCooking($0.id)
             }.narrowed(.object(properties: ["id": .oneOf(resumable)], required: ["id"])))
         }
+        if !content.recipes.isEmpty || !content.cookbooks.isEmpty {
+            actions.append(ReinsAction("seeAllCookbooks", "See all cookbooks") { [unowned self] in self.navigate(to: .cookbooks) })
+        }
         actions.append(ReinsAction("openSettings", "Open account and settings") { [unowned self] in self.navigate(to: .settings) })
         return actions
     }

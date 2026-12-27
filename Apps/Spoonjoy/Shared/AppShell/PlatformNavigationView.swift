@@ -25,7 +25,7 @@ struct PlatformNavigationView: View {
     // One cover-zoom namespace per tab stack: a cover tapped in a tab zooms into the recipe that tab pushes.
     @Namespace private var kitchenRecipeZoom
     @Namespace private var recipesRecipeZoom
-    @Namespace private var cookbooksRecipeZoom
+    @Namespace private var planRecipeZoom
     @Namespace private var shoppingRecipeZoom
     @Namespace private var searchRecipeZoom
     @State private var activeSearch: ActiveSearchSurfaceState?
@@ -63,6 +63,7 @@ struct PlatformNavigationView: View {
     @State private var cookLogSheet: CookLogSheetPlace?
     /// What happened after a recipe row's Add to list, shown briefly over the page.
     @State private var listAddNotice: RecipeListAddNotice?
+    @State private var mealPlanner = MealPlanner()
     /// Shopping's Add from recipe is open.
     @State private var isPickingShoppingRecipe = false
     /// The recipe picked there, until the list adds it.
@@ -81,6 +82,8 @@ struct PlatformNavigationView: View {
     private let queueMutation: @Sendable (NativeQueuedMutation) async throws -> Void
     private let queueMutations: @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult
     private let discardQueuedMutation: @Sendable (String) async throws -> Void
+    private let refreshMealPlan: @MainActor @Sendable (MealPlanDays) async throws -> Void
+    private let removeFromMealPlan: @MainActor @Sendable (String, String) async throws -> Void
     private let retryHeldChanges: @Sendable () async -> Void
     private let resolveRecipeEditConflict: @Sendable (String, NativeRecipeEditChoice) async throws -> Void
     /// Asks the live store to sync. The store owns the sync task, so this view going away cannot cancel it.
@@ -132,6 +135,8 @@ struct PlatformNavigationView: View {
         queueMutation: @escaping @Sendable (NativeQueuedMutation) async throws -> Void,
         queueMutations: @escaping @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult,
         discardQueuedMutation: @escaping @Sendable (String) async throws -> Void,
+        refreshMealPlan: @escaping @MainActor @Sendable (MealPlanDays) async throws -> Void = { _ in },
+        removeFromMealPlan: @escaping @MainActor @Sendable (String, String) async throws -> Void = { _, _ in },
         retryHeldChanges: @escaping @Sendable () async -> Void = {},
         resolveRecipeEditConflict: @escaping @Sendable (String, NativeRecipeEditChoice) async throws -> Void = { _, _ in },
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
@@ -173,13 +178,15 @@ struct PlatformNavigationView: View {
     ) {
         _navigation = navigation
         _search = search
-        _compactTabs = State(initialValue: CompactTabNavigation(route: navigation.wrappedValue.route))
+        _compactTabs = State(initialValue: CompactTabNavigation(route: navigation.wrappedValue.route, recipesRoot: Self.savedRecipesPage))
         self.contentState = contentState
         self.offlineIndicatorState = offlineIndicatorState
         self.dismissOfflineIndicator = dismissOfflineIndicator
         self.queueMutation = queueMutation
         self.queueMutations = queueMutations
         self.discardQueuedMutation = discardQueuedMutation
+        self.refreshMealPlan = refreshMealPlan
+        self.removeFromMealPlan = removeFromMealPlan
         self.retryHeldChanges = retryHeldChanges
         self.resolveRecipeEditConflict = resolveRecipeEditConflict
         self.requestSync = requestSync
@@ -239,6 +246,11 @@ struct PlatformNavigationView: View {
         .sheet(isPresented: $isPickingShoppingRecipe) {
             ShoppingRecipePicker(recipes: contentState.recipes) { pickedShoppingRecipe = $0 }
         }
+        .mealPlanSheets(
+            mealPlanner, contentState: contentState, route: navigation.route, notice: $listAddNotice,
+            actions: mealPlanActions, addRecipe: createRecipe
+        )
+        .onChange(of: compactTabs.recipesRoot) { _, page in Self.savedRecipesPage = page }
         .onChange(of: navigation.route) { _, route in
             if route != .shoppingList {
                 (isPickingShoppingRecipe, pickedShoppingRecipe) = (false, nil)
@@ -701,8 +713,8 @@ struct PlatformNavigationView: View {
             Tab("Recipes", systemImage: "book", value: CompactTab.recipes) {
                 compactTabStack(for: .recipes).modifier(clearsCookingNowAccessory)
             }
-            Tab("Cookbooks", systemImage: "books.vertical", value: CompactTab.cookbooks) {
-                compactTabStack(for: .cookbooks).modifier(clearsCookingNowAccessory)
+            Tab("Plan", systemImage: "calendar", value: CompactTab.plan) {
+                compactTabStack(for: .plan).modifier(clearsCookingNowAccessory)
             }
             Tab("Shopping", systemImage: "cart", value: CompactTab.shopping) {
                 compactTabStack(for: .shopping).modifier(clearsCookingNowAccessory)
@@ -814,12 +826,15 @@ struct PlatformNavigationView: View {
             }
 #if os(iOS)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    addRecipeButton
+                // Cookbooks has its own button, for a new cookbook.
+                if compactTabs.recipesRoot != .cookbooks {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        addRecipeButton
+                    }
                 }
             }
 #endif
-        case .cookbooks, .shopping, .search:
+        case .plan, .shopping, .search:
             root
         }
     }
@@ -903,7 +918,7 @@ struct PlatformNavigationView: View {
         switch tab {
         case .kitchen: kitchenRecipeZoom
         case .recipes: recipesRecipeZoom
-        case .cookbooks: cookbooksRecipeZoom
+        case .plan: planRecipeZoom
         case .shopping: shoppingRecipeZoom
         case .search: searchRecipeZoom
         }
@@ -926,12 +941,30 @@ struct PlatformNavigationView: View {
             .background(KitchenTableTheme.page.ignoresSafeArea())
     }
 
-    /// Mine, Saved and Everyone share the Recipes tab.
+    /// Which of its pages the Recipes tab opens on: the one it showed last, so a cook who works from Cookbooks finds
+    /// them there again after a relaunch.
+    private static var savedRecipesPage: AppRoute? {
+        get { UserDefaults.standard.string(forKey: "spoonjoy.recipesPage").flatMap(AppRoute.init(stateIdentifier:)) }
+        set { UserDefaults.standard.set(newValue?.stateIdentifier, forKey: "spoonjoy.recipesPage") }
+    }
+
+    private var mealPlanActions: MealPlanActions {
+        MealPlanActions(
+            refresh: refreshMealPlan,
+            queue: { try await queueMutations($0, $1) },
+            remove: removeFromMealPlan,
+            discard: { try await discardQueuedMutation($0) },
+            sync: { await runForegroundSync() }
+        )
+    }
+
+    /// Mine, Saved, Everyone and Cookbooks share the Recipes tab.
     private var compactRecipesPicker: some View {
         Picker("Recipes", selection: compactRecipesSelection) {
             Text("Mine").tag(AppRoute.recipes)
             Text("Saved").tag(AppRoute.savedRecipes)
             Text("Everyone").tag(AppRoute.everyoneRecipes)
+            Text("Cookbooks").tag(AppRoute.cookbooks)
         }
         .pickerStyle(.segmented)
         .accessibilityIdentifier("recipes.picker")
@@ -1267,9 +1300,9 @@ struct PlatformNavigationView: View {
         case .kitchen:
             "Kitchen"
         case .recipes:
-            "Recipes"
-        case .cookbooks:
-            "Cookbooks"
+            compactTabs.recipesRoot == .cookbooks ? "Cookbooks" : "Recipes"
+        case .plan:
+            "Plan"
         case .shopping:
             "Shopping List"
         case .search:
@@ -1324,6 +1357,7 @@ struct PlatformNavigationView: View {
              .recipes,
              .savedRecipes,
              .everyoneRecipes,
+             .plan,
              .chefs,
              .unknownLink:
             false
@@ -1414,6 +1448,7 @@ struct PlatformNavigationView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                sidebarLink(section: .plan, title: "Plan", systemImage: "calendar")
                 sidebarLink(section: .shoppingList, title: "Shopping List", systemImage: "checklist")
                 sidebarLink(section: .search, title: "Kitchen Search", systemImage: "magnifyingglass")
             }
@@ -1550,7 +1585,8 @@ struct PlatformNavigationView: View {
                 openCookbook: openCookbook,
                 createRecipe: createRecipe,
                 importRecipe: { openRoute(.capture) },
-                seeAllRecipes: { openRoute(.recipes) }
+                seeAllRecipes: { openRoute(.recipes) },
+                seeAllCookbooks: { openRoute(.cookbooks) }
             )
         case .recipes:
             RecipesView(
@@ -1666,6 +1702,11 @@ struct PlatformNavigationView: View {
                     NativeChefRef(id: $0.profile.id, username: $0.profile.username, photoURL: $0.profile.photoURL)
                 },
                 openRoute: openRoute
+            )
+        case .plan(let week):
+            MealPlanView(
+                showing: week, contentState: contentState, planner: mealPlanner, actions: mealPlanActions,
+                openRoute: openRoute, openRecipe: openRecipe
             )
         case .shoppingList:
             ShoppingWithRecipeSources(
@@ -1840,6 +1881,8 @@ struct PlatformNavigationView: View {
             navigation.navigate(to: .everyoneRecipes)
         case .cookbooks:
             navigation.navigate(to: .cookbooks)
+        case .plan:
+            navigation.navigate(to: .plan(week: nil))
         case .shoppingList:
             navigation.navigate(to: .shoppingList)
         case .chefs:
@@ -1877,6 +1920,8 @@ struct PlatformNavigationView: View {
             "Profile"
         case .profileGraph(_, let direction, _):
             direction == .fellowChefs ? "Fellow Chefs" : "Kitchen Visitors"
+        case .plan:
+            "Plan"
         case .shoppingList:
             "Shopping List"
         case .search:
@@ -2822,6 +2867,7 @@ struct PlatformNavigationView: View {
              .everyoneRecipes,
              .chefs,
              .cookbooks,
+             .plan,
              .recipeEditor,
              .recipeCoverControls,
              .search,
