@@ -29,7 +29,7 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
 
     public static let noSavedRecipes = RecipeCatalogEmptyState(
         title: "No saved recipes yet",
-        message: "Recipes you save to your cookbooks will appear here.",
+        message: "Recipes you save will appear here.",
         systemImage: "bookmark"
     )
 
