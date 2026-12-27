@@ -1,0 +1,190 @@
+import SpoonjoyCore
+import XCTest
+
+/// Opening or shutting the iPhone Duo keeps the cook's place on the pages that read as one column closed and as two
+/// pages open: the caret, the words and the results in Search, and the recipe they had scrolled to in a cookbook.
+///
+/// XCTest runs the target's classes in name order, so this runs before DuoJourney, which turns the Duo. It shares its
+/// account with DuoFoldKeepsWorkJourney.
+@MainActor
+final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
+    /// Enough recipes that neither layout shows the middle one from the top, whichever end the book starts from.
+    private static let bookLength = 19
+    private static let middleRecipe = "Fold Plate 10"
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        executionTimeAllowance = 900
+    }
+
+    /// A search is typed on the closed Duo and the caret is still in its field.
+    func testFoldKeepsTheSearchJourney() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let title = "Journey \(token) Fold Search"
+        let qa = try await JourneyQAClient.signIn(account)
+        _ = try await qa.createRecipe(title: title, steps: Self.oneStep)
+        let journey = try await signedInOnTheClosedDuo(account)
+
+        journey.openSearch()
+        journey.search(for: token)
+        let result = journey.element(JourneyID.searchResult, labelContaining: title)
+        XCTAssertTrue(
+            result.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Searching for \(token) does not list \(title). Screen: \(journey.screen)"
+        )
+        let tabField = journey.app.searchFields.matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        XCTAssertTrue(
+            tabField.waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "The closed Duo's search field has no caret to keep. Screen: \(journey.screen)"
+        )
+        try capture("fold-search-1-closed")
+
+        // UI: opened, the words are in the left page's field with the caret, and their results are listed.
+        try DuoHinge.set(.open)
+        try capture("fold-search-2-opened")
+        journey.assertFieldValue(JourneyID.searchField, equals: token)
+        XCTAssertTrue(
+            result.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "After opening the Duo, the search's results are gone. Screen: \(journey.screen)"
+        )
+        XCTAssertTrue(
+            journey.focusedField(JourneyID.searchField).waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "After opening the Duo, the search field lost the caret. Screen: \(journey.screen)"
+        )
+
+        // UI: shut again, the same in the Search tab's field.
+        try DuoHinge.set(.closed)
+        try capture("fold-search-3-closed-again")
+        XCTAssertTrue(
+            result.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "After shutting the Duo, the search's results are gone. Screen: \(journey.screen)"
+        )
+        XCTAssertTrue(
+            tabField.waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "After shutting the Duo, the search field lost the caret. Screen: \(journey.screen)"
+        )
+        XCTAssertEqual(
+            tabField.value as? String, token,
+            "After shutting the Duo, the search field does not hold what was typed. Screen: \(journey.screen)"
+        )
+
+        // The recipe is still found after a cold start.
+        let searchLink = try XCTUnwrap(URL(string: "spoonjoy://search?q=\(token)"))
+        verifyAfterRelaunch(journey) {
+            journey.openLink(searchLink)
+            XCTAssertTrue(
+                result.waitForExistence(timeout: JourneyApp.networkTimeout),
+                "After a relaunch, searching for \(token) does not list \(title). Screen: \(journey.screen)"
+            )
+        }
+    }
+
+    /// A long cookbook is scrolled to its middle recipe.
+    func testFoldKeepsTheCookbooksScrollPlaceJourney() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let qa = try await JourneyQAClient.signIn(account)
+        let cookbookID = try await qa.createCookbook(title: "Journey \(token) Fold Book")
+        try await Self.fill(cookbookID, from: 1, with: qa)
+        let journey = try await signedInOnTheClosedDuo(account)
+
+        let cookbookLink = try XCTUnwrap(URL(string: "spoonjoy://cookbooks/\(cookbookID)"))
+        journey.openLink(cookbookLink)
+        let cover = journey.element(JourneyID.cookbookDetailHero)
+        XCTAssertTrue(journey.comesIntoView(cover), "The cookbook did not open at its cover. Screen: \(journey.screen)")
+        // Each row's remove button names its recipe.
+        let row = journey.element(JourneyID.cookbookRecipeRemove, labelContaining: Self.middleRecipe)
+        XCTAssertFalse(row.isHittable, "The middle recipe shows without scrolling, so its place proves nothing. Screen: \(journey.screen)")
+        drag(journey, until: row, dragsLeft: 16)
+        XCTAssertTrue(row.isHittable, "The middle recipe did not scroll into view. Screen: \(journey.screen)")
+        // Near the top, since what is kept is the top of the screen.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1,
+            thenDragTo: journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.5
+        )
+        try capture("fold-cookbook-1-closed")
+
+        // UI: opened, the contents on the right page show that recipe.
+        try DuoHinge.set(.open)
+        try capture("fold-cookbook-2-opened")
+        XCTAssertTrue(
+            journey.comesIntoView(row),
+            "After opening the Duo, \(Self.middleRecipe) is not in view. Screen: \(journey.screen)"
+        )
+
+        // UI: shut again, the page is on that recipe, not back at the cover.
+        try DuoHinge.set(.closed)
+        try capture("fold-cookbook-3-closed-again")
+        XCTAssertTrue(
+            journey.comesIntoView(row),
+            "After shutting the Duo, \(Self.middleRecipe) is not in view. Screen: \(journey.screen)"
+        )
+
+        // A cold start is a new visit: the cookbook opens at its cover.
+        verifyAfterRelaunch(journey) {
+            journey.openLink(cookbookLink)
+            XCTAssertTrue(
+                journey.comesIntoView(cover),
+                "After a relaunch, the cookbook does not open at its cover. Screen: \(journey.screen)"
+            )
+        }
+    }
+
+    private static let oneStep = [
+        RecipeStepDraft(
+            stepNum: 1,
+            stepTitle: "Toast",
+            description: "Toast the bread.",
+            duration: nil,
+            ingredients: [RecipeIngredientDraft(quantity: 1, unit: "slice", name: "bread")],
+            outputStepNums: []
+        )
+    ]
+
+    /// Adds the recipes "Fold Plate 01" to "Fold Plate 19" to the cookbook, in that order.
+    private static func fill(_ cookbookID: String, from number: Int, with qa: JourneyQAClient) async throws {
+        guard number <= bookLength else {
+            return
+        }
+        let recipeID = try await qa.createRecipe(title: "Fold Plate \(number < 10 ? "0" : "")\(number)", steps: oneStep)
+        try await qa.addRecipe(recipeID, toCookbook: cookbookID)
+        try await fill(cookbookID, from: number + 1, with: qa)
+    }
+
+    /// Drags the page up a third of the screen at a time until `row` shows. A swipe's fling can carry a row right past.
+    private func drag(_ journey: JourneyApp, until row: XCUIElement, dragsLeft: Int) {
+        guard !row.isHittable, dragsLeft > 0 else {
+            return
+        }
+        journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(
+            forDuration: 0.05,
+            thenDragTo: journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
+            withVelocity: .default,
+            thenHoldForDuration: 0.2
+        )
+        drag(journey, until: row, dragsLeft: dragsLeft - 1)
+    }
+
+    /// Shuts the Duo and launches the app signed in, as DuoFoldKeepsWorkJourney does.
+    private func signedInOnTheClosedDuo(_ account: JourneyAccount) async throws -> JourneyApp {
+        try DuoHinge.set(.closed)
+        XCUIDevice.shared.orientation = .portrait
+        let journey = JourneyApp.launchFresh()
+        try DuoHinge.installSession(try await JourneyQAClient.nativeSession(account))
+        journey.relaunch()
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The installed session did not open the kitchen. Screen: \(journey.screen)"
+        )
+        return journey
+    }
+
+    /// Keeps the Mac's screenshots of both Duo displays in the result bundle; the app's own are black once it is open.
+    private func capture(_ name: String) throws {
+        try DuoHinge.shot(name)
+        try DuoHinge.attachShot(name, to: self)
+    }
+}

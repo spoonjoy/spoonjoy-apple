@@ -22,6 +22,8 @@ struct SearchView: View {
     /// False when the page opens on a query (a link, Siri's Search Spoonjoy): it shows those results, which the
     /// keyboard would cover. The shell passes it from the route, so it is right before `search` catches up.
     private let focusesFieldOnOpen: Bool
+    /// The caret of the Search tab's field, which the shell owns on iPhone.
+    private let searchTabFieldFocus: FocusState<Bool>.Binding?
     private let searchTask: @MainActor @Sendable (SearchState) async -> Void
     private let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
     private let debounce = SearchSurfaceDebouncePolicy(delayMilliseconds: 350, defaultLimit: 20)
@@ -37,6 +39,7 @@ struct SearchView: View {
         recipeCovers: [String: URL] = [:],
         cookbookCovers: [String: URL] = [:],
         focusesFieldOnOpen: Bool = true,
+        searchTabFieldFocus: FocusState<Bool>.Binding? = nil,
         searchTask: @escaping @MainActor @Sendable (SearchState) async -> Void = { _ in },
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {}
     ) {
@@ -46,6 +49,7 @@ struct SearchView: View {
         self.recipeCovers = recipeCovers
         self.cookbookCovers = cookbookCovers
         self.focusesFieldOnOpen = focusesFieldOnOpen
+        self.searchTabFieldFocus = searchTabFieldFocus
         self.searchTask = searchTask
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
     }
@@ -106,9 +110,16 @@ struct SearchView: View {
             scopes: searchableScopeOrder,
             isFocused: $isSearchFieldFocused
         ))
-        // The name OuroTextField keeps its own focus by, so a caret in the system's field moves to the page's when the
-        // phone is opened mid-search, and back when it is folded.
-        .ouroKeepsFocus($isSearchFieldFocused, "OuroTextField.Search Spoonjoy")
+        // The name OuroTextField keeps its own focus by, so a caret in the system's field, the bar's or the Search tab's,
+        // moves to the page's own when the phone is opened mid-search, and back when it is folded.
+        .ouroKeepsFocus(systemFieldFocus, "OuroTextField.Search Spoonjoy")
+    }
+
+    private var systemFieldFocus: FocusState<Bool>.Binding {
+        if usesCompactNavigation, let searchTabFieldFocus {
+            return searchTabFieldFocus
+        }
+        return $isSearchFieldFocused
     }
 
     /// Held open like a book, the field takes the left page and the scopes and results the right, as on the web, so
