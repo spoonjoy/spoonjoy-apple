@@ -16,14 +16,18 @@ public struct RecipeDetailContext: Equatable, Sendable {
     public let savedInCookbookIDs: Set<String>
     public let hasIngredientsInShoppingList: Bool
     public let now: Date
+    /// Nobody is signed in: the page offers only what needs no account.
+    public let isGuest: Bool
 
     public init(
         currentChefID: String?,
         availableCookbooks: [RecipeCookbookSaveOption],
         savedInCookbookIDs: Set<String>,
         hasIngredientsInShoppingList: Bool,
-        now: Date
+        now: Date,
+        isGuest: Bool = false
     ) {
+        self.isGuest = isGuest
         self.currentChefID = currentChefID
         self.availableCookbooks = availableCookbooks
         self.savedInCookbookIDs = savedInCookbookIDs
@@ -344,7 +348,7 @@ public struct RecipeDetailScreenViewModel: Equatable, Sendable {
             deleteConfirmation: isOwner ? deleteConfirmation : nil
         )
         actions = RecipeDetailActions(
-            availableActionIDs: Self.actionIDs(isOwner: isOwner, canShare: sharePayload != nil),
+            availableActionIDs: Self.actionIDs(isOwner: isOwner, isGuest: context.isGuest, canShare: sharePayload != nil),
             startCookingRoute: .recipeDetail(id: recipe.id, presentation: .cook),
             sharePayload: sharePayload,
             chefProfilePath: "/users/\(recipe.chef.username)",
@@ -396,7 +400,10 @@ public struct RecipeDetailScreenViewModel: Equatable, Sendable {
         RecipeServingsLabel.label(servings)
     }
 
-    private static func actionIDs(isOwner: Bool, canShare: Bool) -> [RecipeDetailActionID] {
+    private static func actionIDs(isOwner: Bool, isGuest: Bool, canShare: Bool) -> [RecipeDetailActionID] {
+        if isGuest {
+            return canShare ? [.startCooking, .share] : [.startCooking]
+        }
         var actions: [RecipeDetailActionID] = [
             .startCooking,
             .logCook,

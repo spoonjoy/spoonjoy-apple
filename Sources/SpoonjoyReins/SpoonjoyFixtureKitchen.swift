@@ -80,7 +80,10 @@ public actor FixtureTokenVault: TokenVault {
     private var clientID: String? = "cm_screenshot_validation"
     private var session: AuthSession?
 
-    init(session: AuthSession) { self.session = session }
+    init(session: AuthSession?) { self.session = session }
+
+    /// No one signed in.
+    public static func signedOut() -> FixtureTokenVault { FixtureTokenVault(session: nil) }
 
     /// The fixture kitchen's account, signed in. Pass one in `SpoonjoyReinsFixtures.vault` to keep a sign-out across
     /// relaunches, as the keychain does.

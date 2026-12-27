@@ -137,6 +137,10 @@ enum JourneyID {
 
     /// The recipe detail page's "Cook" button, and every ingredient checkbox in cook mode (the label is the ingredient).
     static let recipeDetailCook = "recipeDetail.cook"
+    /// The line on a public recipe that offers sign-in to someone with no account.
+    static let guestSignIn = "recipeDetail.guestSignIn"
+    /// The sign-in screen's way back to a cook left part-way through.
+    static let signedOutContinueCooking = "signedOut.continueCooking"
     static let cookIngredient = "cookMode.ingredient"
     /// Cook mode's current step page (the pager turns it by a horizontal swipe), its "Recipe · Step N of M" line, the step
     /// text, the "For this step" card and the More menu that holds Scale and Add to list.

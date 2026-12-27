@@ -5,7 +5,7 @@ import SpoonjoyCore
 /// the same requests and decodes the same envelopes it would against spoonjoy.app, and nothing leaves the process, so
 /// `ReinsNetworkGuard` never sees it. It records every request, so a journey can assert what was sent.
 ///
-/// It serves what the recipe journeys need: the public recipe list (Everyone), search over the recipes by title and
+/// It serves what the recipe journeys need: the public recipe list (Everyone), a public recipe, search over the recipes by title and
 /// ingredient, the sync feed (empty, for the signed-in kitchen), and recipe edits, which it applies only to the version
 /// they were based on and otherwise answers `409 edit_conflict` with its own version, as the real server does.
 /// Any other request is answered 404 and recorded under `unexpected`.
@@ -15,6 +15,8 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         public let path: String
         public let query: [String: String]
         public let body: Data?
+        /// Whether it carried an account's token.
+        public let isAuthorized: Bool
 
         /// The JSON body, decoded.
         public var json: [String: Any]? {
@@ -34,6 +36,9 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private var versions: [String: RecipeVersion]
     private let accountID: String
     private var revision = 0
+    /// Recipes the server won't show the reader: deleted, or private. It answers 404 for both.
+    private var hidden: Set<String> = []
+    private var isOffline = false
     public private(set) var requests: [Request] = []
     public private(set) var unexpected: [Request] = []
 
@@ -60,6 +65,15 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         versions[recipeID] = version
     }
 
+    public func hide(_ recipeID: String) {
+        hidden.insert(recipeID)
+    }
+
+    /// While true, every request fails as it does with no connection.
+    public func setOffline(_ offline: Bool) {
+        isOffline = offline
+    }
+
     public func requests(_ method: String, _ path: String) -> [Request] {
         requests.filter { $0.method == method && $0.path == path }
     }
@@ -72,12 +86,21 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         let url = urlRequest.url ?? URL(string: "https://spoonjoy.app/")!
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let query = Dictionary((components?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
-        let request = Request(method: urlRequest.httpMethod ?? "GET", path: url.path, query: query, body: urlRequest.httpBody)
+        let request = Request(method: urlRequest.httpMethod ?? "GET", path: url.path, query: query, body: urlRequest.httpBody, isAuthorized: urlRequest.value(forHTTPHeaderField: "Authorization") != nil)
+        if isOffline {
+            throw URLError(.notConnectedToInternet)
+        }
         requests.append(request)
         let parts = url.path.split(separator: "/").map(String.init)
 
         if request.method == "PATCH", parts.count == 4, parts[0...2] == ["api", "v1", "recipes"], versions[parts[3]] != nil {
             return try edit(url, recipeID: parts[3], body: request.json ?? [:])
+        }
+        if request.method == "GET", parts.count == 4, parts[0...2] == ["api", "v1", "recipes"] {
+            guard let recipe = recipes.first(where: { $0.id == parts[3] }), !hidden.contains(recipe.id) else {
+                return try respond(url, 404, ["ok": false, "requestId": "req_fake_404", "error": ["code": "not_found", "message": "Recipe not found", "status": 404]])
+            }
+            return try ok(url, ["recipe": JSONSerialization.jsonObject(with: JSONEncoder().encode(recipe))])
         }
         switch (request.method, parts) {
         case ("GET", ["api", "v1", "me", "sync"]):
