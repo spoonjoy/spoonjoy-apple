@@ -135,9 +135,9 @@ struct CookTimerLiveActivityWiringTests {
         let host = try source("Apps/Spoonjoy/iOS/CookTimerLiveActivityController.swift")
         let widget = try source("Apps/Spoonjoy/LiveActivity/Widget/SpoonjoyCookTimerLiveActivity.swift")
 
-        // The root view hands the signed-in account to the session, as it does to moderation.
-        let account = try #require(root.range(of: ".onChange(of: liveStore.bootstrapState.contentState.trustedAccountID, initial: true) { _, accountID in"))
-        #expect(root[account.upperBound...].prefix(300).contains("CookModeSessionCenter.shared.setOwner(accountID)"))
+        // The root view hands whoever is at the device, the signed-in account or a guest, to the session.
+        let account = try #require(root.range(of: ".onChange(of: liveStore.bootstrapState.whoIsHere, initial: true) { _, here in"))
+        #expect(root[account.upperBound...].prefix(400).contains("CookModeSessionCenter.shared.setOwner(here.timerOwner)"))
         // Another account signing in ends the previous account's session activity, and leaves the alarms alone.
         let setOwner = try #require(center.range(of: "func setOwner(_ owner: String?) {"))
         let setOwnerBody = String(center[setOwner.upperBound...]).components(separatedBy: "\n    }\n")[0]
