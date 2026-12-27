@@ -64,6 +64,7 @@ else { console.error("unexpected " + path); process.exit(1); }
   const find = (rev, file = listing("phone", "duo")) => {
     const { status, stdout, stderr } = run("find", "--rev", rev, "--listing", file);
     assert.equal(status, 0, stderr);
+    state.said = stderr;
     return Object.fromEntries(stdout.trim().split("\n").map((line) => line.split("=")));
   };
   return { tmp, repo, write, commit, git, spec, state, listing, run, find, key: (rev) => sceneKey(rev, repo) };
@@ -81,10 +82,12 @@ test("it takes the scenes of the commit's own key, or the newest from a commit i
   assert.equal(find(second).run, "", "no run kept any scenes");
   state.artifacts = { 30: kept(third), 10: kept(first) };
   assert.equal(find(second).run, "10", "older scenes serve a newer commit; a newer commit's may show what this build lacks");
+  assert.match(state.said, /::warning .*The screens have changed since/);
   state.artifacts[20] = kept(second);
   assert.equal(find(second).run, "20");
   state.artifacts[30] = kept(second);
   assert.equal(find(second).run, "30", "the same key shows the same screens, whichever commit was photographed");
+  assert.equal(state.said, "");
   state.artifacts = { 20: kept(second, true), 10: kept(first) };
   assert.equal(find(second).run, "10", "expired scenes are gone");
 });
@@ -111,13 +114,16 @@ test("a new caption makes new pictures from the same scenes, and nothing else ch
   assert.deepEqual(readdirSync(join(out, "phone")), ["01-cook.png"], "only pictures");
   assert.equal(readFileSync(join(out, "missing.txt"), "utf8"), "");
   assert.equal(git("worktree", "list").split("\n").length, 1, "it cleans up its checkout");
+  assert.deepEqual(readdirSync(join(tmp, "out")), ["ios"], "and its scratch files, which would fill the cache");
 });
 
 test("a set outside the frames spec is the checked-in pictures of that commit", () => {
-  const { tmp, write, commit, run, listing } = setup();
+  const { tmp, write, commit, run, find, state, listing } = setup();
   const first = commit("first");
   write("distribution/app-store/screenshots/mac/01-desk.png", "newer mac picture");
   commit("second");
+  state.runs = "GitHub is down";
+  assert.equal(find(first, listing("mac")).run, "", "the Mac's needs no photographs, so it never waits for them");
   const { status, stderr } = run("make", "--rev", first, "--listing", listing("mac"), "--run", "", "--out", join(tmp, "out/mac"));
   assert.equal(status, 0, stderr);
   assert.equal(readFileSync(join(tmp, "out/mac/mac/01-desk.png"), "utf8"), "mac picture");

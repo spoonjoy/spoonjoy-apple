@@ -9,7 +9,7 @@
 #   ruby scripts/stage-app-store-listing.rb --apply --build-number N
 #   ruby scripts/stage-app-store-listing.rb --dry-run --platform MAC_OS --build-number N --build-id ID
 #
-# --build-id makes it refuse unless build N is that App Store Connect build. 
+# --build-id makes it refuse unless build N is that App Store Connect build.
 #
 # Spoonjoy's own listing goes out with each build (app-store.yml), so nobody runs --apply for it: native.yml runs
 # --validate-only, and other apps' repositories use the rest.
