@@ -81,7 +81,7 @@ public actor RefreshCoordinator {
     ///
     /// `serverBaseURL` names the server this coordinator talks to: a stored session another server issued counts as
     /// missing, so its tokens never reach this one. `isChosenServer` says whether the person still has the app on that
-    /// server; once they don't, nothing saved is changed. `refreshLock` serializes refreshes with other coordinators on the
+    /// server; it is checked just before anything saved is changed. `refreshLock` serializes refreshes with other coordinators on the
     /// same Keychain. After the server refuses a refresh token, the coordinator re-reads the vault once per
     /// `rotationSettleDelays` entry (nanoseconds) before it ends the session, because a writer outside this lock (a
     /// coordinator built without it, or another process on the Keychain) that won the rotation may still be writing.
