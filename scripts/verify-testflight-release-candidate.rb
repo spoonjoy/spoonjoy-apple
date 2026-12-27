@@ -6,6 +6,7 @@ require "json"
 require "open3"
 require "optparse"
 require "time"
+require_relative "lib/github_outage"
 require_relative "lib/green_commit"
 
 class CandidateVerificationError < StandardError; end
@@ -26,10 +27,6 @@ class CommandRunner
 end
 
 class LiveCandidateEvidence
-  # Seconds to wait before each new try of a read that GitHub answered with its own outage (#471).
-  RETRY_WAITS = [5, 15, 30].freeze
-  OUTAGE = /HTTP 5\d\d|returned error: 5\d\d|timeout|timed out|connection re(set|fused)|\bEOF\b|TLS handshake|error connecting to|could not resolve host/i
-
   def initialize(repository:, output_dir:, runner: CommandRunner.new, sleeper: ->(seconds) { sleep(seconds) })
     @sleeper = sleeper
     @repository = repository
@@ -119,18 +116,8 @@ class LiveCandidateEvidence
     raise CandidateVerificationError, "GitHub returned invalid JSON for #{endpoint}: #{error.message}"
   end
 
-  # Only an outage is tried again; any other refusal is an answer.
-  def retrying
-    waits = RETRY_WAITS.dup
-    begin
-      yield
-    rescue CandidateVerificationError => error
-      raise if waits.empty? || !error.message.match?(OUTAGE)
-
-      warn "GitHub did not answer; trying again. #{error.message}"
-      @sleeper.call(waits.shift)
-      retry
-    end
+  def retrying(&read)
+    GitHubOutage.retrying(CandidateVerificationError, sleeper: @sleeper, &read)
   end
 end
 
