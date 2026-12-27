@@ -62,7 +62,6 @@ class LiveCandidateEvidence
     gh_json(
       "repos/#{@repository}/actions/workflows/native.yml/runs",
       "-f", "head_sha=#{source_sha}",
-      "-f", "branch=main",
       "-f", "per_page=100"
     )
   end
@@ -156,8 +155,8 @@ class FixtureCandidateEvidence
     read_json("runs.json")
   end
 
-  def jobs(_run_id)
-    read_json("jobs.json")
+  def jobs(run_id)
+    read_json(File.exist?(File.join(@fixture_dir, "jobs-#{run_id}.json")) ? "jobs-#{run_id}.json" : "jobs.json")
   end
 
   def overtaken?
@@ -335,7 +334,8 @@ class TestFlightReleaseCandidateVerifier
   end
 
   def validate_required_jobs(run_id, require_release_note:, rollback: false)
-    jobs = Array(@evidence.jobs(run_id)["jobs"])
+    jobs = GreenCommit.with_queue_checks(@evidence.jobs(run_id)["jobs"], @evidence.workflow_runs(@source_sha)["workflow_runs"],
+                                         sha: @source_sha) { |id| @evidence.jobs(id)["jobs"] }
     required_jobs = GreenCommit.required_for(jobs, rollback: rollback).dup
     required_jobs << RELEASE_NOTE_JOB if require_release_note
     required_jobs.each do |required_name|

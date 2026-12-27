@@ -1,7 +1,8 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Refuses to go on unless a commit's own Native push run passed every required check (scripts/lib/green_commit.rb).
+# Refuses to go on unless a commit's own Native push run, with the merge queue's results for the Mac checks it skipped, passed
+# every required check (scripts/lib/green_commit.rb).
 #
 #   ruby scripts/require-green-commit.rb --repository spoonjoy/spoonjoy-apple [--sha <40 hex>]
 #
@@ -32,11 +33,11 @@ begin
   sha = options[:sha] || gh("repos/#{repository}/git/ref/heads/main").dig("object", "sha")
   raise GreenCommit::NotGreen, "sha must be 40 lowercase hex characters, not #{sha.inspect}" unless sha.to_s.match?(GreenCommit::SHA)
 
-  runs = gh("repos/#{repository}/actions/workflows/native.yml/runs", "-f", "head_sha=#{sha}", "-f", "branch=main",
-            "-f", "event=push", "-f", "per_page=100")
+  runs = gh("repos/#{repository}/actions/workflows/native.yml/runs", "-f", "head_sha=#{sha}", "-f", "per_page=100")
   run = GreenCommit.latest_run(runs["workflow_runs"], sha: sha)
-  jobs = gh("repos/#{repository}/actions/runs/#{run['id']}/jobs", "-f", "per_page=100")
-  GreenCommit.require_green!(run, jobs["jobs"])
+  jobs_of = ->(id) { gh("repos/#{repository}/actions/runs/#{id}/jobs", "-f", "per_page=100")["jobs"] }
+  jobs = GreenCommit.with_queue_checks(jobs_of.(run["id"]), runs["workflow_runs"], sha: sha, &jobs_of)
+  GreenCommit.require_green!(run, jobs)
   puts "#{sha} on main is green: Native run #{run['id']} passed #{GreenCommit::REQUIRED_CHECKS.join(', ')}."
   File.write(ENV["GITHUB_OUTPUT"], "sha=#{sha}\n", mode: "a") if ENV["GITHUB_OUTPUT"]
 rescue GreenCommit::NotGreen => e

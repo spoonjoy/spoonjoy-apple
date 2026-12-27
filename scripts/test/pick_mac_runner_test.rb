@@ -50,7 +50,7 @@ class PickMacRunnerTest < Minitest::Test
       job = native.fetch("jobs").fetch(id)
       assert_equal "${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}", job.fetch("runs-on"), id
       assert_equal "swift-runner", job.fetch("needs"), id
-      assert_equal "${{ !cancelled() }}", job.fetch("if"), "#{id} runs even when Swift runner fails"
+      assert_equal "${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}", job.fetch("if"), "#{id} runs even when Swift runner fails"
       ruby = job.fetch("steps").find { |step| step["uses"].to_s.start_with?("ruby/setup-ruby@") }
       assert_equal "runner.environment == 'github-hosted'", ruby["if"], id if ruby
     end
@@ -205,6 +205,46 @@ class PickMacRunnerTest < Minitest::Test
         assert_equal "mac=#{expected}", File.readlines(env["GITHUB_OUTPUT"], chomp: true).last, [event, ahead, state].inspect
       end
     end
+  end
+
+  # What the two picks write for this commit when the queue's run ended its Mac checks this way.
+  def picks_after(event, conclusion, sha: "a" * 40, fail: false)
+    checks = GreenCommit::REQUIRED_CHECKS.map { |name| { "name" => name, "status" => "completed", "conclusion" => "success" } }
+    checks.last["conclusion"] = conclusion
+    github = lambda do |path|
+      raise "gh api #{path} failed: Server Error (HTTP 502)" if fail
+      next [{ "jobs" => checks }] if path.include?("/runs/5/jobs")
+
+      [{ "workflow_runs" => [{ "id" => 5, "event" => "merge_group", "head_sha" => sha, "path" => ".github/workflows/native.yml" }] }]
+    end
+    [false, true].map do |swift|
+      Dir.mktmpdir do |dir|
+        env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "a" * 40,
+                "GITHUB_OUTPUT" => File.join(dir, "out"), "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} offline 40 5" }
+        PickMacRunner.stub(:gh_json, github) do
+          PickMacRunner.stub(:active_local_runs, 0) do
+            PickMacRunner.stub(:attempt_started, nil) { PickMacRunner.main(env, out: StringIO.new, swift: swift) }
+          end
+        end
+        File.read(env["GITHUB_OUTPUT"])
+      end
+    end.uniq
+  end
+
+  def test_a_push_repeats_no_mac_check_the_queue_passed_on_the_same_commit
+    assert_equal ["mac=tested\n"], picks_after("push", "success")
+    assert_equal ["mac=hosted\n"], picks_after("push", "failure")
+    assert_equal ["mac=hosted\n"], picks_after("push", "cancelled"), "it never got a Mac"
+    assert_equal ["mac=hosted\n"], picks_after("push", "success", sha: "b" * 40), "another commit"
+    assert_equal ["mac=hosted\n"], picks_after("push", "success", fail: true), "GitHub didn't say"
+    assert_equal ["mac=hosted\n"], picks_after("merge_group", "success"), "a queue run always tests"
+  end
+
+  # The note is what TestFlight publishes from, so it goes on past skipped Mac jobs, but never past a failed or unplaced one.
+  def test_the_release_note_stops_at_a_failed_or_cancelled_check
+    condition = native.fetch("jobs").fetch("testflight-release-note").fetch("if")
+    ["!cancelled()", "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "!contains(needs.*.result, 'failure')",
+     "!contains(needs.*.result, 'cancelled')"].each { |part| assert_includes condition, part }
   end
 
   # On 2026-12-25 three picks met a run seconds old, and one sent a merge-queue run to the hosted Macs past the idle Mac.

@@ -173,7 +173,8 @@ this lane.
 
 For an ordinary release, `source_sha` must equal the current `main` head. The
 verifier checks out that exact SHA and requires a successful `Native` push run
-whose head is that exact SHA. All protected jobs must be present and successful: `Swift
+whose head is that exact SHA. All protected jobs must be present and successful, there or, for the Mac jobs that run
+skips, in the merge queue's run of the same SHA: `Swift
 tests`, `Native scenario verifier`, `App bundle`, `Contracts` and `Reins journeys`
 (`scripts/lib/green_commit.rb` holds the list; an explicit rollback to a commit from before `Reins
 journeys` existed may lack that one job, but never skip or fail it). A fifth job,

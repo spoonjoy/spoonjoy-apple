@@ -28,6 +28,9 @@ concurrency:
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
+# A push to main skips the four Mac jobs when the merge queue already passed them on the same commit, and the release
+# gate then reads the queue's results (scripts/lib/green_commit.rb).
+#
 # Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main, one
 # at a time (lane c, spoonjoy-macos-lane-c3), so they leave the org's 5 macOS slots to the required checks; one started by
 # hand on a branch has a lane of its own (spoonjoy-macos-lane-by-hand). On pull requests, 32 of the 638 that were asked
@@ -155,7 +158,7 @@ jobs:
     # One job runs the whole suite once, with coverage. It is the required "Swift tests" check.
     name: Swift tests
     needs: swift-runner
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
@@ -185,7 +188,7 @@ jobs:
     # refused (ReinsNetworkGuard), so no simulator, QA server or account is involved. It is the required "Reins journeys" check.
     name: Reins journeys
     needs: swift-runner
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
@@ -224,9 +227,9 @@ jobs:
   native-scenario-verifier:
     name: Native scenario verifier
     needs: swift-runner
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
-    timeout-minutes: 30
+    timeout-minutes: 15 # 9 minutes at the slowest; a hung Mac holds the queue until this ends (#558)
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -281,7 +284,9 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-          sparse-checkout: scripts/pick-mac-runner.rb
+          sparse-checkout: |
+            scripts/pick-mac-runner.rb
+            scripts/lib/green_commit.rb
           sparse-checkout-cone-mode: false
       - name: Pick the local Mac or a hosted runner
         id: pick
@@ -307,7 +312,9 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-          sparse-checkout: scripts/pick-mac-runner.rb
+          sparse-checkout: |
+            scripts/pick-mac-runner.rb
+            scripts/lib/green_commit.rb
           sparse-checkout-cone-mode: false
       - name: Pick the local Mac or a hosted runner
         id: pick
@@ -324,7 +331,7 @@ jobs:
     # hold a Mac for the 15-20 min App bundle. A skipped check can't merge a draft, and ready_for_review
     # reruns Native on the same commit with App bundle. Re-running an old draft run replays draft: true, so it skips again.
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && needs.mac-runner.outputs.mac != 'tested' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
     timeout-minutes: 45 # 32 minutes once, on Ari's Mac at a load of 85 to 190
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
@@ -412,7 +419,10 @@ jobs:
 
   testflight-release-note:
     name: TestFlight release note
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # The Mac jobs skip when the merge queue already passed them on this commit; any that failed or never got a Mac stops it.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     needs:
       - ruby-advisory-scan
       - contracts
