@@ -1291,7 +1291,7 @@ public struct NativeShellContentState {
             cookProgressByRecipeID: cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID,
             queuedMutations: syncSnapshot.queue.mutations,
-            syncConflicts: syncSnapshot.queue.mutations.compactMap(\.unreadableConflict),
+            syncConflicts: syncSnapshot.queue.heldConflicts,
             searchSurfaceSnapshots: searchSurfaceSnapshots,
             authSessionState: authSessionState,
             environment: cacheSnapshot.environment,
