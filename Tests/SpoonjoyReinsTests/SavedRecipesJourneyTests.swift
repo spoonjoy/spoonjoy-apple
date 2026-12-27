@@ -155,7 +155,8 @@ struct SavedRecipesJourney {
             let app = try await HeadlessApp.launch(Self.kitchen, fixtures: .online(api))
             try await open(Self.soup, in: app, inSaved: false)
             await api.delete(Self.soup)
-            await #expect(throws: (any Error).self) { try await app.journey.do("setInSaved") }
+            let refusal = await #expect(throws: ReinsJourneyFailure.self) { try await app.journey.do("setInSaved") }
+            #expect(refusal?.waitedFor == "do setInSaved to run", "the save itself is refused, not left waiting")
             try await app.journey.expect("recipe", describing: "the soup, still not saved") { $0.state["inSaved"] == false }
             #expect(app.screen.actionNames.contains("setInSaved"))
             #expect(app.shell.content.queuedMutations.isEmpty)
