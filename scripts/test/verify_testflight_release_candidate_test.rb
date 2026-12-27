@@ -71,7 +71,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     steps.select { |step| step["run"].to_s.include?("verify-testflight-release-candidate.rb") }
   end
 
-  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, note_attempt: 1)
+  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, note_attempt: 1, queue: nil)
     time = "2026-12-24T00:00:00Z"
     { "checked-out-sha.txt" => SOURCE, "is-main-ancestor.txt" => "true",
       "main-ref.json" => { "object" => { "sha" => main } },
@@ -86,12 +86,36 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       "testflight-release-notes.json" => { "schemaVersion" => 1, "sourceSha" => SOURCE, "nativeRunId" => 7,
                                              "nativeRunAttempt" => note_attempt, "generatedAt" => time, "notes" => "A tale." } }
       .each { |name, content| File.write(File.join(dir, name), content.is_a?(String) ? content : JSON.generate(content)) }
+    skip_mac_checks(dir, queue) if queue
     script = File.expand_path("../verify-testflight-release-candidate.rb", __dir__)
     command = run.sub("../scripts/verify-testflight-release-candidate.rb", '"$RUBY" "$SCRIPT" --fixture-dir "$FIXTURES"')
     Open3.capture2e({ "RUBY" => RbConfig.ruby, "SCRIPT" => script, "FIXTURES" => dir, "SOURCE_SHA" => SOURCE,
                       "GITHUB_REPOSITORY" => "spoonjoy/spoonjoy-apple", "GITHUB_OUTPUT" => File.join(dir, "out"),
                       "ALLOW_ROLLBACK" => "false", "SUPERSEDED_OK" => "true", "ROLLBACK_REASON" => "",
                       "ROLLBACK_NOTES" => "" }.merge(env), "bash", "-c", command, chdir: dir)
+  end
+
+  # The push run skipped its Mac checks, and the merge queue's run of the same commit ended them this way.
+  def skip_mac_checks(dir, conclusion)
+    runs = JSON.parse(File.read(File.join(dir, "runs.json")))
+    runs["workflow_runs"] << runs["workflow_runs"].first.merge("id" => 5, "event" => "merge_group", "head_branch" => "gh-readonly-queue/main/pr-1-abc")
+    jobs = JSON.parse(File.read(File.join(dir, "jobs.json")))["jobs"]
+    mac = ->(job) { !["Contracts", "TestFlight release note"].include?(job["name"]) }
+    File.write(File.join(dir, "runs.json"), JSON.generate(runs))
+    { "jobs.json" => "skipped", "jobs-5.json" => conclusion }.each do |name, ended|
+      File.write(File.join(dir, name), JSON.generate("jobs" => jobs.map { |job| mac.(job) ? job.merge("conclusion" => ended) : job }))
+    end
+  end
+
+  def test_the_queues_run_stands_in_for_mac_checks_main_skipped_only_when_it_passed
+    run = verify_steps.first["run"]
+    { "success" => true, "cancelled" => false }.each do |queue, accepted|
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, run, queue: queue)
+        assert_equal accepted, status.success?, out
+        assert_match(/Swift tests was not successful/, out) unless accepted
+      end
+    end
   end
 
   def test_the_workflows_own_command_accepts_green_and_refuses_red

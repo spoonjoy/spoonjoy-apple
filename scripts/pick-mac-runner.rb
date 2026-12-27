@@ -11,6 +11,10 @@
 # On 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle; all four jobs took
 # 15 minutes here (run 52056359957), so the next run's App bundle can still wait.
 #
+# On a push to main it first asks whether the merge queue already passed every required check on this very commit, as it had
+# for all 59 pushes from 24 to 27 December 2026. Then it answers "tested" and the Mac jobs skip: repeating them took 15 hours of
+# hosted Macs a day and held each TestFlight build back 53 minutes at the median. Any doubt runs them.
+#
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
 # <5-minute load>", written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted
 # runners. The job also counts this repository's other unfinished runs with a job on the local label. Anything
@@ -20,6 +24,7 @@
 require "json"
 require "open3"
 require "time"
+require_relative "lib/green_commit"
 
 module PickMacRunner
   LABEL = "spoonjoy-local-mac"
@@ -116,6 +121,18 @@ module PickMacRunner
     end
   end
 
+  # Whether the merge queue passed every required check on this commit; false when GitHub can't say.
+  def queue_tested?(env, out)
+    repo, sha = env.values_at("GITHUB_REPOSITORY", "GITHUB_SHA")
+    runs = gh_json("repos/#{repo}/actions/workflows/native.yml/runs?event=merge_group&head_sha=#{sha}&per_page=100")
+    !GreenCommit.queue_checks(runs.flat_map { |page| page.fetch("workflow_runs") }, sha: sha) do |id|
+      gh_json("repos/#{repo}/actions/runs/#{id}/jobs?per_page=100").flat_map { |page| page.fetch("jobs") }
+    end.nil?
+  rescue StandardError => e
+    out.puts "Couldn't read the merge queue's result (#{e.message}); testing this commit again."
+    false
+  end
+
   # When this run attempt started, which is when it read vars.SPOONJOY_LOCAL_MAC; nil (age from now) if GitHub can't say.
   def attempt_started(env, out)
     path = "repos/#{env.fetch('GITHUB_REPOSITORY')}/actions/runs/#{env.fetch('GITHUB_RUN_ID')}/attempts/#{env.fetch('GITHUB_RUN_ATTEMPT')}"
@@ -129,6 +146,11 @@ module PickMacRunner
   def main(env = ENV, out: $stdout, swift: false)
     event = env.fetch("GITHUB_EVENT_NAME", "")
     ref = env.fetch("GITHUB_REF", "")
+    jobs = swift ? "Swift jobs" : "App bundle"
+    if event == "push" && queue_tested?(env, out)
+      return answer("tested", "#{jobs}: skipped, because the merge queue already passed every required check on this commit.", env, out)
+    end
+
     active = nil
     run_started = nil
     payload = env["GITHUB_EVENT_PATH"] ? JSON.parse(File.read(env["GITHUB_EVENT_PATH"])) : {}
@@ -145,13 +167,14 @@ module PickMacRunner
     runner, reason = choose(trusted: trusted, heartbeat: env["SPOONJOY_LOCAL_MAC"], now: Time.now.to_i,
                             active_local_runs: active, run_started: run_started, merge_queue: event == "merge_group")
     runner, reason = "hosted", "#{active} run(s) ahead of it on the local Mac" if swift && runner == "local" && active.positive?
-    jobs = swift ? "Swift jobs" : "App bundle"
-    out.puts "#{jobs}: #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}, #{reason}."
-    File.open(env["GITHUB_OUTPUT"], "a") { |file| file.puts "mac=#{runner}" } if env["GITHUB_OUTPUT"]
-    if env["GITHUB_STEP_SUMMARY"]
-      File.open(env["GITHUB_STEP_SUMMARY"], "a") { |file| file.puts "#{jobs}: **#{runner}**, #{reason}." }
-    end
-    runner
+    answer(runner, "#{jobs}: #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}, #{reason}.", env, out)
+  end
+
+  def answer(mac, line, env, out)
+    out.puts line
+    File.write(env["GITHUB_OUTPUT"], "mac=#{mac}\n", mode: "a") if env["GITHUB_OUTPUT"]
+    File.write(env["GITHUB_STEP_SUMMARY"], "#{line}\n", mode: "a") if env["GITHUB_STEP_SUMMARY"]
+    mac
   end
 end
 
