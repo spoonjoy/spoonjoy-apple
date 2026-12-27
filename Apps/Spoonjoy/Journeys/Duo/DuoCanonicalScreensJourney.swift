@@ -12,6 +12,7 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         executionTimeAllowance = 1200
+        continueAfterFailure = true
     }
 
     func testCanonicalScreensOnTheOpenDuoJourney() async throws {
