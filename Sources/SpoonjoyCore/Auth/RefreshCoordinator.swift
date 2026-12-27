@@ -108,7 +108,7 @@ public actor RefreshCoordinator {
 
     /// The stored session, unless another server issued it. Every read that may hand back or adopt a session goes
     /// through here, so another server's session never counts.
-    private func storedSession() async throws -> AuthSession? {
+    func storedSession() async throws -> AuthSession? {
         guard let session = try await vault.loadSession() else {
             return nil
         }
@@ -116,6 +116,14 @@ public actor RefreshCoordinator {
             return nil
         }
         return session
+    }
+
+    /// The person has chosen another server since and signed in there, so what is stored isn't this server's to change.
+    func vaultHoldsAnotherServersSession() async -> Bool {
+        guard let serverBaseURL, let session = try? await vault.loadSession() else {
+            return false
+        }
+        return session.wasIssued(elsewhereThan: serverBaseURL)
     }
 
     public func sessionState(at date: Date) async throws -> AuthSessionState {
@@ -181,6 +189,9 @@ public actor RefreshCoordinator {
         inFlightRefresh?.cancel()
         inFlightRefresh = nil
         inFlightRefreshID += 1
+        guard await !vaultHoldsAnotherServersSession() else {
+            return
+        }
         try await vault.clearSession()
         try await vault.clearClientID()
     }
@@ -278,6 +289,10 @@ public actor RefreshCoordinator {
 
     private func store(_ session: AuthSession, generation: Int) async throws {
         try ensureCurrentRefreshGeneration(generation)
+        // The person signed in to another server meanwhile, so this session is only good for the work under way.
+        guard await !vaultHoldsAnotherServersSession() else {
+            return
+        }
         try await vault.saveClientID(session.clientID)
         try ensureCurrentRefreshGeneration(generation)
         try await vault.saveSession(session)
