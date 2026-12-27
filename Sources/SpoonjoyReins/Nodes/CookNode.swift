@@ -438,7 +438,9 @@ extension SpoonjoyReinsShell {
         if index > 0 {
             actions.append(ReinsAction("previousStep", "Turn back a step") { [unowned self] in self.turn(recipe, forward: false) })
         }
-        let rows = model.ingredientChecklistRows
+        let parts = recipeLayoutParts(recipe, scaleFactor: model.progress.scaleFactor).onCookStep(index)
+        // With the steps' amounts off, the step has no rows to check and counts none.
+        let rows = parts.stepAmounts ? model.ingredientChecklistRows : []
         if !rows.isEmpty {
             actions.append(ReinsAction("checkIngredient", "Check or uncheck an ingredient on this step", input: IngredientCheck.self) { [unowned self] in
                 try self.check(recipe, ingredient: $0.id, checked: $0.checked)
@@ -470,6 +472,7 @@ extension SpoonjoyReinsShell {
             self.cook.update(recipe) { $0.progress.settingScaleFactor(factor, updatedAt: self.timestamp()) }
         })
         actions.append(pickUnitsAction("pickUnits", "Pick the units amounts are written in, from the More menu"))
+        actions += recipeLayoutActions(parts)
         actions.append(ReinsAction("toggleMic", "Turn the hands-free mic on or off") { [unowned self] in self.cook.toggleMic() })
         if cook.voiceNotice?.offersSettings == true {
             actions.append(ReinsAction("openVoiceSettings", "Open Settings to allow the microphone") { [unowned self] in self.cook.openSettings() })
@@ -509,7 +512,8 @@ extension SpoonjoyReinsShell {
             "step": .string(model.stepProgressLabel),
             "stepTitle": model.activeStep?.stepTitle.map(ReinsValue.string) ?? .null,
             "stepText": model.activeStep.map { .string($0.description) } ?? .null,
-            "page": .string(model.currentPageProgressLabel),
+            "page": parts.stepAmounts ? .string(model.currentPageProgressLabel) : .null,
+            "recipeLayout": recipeLayoutState(parts),
             "ingredients": .array(rows.map { ["id": .string($0.id), "title": .string($0.title), "quantity": .string($0.quantityText), "checked": .bool($0.isChecked)] }),
             "timer": model.systemTimer.map { .string($0.durationLabel) } ?? .null,
             "ring": ring,

@@ -1,7 +1,7 @@
 // Records what spoonjoy-v2's own code writes for the recipe page's layout: its mise en place lists, its judged amounts
 // ("to taste") and which parts each combination of choices shows. RecipeLayoutTests hold the app to the recording.
 //
-//   cd <a spoonjoy-v2 checkout with node_modules>
+//   cd <a spoonjoy-v2 checkout with node_modules, and no changes of its own>
 //   npx tsx <this repo>/scripts/record-v2-recipe-layout.mts > <this repo>/docs/source/spoonjoy-v2-recipe-layout.json
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -40,6 +40,8 @@ const recipes = [
       step([100, "ml", "milk"], [1, "cup", "milk"], [1, "cup", "cr\u00e8me"], [1, "cup", "cre\u0300me"]),
     ],
   },
+  // Used once each, and close enough to a rounding edge that converting there and back would change the line.
+  { name: "Odd fractions, used once", steps: [step([1.125, "cup", "flour"], [1.375, "pint", "stock"], [2.4, "oz", "butter"], [0.7, "lb", "beef"], [2.2, "tbsp", "oil"])] },
 ];
 const lists = recipes.map((recipe) => ({
   ...recipe,
@@ -68,7 +70,9 @@ const parts = Array.from({ length: 64 }, (_, bits) => {
 });
 
 const rows = (values: unknown[]) => `[\n${values.map((value) => JSON.stringify(value)).join(",\n")}\n]`;
-const commit = execFileSync("git", ["rev-parse", process.env.V2_REF ?? "HEAD"], { encoding: "utf8" }).trim();
+const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).trim();
+if (git("status", "--porcelain", "--untracked-files=no")) throw new Error("This spoonjoy-v2 checkout has changes, so its commit wouldn't say what was recorded.");
+const commit = git("rev-parse", "HEAD");
 const choices = RECIPE_VIEW_CHOICES.map((name: string) => ({ name, label: RECIPE_VIEW_CHOICE_LABELS[name], on: DEFAULT_RECIPE_VIEW[name] }));
 console.log(
   `{"commit": ${JSON.stringify(commit)},\n"choices": ${rows(choices)},\n"ingredientsHidden": ${JSON.stringify(INGREDIENTS_HIDDEN)},\n"maxNotes": ${RECIPE_PAGE_MAX_NOTES},\n` +
