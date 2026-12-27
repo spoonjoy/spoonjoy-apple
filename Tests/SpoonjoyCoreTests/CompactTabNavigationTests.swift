@@ -250,7 +250,24 @@ struct CompactTabNavigationTests {
         #expect(tabs.root(for: .plan) == .plan(week: nil))
     }
 
-    @Test("the Recipes tab opens on the page it showed last time, Cookbooks included, and on Mine for anything it can't show")
+    @Test("only a page picked on the Recipes tab is remembered: See all and links to Cookbooks show it and pick nothing")
+    func onlyPicksAreRemembered() {
+        var tabs = CompactTabNavigation()
+        tabs.apply(.cookbooks)
+        #expect(tabs.route == .cookbooks)
+        #expect(tabs.pickedRecipesPage == .recipes)
+        tabs.showSidebarCookbook("weeknights")
+        #expect(tabs.pickedRecipesPage == .recipes)
+
+        #expect(tabs.pickRecipesPage(.savedRecipes) == .savedRecipes)
+        #expect(tabs.pickedRecipesPage == .savedRecipes)
+        // Relaunched on the Cookbooks page a link had opened: that page is back, and the pick still stands.
+        let relaunched = CompactTabNavigation(route: .cookbooks, recipesRoot: tabs.pickedRecipesPage)
+        #expect(relaunched.route == .cookbooks)
+        #expect(relaunched.pickedRecipesPage == .savedRecipes)
+    }
+
+    @Test("the Recipes tab opens on the page picked last time, Cookbooks included, and on Mine for anything it can't show")
     func recipesRootKept() {
         var relaunched = CompactTabNavigation(recipesRoot: .cookbooks)
         #expect(relaunched.select(.recipes) == .cookbooks)
