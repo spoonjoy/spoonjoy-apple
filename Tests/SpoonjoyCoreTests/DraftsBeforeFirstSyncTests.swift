@@ -20,6 +20,24 @@ struct DraftsBeforeFirstSyncTests {
 
         func record(_ mutation: NativeQueuedMutation, token: String?) {
             sent.append("\(Self.account(of: token)): \(mutation.clientMutationID)")
+            if mutation.queueableKind == .coverUpload, let recipeID = mutation.recipeID { photoRecipes.append(recipeID) }
+        }
+
+        /// The recipes whose cover photos were taken.
+        private(set) var photoRecipes: [String] = []
+
+        private var refresh: (@Sendable () async throws -> Void)?
+
+        /// What happens while the server has the next request for a new token. It always fails.
+        func whileRefreshing(_ action: @escaping @Sendable () async throws -> Void) {
+            refresh = action
+        }
+
+        func refreshToken() async throws -> OAuthTokenResponse {
+            let action = refresh
+            refresh = nil
+            try await action?()
+            throw NativeAuthSessionError.missingAuthorizationCode
         }
 
         /// Whether it waits for a change to be sent, or takes the sync's first read.
@@ -240,7 +258,7 @@ struct DraftsBeforeFirstSyncTests {
                 registerClient: { _, _ in "client_live" },
                 exchangeCode: { _, _, _, _ in await server.tokens() },
                 exchangePasswordCredential: { _ in await server.tokens() },
-                refresh: { _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
+                refresh: { _, _ in try await server.refreshToken() },
                 revoke: { _, _ in },
                 now: { DraftsBeforeFirstSyncTests.now }
             )
@@ -284,6 +302,16 @@ struct DraftsBeforeFirstSyncTests {
             try await repository().clearLocalSession()
             await server.answer(for: account)
             try await enterPassword(of: account)
+        }
+
+        /// The stored access token runs out, so the next request asks for a new one first.
+        func expireToken() async throws {
+            let session = try #require(try await vault.loadSession())
+            try await vault.saveSession(AuthSession(
+                clientID: session.clientID, accessToken: session.accessToken, refreshToken: session.refreshToken, tokenType: session.tokenType,
+                expiresAt: DraftsBeforeFirstSyncTests.now.addingTimeInterval(-60), scope: session.scope, accountID: session.accountID,
+                serverOrigin: session.serverOrigin, signInID: session.signInID
+            ))
         }
 
         /// The connection returns, and the next sync succeeds.

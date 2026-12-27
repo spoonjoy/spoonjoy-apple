@@ -62,6 +62,8 @@ stateDiagram-v2
 
 The model takes "the same sign-in" as given. A password or Apple sign-in is the same for the same person each time. A browser sign-in is new each time, so for the model it is another person.
 
+The model follows changes in the queue. It leaves out what the app sends right away with a connection, such as a recipe edit, and the ways that can end when Bo signs in before the answer. The tests in `ChangesBeforeFirstSyncTests` cover those.
+
 ```mermaid
 ---
 title: "A change Ari made before any sync, on a device Bo uses too"

@@ -87,7 +87,7 @@ struct PlatformNavigationView: View {
     private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void
     private let recordSentCookChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
     private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder, [NativeQueuedMutation]) async throws -> String?
-    private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?
+    private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling, NativeQueuedMutation?) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
     private let performShoppingMutationHandler: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     private let shoppingMutationFeedback: ShoppingMutationFeedback?
@@ -136,7 +136,7 @@ struct PlatformNavigationView: View {
         executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void,
         recordSentCookChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
         executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder, [NativeQueuedMutation]) async throws -> String?,
-        executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?,
+        executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling, NativeQueuedMutation?) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
         performShoppingMutation: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
         shoppingMutationFeedback: ShoppingMutationFeedback?,
@@ -2522,7 +2522,7 @@ struct PlatformNavigationView: View {
             queuedMutations: contentState.queuedMutations,
             queueMutation: queueSettingsMutationIfNeeded,
             queueMutations: { _ = try await queueMutations($0, $1) },
-            execute: executeSettingsActionRequest,
+            execute: { try await executeSettingsActionRequest($0, $1, plan.offlineFallbackMutation) },
             sessionOperation: performSettingsSessionOperation,
             openURL: { openURL($0) }
         )
@@ -2567,7 +2567,7 @@ struct PlatformNavigationView: View {
 
         if let requestBuilder = plan.remoteRequestBuilder {
             do {
-                _ = try await executeSettingsActionRequest(requestBuilder, .refreshOnly)
+                _ = try await executeSettingsActionRequest(requestBuilder, .refreshOnly, plan.offlineFallbackMutation)
             } catch let error as APITransportError where error.isOffline {
                 if let offlineFallbackMutation = plan.offlineFallbackMutation {
                     try await queueNotificationAPNsMutationIfNeeded(offlineFallbackMutation)

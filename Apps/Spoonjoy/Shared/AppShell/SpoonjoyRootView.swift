@@ -501,8 +501,8 @@ struct SpoonjoyRootView: View {
             executeRecipeCreateRequest: { request, changes in
                 try await liveStore.executeRecipeCreateRequest(request, making: changes)
             },
-            executeSettingsActionRequest: { request, responseHandling in
-                try await liveStore.executeSettingsActionRequest(request, responseHandling: responseHandling)
+            executeSettingsActionRequest: { request, responseHandling, change in
+                try await liveStore.executeSettingsActionRequest(request, responseHandling: responseHandling, making: change)
             },
             executeCaptureImportRequest: { request in
                 try await liveStore.executeCaptureImportRequest(request)

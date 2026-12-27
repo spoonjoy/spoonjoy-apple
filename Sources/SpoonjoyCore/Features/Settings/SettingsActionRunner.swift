@@ -24,7 +24,7 @@ extension NativeLiveAppStore {
             queuedMutations: bootstrapState.contentState.queuedMutations,
             queueMutation: { try await queueMutation($0) },
             queueMutations: { _ = try await queueMutations($0, drainImmediately: $1) },
-            execute: { try await executeSettingsActionRequest($0, responseHandling: $1) },
+            execute: { try await executeSettingsActionRequest($0, responseHandling: $1, making: plan.offlineFallbackMutation) },
             sessionOperation: { try await performSettingsSessionOperation($0) },
             openURL: openURL
         )

@@ -57,6 +57,15 @@ public struct APITransportError: Error, Equatable, Sendable {
         kind == .cancelled
     }
 
+    /// The server refused the request itself, so sending it again gets the same answer. A sign-in it refused, a wait it
+    /// asked for or a recipe changed elsewhere says nothing final about the change.
+    var turnedTheChangeDown: Bool {
+        guard let statusCode, (400..<500).contains(statusCode), !isRecipeEditConflict else {
+            return false
+        }
+        return ![401, 408, 429].contains(statusCode)
+    }
+
     public init(
         kind: APITransportErrorKind,
         requestID: String?,

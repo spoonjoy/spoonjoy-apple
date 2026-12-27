@@ -2699,16 +2699,25 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can
     /// be uploaded to it. `changes` is the recipe and its photo as the queue would hold them.
     public func executeRecipeCreateRequest(_ request: APIRequestBuilder, making changes: [NativeQueuedMutation] = []) async throws -> String? {
-        let answer = try await send(request, decode: JSONValue.self, making: changes)
+        let maker = currentContentState.authSessionState.session
+        let recipeID = RecipeCreateResponse.recipeID(from: try await send(request, decode: JSONValue.self, making: changes))
         await bootstrap()
-        return RecipeCreateResponse.recipeID(from: answer)
+        guard isOnScreen(maker) else {
+            // The recipe is made, but its photo isn't sent yet, and whoever is on screen now must not send it.
+            let photos = changes.filter { $0.queueableKind == .coverUpload }.compactMap { photo in
+                recipeID.map { photo.replacingResourceIDs([photo.recipeID ?? "": $0]) }
+            }
+            await keep(photos, for: maker)
+            throw TokenRefreshError.missingSession
+        }
+        return recipeID
     }
 
     /// Sends a request right away, for the person on screen and nobody else. Someone else can sign in, in this window or
     /// another, before it goes out or while the server answers. Then it isn't sent as them, its answer isn't shown to them,
     /// and it ends as `missingSession`, so nobody queues an offline copy in their name. `changes` is what the request
-    /// makes, as the queue would hold it: unless the server took it, it waits for its maker. Before anybody is on
-    /// screen, whoever is signed in counts.
+    /// makes, as the queue would hold it: unless the server took it or turned it down, it waits for its maker. Before
+    /// anybody is on screen, whoever is signed in counts.
     private func send<Value: Decodable & Equatable & SendableMetatype>(
         _ request: APIRequestBuilder,
         decode valueType: Value.Type,
@@ -2716,27 +2725,26 @@ public final class NativeLiveAppStore: ObservableObject {
         onceTaken: ((AuthSession) async throws -> Void)? = nil
     ) async throws -> Value {
         let maker = currentContentState.authSessionState.session
-        let session = try await dependencies.authSessionRepository.validSession()
-        guard maker?.person.isSame(as: session.person) ?? true else {
-            await keep(changes, for: maker)
-            throw TokenRefreshError.missingSession
-        }
-        let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
-        self.configuration = configuration
-        let transport = dependencies.recipeEditorAPITransport(NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        ))
+        let session: AuthSession
         let answer: Value
         do {
+            session = try await dependencies.authSessionRepository.validSession()
+            guard maker?.person.isSame(as: session.person) ?? true else {
+                throw TokenRefreshError.missingSession
+            }
+            let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
+            self.configuration = configuration
+            let transport = dependencies.recipeEditorAPITransport(NativeAuthSessionAPIRefresher(
+                authSessionRepository: dependencies.authSessionRepository,
+                baseURL: dependencies.configuration.baseURL
+            ))
             answer = try await transport.send(request, configuration: configuration, decode: valueType).data
         } catch {
-            guard !isOnScreen(maker) else {
+            // `missingSession`: another window signed them out, or signed someone else in.
+            guard !isOnScreen(maker) || error as? TokenRefreshError == .missingSession else {
                 throw error
             }
-            if let error = error as? APITransportError, error.isOffline || error.isRecipeEditConflict {
-                await keep(changes, for: maker)
-            }
+            await keep((error as? APITransportError)?.turnedTheChangeDown == true ? [] : changes, for: maker)
             throw TokenRefreshError.missingSession
         }
         let isStillTheirs = isOnScreen(maker)
@@ -2766,30 +2774,37 @@ public final class NativeLiveAppStore: ObservableObject {
         requestSync(trigger: .foreground)
     }
 
-    private func send(_ request: APIRequestBuilder) async throws {
-        _ = try await send(request, decode: JSONValue.self)
+    private func send(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
+        _ = try await send(request, decode: JSONValue.self, making: change.map { [$0] } ?? [])
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
         ShoppingListState(readData: try await send(ShoppingListRequests.readShoppingList(), decode: ShoppingListReadData.self))
     }
 
+    /// `change` is the same change as the queue would hold it, for a request that has one.
     public func executeSettingsActionRequest(
         _ request: APIRequestBuilder,
-        responseHandling: SettingsActionResponseHandling
+        responseHandling: SettingsActionResponseHandling,
+        making change: NativeQueuedMutation? = nil
     ) async throws -> SettingsActionOutcome? {
         switch responseHandling {
         case .refreshOnly:
-            try await send(request)
+            try await send(request, making: change)
             await bootstrap()
             return nil
         case .refreshInBackground:
-            try await send(request)
+            try await send(request, making: change)
             _ = requestSync(trigger: .launch)
             return nil
         case .captureCreatedAPIToken:
+            let maker = currentContentState.authSessionState.session
             let token = try await send(request, decode: SettingsCreatedAPIToken.self)
             await bootstrap()
+            // Nobody else may see it.
+            guard isOnScreen(maker) else {
+                throw TokenRefreshError.missingSession
+            }
             return .createdAPIToken(token)
         case .captureAccountExport(let username):
             let export = try await send(request, decode: JSONValue.self)
@@ -2961,6 +2976,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         if let request = plan.remoteRequestBuilder {
             do {
+                // Nothing is kept for someone who signs out meanwhile: signing out turns notifications off on this device.
                 try await send(request)
             } catch let error as APITransportError where error.isOffline {
                 try await queueMutations([plan.offlineFallbackMutation].compactMap(\.self))
@@ -3051,10 +3067,16 @@ public final class NativeLiveAppStore: ObservableObject {
         // Drop whatever a sync already running finishes, so it cannot write the deleted account back after the wipe.
         authGeneration += 1
         queueVersion += 1
-        let isStillOnScreen = currentContentState.authSessionState.session.map { $0.person.isSame(as: session.person) } ?? true
+        let isSomeoneElse = { (other: AuthSession?) in other.map { !$0.person.isSame(as: session.person) } ?? false }
+        let isStillOnScreen = !isSomeoneElse(currentContentState.authSessionState.session)
+        let signedIn = try? await dependencies.authSessionRepository.restoreState().session
         await wipeLocalAccountStores(of: .authenticated(session))
-        guard isStillOnScreen else {
-            // Someone else is signed in by now. They stay signed in, and their kitchen is loaded again.
+        guard isStillOnScreen, !isSomeoneElse(signedIn) else {
+            // Someone else is signed in by now, here or in another window. They stay signed in, and their kitchen is
+            // loaded again.
+            if isStillOnScreen {
+                await purgeLocalAccountData()
+            }
             await bootstrap()
             return
         }
