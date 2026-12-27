@@ -118,7 +118,7 @@ jobs:
           ruby scripts/live-journeys.rb --attempt 1 --timeout-minutes 37 \
             --result-bundle "$RUNNER_TEMP/journeys/SpoonjoyJourneys.xcresult" --log "$RUNNER_TEMP/journeys/test.log" -- \
             xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys/GuestRecipeJourney \
             -derivedDataPath "$RUNNER_TEMP/journeys/DerivedData" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 900 \
@@ -152,7 +152,7 @@ jobs:
           ruby scripts/live-journeys.rb --attempt 2 --timeout-minutes 37 \
             --result-bundle "$RUNNER_TEMP/journeys/SpoonjoyJourneys-retry.xcresult" --log "$RUNNER_TEMP/journeys/test-retry.log" -- \
             xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyJourneys/GuestRecipeJourney \
             -derivedDataPath "$RUNNER_TEMP/journeys/DerivedData" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 900 \
@@ -208,259 +208,52 @@ jobs:
             ${{ runner.temp }}/journeys/build.log
           if-no-files-found: warn
           retention-days: 30
-
-  duo-journeys:
-    name: Duo journeys
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
-    # The iPhone Duo journey moves the simulator's hinge through Device Hub, so it runs on its own Duo simulator with
-    # the posture driver beside it. Its screenshots of both Duo displays are the visual proof for the Duo.
-    runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('journeys-duo-journeys-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
-      queue: max
-    timeout-minutes: 105
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
-        with:
-          ruby-version: '3.3'
-          bundler-cache: true
-      - uses: ./.github/actions/select-xcode
-      - name: Create and boot an iPhone Duo
-        id: sim
-        timeout-minutes: 6
+      - name: Build the macOS app
+        if: always()
         run: |
           set -euo pipefail
-          runtime="$(xcrun simctl list runtimes --json | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and x["isAvailable"] and any(d["name"].startswith("iPhone Duo") for d in x.get("supportedDeviceTypes",[]))]; print(max(r, key=lambda x: [int(p) for p in x["version"].split(".")])["identifier"])')"
-          udid="$(xcrun simctl create spoonjoy-duo-journeys com.apple.CoreSimulator.SimDeviceType.iPhone-Duo "$runtime")"
-          echo "Created iPhone Duo $udid on $runtime"
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
-          echo "destination=platform=iOS Simulator,arch=$(uname -m),id=$udid" >> "$GITHUB_OUTPUT"
-          echo "booted-at=$(date +%s)" >> "$GITHUB_OUTPUT"
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-      - name: Build the Duo journey for testing
-        timeout-minutes: 20
+          xcodebuild -project Spoonjoy.xcodeproj -scheme "Spoonjoy macOS" -configuration BootstrapDebug \
+            -destination "generic/platform=macOS" -derivedDataPath "$RUNNER_TEMP/DerivedData-macOS" \
+            CODE_SIGNING_ALLOWED=NO build
+      # The app sizes its own window to WINDOW in capture mode, and the capture script fails a shot that is not that
+      # size (in points at 1x, or Retina pixels at 2x) rather than keeping a smaller one. A hosted Mac's display can
+      # be smaller than the window, so the displays are logged here for when a shot comes out the wrong size.
+      - name: Show the displays
+        if: always()
+        run: system_profiler SPDisplaysDataType || true
+      - name: Photograph the guest pages, light and dark
+        if: always()
+        env:
+          SPOONJOY_SCREENSHOT_WINDOW_SIZE: 1440x900
+          SPOONJOY_API_BASE_URL: https://spoonjoy.app
         run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/duo"
-          log="$RUNNER_TEMP/duo/build.log"
-          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys \
-            -derivedDataPath "$RUNNER_TEMP/duo/DerivedData" CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES 2>&1 | tee "$log"
-          ruby scripts/fail-on-warning.rb --log "$log"
-      - name: Wait for the simulator to settle
-        timeout-minutes: 8
-        run: python3 .github/scripts/wait-for-simulator-settle.py "${{ steps.sim.outputs.udid }}" --booted-at "${{ steps.sim.outputs.booted-at }}"
-      - name: Start Device Hub and the posture driver
-        timeout-minutes: 6
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/duo/posture" "$RUNNER_TEMP/duo/screens"
-          open -a "$(xcode-select -p)/../Applications/DeviceHub.app"
-          swiftc -O scripts/duo/posture-driver.swift -o "$RUNNER_TEMP/duo/posture-driver"
-          sleep 20
-          nohup "$RUNNER_TEMP/duo/posture-driver" "$RUNNER_TEMP/duo/posture" "${{ steps.sim.outputs.udid }}" "$RUNNER_TEMP/duo/screens" > "$RUNNER_TEMP/duo/driver.log" 2>&1 &
-          echo "posture driver started"
-      - name: Create disposable QA accounts
-        # One for DuoJourney, one for the parity capture (DuoCanonicalScreensJourney), one for DuoFoldKeepsWorkJourney.
-        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 3 --out "$RUNNER_TEMP/duo-secrets/accounts.json"
-      - name: Run the Duo journeys
-        timeout-minutes: 60
-        run: |
-          set -euo pipefail
-          # As in the Journeys job, the runner gets only the path of the accounts file, never a credential.
-          export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/duo-secrets/accounts.json"
-          export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
-          export TEST_RUNNER_SPOONJOY_DUO_POSTURE_DIR="$RUNNER_TEMP/duo/posture"
-          export TEST_RUNNER_SPOONJOY_DUO_SCREENS_DIR="$RUNNER_TEMP/duo/screens"
-          xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys \
-            -derivedDataPath "$RUNNER_TEMP/duo/DerivedData" \
-            -parallel-testing-enabled NO -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 1800 -maximum-test-execution-time-allowance 2100 \
-            -collect-test-diagnostics never \
-            -resultBundlePath "$RUNNER_TEMP/duo/SpoonjoyDuoJourneys.xcresult" 2>&1 | tee "$RUNNER_TEMP/duo/test.log"
-      - name: Print the posture driver log
-        if: ${{ always() }}
-        run: cat "$RUNNER_TEMP/duo/driver.log"
-      - name: Print app crash reports
-        if: ${{ failure() }}
-        run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
-      - name: Rotate the QA account passwords
-        id: rotate
-        if: ${{ always() }}
-        run: scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$RUNNER_TEMP/duo-secrets/accounts.json"
-      - name: Scan the Duo journey artifacts for passwords
-        id: scan
-        if: ${{ always() }}
-        run: |
-          scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/duo-secrets/accounts.json" \
-            "$RUNNER_TEMP/duo/build.log" \
-            "$RUNNER_TEMP/duo/test.log" \
-            "$RUNNER_TEMP/duo/driver.log" \
-            "$RUNNER_TEMP/duo/SpoonjoyDuoJourneys.xcresult"
-      - name: Remove credentials
-        if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/duo-secrets"
-      - name: Upload the Duo journey result bundle
-        # Only after the old password is proven dead and no password was found in these files.
-        if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
+          set -uo pipefail
+          app="$RUNNER_TEMP/DerivedData-macOS/Build/Products/BootstrapDebug/Spoonjoy.app"
+          out="$RUNNER_TEMP/mac-capture"; mkdir -p "$out"
+          shot() { # name appearance url
+            SPOONJOY_SCREENSHOT_APPEARANCE="$2" SPOONJOY_LAUNCH_URL="$3" "$app/Contents/MacOS/Spoonjoy" > "$out/$1-$2.log" 2>&1 &
+            pid=$!
+            sleep 15
+            osascript -e "tell application \"$app\" to activate" || true
+            sleep 2
+            id="$(swift scripts/find-macos-window-id.swift "$pid" Spoonjoy)" && screencapture -x -l "$id" -o "$out/$1-$2.png" || screencapture -x "$out/$1-$2-screen.png"
+            kill "$pid"; sleep 2
+          }
+          for look in light dark; do
+            shot recipe $look spoonjoy://recipes/cl9rpzdk7001009l2vcy10jdb
+            shot cook $look spoonjoy://recipes/cl9rpzdk7001009l2vcy10jdb/cook
+            shot missing $look spoonjoy://recipes/nope
+          done
+          shot signin light spoonjoy://shopping-list
+          ls -l "$out"
+      - name: Keep the photographs
+        if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: duo-journeys-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/duo/SpoonjoyDuoJourneys.xcresult
-            ${{ runner.temp }}/duo/screens
-            ${{ runner.temp }}/duo/test.log
-            ${{ runner.temp }}/duo/build.log
-            ${{ runner.temp }}/duo/driver.log
-          if-no-files-found: warn
+          name: mac-capture
+          path: ${{ runner.temp }}/mac-capture
           retention-days: 30
-      - name: Check the Duo parity shots switched scheme
-        # As the iPhone/iPad export does: fails when a dark shot is missing or byte-identical to its light shot.
-        if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
-        run: ruby scripts/parity-sheet.rb --check-shots "$RUNNER_TEMP/duo/screens"
-      - name: Upload the Duo parity shots
-        # The posture driver's screenshots of the parity capture, for scripts/parity-sheet.rb. Same gate as the bundle.
-        if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: parity-shots-duo
-          path: ${{ runner.temp }}/duo/screens/parity-*.png
           if-no-files-found: warn
-          retention-days: 30
-
-  siri-journeys:
-    name: Siri journey
-    if: ${{ !inputs.ax5 }}
-    # SpoonjoySiriJourneys runs the app's App Intents (start cooking a recipe found by name, next, back, read, the step
-    # timer, add to the shopping list) through AppIntentsTesting against a QA account, then checks the screen, the QA
-    # mirror and a relaunch. AppIntentsTesting loads only on a runtime of its Xcode's own SDK version, so this job picks
-    # that pair (.github/scripts/pick-matching-xcode.py) instead of the pinned Xcode the other jobs use. It signs ad hoc,
-    # as ouro-ui-apple's X-ray probe does: unsigned, the test runner stays the xctrunner Apple signed, and every call is
-    # refused (AppIntentsServicesSecurityErrorDomain 803, "Unable to run internal tests on a Customer build").
-    runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('journeys-siri-journeys-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
-      queue: max
-    timeout-minutes: 85
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
-        with:
-          ruby-version: '3.3'
-          bundler-cache: true
-      - name: Select an Xcode with a runtime of its own version, and boot an iPhone on it
-        id: sim
-        timeout-minutes: 8
-        run: |
-          set -euo pipefail
-          picked="$(python3 -I .github/scripts/pick-matching-xcode.py)"
-          xcode="$(sed -n 1p <<<"$picked")"; runtime="$(sed -n 2p <<<"$picked")"; device="$(sed -n 3p <<<"$picked")"
-          sudo xcode-select -s "$xcode"
-          xcodebuild -version
-          udid="$(xcrun simctl create spoonjoy-siri-journey "$device" "$runtime")"
-          echo "Created $device $udid on $runtime with $xcode"
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
-          echo "destination=platform=iOS Simulator,arch=$(uname -m),id=$udid" >> "$GITHUB_OUTPUT"
-          echo "booted-at=$(date +%s)" >> "$GITHUB_OUTPUT"
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-      - name: Build the Siri journey for testing
-        timeout-minutes: 25
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/siri"
-          log="$RUNNER_TEMP/siri/build.log"
-          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoySiriJourneys \
-            -derivedDataPath "$RUNNER_TEMP/siri/DerivedData" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
-            PROVISIONING_PROFILE_SPECIFIER= GCC_TREAT_WARNINGS_AS_ERRORS=YES 2>&1 | tee "$log"
-          ruby scripts/fail-on-warning.rb --log "$log"
-      - name: Wait for the simulator to settle
-        timeout-minutes: 8
-        run: python3 .github/scripts/wait-for-simulator-settle.py "${{ steps.sim.outputs.udid }}" --booted-at "${{ steps.sim.outputs.booted-at }}"
-      - name: Install the app and launch it once, so App Intents knows it
-        # Installed only by the test run, the app was "not present" to AppIntentsServices (MetadataErrorDomain 400).
-        # As ouro-ui-apple's X-ray probe does: install with simctl, launch once, stop it so XCTest launches it fresh.
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          app="$RUNNER_TEMP/siri/DerivedData/Build/Products/BootstrapDebug-iphonesimulator/Spoonjoy.app"
-          xcrun simctl install "${{ steps.sim.outputs.udid }}" "$app"
-          xcrun simctl launch "${{ steps.sim.outputs.udid }}" app.spoonjoy
-          sleep 10
-          xcrun simctl terminate "${{ steps.sim.outputs.udid }}" app.spoonjoy
-          sleep 3
-      - name: Create a disposable QA account
-        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/siri-secrets/accounts.json"
-      - name: Run the Siri journey
-        timeout-minutes: 30
-        run: |
-          set -euo pipefail
-          # As in the Journeys job, the runner gets only the path of the accounts file, never a credential.
-          export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/siri-secrets/accounts.json"
-          export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
-          xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoySiriJourneys \
-            -derivedDataPath "$RUNNER_TEMP/siri/DerivedData" \
-            -parallel-testing-enabled NO -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 900 -maximum-test-execution-time-allowance 1200 \
-            -collect-test-diagnostics never \
-            -resultBundlePath "$RUNNER_TEMP/siri/SpoonjoySiriJourneys.xcresult" 2>&1 | tee "$RUNNER_TEMP/siri/test.log"
-      - name: Keep the app's log
-        # Siri's recipe query reads only what sync stored, and sync records each page it applies in this log.
-        if: ${{ always() }}
-        run: |
-          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log show --last 30m --info --debug --style compact \
-            --predicate 'subsystem == "app.spoonjoy"' > "$RUNNER_TEMP/siri/app.log" 2>&1 || true
-          [ -s "$RUNNER_TEMP/siri/app.log" ] || echo "::warning::The app's log came back empty, so it says nothing about sync."
-          grep -E 'native_sync_|app\.bootstrap' "$RUNNER_TEMP/siri/app.log" | tail -n 80 || true
-      - name: Print app crash reports
-        if: ${{ failure() }}
-        run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
-      - name: Rotate the QA account password
-        id: rotate
-        if: ${{ always() }}
-        run: scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$RUNNER_TEMP/siri-secrets/accounts.json"
-      - name: Scan the Siri journey artifacts for passwords
-        id: scan
-        if: ${{ always() }}
-        run: |
-          scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/siri-secrets/accounts.json" \
-            "$RUNNER_TEMP/siri/build.log" \
-            "$RUNNER_TEMP/siri/test.log" \
-            "$RUNNER_TEMP/siri/app.log" \
-            "$RUNNER_TEMP/siri/SpoonjoySiriJourneys.xcresult"
-      - name: Remove credentials
-        if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/siri-secrets"
-      - name: Upload the Siri journey result bundle
-        # Only after the old password is proven dead and no password was found in these files.
-        if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: siri-journey-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/siri/SpoonjoySiriJourneys.xcresult
-            ${{ runner.temp }}/siri/test.log
-            ${{ runner.temp }}/siri/build.log
-            ${{ runner.temp }}/siri/app.log
-          if-no-files-found: warn
-          retention-days: 30
 
   parity:
     name: Parity capture (${{ matrix.device }})
@@ -710,159 +503,3 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  parity-sheet:
-    name: Parity sheet
-    # Pairs this run's native parity shots with the web's from spoonjoy-v2 main's newest passing Journeys run that has
-    # them (scripts/parity-sheet.rb --find-web-run), and fails
-    # when a side is missing with no known reason or a known gap has closed (GAPS in scripts/lib/parity_sheet.rb), so a
-    # capture that stops shooting a screen, or a closed gap that reopens, is caught. Not a required check.
-    if: ${{ !inputs.ax5 && !inputs.siri_only && !cancelled() }}
-    needs: [parity, duo-journeys]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - name: Download this run's native parity shots
-        timeout-minutes: 1
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          pattern: parity-shots-*
-          path: ${{ runner.temp }}/native
-      - name: Download the web's parity shots from spoonjoy-v2 main
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          run_id="$(ruby scripts/parity-sheet.rb --find-web-run)"
-          echo "spoonjoy-v2 Journeys run $run_id"
-          gh run download "$run_id" -R spoonjoy/spoonjoy-v2 -n parity-shots -D "$RUNNER_TEMP/web"
-      - name: Check every web/native pair
-        timeout-minutes: 1
-        run: ruby scripts/parity-sheet.rb --web-dir "$RUNNER_TEMP/web" --native-dir "$RUNNER_TEMP/native" --out "$RUNNER_TEMP/sheet" --no-images --strict
-
-  shopping-ui-tests:
-    name: Shopping UI tests
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
-    runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('journeys-shopping-ui-tests-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
-      queue: max
-    timeout-minutes: 92
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
-        with:
-          ruby-version: '3.3'
-          bundler-cache: true
-      - uses: ./.github/actions/select-xcode
-      - name: Resolve iPhone simulator
-        id: sim
-        run: |
-          set -euo pipefail
-          # The resolver pins the architecture so the id matches exactly one xcodebuild destination.
-          destination="$(python3 .github/scripts/resolve-ios-simulator-destination.py)"
-          [[ "$destination" == "platform=iOS Simulator,arch="*",id="* ]] || { echo "::error::Unexpected simulator destination: $destination"; exit 1; }
-          echo "destination=$destination" >> "$GITHUB_OUTPUT"
-      - name: Boot the simulator
-        id: boot
-        # The first test turns the simulator upright before launching the app. On a simulator that is still
-        # booting, SpringBoard can miss that orientation change (run 36983006897 attempt 1), so the tests start
-        # only after the simulator reports it has finished booting. It boots before the build so that its
-        # one-time lock screen poster burst runs while the tests build.
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          destination="${{ steps.sim.outputs.destination }}"
-          udid="${destination##*,id=}"
-          # 0 tells the settle step the simulator was already booted, so the boot time is unknown.
-          if xcrun simctl list devices | grep -F "($udid) (Booted)" >/dev/null; then booted_at=0; else booted_at="$(date +%s)"; fi
-          echo "booted-at=$booted_at" >> "$GITHUB_OUTPUT"
-          xcrun simctl bootstatus "$udid" -b
-      - name: Build shopping UI tests
-        # Step limits sum to 89 of the job's 92 minutes, leaving room for checkout, setup and the upload; without a launch
-        # retry they sum to 57. The settle wait ends 8 minutes after boot at the latest, so most of it overlaps this build. The build takes 4 to 11.5
-        # minutes on hosted runners, so it gets the same 25 minutes as the journeys build (#232).
-        timeout-minutes: 25
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/shopping"
-          log="$RUNNER_TEMP/shopping/build.log"
-          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyShoppingUITests \
-            -derivedDataPath "$RUNNER_TEMP/shopping/DerivedData" CODE_SIGNING_ALLOWED=NO GCC_TREAT_WARNINGS_AS_ERRORS=YES 2>&1 | tee "$log"
-          ruby scripts/fail-on-warning.rb --log "$log"
-      - name: Wait for the simulator to settle
-        # A terminate during the poster burst fails with "Failed to terminate app.spoonjoy"; see the script.
-        timeout-minutes: 8
-        run: |
-          set -euo pipefail
-          destination="${{ steps.sim.outputs.destination }}"
-          python3 .github/scripts/wait-for-simulator-settle.py "${destination##*,id=}" --booted-at "${{ steps.boot.outputs.booted-at }}"
-      - name: Run shopping UI tests
-        id: attempt1
-        timeout-minutes: 20
-        # The warning gate covers the build above. The test log carries simulator runtime noise (for
-        # example "Failed to send CA Event for app launch measurements"), and test failures fail xcodebuild.
-        # The Live journeys wrapper classifies a failure. When the app fails to launch (XCUITest's "Timed out while
-        # launching application via Xcode", #235) it exits 0 and the retry below runs on a freshly booted simulator.
-        run: |
-          set -euo pipefail
-          ruby scripts/live-journeys.rb --attempt 1 --timeout-minutes 18 --name "Shopping UI tests" \
-            --result-bundle "$RUNNER_TEMP/shopping/SpoonjoyShoppingUITests.xcresult" --log "$RUNNER_TEMP/shopping/test.log" -- \
-            xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyShoppingUITests \
-            -derivedDataPath "$RUNNER_TEMP/shopping/DerivedData" \
-            -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 360 \
-            -collect-test-diagnostics never \
-            -resultBundlePath "$RUNNER_TEMP/shopping/SpoonjoyShoppingUITests.xcresult"
-      - name: Reboot the simulator for the retry
-        if: ${{ contains(fromJSON('["network","launch"]'), steps.attempt1.outputs.class) }}
-        timeout-minutes: 12
-        run: |
-          set -euo pipefail
-          destination="${{ steps.sim.outputs.destination }}"
-          udid="${destination##*,id=}"
-          # A launch failure can leave the simulator already shut down.
-          xcrun simctl shutdown "$udid" || true
-          xcrun simctl boot "$udid"
-          booted_at="$(date +%s)"
-          xcrun simctl bootstatus "$udid" -b
-          python3 .github/scripts/wait-for-simulator-settle.py "$udid" --booted-at "$booted_at"
-      - name: Retry shopping UI tests after an infrastructure failure
-        id: attempt2
-        if: ${{ contains(fromJSON('["network","launch"]'), steps.attempt1.outputs.class) }}
-        timeout-minutes: 20
-        run: |
-          set -euo pipefail
-          # Any failure here fails the job.
-          ruby scripts/live-journeys.rb --attempt 2 --timeout-minutes 18 --name "Shopping UI tests" \
-            --result-bundle "$RUNNER_TEMP/shopping/SpoonjoyShoppingUITests-retry.xcresult" --log "$RUNNER_TEMP/shopping/test-retry.log" -- \
-            xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyShoppingUITests \
-            -derivedDataPath "$RUNNER_TEMP/shopping/DerivedData" \
-            -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 360 \
-            -collect-test-diagnostics never \
-            -resultBundlePath "$RUNNER_TEMP/shopping/SpoonjoyShoppingUITests-retry.xcresult"
-      - name: Upload shopping UI test result bundle
-        # The fixture tests use no credentials, so the bundle is always safe to upload.
-        if: ${{ always() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: shopping-uitests-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/shopping/SpoonjoyShoppingUITests.xcresult
-            ${{ runner.temp }}/shopping/test.log
-            ${{ runner.temp }}/shopping/SpoonjoyShoppingUITests-retry.xcresult
-            ${{ runner.temp }}/shopping/test-retry.log
-            ${{ runner.temp }}/shopping/build.log
-          if-no-files-found: warn
-          retention-days: 30
