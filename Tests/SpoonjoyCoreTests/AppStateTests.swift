@@ -79,6 +79,29 @@ struct AppStateTests {
         #expect(search.route == .search(query: "", scope: .chefs))
     }
 
+    @Test("a Search page built again keeps the letters typed since the last search")
+    func searchPageBuiltAgainKeepsNewerLetters() {
+        let tom = AppRoute.search(query: "tom", scope: .all)
+        var sync = SearchFieldSync()
+        #expect(sync.fills(from: .search(query: "", scope: .all)), "a new visit fills the field from its route")
+
+        // "tom" is searched, "ato" is typed, and the phone folds before the next search.
+        sync.searched(tom)
+        let typed = SearchState(query: "tomato")
+        #expect(!sync.fills(from: tom))
+        #expect(!sync.fills(from: tom), "however many times the page is built")
+        #expect(sync.isBehind(tom, field: typed), "the older search does not run over the newer words")
+        #expect(!sync.isBehind(tom, field: SearchState(query: "tom")))
+
+        // A link to another search wins over the field.
+        let lemon = AppRoute.search(query: "lemon", scope: .all)
+        #expect(!sync.isBehind(lemon, field: typed))
+        #expect(sync.fills(from: lemon))
+
+        sync.leave()
+        #expect(sync.fills(from: lemon), "coming back to Search is a new visit")
+    }
+
     @Test("search field text ending in a space round-trips unchanged while requests use the trimmed query")
     func searchFieldTextEndingInASpaceRoundTripsUnchanged() {
         var search = SearchState()
