@@ -28,11 +28,15 @@ enum JourneyID {
 
     /// The chef page's Kitchen visitors figure, the last of its three.
     static let profileKitchenVisitors = "profile.figure.kitchenVisitors"
+    /// Edit Profile on the chef's own page.
+    static let profileEdit = "profile.edit"
 
     static let kitchenRoot = "kitchen.root"
     /// The hero a kitchen with no recipes and no cookbooks leads with, and its Add a recipe button.
     static let kitchenEmptyHero = "kitchen.emptyHero"
     static let kitchenEmptyHeroCreate = "kitchen.emptyHero.create"
+    /// The hero's Import button.
+    static let kitchenEmptyHeroImport = "kitchen.emptyHero.import"
     /// The lead recipe and every Recipe Index row in the Kitchen; the label is the recipe title.
     static let kitchenRecipe = "kitchen.recipe"
     /// The lead recipe's "Open Recipe" button.
@@ -202,10 +206,14 @@ enum JourneyID {
 
     /// Every result row in Search.
     static let searchResult = "search.result"
+    /// Search's own field, on the left page of an iPhone Duo held open like a book; elsewhere the system draws it.
+    static let searchField = "search.field"
 
     /// A cookbook page's "Search this cookbook" field and its no-match message.
     static let cookbookSearchField = "cookbook.search.field"
     static let cookbookSearchEmpty = "cookbook.search.empty"
+    /// The button on each of a cookbook's rows that takes the recipe out of it; the label names the recipe.
+    static let cookbookRecipeRemove = "cookbook.recipe.remove"
 
     /// Report and block on someone else's recipe: the menu items, a report reason, Send, the thanks line and
     /// Done, the block confirmation, and the page that replaces hidden content.
