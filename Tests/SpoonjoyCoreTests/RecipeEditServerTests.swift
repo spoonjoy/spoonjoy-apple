@@ -42,19 +42,22 @@ struct RecipeEditServerTests {
         #expect(try await phone.saved().isEmpty)
     }
 
-    @Test("a choice made after the server took the old edit and its answer was lost decides too", arguments: [
+    @Test("a choice made as the server takes the old edit decides too when its answer is then lost", arguments: [
         (NativeRecipeEditChoice.theirs, "Their soup"), (.mine, "Better soup"),
     ])
-    func settledAfterTheAnswerWasLost(choice: NativeRecipeEditChoice, title: String) async throws {
+    func settledAsTheAnswerIsLost(choice: NativeRecipeEditChoice, title: String) async throws {
         let server = RecipeEditServer(Self.opened)
         let phone = try await Self.holding(servings: "4", on: server)
         defer { phone.erase() }
         let store = try await phone.launch(server.transport)
         await server.changeElsewhere(title: "Soup")
-        await server.beforeNextAcceptedEditIsAnswered { throw URLError(.networkConnectionLost) }
+        await server.beforeNextAcceptedEditIsAnswered {
+            try await store.settle(choice)
+            throw URLError(.networkConnectionLost)
+        }
         await store.requestSync().value
+        await store.waitForSync()
 
-        try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: choice)
         #expect(await server.fields == NativeRecipeFields(title: title, description: nil, servings: "4"))
         #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
         #expect(try await phone.saved().isEmpty)
@@ -133,6 +136,57 @@ struct RecipeEditServerTests {
         #expect(content.recipe(id: "soup")?.title == "Newer soup")
     }
 
+    @Test("a choice made between the two times the old edit is sent is what the server gets")
+    func settledBeforeItIsSentAgain() async throws {
+        let server = RecipeEditServer(Self.opened)
+        let phone = try await Self.holding(on: server)
+        defer { phone.erase() }
+        let store = try await phone.launch(server.transport)
+        await server.changeElsewhere(title: "Soup")
+        await server.beforeNextRefusal { try await store.settle(.theirs) }
+        await store.requestSync().value
+        await store.waitForSync()
+        #expect(await server.fields.title == "Soup", "the old edit was never saved, so nothing had to be put back")
+        #expect(await server.accepted == 0)
+        #expect(try await phone.saved().isEmpty)
+    }
+
+    @Test("a recipe that changes again before the edit is sent again is compared again, never overwritten", arguments: [
+        (nil, "Better soup"), ("Their soup", "Their soup"),
+    ] as [(String?, String)])
+    func changedAgainInBetween(newTitle: String?, title: String) async throws {
+        let server = RecipeEditServer(Self.opened)
+        let edit = NativeRecipeEdit(from: Self.opened, to: NativeRecipeFields(title: "Better soup", description: nil, servings: "2"), expectedUpdatedAt: await server.updatedAt)
+        let phone = try HeldChangePhone([.recipeUpdate(recipeID: "soup", clientMutationID: "cm_edit", edit: edit, createdAt: "2026-12-26T00:00:00.000Z")])
+        defer { phone.erase() }
+        await server.changeElsewhere(servings: "6")
+        await server.beforeNextRefusal { await server.changeElsewhere(title: newTitle, servings: "8") }
+        let first = try await phone.launch(server.transport)
+        #expect(await server.accepted == 0)
+        #expect((first.bootstrapState.contentState.recipeEditorConflict(for: "soup")?.recipeEdit != nil) == (newTitle != nil))
+        _ = try await phone.launch(server.transport, after: 60)
+        #expect(await server.fields == NativeRecipeFields(title: title, description: nil, servings: "8"))
+    }
+
+    @Test("an edit the server took is done, even when its answer was lost")
+    func answerLost() async throws {
+        let server = RecipeEditServer(Self.opened)
+        let edit = NativeRecipeEdit(from: Self.opened, to: NativeRecipeFields(title: "Better soup", description: nil, servings: "2"), expectedUpdatedAt: await server.updatedAt)
+        let phone = try HeldChangePhone([.recipeUpdate(recipeID: "soup", clientMutationID: "cm_edit", edit: edit, createdAt: "2026-12-26T00:00:00.000Z")])
+        defer { phone.erase() }
+        // Something else about the recipe changed elsewhere, so the edit is turned down once and sent again on top of that.
+        await server.changeElsewhere(servings: "6")
+        await server.beforeNextAcceptedEditIsAnswered { throw URLError(.networkConnectionLost) }
+        _ = try await phone.launch(server.transport)
+        #expect(await server.fields == NativeRecipeFields(title: "Better soup", description: nil, servings: "6"))
+        #expect(try await phone.saved().count == 1)
+
+        let store = try await phone.launch(server.transport, after: 60)
+        #expect(store.bootstrapState.contentState.syncConflicts.map(\.message) == [])
+        #expect(try await phone.saved().isEmpty)
+        #expect(await server.fields == NativeRecipeFields(title: "Better soup", description: nil, servings: "6"))
+    }
+
     @Test("a choice made after the server took the old edit, while the sync still sends other changes, decides too", arguments: [
         (NativeRecipeEditChoice.theirs, "Their soup"), (.mine, "Better soup"),
     ])
@@ -179,6 +233,7 @@ actor RecipeEditServer: URLSessionPerforming {
     private var taken: [String: NSDictionary] = [:]
     private var beforeAnswering: (@Sendable () async throws -> Void)?
     private var beforeRefusing: (@Sendable () async throws -> Void)?
+    var accepted: Int { taken.count }
     var updatedAt: String { "2026-12-26T01:00:0\(version).000Z" }
 
     init(_ fields: NativeRecipeFields) {
