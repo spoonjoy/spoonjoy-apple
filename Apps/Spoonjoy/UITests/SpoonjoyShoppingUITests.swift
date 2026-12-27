@@ -209,22 +209,24 @@ final class SpoonjoyShoppingUITests: XCTestCase {
     }
 
     func testMutationOutcomesFailureAndBothRetryPathsStayLocalized() {
-        for (outcome, message) in [
-            ("queued", "Saved for sync"),
-            ("recovering", "Confirming shopping change…"),
-        ] {
-            let app = launchShopping(variant: "normal", outcome: outcome)
-            let item = app.descendants(matching: .any)["shopping.item.item_lemons"]
-            XCTAssertTrue(item.waitForExistence(timeout: 8))
-            item.tap()
-            XCTAssertTrue(app.staticTexts[message].waitForExistence(timeout: 3))
-            app.terminate()
-        }
+        var app = launchShopping(variant: "normal", outcome: "queued")
+        tapLemons(in: app)
+        XCTAssertTrue(app.staticTexts["Saved for sync"].waitForExistence(timeout: 3))
+        app.terminate()
 
-        var app = launchShopping(variant: "normal", outcome: "failed")
-        let item = app.descendants(matching: .any)["shopping.item.item_lemons"]
-        XCTAssertTrue(item.waitForExistence(timeout: 8))
-        item.tap()
+        // The server never answered: nothing says the change was made until Retry finds that it was.
+        app = launchShopping(variant: "normal", outcome: "recovering")
+        tapLemons(in: app)
+        let unconfirmed = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Spoonjoy tried to move lemons to Basket")).firstMatch
+        XCTAssertTrue(unconfirmed.waitForExistence(timeout: 3), "Nothing says the change isn't confirmed. \(app.debugDescription)")
+        XCTAssertFalse(app.staticTexts["Shopping list updated"].exists)
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(app.staticTexts["Shopping list updated"].waitForExistence(timeout: 3))
+        XCTAssertFalse(unconfirmed.exists, "The message outlived the change it was about. \(app.debugDescription)")
+        app.terminate()
+
+        app = launchShopping(variant: "normal", outcome: "failed")
+        tapLemons(in: app)
         let retry = app.buttons["Retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 3))
         let failure = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Couldn't move lemons to Basket")).firstMatch
@@ -237,6 +239,12 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 8))
         app.buttons["Retry"].tap()
         XCTAssertTrue(app.staticTexts["Shopping list updated"].waitForExistence(timeout: 3))
+    }
+
+    private func tapLemons(in app: XCUIApplication) {
+        let item = app.descendants(matching: .any)["shopping.item.item_lemons"]
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        item.tap()
     }
 
     func testEmptyFilteredNilAndPlatformFixturesRenderWithoutGlobalBlocking() {

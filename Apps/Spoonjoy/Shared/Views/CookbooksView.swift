@@ -219,13 +219,15 @@ struct CookbooksView: View {
         }
 
         createFailure = nil
+        // The field stays open to typing while this is sent.
+        let title = newCookbookTitle
         do {
             let plan = try viewModel.planCreate(
-                title: newCookbookTitle,
+                title: title,
                 clientMutationID: clientMutationID(prefix: "cookbook-create")
             )
             if let blockedReason = plan.blockedReason {
-                createFailure = CookbookChangeFailure(creating: newCookbookTitle, reason: blockedReason)
+                createFailure = CookbookChangeFailure(creating: title, reason: blockedReason)
                 return
             }
             let queuedMutation = try await performCookbookAction(plan)
@@ -242,7 +244,7 @@ struct CookbooksView: View {
             newCookbookTitle = ""
             createFailure = nil
         } catch {
-            createFailure = CookbookChangeFailure(creating: newCookbookTitle, error: error)
+            createFailure = CookbookChangeFailure(creating: title, error: error)
         }
     }
 
