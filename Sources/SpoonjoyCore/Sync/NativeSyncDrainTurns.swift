@@ -47,10 +47,10 @@ enum NativeSyncDrainTurns {
         turns.withLock { $0.waitersByStore[ObjectIdentifier(store)]?.count ?? 0 }
     }
 
-    /// How many turns `store` has given so far. A pass that sees the count go up by one between two of its own turns knows
-    /// nobody else had one in between.
-    static func givenCount(on store: any NativeSyncStore) -> Int {
-        turns.withLock { $0.givenByStore[ObjectIdentifier(store), default: 0] }
+    /// How many turns `store` has given so far, or nil before the first. A pass that sees the count go up by one between
+    /// two of its own turns knows nobody else had one in between.
+    static func givenCount(on store: any NativeSyncStore) -> Int? {
+        turns.withLock { $0.givenByStore[ObjectIdentifier(store)] }
     }
 
     /// Waits for `store`'s turn. Every successful `take` is followed by exactly one `hand`, on every path out.
@@ -105,7 +105,7 @@ enum NativeSyncDrainTurns {
             }
             let next = waiters.removeFirst()
             turns.waitersByStore[key] = waiters
-            turns.givenByStore[key, default: 0] += 1
+            turns.givenByStore[key]? += 1
             return next.continuation
         }
         next?.resume()
