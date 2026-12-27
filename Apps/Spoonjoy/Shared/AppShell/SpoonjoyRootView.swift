@@ -317,7 +317,9 @@ struct SpoonjoyRootView: View {
                     sessionExpiredBanner(contentState: liveStore.bootstrapState.contentState)
                     // Each draws nothing unless a timer of its recipe's is running.
                     if liveStore.bootstrapState.isFindingAccount {
-                        ForEach(guest.recipes, id: \.id) { RecipePageTimerTray(recipe: $0) }
+                        ForEach(guest.recipes, id: \.id) {
+                            RecipePageTimerTray(recipe: $0, owner: liveStore.bootstrapState.timerOwner)
+                        }
                     }
                 }
             }
@@ -455,6 +457,8 @@ struct SpoonjoyRootView: View {
             guest.handOver(to: liveStore)
             if remembersPageOnceOpened {
                 remembersPageOnceOpened = false
+                // First, or the kitchen would be saved over the page they are due back on.
+                applyRestoredRouteIfNeeded()
                 rememberWindowPage(navigation.route)
             }
         } else if liveStore.bootstrapState.isGuest {
