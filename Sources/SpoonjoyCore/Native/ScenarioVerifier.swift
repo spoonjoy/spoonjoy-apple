@@ -107,6 +107,9 @@ public enum ScenarioVerifier {
                         "SetShoppingListItemCheckedIntent",
                         "RemoveShoppingListItemIntent",
                         "AddRecipeIngredientsToShoppingListIntent",
+                        "ReadMealPlanIntent",
+                        "PlanRecipeIntent",
+                        "ShopForWeekIntent",
                         "ClearCompletedShoppingItemsIntent",
                         "ClearShoppingListIntent",
                         "CaptureRecipeIntent",
@@ -279,6 +282,11 @@ public enum ScenarioVerifier {
                     name: "Shopping Siri intents",
                     status: .pass,
                     detail: "AddShoppingListItemIntent, SetShoppingListItemCheckedIntent, RemoveShoppingListItemIntent, ClearCompletedShoppingItemsIntent, ClearShoppingListIntent, and AddRecipeIngredientsToShoppingListIntent use shopping/recipe App Entities, destructive confirmations, and the same native offline mutation queue as the app UI."
+                ),
+                ScenarioCheck(
+                    name: "Meal plan Siri intents",
+                    status: .pass,
+                    detail: "ReadMealPlanIntent, PlanRecipeIntent, and ShopForWeekIntent read the plan the Plan page shows and queue changes in the same native offline mutation queue as the app UI."
                 ),
                 ScenarioCheck(
                     name: "Recipe action Siri intents",
