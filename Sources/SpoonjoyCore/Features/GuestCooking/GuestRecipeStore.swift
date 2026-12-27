@@ -1,0 +1,183 @@
+import Foundation
+import Observation
+
+/// The public recipes someone read while signed out, and where they are in cooking them. It is this device's alone: no
+/// account owns it and nothing here is ever sent. One recipe's cook moves into an account only when its cook signs in
+/// from that recipe's own page (`handOver`), and an explicit sign-out clears it, as the web does.
+@MainActor
+@Observable
+public final class GuestRecipeStore {
+    /// Whose step timers a signed-out cook's are. Accounts' ids come from the server and never look like this.
+    nonisolated public static let timerOwner = "guest on this device"
+    nonisolated public static let fileName = "native-guest-recipes.json"
+    /// How many recipes are kept; the one used longest ago goes first.
+    nonisolated static let capacity = 20
+
+    struct Entry: Codable, Equatable {
+        /// The recipe as the server last sent it, so it opens with no connection.
+        var recipe: Recipe?
+        var readAt: Date?
+        var progress: CookModeProgress?
+        var usedAt: Date
+    }
+
+    private struct Saved: Codable, Equatable {
+        /// The server the recipes are from. Another server's ids mean other recipes.
+        var server: String
+        var entries: [String: Entry] = [:]
+        var lastPage: String?
+    }
+
+    private var saved: Saved
+    @ObservationIgnored private let file: JSONFileStore<Saved>?
+    @ObservationIgnored private var signedInAccount: String?
+    @ObservationIgnored private let now: @Sendable () -> Date
+
+    /// - Parameter directory: The app's state folder; nil keeps everything in memory.
+    public init(directory: URL?, server: URL, now: @escaping @Sendable () -> Date = Date.init) {
+        file = directory.map { JSONFileStore(fileURL: $0.appendingPathComponent(Self.fileName)) }
+        self.now = now
+        let empty = Saved(server: server.absoluteString)
+        let onDisk = (try? file?.load())?.value
+        saved = onDisk?.server == empty.server ? onDisk ?? empty : empty
+    }
+
+    public func recipe(_ id: String) -> Recipe? {
+        saved.entries[id]?.recipe
+    }
+
+    /// The saved copy as a page's result, with when the server last sent it.
+    public func savedResult(_ id: String) -> RecipeCatalogDetailResult? {
+        guard let entry = saved.entries[id], let recipe = entry.recipe else {
+            return nil
+        }
+        return RecipeCatalogDetailResult(recipe: recipe, source: .cache(serverRevision: nil, lastValidatedAt: entry.readAt ?? entry.usedAt))
+    }
+
+    public func progress(for recipeID: String) -> CookModeProgress? {
+        saved.entries[recipeID]?.progress
+    }
+
+    /// The cook left part-way through most recently, for the sign-in screen's way back to it.
+    public var unfinishedCook: (recipe: Recipe, progress: CookModeProgress)? {
+        saved.entries.values
+            .sorted { $0.usedAt > $1.usedAt }
+            .lazy
+            .compactMap { entry in
+                guard let recipe = entry.recipe, let progress = entry.progress, !progress.isFinished, progress.syncProgress.holdsACook else {
+                    return nil
+                }
+                return (recipe, progress)
+            }
+            .first
+    }
+
+    /// The recipe or cook page to reopen on; only a recipe still kept here.
+    public var lastPage: AppRoute? {
+        guard let route = saved.lastPage.flatMap(AppRoute.init(stateIdentifier:)), let id = route.selectedRecipeID, saved.entries[id] != nil else {
+            return nil
+        }
+        return route
+    }
+
+    public func read(_ recipe: Recipe) {
+        update(recipe.id) {
+            $0.recipe = recipe
+            $0.readAt = now()
+        }
+    }
+
+    public func record(_ progress: CookModeProgress) {
+        update(progress.recipeID) { $0.progress = progress }
+    }
+
+    /// The server no longer shows this recipe to someone signed out, so its copy goes too. A cook under way keeps its
+    /// place, so cook mode, which already has the recipe on screen, isn't sent back to the first step.
+    public func forget(_ recipeID: String) {
+        var next = saved
+        if next.entries[recipeID]?.progress == nil {
+            next.entries[recipeID] = nil
+        } else {
+            next.entries[recipeID]?.recipe = nil
+        }
+        save(next)
+    }
+
+    public func showing(_ route: AppRoute?) {
+        var next = saved
+        next.lastPage = route?.stateIdentifier
+        save(next)
+    }
+
+    public func clear() {
+        save(Saved(server: saved.server))
+    }
+
+    /// Follows who is signed in: signing out of an account leaves nothing of a guest's behind for the next person. A
+    /// session that ran out is not a sign-out.
+    public func follow(_ state: NativeAppBootstrapState) {
+        if let account = state.contentState.trustedAccountID {
+            signedInAccount = account
+        } else if state.isGuest, signedInAccount != nil {
+            signedInAccount = nil
+            clear()
+        }
+    }
+
+    /// The person signed in from `recipeID`'s own page, so the cook they were part-way through goes with them, with its
+    /// running timers. A cook the account already has going is kept, and the guest's stays behind.
+    public func handOver(_ recipeID: String, to store: NativeLiveAppStore, timers: CookStepTimerRegistry) {
+        let content = store.bootstrapState.contentState
+        guard let account = content.trustedAccountID else {
+            return
+        }
+        timers.transfer(recipeID: recipeID, from: Self.timerOwner, to: account)
+        guard let progress = progress(for: recipeID), !progress.isFinished else {
+            return
+        }
+        if let theirs = content.cookProgress(for: recipeID), !theirs.isFinished, theirs.syncProgress.holdsACook {
+            return
+        }
+        store.recordCookProgress(progress)
+        var next = saved
+        next.entries[recipeID] = nil
+        save(next)
+    }
+
+    private func update(_ id: String, _ change: (inout Entry) -> Void) {
+        var next = saved
+        var entry = next.entries[id] ?? Entry(usedAt: now())
+        entry.usedAt = now()
+        change(&entry)
+        next.entries[id] = entry
+        while next.entries.count > Self.capacity,
+              let oldest = next.entries.filter({ $0.key != id }).min(by: { ($0.value.usedAt, $0.key) < ($1.value.usedAt, $1.key) }) {
+            next.entries[oldest.key] = nil
+        }
+        save(next)
+    }
+
+    private func save(_ next: Saved) {
+        guard next != saved else {
+            return
+        }
+        saved = next
+        try? file?.save(next)
+    }
+}
+
+extension NativeAppBootstrapState {
+    /// Nobody is signed in, and this isn't an account whose session ran out: what is read and cooked now is a guest's.
+    public var isGuest: Bool {
+        if case .signedOut(let content) = self {
+            return content.trustedAccountID == nil
+        }
+        return false
+    }
+
+    /// Whose step timers cook mode shows and starts: the signed-in account's, a guest's, or no one's while the app is
+    /// still finding out.
+    public var timerOwner: String? {
+        contentState.trustedAccountID ?? (isGuest ? GuestRecipeStore.timerOwner : nil)
+    }
+}
