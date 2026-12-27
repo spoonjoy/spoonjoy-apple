@@ -271,7 +271,7 @@ struct NativeSyncEngineTests {
             for store in stores {
                 let appended = try await store.appendMutations([first, second], accountID: "chef_ari", environment: .local, upsertingCachedRecords: [record])
                 #expect(appended.mutations == [first, second])
-                #expect(try await store.queuedClientMutationIDs() == ["cm_scope_a", "cm_scope_b"])
+                #expect(try await store.queuedMutations().map(\.clientMutationID) == ["cm_scope_a", "cm_scope_b"])
                 #expect(try await store.cachedRecord(kind: .shoppingItem, resourceID: "item_a") == record)
 
                 let removed = try await store.removeMutations(clientMutationIDs: ["cm_scope_a"], accountID: "chef_ari", environment: .local)
@@ -296,7 +296,7 @@ struct NativeSyncEngineTests {
             try await unavailable.appendMutations([first], accountID: "chef_ari", environment: .local)
         }
         await #expect(throws: NativeSyncStoreError.unavailable("native sync unavailable")) {
-            try await unavailable.queuedClientMutationIDs()
+            try await unavailable.queuedMutations()
         }
     }
 

@@ -1023,7 +1023,7 @@ private actor UnreadableSnapshotSyncStore: NativeSyncStore {
         try transform(.empty)
     }
 
-    func queuedClientMutationIDs() throws -> Set<String> {
+    func queuedMutations() throws -> [NativeQueuedMutation] {
         []
     }
 }
