@@ -3,11 +3,11 @@ name: Native
 on:
   pull_request:
     # ready_for_review starts a full run on the same commit: a draft skips App bundle (see app-bundle below), so
-    # marking it ready is what builds App bundle and starts the optional jobs.
+    # marking it ready is what builds App bundle.
     types: [opened, synchronize, reopened, ready_for_review]
   # main has a merge queue (ruleset "main merge queue"); branch protection is not strict, the queue keeps main current.
-  # The merge queue tests each entry on top of main plus the entries ahead of it. Required checks report here;
-  # the optional jobs below skip (they run on pull_request) and TestFlight ignores these branches.
+  # The merge queue tests each entry on top of main plus the entries ahead of it. Required checks report here
+  # and TestFlight ignores these branches.
   merge_group:
   push:
     branches:
@@ -28,9 +28,11 @@ concurrency:
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
-# Required checks wait for nothing but a runner. Optional jobs (lane c, spoonjoy-macos-lane-c3) run one at a time, so
-# they leave the org's 5 macOS slots to the required checks. After TestFlight runs one main commit at a time. The phone
-# checks of each published build (feel-each-build.yml) have a lane of their own, also one at a time.
+# Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main, one
+# at a time (lane c, spoonjoy-macos-lane-c3), so they leave the org's 5 macOS slots to the required checks; one started by
+# hand on a branch has a lane of its own (spoonjoy-macos-lane-by-hand). On pull requests, 32 of the 638 that were asked
+# for from 24 to 26 December 2026 got a Mac, and their queue kept main's waiting for a day (#685). The phone checks of
+# each published build (feel-each-build.yml) have a lane of their own, also one at a time.
 
 permissions:
   contents: read
@@ -312,36 +314,17 @@ jobs:
           ios_build_log="$RUNNER_TEMP/xcode-ios-build.log"
           macos_build_log="$RUNNER_TEMP/xcode-macos-build.log"
           # On a pull request the same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise
-          # build only in the optional Journeys job after the required checks (#532). The merge queue and main keep `build`.
+          # build only in the Journeys job on main (#532). The merge queue and main keep `build`.
           ios_action="build"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then ios_action="build-for-testing -only-testing:SpoonjoyJourneys"; fi
           xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS $ios_action 2>&1 | tee "$ios_build_log"
           ruby scripts/fail-on-warning.rb --log "$ios_build_log"
           xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_build_log"
           ruby scripts/fail-on-warning.rb --log "$macos_build_log"
-      # The App Intents X-ray job reads the iOS app's App Intents metadata, Info.plist and any skills bundles; only
-      # this runner has the iOS 27 SDK to build them, so they travel as a small artifact.
-      - name: Collect the iOS app's App Intents metadata for the X-ray
-        run: |
-          set -euo pipefail
-          app="$(xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' -showBuildSettings -json 2>/dev/null | ruby -rjson -e 'settings = JSON.parse(STDIN.read).find { |entry| entry["target"] == "Spoonjoy iOS" }.fetch("buildSettings"); puts File.join(settings.fetch("BUILT_PRODUCTS_DIR"), settings.fetch("WRAPPER_NAME"))')"
-          out="$RUNNER_TEMP/xray-input/Spoonjoy.app"
-          mkdir -p "$out"
-          cp "$app/Info.plist" "$out/"
-          cp -R "$app/Metadata.appintents" "$out/"
-          (cd "$app" && find . -name '*.skillsbundle' -type d -prune -exec rsync -R -a {} "$out/" \;)
-          ls -R "$out" | head -40
       # Siri only offers a phrase that names the app and whose placeholders are entities; this holds what Xcode compiled
       # to config/app-shortcuts.json, the list the device checklist reads out.
       - name: Check the App Shortcuts Siri can reach
-        run: ruby scripts/check-app-shortcuts.rb "$RUNNER_TEMP/xray-input/Spoonjoy.app/Metadata.appintents/extract.actionsdata"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: app-intents-metadata-${{ github.sha }}
-          path: ${{ runner.temp }}/xray-input
-          retention-days: 7
-          if-no-files-found: error
-          overwrite: true
+        run: ruby scripts/check-app-shortcuts.rb "$RUNNER_TEMP/DerivedData/Build/Products/BootstrapDebug-iphonesimulator/Spoonjoy.app/Metadata.appintents/extract.actionsdata"
       # App Store review rejects an upload whose bundle has no privacy manifest (ITMS-91053).
       - name: Check both app bundles ship the privacy manifest
         run: |
@@ -383,200 +366,6 @@ jobs:
           ruby scripts/fail-on-warning.rb --log "$ios_release_log"
           xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration Release -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_release_log"
           ruby scripts/fail-on-warning.rb --log "$macos_release_log"
-
-  app-paths:
-    # The optional macOS checks below say nothing about a pull request that changes neither the app nor the checks
-    # themselves, and a full lane c fails every new job: GitHub allows 100 waiting (#592). Of Sources/, the app is built
-    # from SpoonjoyCore alone; the rest are command-line tools. The merge commit's first
-    # parent is the base branch, so this diff is exactly the pull request's change.
-    name: App paths
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      changed: ${{ steps.paths.outputs.changed }}
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Does this change touch the app or its optional checks?
-        id: paths
-        run: |
-          set -euo pipefail
-          changed=false
-          files="$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)"
-          while IFS= read -r path; do
-            case "$path" in
-              Apps/*|Sources/SpoonjoyCore/*|actions/*|config/*|Package.swift|Package.resolved|Spoonjoy.xcodeproj/*|\
-              Tests/SpoonjoyBrowserSignInTests/*|.github/actions/*|.github/scripts/*|\
-              .github/workflows/native.yml|.github/workflows/journeys.yml|.github/workflows/launch-smoke.yml|\
-              .github/workflows/feel.yml|.github/workflows/beta-sdk.yml|.github/workflows/self-hosted-server.yml|\
-              scripts/live-journeys.rb|scripts/lib/live_journey_failure.rb|scripts/parity-sheet.rb|scripts/lib/parity*|\
-              scripts/check-feel.sh|scripts/capture-native-screenshots.sh|scripts/journey-qa-accounts.sh|\
-              scripts/self-hosted-journey-account.sh|scripts/duo/*|scripts/fail-on-warning.rb|\
-              scripts/check-xray.rb|scripts/lib/xray_expectations.rb)
-                echo "Optional checks run: $path changed"
-                changed=true
-                ;;
-            esac
-          done <<<"$files"
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
-          echo "The app or its optional checks changed: $changed" >> "$GITHUB_STEP_SUMMARY"
-
-  app-intents-xray:
-    # Ouro AX's X-ray (ourostack/ouro-ui-apple, the version Package.swift pins) checks the App Intents metadata the
-    # App bundle job built, and holds it to config/xray-expected.json.
-    # Pull requests only: with strict, up-to-date merges main matches the PR that was checked, and Native's result on
-    # main (which TestFlight waits for) stays free of the network fetch this job makes.
-    name: App Intents X-ray
-    if: needs.app-paths.outputs.changed == 'true'
-    # Not required, so like the optional workflows below it waits for every required check before taking a runner.
-    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
-    runs-on: macos-26-intel
-    # Lane c: see the note at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('native-app-intents-xray-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
-      queue: max
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/select-swift-toolchain
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: app-intents-metadata-${{ github.sha }}
-          path: ${{ runner.temp }}/xray-input
-      - name: Build ouro-ax-xray and ouro-ax-skills at the pinned version
-        run: |
-          set -euo pipefail
-          swift package resolve
-          swift build -c release --package-path .build/checkouts/ouro-ui-apple --product ouro-ax-xray
-          swift build -c release --package-path .build/checkouts/ouro-ui-apple --product ouro-ax-skills
-      # The source bundle, strict, so a warning (a tool named by its type) fails here before it reaches the app.
-      - name: Lint the Siri AI app skills
-        run: .build/checkouts/ouro-ui-apple/.build/release/ouro-ax-skills lint Apps/Spoonjoy/Shared/Skills.skillsbundle --strict
-      - name: X-ray the iOS app's App Intents
-        run: |
-          set -euo pipefail
-          .build/checkouts/ouro-ui-apple/.build/release/ouro-ax-xray --app "$RUNNER_TEMP/xray-input/Spoonjoy.app" \
-            --name Spoonjoy --commit "${GITHUB_SHA::7}" --out "$RUNNER_TEMP/xray-report" --format text
-      - name: Hold the report to config/xray-expected.json
-        run: ruby scripts/check-xray.rb "$RUNNER_TEMP/xray-report/report.json"
-      - name: Upload the X-ray report
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: app-intents-xray-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/xray-report
-          if-no-files-found: ignore
-
-  # Optional checks on a pull request. They start only after every required check (Contracts, Swift tests, Reins
-  # journeys, Native scenario verifier, App bundle) has passed, so they never hold a macOS runner that a required job
-  # is waiting for; the account has only a few. They show on the pull request as "Journeys / Live journeys" and so on.
-  # On main, after-testflight.yml runs the same workflows once TestFlight has finished, so TestFlight's publish jobs
-  # never queue behind them.
-  journeys:
-    name: Journeys
-    if: needs.app-paths.outputs.changed == 'true'
-    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
-    uses: ./.github/workflows/journeys.yml
-
-  launch-smoke:
-    name: Launch smoke
-    if: needs.app-paths.outputs.changed == 'true'
-    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
-    uses: ./.github/workflows/launch-smoke.yml
-
-  feel:
-    name: Feel
-    if: needs.app-paths.outputs.changed == 'true'
-    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
-    uses: ./.github/workflows/feel.yml
-
-  beta-sdk:
-    name: Beta SDK
-    if: needs.app-paths.outputs.changed == 'true'
-    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
-    uses: ./.github/workflows/beta-sdk.yml
-
-  # The app on a Spoonjoy server someone runs themselves, built from spoonjoy-v2's self-host/ folder on the runner.
-  self-hosted-server:
-    name: Self-hosted server
-    if: needs.app-paths.outputs.changed == 'true'
-    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
-    uses: ./.github/workflows/self-hosted-server.yml
-
-  # Continue with Google or GitHub on an iOS simulator: SpoonjoyBrowserSignInTests (fresh state per tap, one sheet
-  # open app-wide, the callback checked against its own attempt, the server's exact code and error returns) with a
-  # fake sheet in place of ASWebAuthenticationSession, then the live production chain from the URL the app builds
-  # through /auth/google to accounts.google.com. The live test needs the network and signs nobody in. Swift tests runs
-  # the same suite on macOS, without the live test.
-  browser-sign-in-simulator:
-    name: Browser sign-in on the iOS simulator
-    if: needs.app-paths.outputs.changed == 'true'
-    needs: [app-paths, contracts, swift-tests, reins-journeys, native-scenario-verifier, app-bundle]
-    runs-on: xcode-27
-    # Lane c: see the note at the top of native.yml.
-    concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('native-browser-sign-in-simulator-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
-      queue: max
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/select-xcode
-      - name: Resolve iPhone simulator
-        id: sim
-        run: |
-          set -euo pipefail
-          destination="$(python3 .github/scripts/resolve-ios-simulator-destination.py)"
-          [[ "$destination" == "platform=iOS Simulator,arch="*",id="* ]] || { echo "::error::Unexpected simulator destination: $destination"; exit 1; }
-          echo "destination=$destination" >> "$GITHUB_OUTPUT"
-      - name: Boot the simulator
-        timeout-minutes: 4
-        run: xcrun simctl bootstatus "$(sed 's/.*,id=//' <<<'${{ steps.sim.outputs.destination }}')" -b
-      - name: Run the browser sign-in tests on the simulator
-        timeout-minutes: 30
-        env:
-          # Package.swift leaves out the test targets that only build for macOS.
-          SPOONJOY_IOS_SIMULATOR_TESTS: "1"
-          # Passed into the test runner as SPOONJOY_LIVE_OAUTH_CHAIN.
-          TEST_RUNNER_SPOONJOY_LIVE_OAUTH_CHAIN: "1"
-        run: |
-          set -euo pipefail
-          # The repository root holds Spoonjoy.xcodeproj, which xcodebuild would pick over the package, so the package
-          # is tested from a copy of its manifest, sources and tests.
-          package="$RUNNER_TEMP/package"
-          mkdir -p "$package"
-          # actions/ holds the generated OuroActions.swift, the SpoonjoyActions target's path (Package.swift).
-          cp -R Package.swift Sources Tests actions "$package/"
-          log="$RUNNER_TEMP/browser-sign-in.log"
-          (cd "$package" && xcodebuild test -scheme SpoonjoyApple-Package -destination "${{ steps.sim.outputs.destination }}" \
-            -only-testing:SpoonjoyBrowserSignInTests -derivedDataPath "$RUNNER_TEMP/browser-sign-in-dd" \
-            -resultBundlePath "$RUNNER_TEMP/browser-sign-in.xcresult" CODE_SIGNING_ALLOWED=NO) 2>&1 | tee "$log"
-          # Every test, the live chain included, must have run and passed on the simulator; a skip is a failure here.
-          summary="$(xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/browser-sign-in.xcresult")"
-          echo "$summary"
-          ruby -rjson -e 's = JSON.parse(ARGV[0]); ok = s["result"] == "Passed" && s["skippedTests"].to_i.zero? && s["passedTests"].to_i >= 13; puts "#{s["passedTests"]} passed, #{s["skippedTests"]} skipped, #{s["failedTests"]} failed on #{s.dig("devicesAndConfigurations", 0, "device", "deviceName")} (#{s.dig("devicesAndConfigurations", 0, "device", "osVersion")})"; exit(ok ? 0 : 1)' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Upload the result bundle
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: browser-sign-in-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/browser-sign-in.xcresult
-            ${{ runner.temp }}/browser-sign-in.log
-          if-no-files-found: warn
-          retention-days: 30
 
   testflight-release-note:
     name: TestFlight release note

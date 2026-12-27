@@ -1,8 +1,7 @@
 name: Journeys
 
 on:
-  # Pull requests run this from Native, after every required check passes (see native.yml); main runs it from
-  # after-testflight.yml, once TestFlight has had the runners.
+  # main runs this from after-testflight.yml, once TestFlight has had the runners. Start it by hand to check a branch.
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -10,20 +9,16 @@ on:
         description: Only the parity capture, at the largest accessibility text size (AX5); shots uploaded as parity-ax5-shots-<device>
         type: boolean
         default: false
-      siri_only:
-        description: Only the Siri journey job, so a check of it takes one macOS runner instead of the whole set
-        type: boolean
-        default: false
+      only:
+        description: Only this job, so a check of it takes one macOS runner instead of the whole set
+        type: choice
+        options: [all, live, duo, siri, parity, shopping]
+        default: all
 
 permissions:
   contents: read
   # Read: Parity sheet downloads the web app's artifact.
   actions: read
-
-concurrency:
-  # Pull requests share a group so a new push cancels the old run; every main commit gets its own run.
-  group: journeys-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
@@ -35,14 +30,11 @@ jobs:
     # network, launch or assertion (scripts/lib/live_journey_failure.rb); network and launch are infrastructure and
     # get one more attempt, on fresh accounts and a rebooted simulator. An assertion failure is never retried.
     name: Live journeys
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: ${{ !inputs.ax5 && contains('all live', inputs.only || 'all') }}
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('journeys-journeys-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 135
     steps:
@@ -199,7 +191,7 @@ jobs:
         if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' && steps.rotate-attempt2.outcome == 'success' && steps.scan-attempt2.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: journeys-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: journeys-xcresult-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/journeys/SpoonjoyJourneys.xcresult
             ${{ runner.temp }}/journeys/test.log
@@ -211,16 +203,13 @@ jobs:
 
   duo-journeys:
     name: Duo journeys
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: ${{ !inputs.ax5 && contains('all duo', inputs.only || 'all') }}
     # The iPhone Duo journey moves the simulator's hinge through Device Hub, so it runs on its own Duo simulator with
     # the posture driver beside it. Its screenshots of both Duo displays are the visual proof for the Duo.
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('journeys-duo-journeys-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 105
     steps:
@@ -314,7 +303,7 @@ jobs:
         if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: duo-journeys-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: duo-journeys-xcresult-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/duo/SpoonjoyDuoJourneys.xcresult
             ${{ runner.temp }}/duo/screens
@@ -339,7 +328,7 @@ jobs:
 
   siri-journeys:
     name: Siri journey
-    if: ${{ !inputs.ax5 }}
+    if: ${{ !inputs.ax5 && contains('all siri', inputs.only || 'all') }}
     # SpoonjoySiriJourneys runs the app's App Intents (start cooking a recipe found by name, next, back, read, the step
     # timer, add to the shopping list) through AppIntentsTesting against a QA account, then checks the screen, the QA
     # mirror and a relaunch. AppIntentsTesting loads only on a runtime of its Xcode's own SDK version, so this job picks
@@ -349,10 +338,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('journeys-siri-journeys-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 85
     steps:
@@ -453,7 +439,7 @@ jobs:
         if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: siri-journey-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: siri-journey-xcresult-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/siri/SpoonjoySiriJourneys.xcresult
             ${{ runner.temp }}/siri/test.log
@@ -464,7 +450,7 @@ jobs:
 
   parity:
     name: Parity capture (${{ matrix.device }})
-    if: ${{ !inputs.siri_only }}
+    if: ${{ contains('all parity', inputs.only || 'all') }}
     # The native half of the web/native parity sheet (scripts/parity-sheet.rb): SpoonjoyParityJourneys shoots every
     # canonical screen in light and dark, on an account of its own, on an iPhone and on an iPad. The Duo journeys job
     # shoots the open Duo. Not a required check. The iPad then runs
@@ -473,10 +459,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('journeys-parity-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     # Room for one retry after an infrastructure failure: a rebooted simulator and a second capture, and for the iPad's window test.
     timeout-minutes: 120
@@ -672,7 +655,7 @@ jobs:
         if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' && steps.rotate-attempt2.outcome == 'success' && steps.scan-attempt2.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: parity-xcresult-${{ matrix.device }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: parity-xcresult-${{ matrix.device }}-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/parity/ParityJourneys.xcresult
             ${{ runner.temp }}/parity/test.log
@@ -716,7 +699,7 @@ jobs:
     # them (scripts/parity-sheet.rb --find-web-run), and fails
     # when a side is missing with no known reason or a known gap has closed (GAPS in scripts/lib/parity_sheet.rb), so a
     # capture that stops shooting a screen, or a closed gap that reopens, is caught. Not a required check.
-    if: ${{ !inputs.ax5 && !inputs.siri_only && !cancelled() }}
+    if: ${{ !inputs.ax5 && contains('all', inputs.only || 'all') && !cancelled() }}
     needs: [parity, duo-journeys]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -745,14 +728,11 @@ jobs:
 
   shopping-ui-tests:
     name: Shopping UI tests
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: ${{ !inputs.ax5 && contains('all shopping', inputs.only || 'all') }}
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'merge_group' || github.event_name == 'push')
-        && format('journeys-shopping-ui-tests-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index)
-        || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 92
     steps:
@@ -857,7 +837,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: shopping-uitests-xcresult-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          name: shopping-uitests-xcresult-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/shopping/SpoonjoyShoppingUITests.xcresult
             ${{ runner.temp }}/shopping/test.log

@@ -11,8 +11,7 @@ name: Two phones
 # No push is checked: a GitHub runner is a virtual machine, and its simulators can't get a push token.
 on:
   # Once a day on main: the first try that gets a Mac is the day's walk, and a later try stops itself. Pull requests don't
-  # run it: an optional check starts as the pull request merges, and merging stops it, so a walk of about 30 minutes would
-  # almost never finish there. After TestFlight doesn't either: main had one turn in 13 hours, and it got no Mac.
+  # run it, like every optional check. After TestFlight doesn't either: main had one turn in 13 hours, and it got no Mac.
   #
   # Meant to ask for a Mac between about 00:00 and 09:00 UTC, when GitHub places most of ours. The times are 7 hours
   # earlier because GitHub starts this org's schedules about 7 hours late (never under 4 in December 2026).

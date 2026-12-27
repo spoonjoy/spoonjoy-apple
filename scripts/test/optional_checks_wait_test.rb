@@ -2,10 +2,9 @@
 
 # Run: ruby scripts/test/optional_checks_wait_test.rb
 #
-# The account has only a few macOS runners. On a pull request, optional macOS work (Journeys, Launch smoke, Feel,
-# Beta SDK, the App Intents X-ray) starts only after every required check has passed, so a required job never queues
-# behind it. These tests hold the workflows to that shape.
-require "fileutils"
+# The account has only a few macOS runners, so a pull request starts the required macOS checks and no others. The
+# optional ones (Journeys, Feel, Beta SDK, the App Intents X-ray, browser sign-in) run on main after TestFlight, and by
+# hand on a branch. These tests hold the workflows to that shape.
 require "json"
 require "minitest/autorun"
 require "open3"
@@ -24,7 +23,7 @@ class OptionalChecksWaitTest < Minitest::Test
     "native-scenario-verifier" => "Native scenario verifier",
     "app-bundle" => "App bundle"
   }.freeze
-  OPTIONAL_WORKFLOWS = %w[journeys.yml launch-smoke.yml feel.yml beta-sdk.yml].freeze
+  OPTIONAL_WORKFLOWS = %w[journeys.yml launch-smoke.yml feel.yml beta-sdk.yml app-intents-xray.yml browser-sign-in-simulator.yml].freeze
 
   def workflow(name)
     YAML.safe_load(File.read(File.join(WORKFLOWS, name)))
@@ -50,7 +49,11 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
-  def test_only_native_starts_macos_work_on_a_pull_request
+  # From 24 to 26 December 2026 pull requests asked for 638 optional macOS jobs. 32 got a Mac, and the queue they made
+  # kept main's own waiting for a day (#685).
+  def test_a_pull_request_starts_no_macos_job_but_the_required_ones
+    macos = native_jobs.select { |_, job| job["uses"] || job["runs-on"].to_s.match?(/xcode-|macos/) }
+    assert_empty macos.keys - REQUIRED_JOBS.keys, "run it on main from after-testflight.yml"
     Dir[File.join(WORKFLOWS, "*.yml")].sort.each do |path|
       name = File.basename(path)
       next if name == "native.yml"
@@ -58,31 +61,27 @@ class OptionalChecksWaitTest < Minitest::Test
       doc = YAML.safe_load(File.read(path))
       next unless runs_on_macos?(doc)
 
-      fix = "#{name} runs on macOS: drop its pull_request trigger, add workflow_call, and call it from native.yml after the required checks"
+      fix = "#{name} runs on macOS: drop its pull_request trigger, add workflow_call, and call it from after-testflight.yml"
       events = triggers(doc).keys
       refute_includes events, "pull_request", fix
       refute_includes events, "pull_request_target", fix
     end
   end
 
-  def test_native_calls_each_optional_workflow_after_every_required_check
+  def test_optional_workflows_are_callable_and_never_start_on_their_own_for_main
     OPTIONAL_WORKFLOWS.each do |name|
-      callers = native_jobs.select { |_, job| job["uses"] == "./.github/workflows/#{name}" }
-      assert_equal 1, callers.size, "Native calls #{name} once"
-      id, job = callers.first
-      refute job.key?("secrets"), "#{id} needs no secrets; pull requests from forks must not get them"
+      on = triggers(workflow(name))
+      assert_equal %w[workflow_call workflow_dispatch], on.keys.sort, "#{name}: main calls it, and anybody can start it on a branch"
+      refute workflow(name).key?("concurrency"), "#{name}: its jobs' lanes put them in order"
     end
   end
 
-  MAIN_OPTIONAL_WORKFLOWS = (OPTIONAL_WORKFLOWS + %w[app-intents-xray.yml]).freeze
-
-  def test_optional_workflows_are_callable_and_never_start_on_their_own_for_main
-    MAIN_OPTIONAL_WORKFLOWS.each do |name|
-      on = triggers(workflow(name))
-      assert on.key?("workflow_call"), "#{name} must be callable"
-      refute on.key?("push"), "#{name} runs on main from after-testflight.yml, not beside Native and TestFlight"
-      refute on.key?("schedule"), name
-    end
+  # A fix's new check can be shown failing and then passing for one Mac each time, not eight.
+  def test_one_journeys_job_can_run_alone
+    doc = workflow("journeys.yml")
+    choices = triggers(doc).dig("workflow_dispatch", "inputs", "only", "options") - ["all"]
+    macos = doc.fetch("jobs").values.select { |job| job["runs-on"] == "xcode-27" }
+    assert_equal choices.sort, macos.map { |job| job.fetch("if")[/contains\('all (\w+)', inputs\.only \|\| 'all'\)/, 1] }.sort
   end
 
   # Native -> TestFlight -> after-testflight.yml: on main, optional work takes a runner only once TestFlight is done.
@@ -101,7 +100,7 @@ class OptionalChecksWaitTest < Minitest::Test
                  "github.event.workflow_run.head_repository.full_name == github.repository", gate.fetch("if").strip
     assert_equal "TestFlight ${{ github.event.workflow_run.head_sha || inputs.source_sha || github.sha }}",
                  workflow("testflight.yml").fetch("run-name")
-    (MAIN_OPTIONAL_WORKFLOWS - ["launch-smoke.yml"]).each do |name|
+    (OPTIONAL_WORKFLOWS - ["launch-smoke.yml"]).each do |name|
       callers = jobs.select { |_, job| job["uses"] == "./.github/workflows/#{name}" }
       assert_equal 1, callers.size, "after-testflight.yml calls #{name} once"
       _, job = callers.first
@@ -131,8 +130,7 @@ class OptionalChecksWaitTest < Minitest::Test
     walk
   end
 
-  # A pull request's optional checks stop when it merges, so a walk of about 30 minutes would almost never finish there,
-  # and After TestFlight gave main one turn in 13 hours. So it has a schedule, and nothing calls it.
+  # After TestFlight gave main one turn in 13 hours. So it has a schedule, and nothing calls it.
   def test_two_phones_runs_on_its_own_daily_schedule
     callers = Dir[File.join(WORKFLOWS, "*.yml")].select { |path| File.read(path).include?("uses: ./.github/workflows/two-phones.yml") }
     assert_empty callers
@@ -141,7 +139,6 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal walk.fetch("name"), DailyWalks::WALKS.fetch("two-phones").job
   end
 
-  # Merging stops a pull request's run of this too: it finished 4 times in about 100 (#536).
   def test_the_self_hosted_server_walk_runs_on_its_own_daily_schedule
     walk = assert_daily_walk("self-hosted-daily.yml", "self-hosted-server", "self-hosted")
     assert_equal "./.github/workflows/self-hosted-server.yml", walk.fetch("uses")
@@ -253,8 +250,8 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal 1, called.fetch("jobs").size, "each job more is one more Mac GitHub may never place"
     job = called.fetch("jobs").values.first
     assert_equal "${{ inputs.ref }}", job.fetch("steps").first.fetch("with").fetch("ref"), "it checks out the named commit"
-    assert_match(/\A\$\{\{ github\.event_name == 'pull_request' && 'spoonjoy-macos-lane-c3'\s+\|\| format\(/,
-                 job.fetch("concurrency").fetch("group"), "it stays out of lane c for TestFlight")
+    assert_match(/\A\$\{\{ inputs\.ref && format\(.* \|\| 'spoonjoy-macos-lane-by-hand' \}\}\z/, job.fetch("concurrency").fetch("group"),
+                 "TestFlight names a commit, so its run waits in no lane, even when TestFlight was started by hand")
   end
 
   # The record is what the App Store workflow sends from, so it needs both platforms' numbers and Launch smoke's answer.
@@ -268,85 +265,10 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal "${{ needs.publish-mac-app-store.outputs.build }}", env.fetch("MAC_BUILD")
   end
 
-  def test_nothing_on_main_is_cancelled_by_an_optional_workflow
-    MAIN_OPTIONAL_WORKFLOWS.each do |name|
-      concurrency = workflow(name).fetch("concurrency")
-      assert_includes ["${{ github.event_name == 'pull_request' }}", false], concurrency.fetch("cancel-in-progress"), name
-    end
-  end
-
-  # Every optional macOS job on a pull request, by Native's job id.
-  def optional_jobs
-    native_jobs.select { |_, job| job["uses"] || Array(job["needs"]).include?("app-paths") }
-  end
-
-  def test_every_optional_job_waits_for_the_required_checks_and_a_change_to_the_app
-    assert_equal %w[app-intents-xray beta-sdk browser-sign-in-simulator feel journeys launch-smoke self-hosted-server], optional_jobs.keys.sort
-    optional_jobs.each do |id, job|
-      assert_equal "needs.app-paths.outputs.changed == 'true'", job.fetch("if"), id
-      assert_equal (REQUIRED_JOBS.keys + ["app-paths"]).sort, job.fetch("needs").sort, id
-    end
-    # Skipped off pull requests, and a job that needs a skipped job is skipped too.
-    assert_equal "github.event_name == 'pull_request'", native_jobs.fetch("app-paths").fetch("if")
-  end
-
-  # Runs the job's own script on a merge commit whose pull request changed these files, after main moved on.
-  def app_changed?(*files)
-    job = native_jobs.fetch("app-paths")
-    step = job.fetch("steps").find { |candidate| candidate["id"] == "paths" }
-    assert_equal({ "changed" => "${{ steps.paths.outputs.changed }}" }, job.fetch("outputs"))
-    Dir.mktmpdir do |dir|
-      git = ->(*args) { assert system("git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false", *args, out: File::NULL, err: File::NULL), args.join(" ") }
-      write = lambda do |*paths|
-        paths.each { |path| FileUtils.mkdir_p(File.dirname(File.join(dir, path))) && File.write(File.join(dir, path), "x") }
-        git.("add", "-A")
-        git.("commit", "-m", "change")
-      end
-      git.("init", "-b", "main")
-      write.("start")
-      git.("checkout", "-b", "change")
-      write.(*files)
-      git.("checkout", "main")
-      write.("Apps/already-on-main.swift")
-      git.("merge", "--no-ff", "--no-edit", "change")
-      output = File.join(dir, ".git/output")
-      out, status = Open3.capture2e({ "GITHUB_OUTPUT" => output, "GITHUB_STEP_SUMMARY" => File::NULL }, "bash", "-c", step.fetch("run"), chdir: dir)
-      assert status.success?, out
-      File.read(output)[/^changed=(true|false)$/, 1] == "true"
-    end
-  end
-
-  # #592: these filled lane c with 33 jobs on 2026-12-23, and GitHub failed the next pull request's.
-  def test_a_change_the_app_is_not_built_from_starts_no_optional_job
-    refute app_changed?(".github/workflows/rerun-unplaced-mac-jobs.yml", "scripts/rerun-unplaced-mac-jobs.rb", "scripts/test/rerun_unplaced_mac_jobs_test.rb")
-    refute app_changed?("docs/apple-distribution.md", "README.md", "Tests/SpoonjoyCoreTests/RecipeTests.swift", "changes/a-tale.md")
-    project = File.read(File.join(ROOT, "Spoonjoy.xcodeproj/project.pbxproj"))
-    Dir.children(File.join(ROOT, "Sources")).each do |target|
-      assert_equal project.include?(target), app_changed?("Sources/#{target}/Nodes/Node.swift"), "Sources/#{target}"
-    end
-    # The project file would not name a target of ours that SpoonjoyCore itself started to use.
-    core = File.read(File.join(ROOT, "Package.swift"))[/\.target\(\s*name: "SpoonjoyCore",\s*dependencies: \[(.*?)\],/m, 1]
-    assert_empty core.gsub(/\.product\([^)]*\)/, "").scan(/"[^"]+"/), "App paths must list what SpoonjoyCore is built from"
-  end
-
-  def test_a_change_to_the_app_or_to_an_optional_check_starts_them_all
-    ["Apps/Spoonjoy/Shared/App.swift", "Apps/Spoonjoy/Crème.swift", "Sources/SpoonjoyCore/Recipe.swift", "actions/generated/OuroActions.swift", "Package.swift", "scripts/capture-native-screenshots.sh",
-     "Spoonjoy.xcodeproj/project.pbxproj", "Tests/SpoonjoyBrowserSignInTests/SignInTests.swift"].each do |path|
-      assert app_changed?("docs/readme.md", path, "scripts/changelog.rb"), path
-    end
-    used = optional_jobs.flat_map do |_, job|
-      job["uses"] ? [job["uses"].delete_prefix("./"), File.read(File.join(ROOT, job["uses"]))] : [job.to_s]
-    end.join("\n").scan(%r{(?:\.github/(?:actions|scripts|workflows)|scripts|config)/[\w./-]*\w}).uniq
-    used += used.grep(/\.rb\z/).flat_map { |path| File.read(File.join(ROOT, path)).scan(/^require_relative "(.+)"/).map { |lib,| "scripts/#{lib}.rb" } }
-    assert_includes used, "scripts/lib/xray_expectations.rb"
-    used.select { |path| File.exist?(File.join(ROOT, path)) }.each { |path| assert app_changed?(File.directory?(File.join(ROOT, path)) ? "#{path}/action.yml" : path), "an optional check uses #{path}" }
-  end
-
-  # With auto-merge, the required checks passing is also the merge, and main's push runs the optional checks again.
   def test_closing_a_pull_request_stops_only_its_own_pull_request_runs
     doc = workflow("pr-closed.yml")
     assert_equal({ "pull_request" => { "types" => ["closed"] } }, triggers(doc))
-    script = doc.fetch("jobs").fetch("stop-optional-checks").fetch("steps").map { |step| step["run"].to_s }.join("\n")
+    script = doc.fetch("jobs").fetch("stop-checks").fetch("steps").map { |step| step["run"].to_s }.join("\n")
     assert_includes script, "actions/workflows/native.yml/runs?event=pull_request&head_sha=$HEAD_SHA"
     assert_includes script, 'select(.status != \\"completed\\")'
     # GitHub empties a run's pull_requests once the pull request merges, so the head branch scopes the cancel.

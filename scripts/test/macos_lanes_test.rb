@@ -4,7 +4,8 @@
 #
 # spoonjoy runs at most 5 macOS jobs at once (GitHub Free), xcode-27 included. Optional work waits in lane c, one job at
 # a time (see the note at the top of native.yml), so it leaves those slots to the required checks, which wait in no
-# lane. These tests fail an optional macOS job with no lane, as a new Siri journey job was on 2026-11-11, including in
+# lane. A run started by hand waits in a lane of its own, so it isn't behind hours of main's. These tests fail an
+# optional macOS job with no lane, as a new Siri journey job was on 2026-11-11, including in
 # every reusable workflow that a workflow_run workflow calls, and a required one that waits for anything but a runner.
 # The phone checks of each published build (feel-each-build.yml) have a lane of their own; optional_checks_wait_test.rb checks it.
 require "minitest/autorun"
@@ -16,6 +17,7 @@ class MacosLanesTest < Minitest::Test
   # Lane c's group is spoonjoy-macos-lane-c3. GitHub left spoonjoy-macos-lane-c held by a holder lost in the
   # 2026-11-12 outage (#309), and spoonjoy-macos-lane-c2 the same way on 2026-11-24, so no job in either starts again.
   LANE = /spoonjoy-macos-lane-(c)3\b/
+  BY_HAND = "github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || "
   STUCK_GROUPS = ["spoonjoy-macos-lane-c'", "spoonjoy-macos-lane-c2"].freeze
   # Tied to shipping, so never laned: they share the slots outside the lanes with the merge queue and main.
   UNLANED = %w[testflight.yml testflight-signing-dry-run.yml review-demo-launch.yml].freeze
@@ -45,7 +47,8 @@ class MacosLanesTest < Minitest::Test
     concurrency = job["concurrency"]
     return nil unless concurrency.is_a?(Hash) && concurrency["queue"] == "max"
 
-    concurrency["group"].to_s[LANE, 1]
+    group = concurrency["group"].to_s
+    group[LANE, 1] || ("by hand" if group.include?("spoonjoy-macos-lane-by-hand"))
   end
 
   def called_workflows(name)
@@ -69,6 +72,12 @@ class MacosLanesTest < Minitest::Test
                                  "group 'spoonjoy-macos-lane-c3' and queue: max"
         refute job["concurrency"].key?("cancel-in-progress"), "#{name} job #{id}: a lane never cancels"
       end
+    end
+  end
+
+  def test_an_optional_check_started_by_hand_waits_only_behind_others_like_it
+    [*called_workflows("after-testflight.yml"), "self-hosted-server.yml"].each do |name|
+      macos_jobs(name).each { |id, job| assert_includes job.dig("concurrency", "group"), BY_HAND, "#{name} job #{id}" }
     end
   end
 
@@ -161,15 +170,6 @@ class MacosLanesTest < Minitest::Test
       job = workflow("native.yml").fetch("jobs").fetch(id)
       refute job.key?("concurrency"), "native.yml job #{id}: a required check waits in no lane"
       assert_equal "macos-26-intel", job["runs-on"], "native.yml job #{id}" unless id == "app-bundle"
-    end
-  end
-
-  def test_merge_queue_and_push_jobs_skip_the_lanes
-    macos_jobs("native.yml").except(*REQUIRED).each do |id, job|
-      group = job.fetch("concurrency").fetch("group").to_s
-      assert_includes group, "github.event_name == 'merge_group' || github.event_name == 'push'",
-                      "native.yml job #{id}: merge-queue and push jobs take a group of their own"
-      assert_includes group, "github.run_id", "native.yml job #{id}: that group is unique to its run"
     end
   end
 end
