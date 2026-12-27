@@ -1,3 +1,4 @@
+import Foundation
 import OuroReins
 import SpoonjoyCore
 
@@ -29,8 +30,14 @@ extension SpoonjoyReinsShell {
         KitchenPageLayout(
             recipes: content.recipes,
             cookProgress: { [content] in content.cookProgress(for: $0) },
-            cookingNow: cookingNowEntries
+            cookingNow: cookingNowEntries,
+            timedCooks: timedCooks
         )
+    }
+
+    /// The recipes the signed-in chef started a timer on (CookingNowCenter's `timedCooks`).
+    private var timedCooks: [String: Date] {
+        CookingNowBoard.timedCooks(clock: cook.clock, owner: cook.owner, progress: content.cookProgressByRecipeID, recipes: content.recipes)
     }
 
     /// The rows CookingNowCenter publishes, from this device's cooks alone: a headless launch has no server list.
@@ -38,8 +45,9 @@ extension SpoonjoyReinsShell {
         CookingNowBoard.board(
             server: [],
             serverFetchedAt: nil,
-            local: CookingNowBoard.localEntries(progress: content.cookProgressByRecipeID, recipes: content.recipes),
+            local: CookingNowBoard.localEntries(progress: content.cookProgressByRecipeID, recipes: content.recipes, timedCooks: timedCooks),
             ended: CookingNowBoard.endedCooks(progress: content.cookProgressByRecipeID),
+            timedCooks: timedCooks,
             recipes: content.recipes,
             now: fixtures.now()
         )

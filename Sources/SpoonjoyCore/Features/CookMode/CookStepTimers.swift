@@ -29,14 +29,16 @@ public struct CookStepAlarms {
 /// the account signed in now as `owner`; with none, nothing starts or stops.
 public enum CookStepTimers {
     /// Sets `owner`'s alarm for the step unless one of theirs already runs for it, so a second tap or a Siri request never
-    /// sets a second one. `updateClock` records the new alarm's end date, read from `now` once the alarm is set. With no
-    /// owner it throws `CookStepTimerOwnershipError.noTrustedOwner` and sets nothing.
+    /// sets a second one. `updateClock` records the new alarm's end date, read from `now` once the alarm is set, and that
+    /// it was started in `cook`, the `startedAt` of the cook's progress. The caller saves that progress if nothing has
+    /// yet, so the kitchen can show the recipe as cooking (`CookingNowBoard.timedCooks`). With no owner it throws `CookStepTimerOwnershipError.noTrustedOwner` and sets nothing.
     @MainActor
     public static func start(
         _ timer: CookModeSystemTimerViewModel,
         recipe: Recipe,
         step: RecipeStep,
         owner: String?,
+        cook: String,
         registry: CookStepTimerRegistry,
         alarms: CookStepAlarms,
         now: () -> Date,
@@ -48,20 +50,43 @@ public enum CookStepTimers {
         return try await registry.start(step: CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: step.id)) {
             let alarmID = try await alarms.schedule(timer, recipe, step)
             let startedAt = now()
-            updateClock { $0.start(alarmID: alarmID, duration: TimeInterval(timer.durationSeconds), now: startedAt) }
+            updateClock {
+                $0.start(
+                    alarmID: alarmID,
+                    duration: TimeInterval(timer.durationSeconds),
+                    now: startedAt,
+                    startedIn: .init(owner: owner, recipeID: recipe.id, cook: cook, at: startedAt)
+                )
+            }
             return alarmID
         }
     }
 
     /// Cancels `owner`'s alarm for the step. Returns false when they have no timer for it, and when no one is signed in:
-    /// another account's alarm, and one no account owns, are never theirs to stop.
+    /// another account's alarm, and one no account owns, are never theirs to stop. `updateClock` takes the timer off the
+    /// clock at once, so a recipe that was cooking only by this timer leaves the kitchen's list with it.
     @MainActor
     @discardableResult
-    public static func cancel(recipe: Recipe, step: RecipeStep, owner: String?, registry: CookStepTimerRegistry, alarms: CookStepAlarms) throws -> Bool {
+    public static func cancel(
+        recipe: Recipe,
+        step: RecipeStep,
+        owner: String?,
+        registry: CookStepTimerRegistry,
+        alarms: CookStepAlarms,
+        now: () -> Date,
+        updateClock: (_ change: (inout CookTimerClock) -> Void) -> Void
+    ) throws -> Bool {
         guard let owner else {
             return false
         }
-        return try registry.cancel(step: CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: step.id), cancelAlarm: alarms.cancel)
+        let key = CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: step.id)
+        guard let alarmID = registry.alarmID(forStep: key) else {
+            return false
+        }
+        try registry.cancel(step: key, cancelAlarm: alarms.cancel)
+        let cancelledAt = now()
+        updateClock { $0.end(alarmID: alarmID, now: cancelledAt) }
+        return true
     }
 
     /// The pause between the last check and an automatic start, so the ring sweeps in after the tick lands.

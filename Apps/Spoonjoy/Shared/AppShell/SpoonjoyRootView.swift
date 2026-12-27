@@ -218,6 +218,9 @@ struct SpoonjoyRootView: View {
             .onChange(of: CookingNowInputs(liveStore.bootstrapState.contentState), initial: true) {
                 cookingNow.update(contentState: liveStore.bootstrapState.contentState)
             }
+            .onReceive(CookModeSessionCenter.shared.$timerClock) { timerClock in
+                cookingNow.update(timerClock: timerClock)
+            }
             .environment(cookingNow)
 #if os(iOS)
             .readingSceneIdentifier($sceneID)

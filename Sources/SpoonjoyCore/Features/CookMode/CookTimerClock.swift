@@ -17,14 +17,64 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         }
     }
 
-    public private(set) var records: [String: Record]
+    /// The cook a timer was started in. Starting a timer is cooking (`CookingNowBoard.timedCooks`), so this outlasts
+    /// the timer's record when the timer ran to its end.
+    public struct CookStart: Codable, Equatable, Sendable {
+        public let owner: String
+        public let recipeID: String
+        /// The `startedAt` of the cook's progress, so a timer never counts towards the recipe's next cook.
+        public let cook: String
+        public let at: Date
 
-    public init(records: [String: Record] = [:]) {
-        self.records = records
+        public init(owner: String, recipeID: String, cook: String, at: Date) {
+            self.owner = owner
+            self.recipeID = recipeID
+            self.cook = cook
+            self.at = at
+        }
     }
 
-    public mutating func start(alarmID: UUID, duration: TimeInterval, now: Date) {
+    public private(set) var records: [String: Record]
+    /// The cook each timer was started in, by alarm id, for timers that run and those that ran to their end.
+    public private(set) var cookStarts: [String: CookStart]
+
+    /// How far before its recorded end a timer may leave and still have run out: the end is recorded just after the
+    /// alarm is set, so the alarm goes off a moment earlier.
+    static let endAllowance: TimeInterval = 2
+
+    public init(records: [String: Record] = [:], cookStarts: [String: CookStart] = [:]) {
+        self.records = records
+        self.cookStarts = cookStarts
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case records, cookStarts
+    }
+
+    /// A clock saved before timers remembered their cook has no `cookStarts`; its timers run on.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        records = try container.decode([String: Record].self, forKey: .records)
+        cookStarts = try container.decodeIfPresent([String: CookStart].self, forKey: .cookStarts) ?? [:]
+    }
+
+    /// Records a new alarm's end, and the cook it was started in. A cook whose timer ran out long enough ago to have
+    /// left the kitchen's list is forgotten here.
+    public mutating func start(alarmID: UUID, duration: TimeInterval, now: Date, startedIn cook: CookStart? = nil) {
         records[alarmID.uuidString] = Record(duration: duration, endsAt: now.addingTimeInterval(duration), pausedRemaining: nil)
+        cookStarts = cookStarts.filter { records[$0.key] != nil || now.timeIntervalSince($0.value.at) < CookingNowBoard.staleInterval }
+        cookStarts[alarmID.uuidString] = cook
+    }
+
+    /// Drops a timer that is gone. One that ran to its end leaves its cook started; one cancelled before that, or while
+    /// paused, was a change of mind, so its start no longer counts.
+    public mutating func end(alarmID: UUID, now: Date) {
+        guard let record = records.removeValue(forKey: alarmID.uuidString) else {
+            return
+        }
+        if record.pausedRemaining != nil || record.endsAt > now.addingTimeInterval(Self.endAllowance) {
+            cookStarts[alarmID.uuidString] = nil
+        }
     }
 
     public mutating func pause(alarmID: UUID, now: Date) {
@@ -50,10 +100,11 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         })
     }
 
-    /// Drops records for alarms that AlarmKit no longer has.
-    public mutating func retain(activeAlarmIDs: Set<UUID>) {
-        let keep = Set(activeAlarmIDs.map(\.uuidString))
-        records = records.filter { keep.contains($0.key) }
+    /// Drops the timers whose alarms the system no longer has, each as `end(alarmID:now:)` does.
+    public mutating func retain(activeAlarmIDs: Set<UUID>, now: Date) {
+        for alarmID in records.keys.compactMap(UUID.init(uuidString:)) where !activeAlarmIDs.contains(alarmID) {
+            end(alarmID: alarmID, now: now)
+        }
     }
 
     /// `owner`'s timers running for one recipe's steps; with no owner, none. Another account's timers, and those no

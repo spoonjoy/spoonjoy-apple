@@ -30,7 +30,7 @@ struct CookTimerOwnerJourneyTests {
         ]),
     ])
 
-    private static func anotherChefSession() throws -> AuthSession {
+    static func anotherChefSession() throws -> AuthSession {
         try AuthSession(
             clientID: "cm_screenshot_validation",
             accessToken: "another_access_token",

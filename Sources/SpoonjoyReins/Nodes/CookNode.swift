@@ -197,10 +197,30 @@ final class SpoonjoyReinsCook {
         guard let step = recipe.steps.first(where: { $0.id == timer.stepID }) else {
             throw CookModeSessionError.notCooking
         }
-        return try await CookStepTimers.start(timer, recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms, now: { shell.fixtures.now() }) { change in
-            change(&clock)
-            save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
+        let owner = self.owner
+        let cook = shell.cookProgress(for: recipe)
+        let outcome = try await CookStepTimers.start(
+            timer, recipe: recipe, step: step, owner: owner, cook: cook.startedAt, registry: registry, alarms: alarms, now: { shell.fixtures.now() },
+            updateClock: updateClock
+        )
+        // The timer may be the cook's first touch, so the cook it was started in is saved with it.
+        if case .started = outcome, self.owner == owner, shell.content.cookProgress(for: recipe.id) == nil {
+            shell.store.recordCookProgress(cook)
         }
+        return outcome
+    }
+
+    private func updateClock(_ change: (inout CookTimerClock) -> Void) {
+        change(&clock)
+        save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
+    }
+
+    /// The alarms whose time is up have rung and been dismissed: their steps are freed, as the system's alarm list
+    /// frees them on iPhone and the app's own countdown on the Mac.
+    func dismissEndedAlarms() {
+        let live = clock.liveAlarmIDs(at: now)
+        registry.reconcile(activeAlarmIDs: live)
+        updateClock { $0.retain(activeAlarmIDs: live, now: now) }
     }
 
     /// A tap on the ring (`CookModeSystemTimer.scheduleTimer`).
@@ -222,9 +242,7 @@ final class SpoonjoyReinsCook {
         ringStatus[timer.stepID] = nil
         ringError[timer.stepID] = nil
         do {
-            try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms)
-            clock.retain(activeAlarmIDs: Set(registry.alarmIDsByStep.values))
-            save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
+            try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms, now: { now }, updateClock: updateClock)
             ringStatus[timer.stepID] = CookTimerRingText.cancelled(timer)
         } catch {
             ringError[timer.stepID] = CookTimerRingText.cancelFailed
@@ -246,9 +264,7 @@ final class SpoonjoyReinsCook {
 
     /// The recipe page's Cancel on a running timer: only ever the signed-in chef's own.
     func cancelTimer(recipe: Recipe, step: RecipeStep) throws {
-        try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms)
-        clock.retain(activeAlarmIDs: Set(registry.alarmIDsByStep.values))
-        save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
+        try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms, now: { now }, updateClock: updateClock)
     }
 
     func entry(recipe: Recipe, step: RecipeStep) -> CookTimerEntry? {

@@ -84,7 +84,7 @@ struct RecipePageTimerTray: View {
             return
         }
         do {
-            try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: CookModeSessionCenter.shared.stepTimers, alarms: CookModeSessionCenter.alarms)
+            try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: CookModeSessionCenter.shared.stepTimers, alarms: CookModeSessionCenter.alarms, now: Date.init, updateClock: CookModeSessionCenter.shared.updateTimerClock)
             cancelError = nil
         } catch {
             cancelError = CookTimerRingText.cancelFailed
