@@ -496,6 +496,30 @@ final class JourneyApp {
         return log.exists ? ((log.value as? String) ?? "unreadable") : "no Cooking now log element"
     }
 
+    /// Waits until this launch has read the server's Cooking now list, so a recipe missing from the kitchen is one the
+    /// list left out rather than one not read yet.
+    func waitForCookingNowFromServer(file: StaticString = #filePath, line: UInt = #line) {
+        let read = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value CONTAINS %@", "from the server"),
+            object: element("journey.cookingNow")
+        )
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [read], timeout: Self.networkTimeout),
+            .completed,
+            "The app did not read the server's Cooking now list. Screen: \(screen)",
+            file: file,
+            line: line
+        )
+    }
+
+    /// The Kitchen's lead card while it shows the recipe `title` and its cook button reads `button`.
+    func kitchenLead(titled title: String, offering button: String) -> XCUIElement {
+        query(JourneyID.kitchenRecipe)
+            .matching(NSPredicate(format: "label CONTAINS %@", title))
+            .containing(NSPredicate(format: "identifier == %@ AND label == %@", JourneyID.kitchenRecipeCook, button))
+            .firstMatch
+    }
+
     /// The labels of buttons that `cover` overlaps while they can still be tapped: a floating bar must not sit over a
     /// control at rest. Buttons inside `cover` are its own.
     func hittableButtons(coveredBy cover: XCUIElement) -> [String] {
