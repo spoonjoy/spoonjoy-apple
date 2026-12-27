@@ -1236,6 +1236,8 @@ struct NativeSyncEngineTests {
         #expect(dependencies["cm_plan_add"] == "plan:new:cm_plan_add")
         #expect(dependencies["cm_plan_move"] == "plan:entry:entry_dinner")
         #expect(dependencies["cm_plan_shop"] == "plan:shop")
+        #expect(dependencies["cm_household_add"] == "household:new:cm_household_add")
+        #expect(dependencies["cm_household_check"] == "household:item:item_eggs")
         #expect(dependencies["cm_spoon_photo"] == "recipe:recipe_lemon")
         #expect(dependencies["cm_cover_upload"] == "recipe:recipe_lemon")
         #expect(dependencies["cm_profile_update"] == "profile:me")
@@ -1275,6 +1277,9 @@ struct NativeSyncEngineTests {
             "plan.moveEntry": ["entryId", "date", "mealType"],
             "plan.removeEntry": ["entryId"],
             "plan.shop": ["from", "to"],
+            "household.addItem": ["householdId", "householdListId", "text"],
+            "household.checkItem": ["householdId", "householdListId", "householdItemId", "checked"],
+            "household.removeItem": ["householdId", "householdListId", "householdItemId"],
             "spoon.create": ["recipeId", "note", "nextTime", "cookedAt", "photoUrl", "useAsRecipeCover"],
             "spoon.createPhoto": ["recipeId", "photo", "note", "nextTime", "cookedAt", "useAsRecipeCover"],
             "spoon.update": ["recipeId", "spoonId", "note", "nextTime", "cookedAt", "photoUrl"],
@@ -5330,6 +5335,11 @@ struct NativeSyncEngineTests {
             .planRemoveEntry(id: "entry_dinner", clientMutationID: "cm_plan_remove", createdAt: createdAt(21)),
             .planShop(for: MealPlanDay(number: 20_606).week(startingOn: 1), clientMutationID: "cm_plan_shop", createdAt: createdAt(21))
         ]
+        let household: [NativeQueuedMutation] = [
+            .householdAddItem("milk", to: "list_home", in: "home", clientMutationID: "cm_household_add", createdAt: createdAt(21)),
+            .householdCheckItem(id: "item_eggs", true, on: "list_home", in: "home", clientMutationID: "cm_household_check", createdAt: createdAt(21)),
+            .householdRemoveItem(id: "item_eggs", from: "list_home", in: "home", clientMutationID: "cm_household_remove", createdAt: createdAt(21))
+        ]
         let spoon: [NativeQueuedMutation] = [
             .spoonCreate(recipeID: "recipe_lemon", clientMutationID: "cm_spoon_create", note: "Loved it.", nextTime: nil, cookedAt: nil, photoURL: "/photos/spoons/lemon.jpg", useAsRecipeCover: true, createdAt: createdAt(22)),
             .spoonCreatePhoto(recipeID: "recipe_lemon", photo: stagedMedia("stage_spoon_1", fileName: "spoon.webp", contentType: "image/webp"), clientMutationID: "cm_spoon_photo", note: "Photo cook.", nextTime: nil, cookedAt: nil, useAsRecipeCover: false, createdAt: createdAt(23)),
@@ -5375,6 +5385,7 @@ struct NativeSyncEngineTests {
         all.append(contentsOf: cookbook)
         all.append(contentsOf: shopping)
         all.append(contentsOf: plan)
+        all.append(contentsOf: household)
         all.append(contentsOf: spoon)
         all.append(contentsOf: cover)
         all.append(contentsOf: account)
