@@ -26,6 +26,8 @@ public final class GuestRecipeStore {
         var server: String
         var entries: [String: Entry] = [:]
         var lastPage: String?
+        /// The recipe whose page someone is signing in from, until their account is known and its cook has gone with them.
+        var signingInFrom: String?
     }
 
     private var saved: Saved
@@ -109,28 +111,47 @@ public final class GuestRecipeStore {
         save(next)
     }
 
+    /// Closes `route` as the page to reopen on, unless another window has shown a later one.
+    public func closed(_ route: AppRoute?) {
+        if saved.lastPage == route?.stateIdentifier {
+            showing(nil)
+        }
+    }
+
     public func clear() {
         save(Saved(server: saved.server))
     }
 
+    /// Someone is signing in: from a recipe's own page, which brings that recipe's cook along, or from the sign-in screen
+    /// (nil), which brings nothing.
+    public func signingIn(from recipeID: String?) {
+        var next = saved
+        next.signingInFrom = recipeID
+        save(next)
+    }
+
     /// Follows who is signed in: signing out of an account leaves nothing of a guest's behind for the next person. A
-    /// session that ran out is not a sign-out.
-    public func follow(_ state: NativeAppBootstrapState) {
+    /// session that ran out is not a sign-out. A guest's timers still ring then, but are no later guest's to see or stop.
+    public func follow(_ state: NativeAppBootstrapState, timers: CookStepTimerRegistry) {
         if let account = state.contentState.trustedAccountID {
             signedInAccount = account
         } else if state.isGuest, signedInAccount != nil {
             signedInAccount = nil
+            timers.retire(owner: Self.timerOwner)
             clear()
         }
     }
 
-    /// The person signed in from `recipeID`'s own page, so the cook they were part-way through goes with them, with its
-    /// running timers. A cook the account already has going is kept, and the guest's stays behind.
-    public func handOver(_ recipeID: String, to store: NativeLiveAppStore, timers: CookStepTimerRegistry) {
+    /// Whoever signed in from a recipe's own page takes the cook they were part-way through, with its running timers. A
+    /// cook of it the account already has on this device is kept instead; one on another of its devices joins it, as any
+    /// two devices of one account do. Before the account's first sync there is no account to take it, so it waits here:
+    /// call this again once there is.
+    public func handOver(to store: NativeLiveAppStore, timers: CookStepTimerRegistry) {
         let content = store.bootstrapState.contentState
-        guard let account = content.trustedAccountID else {
+        guard let recipeID = saved.signingInFrom, let account = content.trustedAccountID else {
             return
         }
+        signingIn(from: nil)
         timers.transfer(recipeID: recipeID, from: Self.timerOwner, to: account)
         guard let progress = progress(for: recipeID), !progress.isFinished else {
             return
