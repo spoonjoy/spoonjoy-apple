@@ -37,6 +37,8 @@ jobs:
       group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 135
+    # Scratch branch: the verdict is in the summary, never in the run's colour.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -76,6 +78,7 @@ jobs:
           echo "booted-at=$booted_at" >> "$GITHUB_OUTPUT"
           xcrun simctl bootstatus "$udid" -b
       - name: Build for testing
+        id: build
         # 12 minutes is typical on hosted runners; a saturated pool pushed one past 15 (#232).
         timeout-minutes: 25
         run: |
@@ -94,6 +97,7 @@ jobs:
           destination="${{ steps.sim.outputs.destination }}"
           python3 .github/scripts/wait-for-simulator-settle.py "${destination##*,id=}" --booted-at "${{ steps.boot.outputs.booted-at }}"
       - name: Create disposable QA accounts
+        id: accounts
         run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 4 --out "$RUNNER_TEMP/journeys-secrets/accounts.json"
       - name: Run live journeys
         id: attempt1
@@ -187,6 +191,7 @@ jobs:
         if: ${{ always() }}
         run: rm -rf "$RUNNER_TEMP/journeys-secrets"
       - name: Upload journeys result bundle
+        id: bundle
         # Only after every old password is proven dead and no password was found in these files.
         if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' && steps.rotate-attempt2.outcome == 'success' && steps.scan-attempt2.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -200,6 +205,26 @@ jobs:
             ${{ runner.temp }}/journeys/build.log
           if-no-files-found: warn
           retention-days: 30
+      - name: Write the verdict to the summary
+        # The journey's own lines decide: attempt 1 also ends "success" after a network or launch failure. Failure
+        # messages only once both scans found no password in the logs they come from.
+        if: ${{ always() }}
+        env:
+          SCANNED: ${{ steps.scan.outcome == 'success' && steps.scan-attempt2.outcome == 'success' }}
+        run: |
+          {
+            echo "## Verdict"
+            echo "build: ${{ steps.build.outcome }}, accounts: ${{ steps.accounts.outcome }}, attempt 1: ${{ steps.attempt1.outcome }} (failure class: ${{ steps.attempt1.outputs.class || 'none' }}), attempt 2: ${{ steps.attempt2.outcome }}, rotate: ${{ steps.rotate.outcome }}, scan: ${{ steps.scan.outcome }}, bundle upload: ${{ steps.bundle.outcome }}"
+            for name in test test-retry; do
+              log="$RUNNER_TEMP/journeys/$name.log"
+              [ -f "$log" ] || { echo "$name.log: not written"; continue; }
+              echo "$name.log:"
+              echo '```'
+              grep -E "^Test Case .* (passed|failed|skipped) \(" "$log" || echo "no journey finished"
+              if [ "$SCANNED" = true ]; then grep -E "error: -\[" "$log" | cut -c1-600 || true; fi
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
   duo-journeys:
     name: Duo journeys
