@@ -270,17 +270,26 @@ struct CookingNowTests {
         let finished = try progress(active: 1).finishing(at: "2026-10-24T10:00:00Z")
         #expect(CookingNowBoard.localEntries(progress: ["pasta": finished], recipes: [Self.recipe("pasta", title: "Pasta", cover: nil)]).isEmpty)
 
+        func listed(_ progress: CookModeProgress) -> Bool {
+            !CookingNowBoard.localEntries(progress: ["pasta": progress], recipes: [Self.recipe("pasta", title: "Pasta", cover: nil)]).isEmpty
+        }
+        let cleared = try progress(active: 1, completed: ["s1"]).clearingProgress(at: "2026-10-24T10:00:00Z")
+        #expect(cleared.activeStepIndex == 1 && !listed(cleared))
+        #expect(listed(try cleared.selectingStep(id: "s2", updatedAt: "2026-10-24T10:01:00Z")), "cooking on brings it back")
+
         let finishedAt = try #require(CookingNowBoard.date("2026-10-24T10:00:00Z"))
         #expect(CookingNowBoard.endedCooks(progress: [
             "finished": finished,
             "next": finished.startingOver(at: "2026-10-24T10:00:00Z"),
             "cooking": try progress(active: 1),
+            // Clear progress keeps the step, and still takes the recipe off the list.
+            "cleared": cleared,
             // A scale picked before cooking says nothing about a cook on another device.
             "scaled": try progress(active: 0),
             "undated": try progress(active: 1).finishing(at: ""),
             // The last step marked done is not Finish cooking.
             "marked": try progress(active: 1, completed: ["s2"]),
-        ]) == ["finished": finishedAt, "next": finishedAt])
+        ]) == ["finished": finishedAt, "next": finishedAt, "cleared": finishedAt])
 
         // The server's row from before the finish goes; one touched well after it is a new cook.
         let row = Self.entry("pasta", stepIndex: 1, stepCount: 2, touched: -600)

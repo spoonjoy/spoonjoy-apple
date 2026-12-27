@@ -240,10 +240,19 @@ public struct CookModeProgress: Codable, Equatable {
 
     /// A new cook of the same recipe at the same scale: the first step, with nothing checked, done or started.
     public func startingOver(at startedAt: String) -> CookModeProgress {
+        startingFresh(onStep: 0, at: startedAt)
+    }
+
+    /// Clear progress: nothing checked, done or started, at the same scale and on the same step, as the web clears it.
+    public func clearingProgress(at startedAt: String) -> CookModeProgress {
+        startingFresh(onStep: activeStepIndex, at: startedAt)
+    }
+
+    private func startingFresh(onStep stepIndex: Int, at startedAt: String) -> CookModeProgress {
         CookModeProgress(
             recipeID: recipeID,
             stepIDs: stepIDs,
-            activeStepIndex: 0,
+            activeStepIndex: stepIndex,
             completedStepIDs: [],
             ingredientIDs: ingredientIDs,
             stepOutputUseIDs: stepOutputUseIDs,
