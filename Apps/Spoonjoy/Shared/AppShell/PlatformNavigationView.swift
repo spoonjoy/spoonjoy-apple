@@ -80,6 +80,7 @@ struct PlatformNavigationView: View {
     /// Whether this is an iPhone that folds, however it is held. Read outside the shells, so a page knows it from the start.
     @State private var isFoldable = false
     @State private var searchFieldSync = SearchFieldSync()
+    @State private var searchFocusRequest = SearchFocusRequest()
 
     private let contentState: NativeShellContentState
     private let offlineIndicatorState: OfflineIndicatorState
@@ -246,6 +247,7 @@ struct PlatformNavigationView: View {
         .onChange(of: navigation.route) { _, route in
             if !routeKeepsSearchFocus(route) {
                 searchFieldSync.leave()
+                searchFocusRequest.end()
             }
             if route != .shoppingList {
                 (isPickingShoppingRecipe, pickedShoppingRecipe) = (false, nil)
@@ -1743,21 +1745,26 @@ struct PlatformNavigationView: View {
                 cookbookCovers: contentState.cookbooks.reduce(into: [:]) { covers, cookbook in
                     covers[cookbook.id] = cookbook.cover.primaryImageURL
                 },
-                focusesFieldOnOpen: !routeSearch.hasQuery,
+                focusRequest: $searchFocusRequest,
                 searchTabFieldFocus: $isSearchTabFieldFocused,
                 isFoldable: isFoldable,
                 searchTask: performSearch,
                 onDismissOfflineIndicator: dismissOfflineIndicator
             )
             .onAppear {
+                // A search that opens with its words already in shows its results; the keyboard would cover them. On iPhone
+                // selecting the tab focuses the field.
+                searchFocusRequest.pageAppeared(
+                    isNewVisit: !searchFieldSync.isVisiting,
+                    wantsCaret: shouldAutoFocusSearchField && !usesCompactMobileShell && !routeSearch.hasQuery
+                )
                 if searchFieldSync.fills(from: routeSearch.route) {
                     search.apply(route: routeSearch.route)
                 }
                 if routeSearch.route != navigation.route {
                     navigation.navigate(to: routeSearch.route)
                 }
-                // A search that opens with its words already in shows its results; the keyboard would cover them.
-                if shouldAutoFocusSearchField && !routeSearch.hasQuery && !searchPageDrawsItsField {
+                if searchFocusRequest.isPending && !searchPageDrawsItsField {
                     isSearchFieldFocused = true
                 }
             }
@@ -1795,7 +1802,9 @@ struct PlatformNavigationView: View {
         Binding(
             get: { search.text },
             set: { value in
-                guard !isClosingTabSearch else { return }
+                if value != search.text {
+                    searchFocusRequest.end()
+                }
                 let nextSearch = normalizedSearch(SearchState(query: value, scope: search.scope))
                 search.update(query: value, scope: nextSearch.scope)
                 if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1813,6 +1822,9 @@ struct PlatformNavigationView: View {
                 normalizedSearch(search).scope
             },
             set: { scope in
+                if scope != search.scope {
+                    searchFocusRequest.end()
+                }
                 let nextSearch = normalizedSearch(SearchState(query: search.text, scope: scope))
                 search.update(query: search.text, scope: nextSearch.scope)
                 if !nextSearch.hasQuery {
@@ -1896,6 +1908,13 @@ struct PlatformNavigationView: View {
         case .chefs:
             navigation.navigate(to: .chefs)
         case .search:
+            // `performSearch` records the search before the page appears, so the page can't tell this is a new visit.
+            if !routeKeepsSearchFocus(navigation.route) {
+                searchFocusRequest.pageAppeared(
+                    isNewVisit: true,
+                    wantsCaret: shouldAutoFocusSearchField && !normalizedSearch(search).hasQuery
+                )
+            }
             Task {
                 await performSearch(search)
             }
