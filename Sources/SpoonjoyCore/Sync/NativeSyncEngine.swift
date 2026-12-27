@@ -6187,7 +6187,7 @@ extension NativeQueuedMutation {
     }
 
     /// This recipe update with `edit` in place of the edit it sends, keeping its identity and its place in
-    /// the queue.
+    /// the queue. It is a new edit to the server, so it doesn't wait out the old one's retry.
     public func replacingRecipeEdit(_ edit: NativeRecipeEdit) -> NativeQueuedMutation {
         var kept = values
         for key in NativeRecipeEditField.allCases.map(\.rawValue) + ["expectedUpdatedAt", Self.recipeEditBaseKey] {
@@ -6199,7 +6199,7 @@ extension NativeQueuedMutation {
             createdAt: createdAt,
             payloadSchemaVersion: payloadSchemaVersion,
             retryCount: retryCount,
-            nextRetryAt: nextRetryAt,
+            nextRetryAt: nil,
             lastError: lastError,
             refusal: refusal,
             mayBeOnServer: mayBeOnServer,
