@@ -752,8 +752,9 @@ public final class ShoppingMutationCoordinator {
         await persist(ready)
     }
 
-    /// Every change but the ones waiting on a recovery with no copy to save, whose item may never be made, and those that would come out
-    /// differently if they were sent before them: a change to the same product, or a clear and all that follows it.
+    /// Every change but the ones waiting on a recovery with no copy to save, whose item may never be made, and those
+    /// that would come out differently if they were sent before them: a clear or an add of the same product, and all
+    /// that follows it, since a later change can be for something it adds.
     private func entriesReadyToSave() -> [Entry] {
         let unsettled = recoveriesNotSaved.reduce(into: Set<ProductKey>()) { $0.formUnion(affectedProductKeys(for: $1.plan)) }
         var isHolding = false
@@ -766,12 +767,10 @@ public final class ShoppingMutationCoordinator {
             }
             guard isHolding else { return true }
             switch entry.plan.action {
-            case .clearCompleted, .clearAll:
-                holdsTheRest = true
-                return false
-            default:
-                return affectedProductKeys(for: entry.plan).isDisjoint(with: unsettled)
+            case .clearCompleted, .clearAll: holdsTheRest = true
+            default: holdsTheRest = !affectedProductKeys(for: entry.plan).isDisjoint(with: unsettled)
             }
+            return !holdsTheRest
         }
     }
 
@@ -1455,6 +1454,12 @@ public struct ShoppingMutationFeedback: Equatable, Sendable {
     public var isFinishedByRecovery: Bool {
         if case .resubmitWithNewID = retryIntent { return false }
         return true
+    }
+
+    /// Whether changes the list shows couldn't be saved.
+    public var isUnsaved: Bool {
+        if case .persistAlreadyAppliedBatch = retryIntent { return true }
+        return false
     }
 
     public init(
