@@ -71,7 +71,12 @@ struct ReminderQuantityParsingTests {
         Case(text: "Eggs x2", value: 2, unit: nil, name: "Eggs"),
         Case(text: "Flour - 2 cups", value: 2, unit: "cup", name: "Flour"),
         Case(text: "Flour — 2 cups", value: 2, unit: "cup", name: "Flour"),
-        Case(text: "Salt (to taste)", value: nil, unit: nil, name: "Salt (to taste)"),
+        Case(text: "Salt (to taste)", value: nil, unit: "to taste", name: "Salt"),
+        Case(text: "Salt (1 to taste)", value: nil, unit: "to taste", name: "Salt"),
+        Case(text: "Salt (2 to tastes)", value: nil, unit: "to taste", name: "Salt"),
+        Case(text: "Parsley (Optional)", value: nil, unit: "optional", name: "Parsley"),
+        Case(text: "salt, to taste", value: nil, unit: nil, name: "salt, to taste"),
+        Case(text: "Tomatoes (the ripe ones)", value: nil, unit: nil, name: "Tomatoes (the ripe ones)"),
         Case(text: "2", value: 2, unit: nil, name: ""),
         Case(text: "2 cups", value: 2, unit: "cup", name: ""),
         Case(text: "", value: nil, unit: nil, name: "")
@@ -80,9 +85,29 @@ struct ReminderQuantityParsingTests {
     @Test("leading and trailing quantities split from the name", arguments: cases)
     func parse(testCase: Case) {
         let parsed = ReminderIngredientText.parse(testCase.text)
-        #expect(parsed.quantity.value == testCase.value, "value for \(testCase.text)")
-        #expect(parsed.quantity.unit == testCase.unit, "unit for \(testCase.text)")
+        #expect(parsed.quantities.first?.value == testCase.value, "value for \(testCase.text)")
+        #expect(parsed.quantities.first?.unit == testCase.unit, "unit for \(testCase.text)")
         #expect(parsed.name == testCase.name, "name for \(testCase.text)")
+    }
+
+    @Test("a title with several amounts splits into each of them and the name", arguments: [
+        "Butter (2 tbsp + 1 stick)", "Butter (2 tbsp + 1 stick) (2 tbsp + 1 stick)"
+    ])
+    func parseSeveral(text: String) {
+        let parsed = ReminderIngredientText.parse(text)
+        #expect(parsed.name == "Butter")
+        #expect(parsed.quantities == [ReminderQuantity(value: 2, unit: "tbsp"), ReminderQuantity(value: 1, unit: "stick")])
+    }
+
+    @Test("an amount the cook judges is its words, with no number", arguments: [
+        "to taste", " To Taste. ", "to-taste", "to tastes", "as needed", "for garnish", "for garnishes", "optional"
+    ])
+    func judgedAmounts(unit: String) {
+        let quantity = ReminderQuantity(value: 2, unit: unit)
+        #expect(quantity.value == nil)
+        #expect(quantity == ReminderQuantity(value: nil, unit: unit))
+        #expect(ReminderQuantity.parse("2 \(unit)") == quantity)
+        #expect(["to taste", "as needed", "for garnish", "optional"].contains(quantity.displayText))
     }
 
     @Test("quantities format with kitchen fractions", arguments: [
@@ -468,6 +493,102 @@ struct ReminderSyncPlannerTests {
         let list = [existing("a", "Eggs (2)", notes: "2 · Carbonara [sj:recipe-1]")]
         let plan = ReminderSyncPlanner.plan(incoming: [ingredient("eggs")], existing: list, source: recipe)
         #expect(plan.operations == [.update(id: "a", title: "Eggs", notes: "some · Carbonara [sj:recipe-1]", reopen: false)])
+    }
+
+    // MARK: Amounts the cook judges
+
+    @Test("salt to taste in two steps is one reminder with no number")
+    func judgedAmountHasNoNumber() {
+        let ingredients = [("i1", "salt", "to taste"), ("i2", "Salt", "to taste"), ("i3", "parsley", "for garnish")]
+            .map { RecipeIngredient(id: $0.0, name: $0.1, quantity: 1, unit: $0.2) }
+        for scale in [0.5, 1, 2] {
+            let plan = ReminderSyncPlanner.plan(incoming: ReminderIncomingIngredient.fromRecipe(ingredients, scaleFactor: scale), existing: [], source: recipe)
+            #expect(plan.operations == [
+                .create(title: "salt (to taste)", notes: "to taste · Carbonara [sj:recipe-1]"),
+                .create(title: "parsley (for garnish)", notes: "for garnish · Carbonara [sj:recipe-1]")
+            ])
+        }
+    }
+
+    @Test("a measured amount keeps its number beside the one the cook judges, whichever comes first")
+    func measuredAndJudged() {
+        for incoming in [[ingredient("salt", 2, "tsp"), ingredient("salt", 1, "to taste")], [ingredient("salt", 1, "to taste"), ingredient("salt", 2, "tsp")]] {
+            let plan = ReminderSyncPlanner.plan(incoming: incoming, existing: [], source: recipe)
+            #expect(plan.operations == [.create(title: "salt (2 tsp + to taste)", notes: "2 tsp + to taste · Carbonara [sj:recipe-1]")])
+        }
+    }
+
+    @Test("a name that already says it gets no amount after it, and keeps a measured one")
+    func judgedInTheName() {
+        let alone = ReminderSyncPlanner.plan(incoming: [ingredient("salt, to taste", 2)], existing: [], source: recipe)
+        #expect(alone.operations == [.create(title: "salt, to taste", notes: "some · Carbonara [sj:recipe-1]")])
+        let measured = ReminderSyncPlanner.plan(incoming: [ingredient("salt", 2, "tsp"), ingredient("salt, to taste", 1, "whole")], existing: [], source: recipe)
+        #expect(measured.operations == [.create(title: "salt (2 tsp)", notes: "2 tsp · Carbonara [sj:recipe-1]")])
+    }
+
+    @Test("two recipes and the shopping list all wanting salt to taste say so once")
+    func judgedAcrossSources() {
+        let salt = [ingredient("salt", 1, "to taste")]
+        let list = sendAll([(salt, recipe), (salt, otherRecipe), (salt + [ingredient("salt", 1, "tsp")], .shoppingList)])
+        #expect(list.map(\.title) == ["salt (1 tsp + to taste)"])
+    }
+
+    /// Reminders sent before Spoonjoy knew these words: "1 to taste", and "2 to tastes" from two steps.
+    @Test("sending again corrects a reminder that says 1 to taste, and never adds a second", arguments: [
+        ("salt (1 to taste)", "1 to taste · Carbonara [sj:recipe-1]"),
+        ("salt (2 to tastes)", "2 to tastes · Carbonara [sj:recipe-1]"),
+        ("salt (2 to tastes)", "1 to taste · Pancakes [sj:recipe-2]\n1 to taste · Carbonara [sj:recipe-1]")
+    ])
+    func correctsOldWording(title: String, notes: String) {
+        let salt = [ingredient("salt", 1, "to taste")]
+        let before = [existing("a", title, notes: notes)]
+        let plan = ReminderSyncPlanner.plan(incoming: salt, existing: before, source: recipe)
+        let after = apply(plan, to: before)
+        let corrected = notes.replacingOccurrences(of: "2 to tastes", with: "to taste").replacingOccurrences(of: "1 to taste", with: "to taste")
+        #expect(after == [existing("a", "salt (to taste)", notes: corrected)])
+        #expect(plan.summary == ReminderSyncSummary(added: 0, updated: 1, reopened: 0, unchanged: 0))
+        #expect(ReminderSyncPlanner.plan(incoming: salt, existing: after, source: recipe).isNoOp)
+    }
+
+    @Test("an old reminder with a number after the name's own words loses it")
+    func correctsOldNumberAfterTheName() {
+        let before = [existing("a", "salt, to taste (1)", notes: "1 · Carbonara [sj:recipe-1]")]
+        let plan = ReminderSyncPlanner.plan(incoming: [ingredient("salt, to taste", 1)], existing: before, source: recipe)
+        #expect(plan.operations == [.update(id: "a", title: "salt, to taste", notes: "some · Carbonara [sj:recipe-1]", reopen: false)])
+    }
+
+    @Test("what a person typed is kept: their own to taste, and several amounts")
+    func keepsTypedJudgedAmounts() {
+        let salt = ReminderSyncPlanner.plan(incoming: [ingredient("salt", 2, "tsp")], existing: [existing("a", "Salt (to taste)")], source: recipe)
+        #expect(salt.operations == [.update(id: "a", title: "Salt (2 tsp + to taste)", notes: "to taste · on your list [sj:existing]\n2 tsp · Carbonara [sj:recipe-1]", reopen: false)])
+        let butter = ReminderSyncPlanner.plan(incoming: [ingredient("butter", 1, "tbsp")], existing: [existing("a", "Butter (2 tbsp + 1 stick)")], source: recipe)
+        #expect(butter.operations == [.update(id: "a", title: "Butter (3 tbsp + 1 stick)", notes: "2 tbsp + 1 stick · on your list [sj:existing]\n1 tbsp · Carbonara [sj:recipe-1]", reopen: false)])
+    }
+
+    @Test("several amounts of one food read the same however often they are sent", arguments: [("stick", "1 stick"), ("to taste", "to taste")])
+    func resendsSeveralAmounts(unit: String, words: String) {
+        let butter = [ingredient("butter", 2, "tbsp"), ingredient("butter", 1, unit)]
+        for sends in 1...3 {
+            let list = sendAll(Array(repeating: (butter, recipe), count: sends))
+            #expect(list.map(\.title) == ["butter (2 tbsp + \(words))"], "after \(sends)")
+            #expect(list.map(\.notes) == ["2 tbsp + \(words) · Carbonara [sj:recipe-1]"], "after \(sends)")
+        }
+    }
+
+    @Test("sending again puts right a reminder whose amounts were already written more than once")
+    func correctsRepeatedAmounts() {
+        let butter = [ingredient("butter", 2, "tbsp"), ingredient("butter", 1, "stick")]
+        let amounts = "(2 tbsp + 1 stick)"
+        let before = [existing("a", "butter \(amounts) \(amounts) \(amounts)", notes: "2 tbsp + 1 stick · Carbonara [sj:recipe-1]")]
+        let after = apply(ReminderSyncPlanner.plan(incoming: butter, existing: before, source: recipe), to: before)
+        #expect(after.map(\.title) == ["butter \(amounts)"])
+        #expect(ReminderSyncPlanner.plan(incoming: butter, existing: after, source: recipe).isNoOp)
+    }
+
+    @Test("a completed to-taste reminder reopens under the same name")
+    func reopensJudged() {
+        let plan = ReminderSyncPlanner.plan(incoming: [ingredient("salt", 1, "to taste")], existing: [existing("a", "Salt (1 to taste)", done: true)], source: recipe)
+        #expect(plan.operations == [.update(id: "a", title: "Salt (to taste)", notes: "to taste · Carbonara [sj:recipe-1]", reopen: true)])
     }
 
     @Test("the message summarizes what changed")
