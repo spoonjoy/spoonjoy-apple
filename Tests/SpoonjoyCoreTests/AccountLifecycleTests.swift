@@ -454,6 +454,44 @@ struct AccountLifecycleTests {
     }
 
     @MainActor
+    @Test("Settings outside the kitchen asks the server, saves a change made offline, and sends it with the next one")
+    func storePerformsSettingsPlans() async throws {
+        try await Self.withDirectory { directory in
+            let block = ChefBlock(chef: BlockedChef(id: "chef_sam", username: "sam"), createdAt: "2026-10-24T00:00:00.000Z")
+            let api = AccountLifecycleAPITransport(response: .blocks(ChefBlockListResponse(blocks: [block])))
+            let syncStore = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue())
+            let store = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(),
+                revokes: AccountLifecycleRevokeRecorder(),
+                syncStore: syncStore,
+                api: api
+            )
+            await store.bootstrap()
+            func perform(_ plan: SettingsActionPlan) async throws -> SettingsActionOutcome? {
+                try await store.performSettingsAction(plan) { Issue.record("opened \($0)") }
+            }
+            func planner(_ connectivity: SettingsSurfaceConnectivity) -> SettingsActionPlanner {
+                SettingsActionPlanner(connectivity: connectivity, secureHandoffRoutes: .spoonjoyApp, now: { "2026-10-24T00:00:00.000Z" })
+            }
+
+            let blocks = SettingsActionPlan(remoteRequestBuilder: ModerationRequests.blocks(), responseHandling: .captureChefBlocks)
+            #expect(try await perform(blocks) == .chefBlocks([block]))
+            #expect(await api.requests().map(\.path) == ["/api/v1/blocks"])
+
+            let offline = try planner(.offline).plan(.updateProfile(email: "ari@example.com", username: "ari_one", clientMutationID: "cm_offline"))
+            #expect(try await perform(offline) == nil)
+            #expect(try await syncStore.loadQueue().mutations.map(\.clientMutationID) == ["cm_offline"])
+
+            // The earlier change is still waiting, so this one joins the queue and both are sent.
+            let online = try planner(.online).plan(.updateProfile(email: "ari@example.com", username: "ari_two", clientMutationID: "cm_online"))
+            #expect(try await perform(online) == nil)
+            #expect(try await syncStore.loadQueue().mutations.isEmpty)
+            #expect(await api.requests().count == 1, "the change went through the queue, not around it")
+        }
+    }
+
+    @MainActor
     @Test("export returns the JSON as a named file and leaves the session alone")
     func storeExports() async throws {
         try await Self.withDirectory { directory in
