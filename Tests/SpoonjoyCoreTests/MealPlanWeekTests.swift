@@ -90,11 +90,11 @@ struct MealPlanWeekTests {
         #expect(meals.map(\.problem) == [nil, nil, nil, nil, "Its cook no longer shares it", "This recipe was deleted"])
         #expect(meals[2].menuLabel == "More for Lemon Pasta, Wednesday dinner")
         #expect(meals[2].onList == .yes)
-        #expect(meals[2].removalQuestion == "Its ingredients stay on your shopping list.")
+        #expect(meals[2].removalQuestion == "What it added to your shopping list stays there.")
         #expect(meals[0].removalQuestion == nil)
     }
 
-    @Test("the list is offered the meals from today on, then says they are on it")
+    @Test("the list is offered the meals from today on, then says they were added to it")
     func shopping() {
         let offer = Self.week(Self.plan([
             Self.meal("past", on: 2), Self.meal("a", on: 3), Self.meal("b", on: 7), Self.meal("on", on: 5, listed: true),
@@ -109,7 +109,9 @@ struct MealPlanWeekTests {
 
         let done = Self.week(Self.plan([Self.meal("on", on: 5, listed: true)]))
         #expect(done.shopping == .done)
-        #expect(done.shopping.label == "These meals are on your list")
+        #expect(done.shopping.label == "These meals were added to your list")
+        // A recipe that is gone says nothing of the rest of the week.
+        #expect(Self.week(Self.plan([Self.meal("gone", on: 5, listed: true, state: .deleted)])).shopping == .nothing)
         #expect(Self.week(Self.plan([])).shopping == .nothing)
         #expect(MealPlanWeek.Shopping.nothing.label == nil)
 
