@@ -243,3 +243,29 @@ extension NativeAppBootstrapState {
         WhoIsHere(timerOwner: timerOwner, isGuest: isGuest, hasOpenedAccount: hasOpenedAccount)
     }
 }
+
+/// Whether the page someone signed in to still has to be saved as the one to reopen on. Until their account is known,
+/// which takes a first sync and can take a retry, the saved page may be an earlier account's, so it is left alone.
+public struct PageAfterSignIn: Equatable, Sendable {
+    private var isDue = false
+
+    public init() {}
+
+    public mutating func signedIn() {
+        isDue = true
+    }
+
+    /// Call when who is here changes. True once, when the account has opened: go back to its saved page first, or the
+    /// kitchen would be saved over it, then save the page on show.
+    public mutating func isReady(for state: NativeAppBootstrapState) -> Bool {
+        if state.isGuest {
+            // The sign-in came to nothing.
+            isDue = false
+        }
+        guard isDue, state.hasOpenedAccount else {
+            return false
+        }
+        isDue = false
+        return true
+    }
+}
