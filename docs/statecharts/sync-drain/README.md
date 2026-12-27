@@ -177,20 +177,26 @@ stateDiagram-v2
 
 ## A clash: which name do you keep?
 
-`ClashingEdit.tla` follows one rename that clashes with a rename made somewhere else. Every sync sends the held edit again, and if the clash has gone meanwhile (somebody put the old name back) the server takes it while the banner still asks. The model lets you choose at any moment, lets the server's answer get lost, and lets the recipe be renamed elsewhere twice more.
+`ClashingEdit.tla` follows one rename that clashes with a rename made somewhere else. Every sync sends the held edit again, and if the clash has gone meanwhile (somebody put the old name back) the server takes it while the banner still asks. The model lets you choose at any moment, lets the server's answer get lost, and lets the recipe be renamed elsewhere twice more, until the server takes your edit or your choice. Your edit changed the servings as well, and a later edit of yours puts them back.
 
 | Rule | In your words |
 |---|---|
 | `YourChoiceStands` | Once your choice has gone through, the recipe doesn't have the name you turned away. |
 | `YourChoiceIsNotRefused` | Your choice isn't refused because the server had already taken the edit you were asked about. |
 | `AsksUntilYouChoose` | A held edit asks until you choose. |
+| `YourLaterEditStands` | The later of your own edits is the one that lasts. |
 
 - `ClashingEdit.cfg`: your choice is a new edit that says what you chose, a saved name too. Every rule holds.
 - `ClashingEditBefore.cfg`: your choice rewrites the held edit under the same change ID, or removes it when that leaves nothing to send. `YourChoiceStands` and `YourChoiceIsNotRefused` break.
+- `ClashingEditOvertaken.cfg`: the running sync sends your later edit ahead of your choice, and the choice then sends the held edit's servings again. `YourLaterEditStands` breaks.
 
-`RecipeEditServerTests` chooses at each of the three moments that broke: while the server's answer is on its way, after it arrived while the same sync sends other changes, and after it was lost.
+`RecipeEditServerTests` chooses at each of the three moments that broke: while the server's answer is on its way, after it arrived while the same sync sends other changes, and as it is lost. It has the path of `ClashingEditOvertaken.cfg` too.
 
-The model leaves out sending the held edit once more after its answer was lost, and a choice that is itself sent twice.
+The model leaves out:
+
+- sending the held edit once more after its answer was lost, and a choice that is itself sent twice;
+- what the phone shows, which `RecipeEditServerTests` checks when a newer name stands;
+- a server that finishes saving your edit only after the connection went and your choice arrived. Your edit would then win; nothing covers that.
 
 ```sh
 statechart ClashingEdit.tla --config ClashingEdit.cfg --view clash-view.mjs --out /tmp/clashing-edit
@@ -221,6 +227,7 @@ stateDiagram-v2
   s3 --> s4: you choose
   s1 --> s4: the server takes your edit
   s3 --> s5: the sync ends
+  s3 --> s2: you choose
   s4 --> s2: your choice is sent
   class s0 blue
   class s1 blue
