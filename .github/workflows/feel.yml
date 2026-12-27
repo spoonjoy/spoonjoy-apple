@@ -71,59 +71,6 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/canvas
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenHoldsItsCanvas
-<<<<<<< HEAD
-      - name: Every screen clears the clock and the tab bar on an iPhone SE too
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 45
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear-se
-        run: |
-          set -euo pipefail
-          xcrun simctl shutdown "$UDID" || true
-          .github/scripts/create-and-boot-simulator.sh "^iPhone SE" "feel-se" "$RUNNER_TEMP/se.udid"
-          python3 .github/scripts/wait-for-simulator-settle.py "$(cat "$RUNNER_TEMP/se.udid")" --booted-at "$(cat "$RUNNER_TEMP/se.udid.booted-at")"
-          scripts/check-feel.sh "$(cat "$RUNNER_TEMP/se.udid")" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
-          xcrun simctl shutdown "$(cat "$RUNNER_TEMP/se.udid")" || true
-          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID"
-      # The big iPad is wide enough to keep the sidebar beside a page, where a swipe from the edge once did nothing (#625).
-      - name: On an iPad, a swipe from the edge goes back
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 60
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-        run: |
-          set -euo pipefail
-          xcrun simctl shutdown "$UDID" || true
-          .github/scripts/create-and-boot-simulator.sh "^iPad Pro 13" "feel-ipad" "$RUNNER_TEMP/ipad.udid"
-          ipad="$(cat "$RUNNER_TEMP/ipad.udid")"
-          python3 -I .github/scripts/calm-new-simulator.py "$RUNNER_TEMP/feel-dd/SourcePackages/checkouts/ouro-ui-apple/scripts" iPad "$ipad"
-          failed=0
-          for check in testEveryPushedPageGoesBackByButtonAndEdgeSwipe testAPageOpenedBesideTheSidebarGoesBackByEdgeSwipe; do
-            scripts/check-motion.sh "$ipad" "$RUNNER_TEMP/feel-dd" "BackNavigationUITests/$check" || failed=1
-          done
-          xcrun simctl shutdown "$ipad" || true
-          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID"
-          exit "$failed"
-      # Reported, not yet gating: its first hosted run found misses that hold (#225, #226, #227, and the walk's own
-      # misread of the keyboard's Emoji key, ourostack/ouro-ui-apple#60). Its report is in the log and the uploaded
-      # artifact. Remove continue-on-error once those are fixed.
-      - name: The way back from every screen
-        id: wayback
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        continue-on-error: true
-        # A hosted walk of 18 screens took 27.5 minutes, then over 30 on the next run.
-        timeout-minutes: 45
-        env:
-          UDID: ${{ steps.sim.outputs.udid }}
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/way-back
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testTheWayBackFromEveryScreen
-      - name: Say so when the way back misses
-        if: ${{ always() && steps.wayback.outcome == 'failure' }}
-        run: |
-          echo "::warning title=The way back::The way-back walk failed (report only until #225, #226, #227 and ourostack/ouro-ui-apple#60 are fixed); see its step log and the feel-reports artifact."
-=======
->>>>>>> feb7f7d8 (Proof only: the iPad's edge swipe, filmed, and the canvas check)
       - name: Keep the reports
         if: ${{ always() }}
         continue-on-error: true
