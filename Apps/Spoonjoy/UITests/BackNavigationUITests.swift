@@ -96,6 +96,15 @@ final class BackNavigationUITests: XCTestCase {
             shell.text("Weeknights").firstMatchTap()
             let contents = shell.element("cookbookContentsIndex")
             XCTAssertTrue(contents.waitForExistence(timeout: 15) && shell.waitUntil(5) { !shell.sidebarShows }, "The cookbook did not take the whole window.")
+            // Brought back by hand, the sidebar steps aside again for the next page.
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            shell.showSidebar()
+            shell.text("Tomato Toast").firstMatchTap()
+            let recipe = shell.element("recipeDetail.cook")
+            XCTAssertTrue(recipe.waitForExistence(timeout: 15) && shell.waitUntil(5) { !shell.sidebarShows }, "The recipe did not take the whole window.")
+            shell.edgeSwipe()
+            XCTAssertTrue(shell.waitUntil(15) { !recipe.exists && contents.exists }, "An edge swipe did not go back to the cookbook.")
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
             shell.edgeSwipe()
             XCTAssertTrue(shell.waitUntil(15) { !contents.exists && shelf.exists }, "With the sidebar \(sidebar), an edge swipe did not go back.")
             // Long enough for a sidebar that comes back late to be seen.
