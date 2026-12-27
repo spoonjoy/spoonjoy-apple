@@ -59,6 +59,7 @@ final class PlanJourney: JourneyTestCase {
             "Shopping for the week never finished. Screen: \(journey.screen)"
         )
         XCTAssertFalse(journey.element(JourneyID.planShop).exists, "The week can be added to the list twice.")
+        assertMeal(in: journey, title, JourneyCopy.onYourList)
         journey.attachScreenshot(named: "09b-plan-shopped", to: self)
         journey.tap(JourneyID.planOpenList)
         XCTAssertTrue(
@@ -90,11 +91,22 @@ final class PlanJourney: JourneyTestCase {
                 journey.element(JourneyID.recipeServes, labelContaining: "5").waitForExistence(timeout: JourneyApp.networkTimeout),
                 "The recipe did not open at the servings it was planned for. Screen: \(journey.screen)"
             )
-            journey.goBack()
-            XCTAssertTrue(
-                journey.element(JourneyID.planRoot).waitForExistence(timeout: JourneyApp.interactionTimeout),
-                "Back from a planned recipe did not return to the plan. Screen: \(journey.screen)"
-            )
+            // Changed to six and checked off, the recipe is being cooked: opened from the plan once more, it keeps its own
+            // servings and offers the plan's, and still does after a look at another tab.
+            journey.tap(JourneyID.recipeServes)
+            journey.increment(JourneyID.recipeServesStepper)
+            journey.dismissPopover()
+            let beans = journey.element(JourneyID.recipeDetailIngredient, labelContainingIgnoringCase: ingredient)
+            journey.swipeUpUntilHittable(beans)
+            beans.tap()
+            goBackToPlan(journey)
+            meal.tap()
+            let offer = journey.element(JourneyID.recipeUsePlannedServings)
+            XCTAssertTrue(offer.waitForExistence(timeout: JourneyApp.interactionTimeout), "The recipe does not offer the plan's servings. Screen: \(journey.screen)")
+            journey.openTab(JourneyCopy.kitchenTab)
+            journey.openTab(JourneyCopy.planTab)
+            XCTAssertTrue(offer.waitForExistence(timeout: JourneyApp.interactionTimeout), "Another tab took the offer of the plan's servings away. Screen: \(journey.screen)")
+            goBackToPlan(journey)
 
             // Cookbooks, which Plan took the tab of, is one tap from the Kitchen.
             journey.openTab(JourneyCopy.kitchenTab)
@@ -105,6 +117,14 @@ final class PlanJourney: JourneyTestCase {
             let page = journey.app.segmentedControls[JourneyID.recipesPicker].buttons[JourneyCopy.cookbooksScope]
             XCTAssertTrue(page.waitForExistence(timeout: JourneyApp.interactionTimeout) && page.isSelected, "See all did not open Cookbooks. Screen: \(journey.screen)")
         }
+    }
+
+    private func goBackToPlan(_ journey: JourneyApp, file: StaticString = #filePath, line: UInt = #line) {
+        journey.goBack()
+        XCTAssertTrue(
+            journey.element(JourneyID.planRoot).waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "Back from a planned recipe did not return to the plan. Screen: \(journey.screen)", file: file, line: line
+        )
     }
 
     /// Pago Pago is a day behind UTC until 11:00 UTC, and Kiritimati a day ahead from 10:00.

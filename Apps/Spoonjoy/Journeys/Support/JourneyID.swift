@@ -63,6 +63,7 @@ enum JourneyID {
     static let planMeal = "plan.meal"
     static let planMealMore = "plan.meal.more"
     static let planShop = "plan.shop"
+    /// The line that says the week's meals are on the shopping list. While they wait to go on it, its id is another.
     static let planShopped = "plan.shopped"
     static let planOpenList = "plan.openList"
     static let planPickRecipe = "plan.pickRecipe"
@@ -115,6 +116,8 @@ enum JourneyID {
     static let ingredientAddToList = "ingredient.addToList"
     /// The "Serves 4" chip in the recipe page's meta row, and the stepper in the popover it opens.
     static let recipeServes = "recipe.serves"
+    /// Switch to the servings the recipe was planned for, offered while a cook of it is under way at others.
+    static let recipeUsePlannedServings = "recipe.usePlannedServings"
     static let recipeServesStepper = "recipe.serves.stepper"
 
     /// The recipe's cover image, shown once it has a real cover.
