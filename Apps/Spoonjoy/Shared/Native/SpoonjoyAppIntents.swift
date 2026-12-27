@@ -1864,6 +1864,14 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
         )
     }
 
+    func signOut(revoking revoke: NativeRevokeOperation) async throws {
+        try await refreshCoordinator.signOut(revoking: revoke)
+    }
+
+    func signOutLocally() async throws {
+        try await refreshCoordinator.disconnect()
+    }
+
     func validConfiguration() async throws -> APIClientConfiguration {
         let session = try await refreshCoordinator.validSession(at: Date())
         return APIClientConfiguration(baseURL: baseURL, bearerToken: session.accessToken)
@@ -2521,19 +2529,18 @@ private struct SpoonjoyIntentStateWriter {
         guard let authVault else {
             throw NativeIntentActionError.authRequired
         }
+        // Signing out can wait on the server, and the person may choose another one and sign in there meanwhile.
+        let configuration = SpoonjoyAppServer.configuration()
+        let session = SpoonjoyIntentAPIRefresher(vault: authVault, baseURL: configuration.baseURL)
         await stopDeviceNotifications()
         try await purgePrivateEntityIndexesForCurrentScope()
         switch operation {
         case .logout, .signOutLocally:
-            try await authVault.clearSession()
-            try await authVault.clearClientID()
+            try await session.signOutLocally()
         case .revokeAndLogout:
-            if let session = try? await authVault.loadSession() {
-                // Best-effort: signing out must clear this device even when the revoke fails.
-                try? await executeOAuthRequest(OAuthRequests.revoke(refreshToken: session.refreshToken, clientID: session.clientID))
+            try await session.signOut { refreshToken, clientID in
+                try await executeOAuthRequest(OAuthRequests.revoke(refreshToken: refreshToken, clientID: clientID), configuration: configuration)
             }
-            try await authVault.clearSession()
-            try await authVault.clearClientID()
         }
     }
 
@@ -2747,8 +2754,8 @@ private struct SpoonjoyIntentStateWriter {
         return values.filter { seen.insert($0).inserted }
     }
 
-    private func executeOAuthRequest(_ requestBuilder: APIRequestBuilder) async throws {
-        let apiRequest = try requestBuilder.urlRequest(configuration: SpoonjoyAppServer.configuration())
+    private func executeOAuthRequest(_ requestBuilder: APIRequestBuilder, configuration: APIClientConfiguration) async throws {
+        let apiRequest = try requestBuilder.urlRequest(configuration: configuration)
         guard var components = URLComponents(url: apiRequest.url.baseURL, resolvingAgainstBaseURL: false) else {
             throw spoonjoyIntentInvalidRequestURL()
         }
