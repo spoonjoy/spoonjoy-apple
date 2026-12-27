@@ -607,7 +607,6 @@ struct RecipeDetailView: View {
                 .padding(.top, -RecipeHeroMetrics.sheetOverlap)
             }
         }
-        .ouroKeepsScroll(Self.methodPlace)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top
         } action: { _, offset in
@@ -1749,7 +1748,6 @@ extension RecipeDetailView {
                     .padding(.horizontal, KitchenTableTheme.pagePadding + 4)
                     .padding(.vertical, 16)
             }
-            .ouroKeepsScroll(Self.methodPlace, position: $spreadMethodScrollPosition)
             .frame(height: CGFloat(layout.top?.height ?? 0))
             .accessibilityIdentifier("recipeTabletop.method")
 
@@ -1803,7 +1801,6 @@ extension RecipeDetailView {
                 spreadMethodPage(index: index)
                     .spreadPagePadding(.trailing)
             }
-            .ouroKeepsScroll(Self.methodPlace, position: $spreadMethodScrollPosition)
             .accessibilityIdentifier("recipeSpread.methodPage")
         }
 #if os(iOS)
