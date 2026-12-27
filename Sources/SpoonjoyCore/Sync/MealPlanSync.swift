@@ -50,7 +50,7 @@ struct MealPlanSync {
                     plan = plan.reading(missing, from: try await send(MealPlanRequests.read(missing), decode: MealPlanReadData.self))
                 }
             }
-            if snapshot.queue.mutations.contains(where: \.mayBeOnServer) {
+            if snapshot.queue.mutations.contains(where: { $0.mutatesMealPlan && $0.mayBeOnServer }) {
                 // Without a cursor, any meal may have changed.
                 plan = plan.unanswered(
                     since: saved,

@@ -82,6 +82,8 @@ public enum NativeSyncEntryKind: String, Codable, Equatable, Hashable, Sendable 
     case organizers
     /// The cook's whole Saved list, in one record. It comes from its own route, never from account sync.
     case savedRecipes
+    /// The cook's households, one record this device writes (`HouseholdSync`). The account sync never sends it.
+    case households
 }
 
 public enum NativeSyncEntryAction: String, Codable, Equatable, Sendable {
@@ -1314,6 +1316,9 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
     case planMoveEntry = "plan.moveEntry"
     case planRemoveEntry = "plan.removeEntry"
     case planShop = "plan.shop"
+    case householdAddItem = "household.addItem"
+    case householdCheckItem = "household.checkItem"
+    case householdRemoveItem = "household.removeItem"
     case spoonCreate = "spoon.create"
     case spoonCreatePhoto = "spoon.createPhoto"
     case spoonUpdate = "spoon.update"
@@ -1367,6 +1372,9 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
         .planMoveEntry,
         .planRemoveEntry,
         .planShop,
+        .householdAddItem,
+        .householdCheckItem,
+        .householdRemoveItem,
         .spoonCreate,
         .spoonCreatePhoto,
         .spoonUpdate,
@@ -1402,7 +1410,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     /// say so, and is not sent again. Nil for every other change, and in queues saved before there were refusals.
     public private(set) var refusal: String?
     /// Whether the server may have made this change without its answer arriving. Saved before a change to the meal plan
-    /// is sent, so it holds even if the app quits meanwhile. False for every other change, and in queues saved before.
+    /// or an item for a shared list is sent, so it holds even if the app quits meanwhile. False for every other change, and in queues saved before.
     public private(set) var mayBeOnServer: Bool
     /// Why the server turned this change down, saved with it so the app can say so however it is opened. It stays while
     /// the change can't be sent again, and is nil once the change is settled.
@@ -1811,6 +1819,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             Self.shoppingListDependencyKey
         case .planAddEntry, .planMoveEntry, .planRemoveEntry, .planShop:
             planDependencyKey
+        case .householdAddItem, .householdCheckItem, .householdRemoveItem:
+            householdDependencyKey
         case .profileDisplayUpdate, .profilePhotoUpload, .profilePhotoRemove:
             "profile:me"
         case .notificationPreferenceUpdate:
@@ -1873,7 +1883,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         return values.values.contains { $0.containsLocalIDMarker(marker) }
     }
 
-    private init(
+    init(
         clientMutationID: String,
         createdAt: String,
         queueableKind: NativeQueuedMutationKind,
@@ -2040,6 +2050,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             }
         case .planAddEntry:
             nextValues["serverEntryId"] = replacements[Self.localPlanEntryID(addedBy: clientMutationID)].map(JSONValue.string)
+        case .householdAddItem:
+            nextValues["serverHouseholdItemId"] = replacements[Self.localHouseholdItemID(addedBy: clientMutationID)].map(JSONValue.string)
         case .cookbookCreate:
             nextValues["serverCookbookId"] = replacements["cookbook_local_\(clientMutationID)"].map(JSONValue.string)
         case .spoonCreate, .spoonCreatePhoto:
@@ -2122,6 +2134,12 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             return try queryDeleteNoBody(["api", "v1", "plan", "entries", requiredString("entryId")])
         case .planShop:
             return try json(.post, ["api", "v1", "plan", "shopping-list"])
+        case .householdAddItem:
+            return try json(.post, householdItemsPath(), excluding: Self.householdPathKeys)
+        case .householdCheckItem:
+            return try json(.patch, householdItemsPath() + [requiredString("householdItemId")], excluding: Self.householdPathKeys)
+        case .householdRemoveItem:
+            return try queryDeleteNoBody(householdItemsPath() + [requiredString("householdItemId")])
         case .spoonCreate:
             return try json(.post, ["api", "v1", "recipes", requiredString("recipeId"), "spoons"], excluding: ["recipeId"])
         case .spoonCreatePhoto:
@@ -2165,6 +2183,12 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
 
     private func json(_ method: APIRequestMethod, _ pathComponents: [String], excluding excludedKeys: Set<String> = []) throws -> APIRequestBuilder {
         try APIRequestSupport.privateJSON(method: method, pathComponents: pathComponents, body: requestBody(includeClientMutation: true, excluding: excludedKeys))
+    }
+
+    private static let householdPathKeys: Set<String> = ["householdId", "householdListId", "householdItemId"]
+
+    private func householdItemsPath() throws -> [String] {
+        ["api", "v1", "households", try requiredString("householdId"), "lists", try requiredString("householdListId"), "items"]
     }
 
     private func queryDeleteNoBody(_ pathComponents: [String]) throws -> APIRequestBuilder {
@@ -2314,7 +2338,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         "shoppingRecipeIngredients",
         "serverEntryId",
         "plannedRecipeTitle",
-        "plannedRecipeCover"
+        "plannedRecipeCover",
+        "serverHouseholdItemId"
     ]
 
     private static let resourceIdentifierValueKeys: Set<String> = [
@@ -2325,6 +2350,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         "cookbookId",
         "itemId",
         "entryId",
+        "householdItemId",
         "spoonId",
         "coverId",
         "replacementCoverId",
@@ -2881,6 +2907,14 @@ extension NativeQueuedMutation {
             appendRemap(
                 localID: Self.localPlanEntryID(addedBy: clientMutationID),
                 serverID: responseData.objectValue("entry")?.stringValue("id"),
+                to: &remaps
+            )
+            return remaps
+        case .householdAddItem:
+            var remaps = [NativeSyncIDRemap]()
+            appendRemap(
+                localID: Self.localHouseholdItemID(addedBy: clientMutationID),
+                serverID: addedHouseholdItemID(in: responseData),
                 to: &remaps
             )
             return remaps
@@ -4897,7 +4931,7 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
             return .success(serverRevision: nil)
         }
 
-        if let answer = mutation.planAnswer(to: error, message: message) {
+        if let answer = mutation.planAnswer(to: error, message: message) ?? mutation.householdAnswer(to: error, message: message) {
             return answer
         }
 
@@ -5175,10 +5209,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         var blockedDependencyKeys = Set<String>()
         var pausedReason: NativeSyncPauseReason?
         var retryAfterSeconds: Int?
-        // A page may still name a meal by the id it had here before the server took it.
-        var idReplacements = originalQueue.mutations.contains(where: \.changesMealPlannedHere)
-            ? MealPlanSync.savedPlan(in: try await store.loadSnapshot())?.serverIDs ?? [:]
-            : [:]
+        // A page may still name a meal or a shared item by the id it had here before the server took it.
+        var idReplacements: [String: String] = [:]
+        if originalQueue.mutations.contains(where: \.changesThingMadeHere) {
+            let snapshot = try await store.loadSnapshot()
+            idReplacements = (MealPlanSync.savedPlan(in: snapshot)?.serverIDs ?? [:])
+                .merging(HouseholdSync.saved(in: snapshot)?.serverIDs ?? [:]) { id, _ in id }
+        }
 
         var index = 0
         // An accepted edit leaves the queue as soon as the server takes it. If the sync then fails, write the
@@ -5211,11 +5248,12 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     index += 1
                     continue
                 }
-                if next.changesMealPlannedHere {
+                if next.changesThingMadeHere {
                     // The server doesn't know this meal by the id it has here, so this change is never sent under it.
                     // It waits while the meal does. If the meal isn't waiting, it is off the plan: refused and then
-                    // removed, or removed on another device before the server said what it is called.
-                    guard let add = remaining.first(where: { $0.queueableKind == .planAddEntry && $0.dependencyKey == next.dependencyKey }) else {
+                    // removed, or removed on another device before the server said what it is called. The same goes for
+                    // an item on a shared list.
+                    guard let add = remaining.first(where: { $0.makesThingHere && $0.dependencyKey == next.dependencyKey }) else {
                         index += 1
                         continue
                     }
@@ -5253,8 +5291,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     continue
                 }
 
-                if next.mutatesMealPlan, !next.mayBeOnServer {
-                    // Saved first: if the answer never comes, `MealPlanSync` must know the server may have made the change.
+                if next.isMarkedBeforeSending, !next.mayBeOnServer {
+                    // Saved first: if the answer never comes, `MealPlanSync` and `HouseholdSync` must know the server may
+                    // have made the change.
                     let marked = next.recordingSend()
                     try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
                         NativeQueueUpdate(queue: snapshot.queue.replacing(marked))
@@ -5325,7 +5364,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     blockedDependencyKeys.insert(mutation.dependencyKey)
                     blockedDependencyKeys.formUnion(mutation.dependentDependencyKeysBlockedWithThisMutation)
                 case .retry(let afterSeconds, let message, _, _):
-                    let sent = mutation.mutatesMealPlan ? mutation.recordingSend() : mutation
+                    let sent = mutation.isMarkedBeforeSending ? mutation.recordingSend() : mutation
                     if Task.isCancelled {
                         // The request was cut short by cancellation (a screen change cancels the sync task that
                         // was running). Nothing failed, so do not back the edit off: keep it, unchanged, ready
@@ -5822,7 +5861,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         drainedMutations.first.map { .optimistic($0.clientMutationID) }
     }
 
-    /// The cache changes for edits the server accepted: recipes, shopping items, cookbooks and the meal plan.
+    /// The cache changes for edits the server accepted: recipes, shopping items, cookbooks, the meal plan and shared lists.
     static func drainedCachePatch(
         drainedMutations: [NativeQueuedMutation],
         snapshot: NativeSyncSnapshot,
@@ -5868,6 +5907,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             if changed != saved {
                 cachePatch.upserting.append(try .savedRecipes(changed))
             }
+        }
+        if let households = try HouseholdSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
+            cachePatch.upserting.append(households)
         }
         return cachePatch
     }
@@ -6474,10 +6516,26 @@ extension NativeQueuedMutation {
 
     /// Whether one of the `later` changes leaves nothing to say about the server refusing this one: a refused meal
     /// since removed, a refused move or removal of a meal since changed again, or refused shopping since asked for again.
+    /// Items on a shared list go by the same rule.
     func isRefusalSettled(by later: [NativeQueuedMutation]) -> Bool {
         later.contains { change in
-            change.dependencyKey == dependencyKey && (queueableKind != .planAddEntry || change.queueableKind == .planRemoveEntry)
+            change.dependencyKey == dependencyKey && (!makesThingHere || [.planRemoveEntry, .householdRemoveItem].contains(change.queueableKind))
         }
+    }
+
+    /// Whether the queue notes that this is being sent before it is, because a lost answer would leave it unclear.
+    var isMarkedBeforeSending: Bool {
+        mutatesMealPlan || queueableKind == .householdAddItem
+    }
+
+    /// Whether this makes a meal or a shared item that later changes can name before the server does.
+    var makesThingHere: Bool {
+        [.planAddEntry, .householdAddItem].contains(queueableKind)
+    }
+
+    /// Whether this changes one the server hasn't named.
+    var changesThingMadeHere: Bool {
+        changesMealPlannedHere || changesHouseholdItemMadeHere
     }
 
     /// Each planned meal orders on its own. A meal planned on this device orders with the change that added it, and
