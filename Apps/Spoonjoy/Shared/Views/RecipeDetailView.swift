@@ -418,6 +418,7 @@ struct RecipeDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.moderation) private var moderation
     @Environment(\.guestSignIn) private var guestSignIn
+    @Environment(\.hasUnsavedShoppingChanges) private var hasUnsavedShoppingChanges
     @ScaledMetric(relativeTo: .title3) private var scaledUtilityButtonSize = RecipeHeroMetrics.utilityButtonSize
     @ScaledMetric(relativeTo: .body) private var scaledBylineAvatarSize = RecipeHeroMetrics.bylineAvatarSize
     @Environment(\.dismiss) private var dismiss
@@ -445,6 +446,11 @@ struct RecipeDetailView: View {
             if let message {
                 actionStatusMessage = nil
                 actionErrorMessage = message
+            }
+        }
+        .onChange(of: hasUnsavedShoppingChanges, initial: true) { _, isUnsaved in
+            if !isUnsaved, actionErrorMessage == ShoppingChangeFailure.unsavedAwayFromList {
+                actionErrorMessage = nil
             }
         }
         .ouroFoldSheet(isPresented: $isCookbookSaveSheetPresented, closeLabel: nil) {
@@ -1694,7 +1700,7 @@ struct RecipeDetailView: View {
                 }
             } catch {
                 actionStatusMessage = nil
-                actionErrorMessage = ShoppingChangeFailure.awayFromList(error)
+                actionErrorMessage = ShoppingChangeFailure.awayFromList(action, recipeTitle: viewModel.recipe.title, error: error)
             }
         }
     }
