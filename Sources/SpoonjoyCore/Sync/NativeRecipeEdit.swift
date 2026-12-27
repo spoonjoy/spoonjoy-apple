@@ -112,6 +112,17 @@ public struct NativeRecipeEdit: Equatable, Sendable {
         changes.isEmpty
     }
 
+    /// This edit as it turned out once `server` had other values in fields that give way: with those values. Nil when
+    /// nothing gave way.
+    func afterGivingWay(to server: NativeRecipeServerVersion) -> NativeRecipeEdit? {
+        let settled = changes.map { change in
+            change.givesWay && change.base != NativeRecipeFieldBase(server.fields[change.field])
+                ? NativeRecipeFieldChange(field: change.field, value: server.fields[change.field], base: change.base, givesWay: true)
+                : change
+        }
+        return settled == changes ? nil : NativeRecipeEdit(changes: settled, expectedUpdatedAt: expectedUpdatedAt)
+    }
+
     /// Compares this edit with the recipe as the server has it now, after the server turned the edit down.
     ///
     /// A field the server already has at the cook's value needs nothing. A field the server still has at the
