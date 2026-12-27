@@ -84,6 +84,15 @@ final class FeelUITests: XCTestCase {
         avoid: FeelFollow.dangerous + ["save", "create", "import", "upload", "camera", "photo", "invite", "rotate", "revoke"]
     )
 
+    /// Closed while it is still growing out of its button, cook mode shrinks back from where it is.
+    func testCookModeClosesFromWhereItIs() {
+        openApp()
+        let cook = app.descendants(matching: .any)["kitchen.recipe.cook"].firstMatch
+        XCTAssertTrue(cook.waitForExistence(timeout: 30), "the kitchen has no Cook button, so it was not checked")
+        let feel = OuroFeel(app)
+        feel.expect(feel.keepsMoving("cook.page", whenPressing: "cook.close") { cook.tap() })
+    }
+
     /// Every screen a cook lands on, each opened the way a cook opens it: as it lands and for two seconds after, nothing
     /// on it jumps once at rest, and nothing is drawn twice; a push, a sheet or cook mode also travels in (no snap) and
     /// comes to rest (its time recorded). Each screen's anchors are the texts it shows near its top that the screen under it
