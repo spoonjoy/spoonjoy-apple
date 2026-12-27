@@ -72,11 +72,12 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   def test_a_queue_run_stopped_as_a_leftover_is_judged_by_what_had_already_failed
     stopped = job("Swift tests", "cancelled", runner: "GitHub Actions 2", messages: ["The run was canceled by @github-actions[bot]."])
     unplaced = job("App bundle", "cancelled", runner: "", messages: [UNPLACED])
-    assert_equal :requeue, decide(event: "merge_group", jobs: [unplaced, stopped]).first
+    waiting = job("TestFlight release note", "cancelled", messages: [])
+    assert_equal :requeue, decide(event: "merge_group", jobs: [unplaced, stopped, waiting]).first
     assert_equal :none, decide(event: "merge_group", jobs: [stopped]).first
     assert_equal :none, decide(event: "merge_group", jobs: [unplaced, stopped, job("Contracts", "failure", runner: "GitHub Actions 1")]).first
     by_hand = stopped.merge("messages" => ["The run was canceled by @arimendelow."])
-    assert_equal :none, decide(event: "merge_group", jobs: [unplaced, by_hand]).first, "somebody stopped it on purpose"
+    assert_equal :none, decide(event: "merge_group", jobs: [unplaced, by_hand, waiting]).first, "somebody stopped it on purpose"
   end
 
   # In 12 days of runs a step was also left open in 5 jobs somebody or a newer commit cancelled, and 6 ordinary timeouts
