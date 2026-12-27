@@ -3,7 +3,7 @@ import Observation
 
 /// The public recipes someone read while signed out, and where they are in cooking them. It is this device's alone: no
 /// account owns it and nothing here is ever sent. One recipe's cook moves into an account only when its cook signs in
-/// from that recipe's own page (`handOver`), and an explicit sign-out clears it, as the web does.
+/// from that recipe's page or its cook mode (`handOver`), and an explicit sign-out clears it, as the web does.
 @MainActor
 @Observable
 public final class GuestRecipeStore {
@@ -127,7 +127,7 @@ public final class GuestRecipeStore {
         save(Saved(server: saved.server))
     }
 
-    /// Someone is signing in: from a recipe's own page, which brings that recipe's cook along, or from the sign-in screen
+    /// Someone is signing in: from a recipe's page or cook mode, which brings that recipe's cook along, or from the sign-in screen
     /// (nil), which brings nothing.
     public func signingIn(from recipeID: String?) {
         var next = saved
@@ -148,7 +148,7 @@ public final class GuestRecipeStore {
         }
     }
 
-    /// Whoever signed in from a recipe's own page takes the cook they were part-way through. A cook of it the account
+    /// Whoever signed in from a recipe's page or cook mode takes the cook they were part-way through. A cook of it the account
     /// already has on this device is kept instead; one on another of its devices joins it, as any two devices of one
     /// account do. Before the account's first sync there is no account to take it, and while its own cooks are still being read
     /// there is no telling what it has, so it waits here: call this again once
