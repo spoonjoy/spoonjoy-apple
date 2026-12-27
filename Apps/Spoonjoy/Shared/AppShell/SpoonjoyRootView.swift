@@ -179,11 +179,6 @@ struct SpoonjoyRootView: View {
                 // The shell is up, so this is off the launch path: crash and hang reports waiting from an earlier
                 // launch go out now, with the token the store just restored.
                 Task { await SpoonjoyDiagnosticsReporter.shared.attach(liveStore) }
-                Task {
-                    await liveStore.renewDeviceNotifications {
-                        try await NotificationAPNsDeviceBridge.shared.registrationAction(clientMutationID: "cm_apns_renew_\(UUID().uuidString)")
-                    }
-                }
                 await reportLaunchCompletedWhenSettled()
             }
             .task {
@@ -1092,6 +1087,7 @@ struct SpoonjoyRootView: View {
             nativeTelemetryMetadata: Self.nativeTelemetryMetadata(),
             bootstrapMode: bootstrapMode,
             killSwitches: { killSwitches.current },
+            deviceNotifications: NotificationAPNsDeviceBridge.deviceNotifications,
             now: Date.init
         )
     }
