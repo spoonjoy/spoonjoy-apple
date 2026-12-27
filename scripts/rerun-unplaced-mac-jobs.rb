@@ -34,6 +34,8 @@ require "time"
 module RerunUnplacedMacJobs
   UNPLACED = "was not acquired by Runner"
   TIMED_OUT = "exceeded the maximum execution time"
+  # orphan-runs.yml stops what is left of a run once its entry has left the queue, so that says nothing about the job.
+  ORPHANED = "The run was canceled by @github-actions[bot]"
   LAST_ATTEMPT = 3
   # Reins journeys waited 96 minutes for a Mac on 2026-12-22 and then passed (run 51002920856).
   STUCK_MINUTES = 100
@@ -114,6 +116,7 @@ module RerunUnplacedMacJobs
     return [:none, "#{event} runs of #{branch} are not rerun: nothing waits on them"] unless waited_on?(event, branch)
 
     failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
+    failed.reject! { |job| job["conclusion"] == "cancelled" && job["messages"].any? { |message| message.include?(ORPHANED) } } if event == "merge_group"
     unplaced, rest = failed.partition { |job| unplaced?(job) }
     died, other = rest.partition { |job| machine_died?(job) && !step_failed?(job) && !PUBLISHERS.include?(job["name"]) }
     names = ->(list) { list.map { |job| job["name"] }.join(", ") }
