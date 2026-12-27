@@ -4,6 +4,13 @@ public enum NativeAppSnapshotError: Error, Equatable {
     case unsupportedSchemaVersion(Int)
 }
 
+/// A capture that waits behind the one Capture shows, with what its import is waiting for.
+public struct NativeWaitingCapture: Codable, Equatable {
+    public let draft: CaptureDraft
+    public let pendingImport: NativeQueuedMutation?
+    public let providerBlocker: String?
+}
+
 public struct NativeAppSnapshot: Codable, Equatable {
     public let schemaVersion: Int
     public let accountID: String?
@@ -18,6 +25,12 @@ public struct NativeAppSnapshot: Codable, Equatable {
     public let cookEndsByRecipeID: [String: String]
     public let shoppingList: ShoppingListState?
     public let captureDraft: CaptureDraft?
+    /// Captures behind `captureDraft`, next first. Capture shows one at a time, and someone who captured both before
+    /// and after signing in has more than one.
+    public let waitingCaptures: [NativeWaitingCapture]
+    /// Cook logs behind the one shown for the same recipe, next first. A log has one photo, so two logs with a photo
+    /// each can't become one.
+    public let waitingCookLogs: [SpoonCookLogDraftState]
     public let pendingCaptureImport: NativeQueuedMutation?
     public let captureImportProviderBlocker: String?
     public let pendingMutations: MutationQueue
@@ -35,6 +48,8 @@ public struct NativeAppSnapshot: Codable, Equatable {
         cookEndsByRecipeID: [String: String] = [:],
         shoppingList: ShoppingListState?,
         captureDraft: CaptureDraft?,
+        waitingCaptures: [NativeWaitingCapture] = [],
+        waitingCookLogs: [SpoonCookLogDraftState] = [],
         pendingCaptureImport: NativeQueuedMutation? = nil,
         captureImportProviderBlocker: String? = nil,
         pendingMutations: MutationQueue,
@@ -51,6 +66,8 @@ public struct NativeAppSnapshot: Codable, Equatable {
         self.cookEndsByRecipeID = cookEndsByRecipeID
         self.shoppingList = shoppingList
         self.captureDraft = captureDraft
+        self.waitingCaptures = waitingCaptures
+        self.waitingCookLogs = waitingCookLogs
         self.pendingCaptureImport = pendingCaptureImport
         self.captureImportProviderBlocker = captureImportProviderBlocker
         self.pendingMutations = pendingMutations
@@ -173,12 +190,14 @@ public struct NativeAppSnapshot: Codable, Equatable {
         }
 
         var nextDrafts = spoonCookLogDraftsByRecipeID
+        var waiting = waitingCookLogs
         if let draft = draft?.persistable {
             nextDrafts[draft.recipeID] = draft
         } else {
-            nextDrafts.removeValue(forKey: trimmedRecipeID)
+            let next = waiting.firstIndex { $0.recipeID == trimmedRecipeID }
+            nextDrafts[trimmedRecipeID] = next.map { waiting.remove(at: $0) }
         }
-        return copy(spoonCookLogDraftsByRecipeID: nextDrafts, savedAt: savedAt)
+        return copy(spoonCookLogDraftsByRecipeID: nextDrafts, waitingCookLogs: waiting, savedAt: savedAt)
     }
 
     public func updatingShoppingList(
@@ -222,10 +241,17 @@ public struct NativeAppSnapshot: Codable, Equatable {
         guard captureDraft?.id == id else {
             return copy(savedAt: savedAt)
         }
+        return showingNextCapture(savedAt: savedAt)
+    }
+
+    /// The capture on screen is done with, so the next one takes its place.
+    private func showingNextCapture(savedAt: String) -> NativeAppSnapshot {
+        let next = waitingCaptures.first
         return copy(
-            captureDraft: .some(nil),
-            pendingCaptureImport: .some(nil),
-            captureImportProviderBlocker: .some(nil),
+            captureDraft: .some(next?.draft),
+            waitingCaptures: Array(waitingCaptures.dropFirst()),
+            pendingCaptureImport: .some(next?.pendingImport),
+            captureImportProviderBlocker: .some(next?.providerBlocker),
             savedAt: savedAt
         )
     }
@@ -244,16 +270,64 @@ public struct NativeAppSnapshot: Codable, Equatable {
     }
 
     public func clearingDrainedCaptureImport(clientMutationIDs: Set<String>, savedAt: String) -> NativeAppSnapshot {
-        guard let pendingCaptureImport,
-              clientMutationIDs.contains(pendingCaptureImport.clientMutationID) else {
-            return copy(savedAt: savedAt)
+        let isDrained = { (mutation: NativeQueuedMutation?) in mutation.map { clientMutationIDs.contains($0.clientMutationID) } ?? false }
+        let remaining = copy(waitingCaptures: waitingCaptures.filter { !isDrained($0.pendingImport) }, savedAt: savedAt)
+        return isDrained(pendingCaptureImport) ? remaining.showingNextCapture(savedAt: savedAt) : remaining
+    }
+
+    /// Adds the work saved between signing in and the sync that named this account. The newer of two cooks of one recipe
+    /// is the one the cook is in. Two cook logs for one recipe become one, unless each has a photo. Then, as with two
+    /// captures, the newer is shown and the older waits behind it.
+    func addingWork(from unnamed: NativeAppSnapshot) -> NativeAppSnapshot {
+        var progress = cookProgressByRecipeID
+        var ends = cookEndsByRecipeID
+        for (recipeID, newer) in unnamed.cookProgressByRecipeID where !Self.isTime(newer.updatedAt, before: progress[recipeID]?.updatedAt) {
+            progress[recipeID] = newer
         }
+        for (recipeID, end) in unnamed.cookEndsByRecipeID where !Self.isTime(end, before: ends[recipeID]) {
+            ends[recipeID] = end
+        }
+        var cookLogs = spoonCookLogDraftsByRecipeID
+        var waitingCookLogs = unnamed.waitingCookLogs + waitingCookLogs
+        for (recipeID, newer) in unnamed.spoonCookLogDraftsByRecipeID {
+            if let older = cookLogs[recipeID], older.stagedPhoto != nil, newer.stagedPhoto != nil {
+                waitingCookLogs.insert(older, at: unnamed.waitingCookLogs.count)
+                cookLogs[recipeID] = newer
+            } else {
+                cookLogs[recipeID] = cookLogs[recipeID]?.adding(newer) ?? newer
+            }
+        }
+        var waiting = unnamed.waitingCaptures
+        if let captureDraft, unnamed.captureDraft != nil {
+            waiting.append(NativeWaitingCapture(draft: captureDraft, pendingImport: pendingCaptureImport, providerBlocker: captureImportProviderBlocker))
+        }
+        let shown = unnamed.captureDraft == nil ? self : unnamed
         return copy(
-            captureDraft: .some(nil),
-            pendingCaptureImport: .some(nil),
-            captureImportProviderBlocker: .some(nil),
-            savedAt: savedAt
+            hasCompletedFirstRun: true,
+            cookProgressByRecipeID: progress,
+            spoonCookLogDraftsByRecipeID: cookLogs,
+            cookEndsByRecipeID: ends,
+            captureDraft: .some(shown.captureDraft),
+            waitingCaptures: waiting + waitingCaptures,
+            waitingCookLogs: waitingCookLogs,
+            pendingCaptureImport: .some(shown.pendingCaptureImport),
+            captureImportProviderBlocker: .some(shown.captureImportProviderBlocker),
+            lastOpenedRoute: .some(unnamed.lastOpenedRoute ?? lastOpenedRoute),
+            savedAt: unnamed.savedAt
         )
+    }
+
+    private static func isTime(_ time: String, before other: String?) -> Bool {
+        guard let other = other.flatMap(NativeSyncClockFormatting.date(from:)), let time = NativeSyncClockFormatting.date(from: time) else {
+            return false
+        }
+        return time < other
+    }
+
+    /// Whether anything in here was made on this device and may be nowhere else.
+    var holdsWork: Bool {
+        captureDraft != nil || pendingCaptureImport != nil || !cookProgressByRecipeID.isEmpty || !cookEndsByRecipeID.isEmpty
+            || !spoonCookLogDraftsByRecipeID.isEmpty || !pendingMutations.mutations.isEmpty
     }
 
     public func recordingOpenedRoute(_ route: AppRoute, savedAt: String) -> NativeAppSnapshot {
@@ -272,6 +346,8 @@ public struct NativeAppSnapshot: Codable, Equatable {
         cookEndsByRecipeID: [String: String]? = nil,
         shoppingList: ShoppingListState?? = nil,
         captureDraft: CaptureDraft?? = nil,
+        waitingCaptures: [NativeWaitingCapture]? = nil,
+        waitingCookLogs: [SpoonCookLogDraftState]? = nil,
         pendingCaptureImport: NativeQueuedMutation?? = nil,
         captureImportProviderBlocker: String?? = nil,
         pendingMutations: MutationQueue? = nil,
@@ -289,6 +365,8 @@ public struct NativeAppSnapshot: Codable, Equatable {
             cookEndsByRecipeID: cookEndsByRecipeID ?? self.cookEndsByRecipeID,
             shoppingList: shoppingList ?? self.shoppingList,
             captureDraft: captureDraft ?? self.captureDraft,
+            waitingCaptures: waitingCaptures ?? self.waitingCaptures,
+            waitingCookLogs: waitingCookLogs ?? self.waitingCookLogs,
             pendingCaptureImport: pendingCaptureImport ?? self.pendingCaptureImport,
             captureImportProviderBlocker: captureImportProviderBlocker ?? self.captureImportProviderBlocker,
             pendingMutations: pendingMutations ?? self.pendingMutations,
@@ -310,6 +388,8 @@ extension NativeAppSnapshot {
         case cookEndsByRecipeID
         case shoppingList
         case captureDraft
+        case waitingCaptures
+        case waitingCookLogs
         case pendingCaptureImport
         case captureImportProviderBlocker
         case pendingMutations
@@ -330,6 +410,8 @@ extension NativeAppSnapshot {
             cookEndsByRecipeID: try container.decodeIfPresent([String: String].self, forKey: .cookEndsByRecipeID) ?? [:],
             shoppingList: try container.decodeIfPresent(ShoppingListState.self, forKey: .shoppingList),
             captureDraft: try container.decodeIfPresent(CaptureDraft.self, forKey: .captureDraft),
+            waitingCaptures: try container.decodeIfPresent([NativeWaitingCapture].self, forKey: .waitingCaptures) ?? [],
+            waitingCookLogs: try container.decodeIfPresent([SpoonCookLogDraftState].self, forKey: .waitingCookLogs) ?? [],
             pendingCaptureImport: try container.decodeIfPresent(NativeQueuedMutation.self, forKey: .pendingCaptureImport),
             captureImportProviderBlocker: try container.decodeIfPresent(String.self, forKey: .captureImportProviderBlocker),
             pendingMutations: try container.decode(MutationQueue.self, forKey: .pendingMutations),
@@ -408,12 +490,55 @@ public struct NativeLaunchPendingRecords: Codable, Equatable {
     }
 }
 
+/// The app state file: the snapshot in use, written as it always was, and beside it the work of whoever else has used
+/// this device. Theirs stays until they sign in again, and no other account is shown it.
+/// Not private, because Swift 6.4 crashes compiling the app's store when it is.
+struct NativeAppStateFile: Codable, Equatable {
+    private enum CodingKeys: String, CodingKey {
+        case setAside
+    }
+
+    var current: NativeAppSnapshot
+    var setAside: [NativeAppSnapshot] = []
+
+    init(current: NativeAppSnapshot) {
+        self.current = current
+    }
+
+    init(from decoder: Decoder) throws {
+        current = try NativeAppSnapshot(from: decoder)
+        setAside = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([NativeAppSnapshot].self, forKey: .setAside) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try current.encode(to: encoder)
+        if !setAside.isEmpty {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(setAside, forKey: .setAside)
+        }
+    }
+
+    func snapshot(accountID: String?, environment: NativeCacheEnvironment?) -> NativeAppSnapshot? {
+        ([current] + setAside).first { $0.isScoped(accountID: accountID, environment: environment) }
+    }
+
+    /// Puts `snapshot` in use. The one it takes over from is set aside if it belongs to someone else and holds work.
+    mutating func use(_ snapshot: NativeAppSnapshot) {
+        let previous = current
+        current = snapshot
+        setAside.removeAll { $0.isScoped(accountID: snapshot.accountID, environment: snapshot.environment) }
+        if previous.holdsWork, !previous.isScoped(accountID: snapshot.accountID, environment: snapshot.environment) {
+            setAside.append(previous)
+        }
+    }
+}
+
 public struct NativeAppStateStore {
-    private let store: JSONFileStore<NativeAppSnapshot>
+    private let store: JSONFileStore<NativeAppStateFile>
     private let pendingLaunchStore: JSONFileStore<NativeLaunchPendingRecords>
 
     public init(fileURL: URL) {
-        store = JSONFileStore<NativeAppSnapshot>(fileURL: fileURL)
+        store = JSONFileStore<NativeAppStateFile>(fileURL: fileURL)
         pendingLaunchStore = JSONFileStore<NativeLaunchPendingRecords>(
             fileURL: fileURL.deletingPathExtension().appendingPathExtension("launch-pending.json")
         )
@@ -433,15 +558,53 @@ public struct NativeAppStateStore {
         try pendingLaunchStore.delete()
     }
 
+    /// The snapshot in use, whoever it belongs to.
     public func loadOrCreate(fallback: NativeAppSnapshot) throws -> JSONFileStoreRecord<NativeAppSnapshot> {
         if let record = try store.load() {
-            return JSONFileStoreRecord(value: try record.value.validated(), source: record.source)
+            return JSONFileStoreRecord(value: try record.value.current.validated(), source: record.source)
         }
 
         return JSONFileStoreRecord(value: fallback, source: .fallback)
     }
 
+    /// What is saved for the account and environment of `fallback`, or `fallback` when that is nothing.
+    public func loadOwn(fallback: NativeAppSnapshot) throws -> NativeAppSnapshot {
+        try store.load()?.value.snapshot(accountID: fallback.accountID, environment: fallback.environment)?.validated() ?? fallback
+    }
+
+    /// Saves `snapshot`, which must be built on `loadOwn` for its account. Another account's work is set aside, not replaced.
     public func save(_ snapshot: NativeAppSnapshot) throws {
-        try store.save(try snapshot.validated())
+        let snapshot = try snapshot.validated()
+        var file = try store.load()?.value ?? NativeAppStateFile(current: snapshot)
+        file.use(snapshot)
+        try store.save(file)
+    }
+
+    /// Gives `account` the work saved between its sign-in and the sync that named it, if there is any.
+    func giveWork(of unnamedOwner: String, to account: NativeAppSnapshot) throws {
+        guard var file = try store.load()?.value,
+              let unnamed = file.snapshot(accountID: unnamedOwner, environment: account.environment) else {
+            return
+        }
+        let own = try loadOwn(fallback: account)
+        if file.current == unnamed {
+            file.current = own
+        }
+        file.setAside.removeAll { $0 == unnamed }
+        file.use(own.addingWork(from: unnamed))
+        try store.save(file)
+    }
+
+    /// Forgets the work of `owners` in `environment`, and puts `signedOut` in use. A file that can't be read may be theirs,
+    /// so it is replaced.
+    func forget(_ owners: Set<String>, in environment: NativeCacheEnvironment, leaving signedOut: NativeAppSnapshot) throws {
+        let isTheirs = { (snapshot: NativeAppSnapshot) in snapshot.environment == environment && snapshot.accountID.map(owners.contains) ?? false }
+        var file = (try? store.load())?.value ?? NativeAppStateFile(current: signedOut)
+        file.setAside.removeAll(where: isTheirs)
+        if isTheirs(file.current) {
+            file.current = signedOut
+        }
+        file.use(signedOut)
+        try store.save(file)
     }
 }
