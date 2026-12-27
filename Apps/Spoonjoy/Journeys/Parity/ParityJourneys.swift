@@ -44,7 +44,9 @@ final class ParityJourneys: JourneyTestCase {
         try capture.cookStep(kitchen)
         try capture.cookJourney()
         try capture.cookFinish()
-        // Last, as it leaves a second window open.
+        // Leaves a second window open.
         try capture.secondWindow(kitchen)
+        // Last, as it signs out: the same recipe and cook mode with no account.
+        try capture.guestPages(kitchen, on: JourneyApp.launchFresh())
     }
 }
