@@ -58,7 +58,7 @@ class DailyWalks
     walk = walks.find { |job| job["run_id"] != @run_id && Time.parse(job["started_at"]) > @now - (RECENT_HOURS * 3600) }
     return puts("No walk has run on main in the last #{RECENT_HOURS} hours: this one goes ahead") unless walk
 
-    stop("A walk already ran on main at #{walk['started_at']}: #{walk['html_url']}")
+    stop("Already answered", "A walk already ran on main at #{walk['started_at']}: #{walk['html_url']}")
   end
 
   # due: how the job before the walk ended. When it broke, there was no walk, and the run is red already.
@@ -87,7 +87,7 @@ class DailyWalks
     if going && walks.none? { |job| Time.parse(job["started_at"]) > @now - (SILENT_DAYS * 86_400) } && !@issues.open_issue(@walk.title)
       tell(nil, "No walk has run on `main` for #{SILENT_DAYS} days: GitHub never gave one a Mac, or the lane it waits in was full. The latest try is https://github.com/#{@repo}/actions/runs/#{@run_id}.")
     end
-    stop("This walk never got a Mac, or the lane it waits in was full (#592): it neither passed nor failed")
+    stop("No answer", "This walk never got a Mac, or the lane it waits in was full (#592): it neither passed nor failed")
   end
 
   def tell(issue, text)
@@ -98,8 +98,9 @@ class DailyWalks
   end
 
   # A run whose walk was skipped would show as a pass, as main's Feel did for three days (#596).
-  def stop(reason)
-    puts "::notice::#{reason}"
+  # The title is what the org's list of waits goes by (ourostack/.github tools/waiting/waiting.mjs lists them).
+  def stop(kind, reason)
+    puts "::notice title=#{kind}::#{reason}"
     @gh.call("run", "cancel", @run_id.to_s, "--repo", @repo)
     @pause.call(240)
     raise "GitHub didn't cancel this run"

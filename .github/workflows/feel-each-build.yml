@@ -44,7 +44,9 @@ jobs:
           tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/feel-each-build.yml/runs?per_page=100" \
             --jq "[.workflow_runs[] | select(.display_title == \"Feel of TestFlight $sha\" and .id != $GITHUB_RUN_ID and .conclusion != \"cancelled\") | .html_url][0] // empty")"
           if [[ "$published" == 0 || -n "$tested" ]]; then
-            echo "::notice::Not tested: ${tested:-that TestFlight run published no iPhone build.}${tested:+ has this build.}"
+            # The title is what the org's list of waits goes by (ourostack/.github tools/waiting/waiting.mjs). Not "Already
+            # answered", even for a build that has a run: a newer build may be waiting for its own.
+            echo "::notice title=Nothing to do::Not tested: ${tested:-that TestFlight run published no iPhone build.}${tested:+ has this build.}"
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 240
             exit 1
