@@ -373,6 +373,21 @@ struct MealPlanSyncTests {
         #expect(try await device.shown()?.entries(on: Self.today).map(\.id) == ["entry_cm_one", Self.local("cm_two")])
     }
 
+    @Test("a note sent with space around its text shows once after a lost answer")
+    func noteWithSpaces() async throws {
+        // JavaScript's trim takes the byte-order mark and leaves U+0085.
+        let note = NativeQueuedMutation.planAddEntry(
+            noting: " Eating out \n", note: "\u{FEFF}Table at 7\u{0085}", on: Self.today, .dinner, clientMutationID: "cm_note", createdAt: Self.createdAt
+        )
+        let device = try Device([note])
+        try await device.refresh()
+        await device.server.loseAnswer(to: "cm_note")
+        try await device.drain()
+        try await device.refresh()
+        #expect(try await device.shown()?.entries.map(\.title) == ["Eating out"])
+        #expect(await device.server.bodies["cm_note"]?["note"] == .string("Table at 7\u{0085}"))
+    }
+
     @Test("a meal planned for a week never opened can still be moved by the id its page has")
     func changeInAWeekNeverRead() async throws {
         let day = Self.today.adding(days: 200)

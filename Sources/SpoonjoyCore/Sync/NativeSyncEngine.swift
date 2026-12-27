@@ -6026,7 +6026,8 @@ extension NativeQueuedMutation {
         ])
     }
 
-    /// Plans a note, such as eating out.
+    /// Plans a note, such as eating out. Space around its text is taken off just as the server does, so its copy there
+    /// reads the same.
     public static func planAddEntry(
         noting title: String,
         note: String,
@@ -6039,8 +6040,8 @@ extension NativeQueuedMutation {
             "kind": .string(MealPlanEntry.Kind.note.rawValue),
             "date": .string(date.text),
             "mealType": .string(mealType.rawValue),
-            "title": .string(title),
-            "note": .string(note)
+            "title": .string(title.trimmingCharacters(in: UnitConversion.javaScriptWhitespace)),
+            "note": .string(note.trimmingCharacters(in: UnitConversion.javaScriptWhitespace))
         ])
     }
 
