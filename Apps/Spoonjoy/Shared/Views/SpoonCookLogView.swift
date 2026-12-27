@@ -14,6 +14,7 @@ private let supportedSpoonPhotoContentTypes = [
 struct SpoonCookLogView: View {
     let viewModel: SpoonCookLogViewModel
     let showsHeader: Bool
+    let draft: SpoonCookLogDraftState?
     let actionDidPlan: @MainActor (SpoonCookLogMutationPlan) async throws -> Void
     let draftDidChange: @MainActor (SpoonCookLogDraftState?) -> Void
     let conflictDidRequestReview: @MainActor (String) async throws -> Void
@@ -30,6 +31,8 @@ struct SpoonCookLogView: View {
     @OuroKeptState private var actionErrorMessage: String? = nil
     @OuroKeptState private var actionInFlight = false
     @OuroKeptState private var isLogging: Bool
+    /// This form has saved what it holds, so a draft that appears afterwards can be its own.
+    @State private var hasSavedDraft = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.guestSignIn) private var guestSignIn
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -45,6 +48,7 @@ struct SpoonCookLogView: View {
     ) {
         self.viewModel = viewModel
         self.showsHeader = showsHeader
+        self.draft = draft
         self.actionDidPlan = actionDidPlan
         self.draftDidChange = draftDidChange
         self.conflictDidRequestReview = conflictDidRequestReview
@@ -54,15 +58,7 @@ struct SpoonCookLogView: View {
         _useAsRecipeCover = OuroKeptState(wrappedValue: draft?.useAsRecipeCover ?? false)
         // A half-written cook stays open; otherwise logging starts from one button.
         _isLogging = OuroKeptState(wrappedValue: draft != nil)
-        _stagedPhoto = OuroKeptState(wrappedValue: draft?.stagedPhoto.map {
-            SpoonCookLogPhotoAttachment(
-                localStageID: $0.localStageID,
-                fileName: $0.fileName,
-                contentType: $0.contentType,
-                data: $0.data,
-                byteCount: $0.byteCount
-            )
-        })
+        _stagedPhoto = OuroKeptState(wrappedValue: draft?.stagedPhoto.map(Self.attachment))
     }
 
     var body: some View {
@@ -99,6 +95,9 @@ struct SpoonCookLogView: View {
                     editingRow = nil
                 }
             )
+        }
+        .onChange(of: draft) { old, new in
+            showDraftSavedElsewhere(old: old, new: new)
         }
         .task(id: viewModel.recipeID) {
             await ScreenshotAccessibilityProofWriter.writeIfNeeded(
@@ -521,7 +520,36 @@ struct SpoonCookLogView: View {
         }
     }
 
+    private static func attachment(_ upload: NativeStagedMediaUpload) -> SpoonCookLogPhotoAttachment {
+        SpoonCookLogPhotoAttachment(
+            localStageID: upload.localStageID,
+            fileName: upload.fileName,
+            contentType: upload.contentType,
+            data: upload.data,
+            byteCount: upload.byteCount
+        )
+    }
+
+    /// The first sync after signing in can bring back a log saved earlier, or join it to this one, while the form is
+    /// open. Showing it keeps the next letter typed from replacing it. The form's own saves are not shown again.
+    @MainActor private func showDraftSavedElsewhere(old: SpoonCookLogDraftState?, new: SpoonCookLogDraftState?) {
+        guard let new else {
+            return
+        }
+        let isBroughtBack = new.broughtBackID != nil && new.broughtBackID != old?.broughtBackID
+        let isFirstForUntouchedForm = !hasSavedDraft && old == nil
+        guard isBroughtBack || isFirstForUntouchedForm else {
+            return
+        }
+        note = new.note ?? ""
+        nextTime = new.nextTime ?? ""
+        stagedPhoto = new.stagedPhoto.map(Self.attachment)
+        useAsRecipeCover = new.useAsRecipeCover
+        isLogging = true
+    }
+
     @MainActor private func persistDraft() {
+        hasSavedDraft = true
         draftDidChange(SpoonCookLogDraftState(
             recipeID: viewModel.recipeID,
             note: note,
