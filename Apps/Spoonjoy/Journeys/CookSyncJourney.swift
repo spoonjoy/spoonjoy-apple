@@ -309,7 +309,7 @@ final class CookTimerJourney: JourneyTestCase {
     func testLoggingACookEndsAStartedTimersCookJourney() async throws {
         let account = try JourneyAccounts.account(2)
         let token = try JourneyAccounts.runToken()
-        // A second attempt runs on the same account, which can't have two recipes with one title.
+        // An account can't have two recipes with one title, and a local rerun can use the same account and token.
         let title = "Journey \(token) Baked Beans \(Int.random(in: 1000...9999)) J2"
         let qa = try await JourneyQAClient.signIn(account)
         let recipeID = try await qa.createRecipe(
@@ -372,9 +372,10 @@ final class CookTimerJourney: JourneyTestCase {
             // The list is built from the saved timers and QA's answer, so wait for both before reading the kitchen.
             journey.waitForCookingNowFromServer()
             assertLead(journey, title, offers: JourneyCopy.startCooking, "The logged cook came back to the kitchen after a relaunch.")
-            XCTAssertFalse(
-                journey.element(JourneyID.kitchenCookingNowCard, labelContaining: title).exists,
-                "The logged cook is under Cooking now after a relaunch. Screen: \(journey.screen)"
+            // The page never lists its lead under Cooking now, so read the list itself.
+            XCTAssertTrue(
+                journey.cookingNowLog.hasSuffix("shown []"),
+                "Something is still cooking after a relaunch. Screen: \(journey.screen)"
             )
             journey.attachScreenshot(named: "timer-03-kitchen-after-relaunch", to: self)
         }
