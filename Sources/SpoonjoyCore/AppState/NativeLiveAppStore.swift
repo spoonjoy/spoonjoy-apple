@@ -3651,6 +3651,15 @@ public final class NativeLiveAppStore: ObservableObject {
         )
     }
 
+    /// Takes a logged cook out of the saved draft, and returns what is left for the form to show.
+    @discardableResult
+    public func finishSpoonCookLogDraft(_ logged: SpoonCookLogDraftState?, forRecipeID recipeID: String) -> SpoonCookLogDraftState? {
+        let saved = currentContentState.spoonCookLogDraft(recipeID: recipeID)
+        let rest = logged.map { saved?.removing($0) } ?? saved
+        recordSpoonCookLogDraft(rest, forRecipeID: recipeID)
+        return rest
+    }
+
     public func recordSpoonCookLogDraft(_ draft: SpoonCookLogDraftState?, forRecipeID recipeID: String) {
         let trimmedRecipeID = recipeID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedRecipeID.isEmpty else {
@@ -4007,11 +4016,14 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations)
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
-        giveUnnamedWorkToItsAccount(boundAuthState)
-        clearDrainedCaptureImports(
-            Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
-            authSessionState: boundAuthState
-        )
+        // The work this sign-in saved before the sync named it is still under its own name: `loadAppSnapshot` gives it
+        // to the account just before the screen shows that account, so nothing written in between is added twice.
+        for owner in Self.uniquePreservingOrder([session.savedWorkOwner, accountID(for: boundAuthState)]) {
+            clearDrainedCaptureImports(
+                Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
+                savedFor: owner
+            )
+        }
         let drainedOverlayMutations = report.drainedMutations.filter {
             !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache
         }
@@ -4249,7 +4261,7 @@ public final class NativeLiveAppStore: ObservableObject {
         ), configuration)
     }
 
-    private func clearDrainedCaptureImports(_ clientMutationIDs: Set<String>, authSessionState: NativeAuthSessionState) {
+    private func clearDrainedCaptureImports(_ clientMutationIDs: Set<String>, savedFor owner: String) {
         guard !clientMutationIDs.isEmpty,
               let appStateStore = dependencies.appStateStoreProvider() else {
             return
@@ -4257,10 +4269,9 @@ public final class NativeLiveAppStore: ObservableObject {
 
         do {
             let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
-            let scopedAccountID = accountID(for: authSessionState)
             let fallback = NativeAppSnapshot.bootstrap(
                 shoppingList: currentContentState.shoppingList,
-                accountID: scopedAccountID,
+                accountID: owner,
                 environment: cacheEnvironment,
                 savedAt: savedAt
             )
