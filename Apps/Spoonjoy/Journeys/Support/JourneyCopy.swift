@@ -17,7 +17,7 @@ enum JourneyCopy {
     static let planTab = "Plan"
     static let moveMeal = "Move"
     /// On a planned meal once the server has put its ingredients on the shopping list.
-    static let onYourList = "On your list"
+    static let addedToYourList = "Added to your list"
     static let lunch = "Lunch"
     /// Under the week's name until the server's copy of it arrives.
     static let planReading = "Getting this week"

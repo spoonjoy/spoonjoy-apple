@@ -1839,7 +1839,7 @@ wait_for_accessibility_proof() {
           "declaredLayoutGuards" => ["text-fit", "no-tiny-clusters", "tab-bar-safe-area"]
         },
         "plan" => {
-          "voiceOverLabels" => ["Plan", "Previous week", "Next week", "On your list"],
+          "voiceOverLabels" => ["Plan", "Previous week", "Next week", "Added to your list"],
           "keyboardNavigationTargets" => ["week buttons", "shopping button", "planned meals", "plan a meal buttons"],
           "dynamicTypeTextStyles" => ["KitchenTableTheme.sectionTitle", "KitchenTableTheme.indexTitle", "KitchenTableTheme.uiLabel"],
           "contrastPairs" => ["charcoal on bone", "brass on bone", "herb on bone"],

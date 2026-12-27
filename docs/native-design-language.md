@@ -67,7 +67,7 @@ The route matrix covers `kitchen`, `recipes`, `saved-recipes`, `cookbooks`, `pla
 
 ## Plan
 
-`Plan` (`MealPlanView`) is a week, Monday to Sunday, as web's `/plan` is: each day is a heading with its meals in the order they are eaten and one `+` that plans another. It has one main button, which puts the week's coming meals on the shopping list and says how many. Once they are on it, or waiting for a connection to go, that place says so and offers Open the list instead, so nobody adds them twice.
+`Plan` (`MealPlanView`) is a week, Monday to Sunday, as web's `/plan` is: each day is a heading with its meals in the order they are eaten and one `+` that plans another. It has one main button, which puts the week's coming meals on the shopping list and says how many. Once they were added, or wait for a connection to go, that place says so and offers Open the list instead, so nobody adds them twice.
 
 - **Today is at the top.** On a page one column wide, this week's days gone by fold away under Earlier this week. At least 760 pt wide, the whole week shows in two columns, except at accessibility text sizes, which keep one.
 - **A meal has one door for each thing.** Tapping a recipe opens it at the servings it was planned for, and Back returns to the week. Move and Remove are in the meal's More menu, and in the same menu on a long press or right click. A cook already under way keeps its own amounts, and the recipe page offers the planned ones in one tap.
