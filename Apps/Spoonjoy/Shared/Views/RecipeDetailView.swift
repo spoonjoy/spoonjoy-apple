@@ -101,6 +101,8 @@ struct RecipeDetailRouteView: View {
     let actionConnectivity: RecipeActionConnectivity
     let shoppingViewModel: ShoppingSurfaceViewModel
     let context: (Recipe) -> RecipeDetailContext
+    /// Whether a recipe is kept in Saved, read as the page draws so a change made anywhere shows here.
+    let inSaved: (Recipe) -> Bool?
     let actionPlanner: @MainActor @Sendable (RecipeDetailScreenViewModel, RecipeDetailContext) -> RecipeActionsViewModel
     let spoonCookLogViewModel: @MainActor @Sendable (RecipeDetailScreenViewModel, RecipeDetailSpoonSummary) -> SpoonCookLogViewModel
     let spoonCookLogDraft: @MainActor @Sendable (RecipeDetailScreenViewModel) -> SpoonCookLogDraftState?
@@ -143,6 +145,7 @@ struct RecipeDetailRouteView: View {
         actionConnectivity: RecipeActionConnectivity,
         shoppingViewModel: ShoppingSurfaceViewModel,
         context: @escaping (Recipe) -> RecipeDetailContext,
+        inSaved: @escaping (Recipe) -> Bool? = { _ in nil },
         actionPlanner: @escaping @MainActor @Sendable (RecipeDetailScreenViewModel, RecipeDetailContext) -> RecipeActionsViewModel,
         spoonCookLogViewModel: @escaping @MainActor @Sendable (RecipeDetailScreenViewModel, RecipeDetailSpoonSummary) -> SpoonCookLogViewModel,
         spoonCookLogDraft: @escaping @MainActor @Sendable (RecipeDetailScreenViewModel) -> SpoonCookLogDraftState?,
@@ -167,6 +170,7 @@ struct RecipeDetailRouteView: View {
         self.actionConnectivity = actionConnectivity
         self.shoppingViewModel = shoppingViewModel
         self.context = context
+        self.inSaved = inSaved
         self.actionPlanner = actionPlanner
         self.spoonCookLogViewModel = spoonCookLogViewModel
         self.spoonCookLogDraft = spoonCookLogDraft
@@ -191,6 +195,7 @@ struct RecipeDetailRouteView: View {
             case .loaded(let viewModel):
                 RecipeDetailView(
                     viewModel: viewModel,
+                    inSaved: inSaved(viewModel.recipe),
                     actionConnectivity: actionConnectivity,
                     shoppingViewModel: shoppingViewModel,
                     actionPlanner: actionPlanner,
@@ -347,6 +352,8 @@ struct RecipeDetailView: View {
     private static let provenanceIconName = "link"
 
     let viewModel: RecipeDetailScreenViewModel
+    /// Whether the recipe is kept in Saved itself, or nil when it can't be (`NativeShellContentState.inSaved`).
+    var inSaved: Bool? = nil
     let actionConnectivity: RecipeActionConnectivity
     let shoppingViewModel: ShoppingSurfaceViewModel
     let actionPlanner: @MainActor @Sendable (RecipeDetailScreenViewModel, RecipeDetailContext) -> RecipeActionsViewModel
@@ -437,9 +444,12 @@ struct RecipeDetailView: View {
         .ouroFoldSheet(isPresented: $isCookbookSaveSheetPresented, closeLabel: nil) {
             NavigationStack {
                 KitchenTablePage {
+                    if let inSaved {
+                        savedRow(inSaved: inSaved)
+                    }
                     cookbookSave
                 }
-                .navigationTitle("Save to Cookbook")
+                .navigationTitle(inSaved == nil ? "Save to Cookbook" : "Save Recipe")
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
@@ -1087,14 +1097,15 @@ struct RecipeDetailView: View {
             Button {
                 isCookbookSaveSheetPresented = true
             } label: {
-                Label("Save", systemImage: "bookmark")
+                Label(isKept ? "Saved" : "Save", systemImage: isKept ? "bookmark.fill" : "bookmark")
                     .labelStyle(.iconOnly)
                     .font(utilityButtonFont)
                     .frame(width: utilityButtonSize, height: utilityButtonSize)
             }
             .recipeGlassCircle()
-            .accessibilityLabel("Save")
-            .accessibilityHint("Saves this recipe to a cookbook.")
+            .accessibilityLabel(isKept ? "Saved" : "Save")
+            .accessibilityHint(inSaved == nil ? "Saves this recipe to a cookbook." : "Keeps this recipe in Saved or in a cookbook.")
+            .accessibilityIdentifier("recipeDetail.save")
         }
         if hasAction(.addToShoppingList) {
             Button {
@@ -1387,47 +1398,63 @@ struct RecipeDetailView: View {
             .accessibilityLabel("Step \(section.stepNumber)")
     }
 
+    /// Saved, over the cookbooks, as on the website. A recipe can be in both.
+    private func savedRow(inSaved: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            saveRow(title: "Saved recipes", isSaved: inSaved, id: "recipeDetail.save.saved") {
+                runAction(.setInSaved(!inSaved, clientMutationID: clientMutationID(prefix: inSaved ? "remove-saved" : "keep-saved")))
+            }
+            Text("Only you see this. Add it to a cookbook too, if you like.")
+                .font(KitchenTableTheme.uiLabel)
+                .foregroundStyle(KitchenTableTheme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func saveRow(title: String, isSaved: Bool, id: String, change: @escaping () -> Void) -> some View {
+        HStack {
+            Label(title, systemImage: isSaved ? "checkmark.circle.fill" : "circle")
+                .font(KitchenTableTheme.bodyNote)
+                .foregroundStyle(isSaved ? KitchenTableTheme.herb : .secondary)
+
+            Spacer()
+
+            Button(action: change) {
+                Label(isSaved ? "Remove" : "Save", systemImage: isSaved ? "minus.circle" : "plus.circle")
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel(isSaved ? "Remove from \(title)" : "Save to \(title)")
+            .accessibilityIdentifier(id)
+        }
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(KitchenTableTheme.hairline.opacity(0.35))
+                .frame(height: 1)
+        }
+    }
+
+    /// Kept in Saved or in one of the cook's cookbooks.
+    private var isKept: Bool {
+        inSaved == true || viewModel.cookbookSave.availableCookbooks.contains { isCookbookSaved($0.id) }
+    }
+
     private var cookbookSave: some View {
         KitchenTableSection(title: "Save to Cookbook") {
             ForEach(viewModel.cookbookSave.availableCookbooks) { cookbook in
                 let isSaved = isCookbookSaved(cookbook.id)
-                HStack {
-                    Label(
-                        cookbook.title,
-                        systemImage: isSaved ? "checkmark.circle.fill" : "circle"
-                    )
-                    .font(KitchenTableTheme.bodyNote)
-                    .foregroundStyle(isSaved ? KitchenTableTheme.herb : .secondary)
-
-                    Spacer()
-
+                saveRow(title: cookbook.title, isSaved: isSaved, id: "recipeDetail.save.cookbook") {
                     if isSaved {
-                        Button {
-                            runAction(.removeFromCookbook(
-                                cookbookID: cookbook.id,
-                                clientMutationID: clientMutationID(prefix: "remove-cookbook")
-                            ))
-                        } label: {
-                            Label("Remove", systemImage: "minus.circle")
-                        }
-                        .buttonStyle(.bordered)
+                        runAction(.removeFromCookbook(
+                            cookbookID: cookbook.id,
+                            clientMutationID: clientMutationID(prefix: "remove-cookbook")
+                        ))
                     } else {
-                        Button {
-                            runAction(.saveToCookbook(
-                                cookbookID: cookbook.id,
-                                clientMutationID: clientMutationID(prefix: "save-cookbook")
-                            ))
-                        } label: {
-                            Label("Save", systemImage: "plus.circle")
-                        }
-                        .buttonStyle(.bordered)
+                        runAction(.saveToCookbook(
+                            cookbookID: cookbook.id,
+                            clientMutationID: clientMutationID(prefix: "save-cookbook")
+                        ))
                     }
-                }
-                .padding(.vertical, 6)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(KitchenTableTheme.hairline.opacity(0.35))
-                        .frame(height: 1)
                 }
             }
 
@@ -1805,7 +1832,7 @@ struct RecipeDetailView: View {
             nextIDs.insert(cookbookID)
         case .removeFromCookbook(let cookbookID, _):
             nextIDs.remove(cookbookID)
-        case .fork, .deleteRecipe:
+        case .fork, .deleteRecipe, .setInSaved:
             break
         }
         localSavedCookbookIDs = nextIDs
@@ -1813,6 +1840,10 @@ struct RecipeDetailView: View {
 
     private func successMessage(for action: RecipeAction) -> String {
         switch action {
+        case .setInSaved(true, _):
+            "Saved"
+        case .setInSaved(false, _):
+            "Removed from Saved"
         case .saveToCookbook:
             "Saved to cookbook"
         case .removeFromCookbook:
@@ -1828,7 +1859,7 @@ struct RecipeDetailView: View {
         switch action {
         case .fork, .deleteRecipe:
             true
-        case .saveToCookbook, .removeFromCookbook:
+        case .setInSaved, .saveToCookbook, .removeFromCookbook:
             false
         }
     }
@@ -2529,6 +2560,7 @@ private extension RecipeAction {
         case .fork(let clientMutationID, _),
              .saveToCookbook(_, let clientMutationID),
              .removeFromCookbook(_, let clientMutationID),
+             .setInSaved(_, let clientMutationID),
              .deleteRecipe(let clientMutationID, _):
             clientMutationID
         }

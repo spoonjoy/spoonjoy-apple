@@ -12,6 +12,8 @@ public struct SpoonjoyReinsFixtures: Sendable {
     public var apiTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
     /// Settings' surface fetch (`NativeLiveAppStoreDependencies.settingsSurfaceFetch`).
     public var settingsSurfaceFetch: NativeSettingsSurfaceFetchOperation?
+    /// The cook's Saved (`NativeLiveAppStoreDependencies.savedRecipesFetch`); nil keeps to what the cookbooks hold.
+    public var savedRecipesFetch: NativeSavedRecipesFetchOperation?
     /// Cook mode: how step alarms are set, what the mic hears, and the screen it runs on (`SpoonjoyReinsCookFixtures`).
     public var cook = SpoonjoyReinsCookFixtures()
     /// Cook sessions (`NativeLiveAppStoreDependencies.cookSessionClient`); nil is the production URLSession one.

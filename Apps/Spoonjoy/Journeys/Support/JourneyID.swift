@@ -139,6 +139,9 @@ enum JourneyID {
     /// The recipe detail page's More menu, in the bar over the photo.
     static let recipeDetailActions = "recipeDetail.actions"
     static let recipeDetailRemindersSend = "recipeDetail.remindersSend"
+    /// The recipe page's Save button, and its sheet's button that keeps the recipe in Saved or takes it out.
+    static let recipeDetailSave = "recipeDetail.save"
+    static let recipeDetailSaveInSaved = "recipeDetail.save.saved"
     /// The success or error line under the recipe's actions.
     static let recipeDetailStatus = "recipeDetail.status"
 
