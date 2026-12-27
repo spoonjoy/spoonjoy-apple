@@ -44,8 +44,9 @@ public struct RecipeSaveFailure: Equatable, Sendable {
     public let title: String
     public let message: String
 
-    /// Nil for an action the Save sheet doesn't offer. `reason` is why it can't be done, when that is known.
-    public init?(_ action: RecipeAction, reason: String? = nil) {
+    /// Nil for an action the Save sheet doesn't offer. `reason` is why it can't be done, when that is
+    /// known; otherwise `error` says whether trying again can help.
+    public init?(_ action: RecipeAction, reason: String? = nil, error: (any Error)? = nil) {
         switch action {
         case .setInSaved(let keep, _):
             row = .saved
@@ -59,7 +60,9 @@ public struct RecipeSaveFailure: Equatable, Sendable {
         case .fork, .deleteRecipe:
             return nil
         }
-        message = reason ?? "Try again in a moment."
+        let isGone = (error as? APITransportError)?.statusCode == 404
+        let gone = row == .saved ? "The recipe was deleted or is no longer shared with you." : "The recipe or the cookbook is no longer there."
+        message = reason ?? (isGone ? gone : "Try again in a moment.")
     }
 }
 
