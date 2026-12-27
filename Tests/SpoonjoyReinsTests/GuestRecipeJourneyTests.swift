@@ -18,7 +18,7 @@ struct GuestRecipeJourneyTests {
         .init(other, "Journey Guest Bread", steps: [.init("step_mix", "Mix the dough.")]),
     ])
     static let link = URL(string: "https://spoonjoy.app/recipes/\(recipe)")!
-    static let cookLink = URL(string: "https://spoonjoy.app/recipes/\(recipe)/cook")!
+    static let cookLink = URL(string: "https://spoonjoy.app/recipes/\(recipe)#cook")!
     static let page: ReinsValue = .string(AppRoute.recipeDetail(id: recipe, presentation: .detail).stateIdentifier)
 
     private struct Guest {
@@ -26,10 +26,12 @@ struct GuestRecipeJourneyTests {
         let api: SpoonjoyFakeAPI
     }
 
-    /// The app with nobody signed in. Signing in on the sign-in screen signs in to the fixture kitchen's account.
-    private func launch(_ kitchen: SpoonjoyJourneyKitchen = kitchen) async throws -> Guest {
+    /// The app with nobody signed in. Signing in on the sign-in screen signs in to the fixture kitchen's account; its sync
+    /// is off unless `syncs`, which Sign Out needs.
+    private func launch(_ kitchen: SpoonjoyJourneyKitchen = kitchen, syncs: Bool = false) async throws -> Guest {
         let api = SpoonjoyFakeAPI(recipes: try kitchen.recipeValues())
-        var fixtures = SpoonjoyReinsFixtures(vault: .signedOut(), restoresPages: true)
+        var fixtures = syncs ? SpoonjoyReinsFixtures.online(vault: .signedOut()) : SpoonjoyReinsFixtures(vault: .signedOut())
+        fixtures.restoresPages = true
         fixtures.catalogTransport = URLSessionAPITransport(session: api)
         fixtures.cookSessionClient = { _ in SpoonjoyOffCookSessionClient() }
         fixtures.signInSession = try await FixtureTokenVault.signedIn().loadSession()
@@ -127,6 +129,41 @@ struct GuestRecipeJourneyTests {
             #expect(checked(app.screen) == ["ing_onion"])
             #expect(app.screen.state["timers"]?.arrayValue?.count == 1, "the running timer went with the cook")
             try await app.journey.do("startCooking", until: { $0.focus == "cook" && $0.state["step"] == "Step 2 of 2" })
+        }
+    }
+
+    /// Settings' Sign In opens sign-in, whatever Settings was opened over, and a sign-in there keeps the page and its cook.
+    /// The Mac's Command-comma opens Settings from any page.
+    @Test func testSettingsSignsInFromTheSignInPageARecipeOpened() async throws {
+        try await headless {
+            let app = try await launch().app
+            try await openRecipe(app)
+            try await app.journey.do("signIn", until: { $0.focus == "signIn" })
+            try await app.journey.do("openSettings", until: { $0.focus == "settings" })
+            try await app.journey.do("signIn", until: { $0.focus == "signIn" })
+            try await app.journey.do("signIn", until: { $0.focus == "recipe" && !$0.actionNames.contains("signIn") })
+        }
+    }
+
+    @Test func testSettingsOpenedOverARecipeOrItsCookSignsIn() async throws {
+        try await headless {
+            let app = try await launch().app
+            try await openRecipe(app)
+            app.shell.navigate(to: .settings)
+            try await app.journey.expect("settings")
+            try await app.journey.do("signIn", until: { $0.focus == "signIn" })
+            try await app.journey.do("goBack", until: { $0.focus == "recipe" })
+
+            try await cookHalfway(app)
+            app.shell.navigate(to: .settings)
+            try await app.journey.expect("settings")
+            try await app.journey.do("closeSettings", until: { $0.focus == "cook" })
+            app.shell.navigate(to: .settings)
+            try await app.journey.expect("settings")
+            try await app.journey.do("signIn", until: { $0.focus == "signIn" })
+            try await app.journey.do("signIn", until: { $0.focus == "cook" && $0.state["step"] == "Step 2 of 2" })
+            #expect(app.shell.content.trustedAccountID == SpoonjoyFixtureKitchen.accountID)
+            #expect(app.shell.content.cookProgress(for: Self.recipe)?.checkedIngredientIDs == ["ing_onion"])
         }
     }
 
@@ -266,7 +303,7 @@ struct GuestRecipeJourneyTests {
     /// The account set a timer on the step and signed out, so its alarm still runs; then a guest timed the same step.
     @Test func testAStepTheAccountAlreadyTimesKeepsThatOneTimer() async throws {
         try await headless {
-            let app = try await launch().app
+            let app = try await launch(syncs: true).app
             try await app.journey.expect("signIn")
             try await app.journey.do("signIn", until: { $0.focus == "kitchen" })
             app.shell.openLink(Self.cookLink)
@@ -299,7 +336,7 @@ struct GuestRecipeJourneyTests {
 
     @Test func testSigningOutClearsAGuestsCooks() async throws {
         try await headless {
-            let app = try await launch().app
+            let app = try await launch(syncs: true).app
             try await openRecipe(app)
             try await cookHalfway(app)
             try await app.journey.do("goBack", until: { $0.focus == "recipe" })
@@ -320,6 +357,7 @@ struct GuestRecipeJourneyTests {
             // Read once, then made private: the saved copy goes too.
             try await openRecipe(app)
             await guest.api.hide(Self.recipe)
+            try await app.journey.do("goBack", until: { $0.focus == "signIn" })
             app.shell.openLink(Self.link)
             try await app.journey.expect("notFound", describing: "the recipe is no longer public")
             #expect(app.screen.state["message"] == "We couldn't find this recipe.")
