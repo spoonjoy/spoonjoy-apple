@@ -457,17 +457,21 @@ struct NativeRecipeEditTests {
         return (result, bodies)
     }
 
-    @Test("a turned-down edit nobody else touched is sent again once, on the current version")
-    func transportResendsCleanEdit() async throws {
+    @Test("a turned-down edit nobody else touched is to be sent again, on the current version")
+    func transportRebasesCleanEdit() async throws {
         let (result, bodies) = try await Self.send(
             Self.edit(title: "Better Soup"),
-            responses: [try Self.conflictResponse(title: "Soup", description: "Changed on the web."), try Self.response(200, Self.accepted)]
+            responses: [try Self.conflictResponse(title: "Soup", description: "Changed on the web.")]
         )
-        #expect(result == .success(serverRevision: nil))
-        #expect(bodies == [
-            ["clientMutationId": "cm_edit", "title": "Better Soup", "expectedUpdatedAt": Self.baseUpdatedAt],
-            ["clientMutationId": "cm_edit", "title": "Better Soup", "expectedUpdatedAt": Self.serverUpdatedAt]
-        ])
+        #expect(result == .retry(
+            afterSeconds: NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: 0),
+            message: NativeRecipeEditConflict.message,
+            rebased: NativeRecipeEdit(
+                changes: [NativeRecipeFieldChange(field: .title, value: "Better Soup", base: NativeRecipeFieldBase("Soup"))],
+                expectedUpdatedAt: Self.serverUpdatedAt
+            )
+        ))
+        #expect(bodies == [["clientMutationId": "cm_edit", "title": "Better Soup", "expectedUpdatedAt": Self.baseUpdatedAt]])
     }
 
     @Test("a turned-down edit to a field changed elsewhere is held with both versions")
@@ -490,35 +494,6 @@ struct NativeRecipeEditTests {
         let (result, bodies) = try await Self.send(Self.edit(title: "My Soup"), responses: [try Self.conflictResponse(title: "My Soup")])
         #expect(result == .success(serverRevision: .updatedAt(Self.serverUpdatedAt)))
         #expect(bodies.count == 1)
-    }
-
-    @Test("a recipe that changes again between the two requests is compared again on the next sync, never overwritten")
-    func transportStopsAfterOneResend() async throws {
-        let (retry, retryBodies) = try await Self.send(
-            Self.edit(title: "My Soup"),
-            responses: [try Self.conflictResponse(title: "Soup"), try Self.conflictResponse(title: "Soup", updatedAt: "2026-10-01T09:30:00.000Z")]
-        )
-        #expect(retry == .retry(afterSeconds: NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: 0), message: NativeRecipeEditConflict.message))
-        #expect(retryBodies.count == 2)
-
-        let (held, _) = try await Self.send(
-            Self.edit(title: "My Soup"),
-            responses: [try Self.conflictResponse(title: "Soup"), try Self.conflictResponse(title: "Their Soup", updatedAt: "2026-10-01T09:30:00.000Z")]
-        )
-        guard case .conflict(.recipeEdit(let conflict), .updatedAt("2026-10-01T09:30:00.000Z"), _) = held else {
-            Issue.record("Expected a held conflict; got \(held)")
-            return
-        }
-        #expect(conflict.fields == [NativeRecipeEditConflict.Field(field: .title, mine: "My Soup", theirs: "Their Soup")])
-
-        let (rejected, _) = try await Self.send(
-            Self.edit(title: "My Soup"),
-            responses: [
-                try Self.conflictResponse(title: "Soup"),
-                try Self.response(400, ["ok": false, "requestId": "req_bad", "error": ["code": "validation_error", "message": "Title is taken.", "status": 400]])
-            ]
-        )
-        #expect(rejected == .conflict(kind: .validation, serverRevision: nil, message: "Title is taken."))
     }
 
     @Test("a 409 that is not a readable edit conflict is held like any turned-down change")
