@@ -90,6 +90,11 @@ struct CookCanvasTests {
 
 @Suite("Kitchen type scaled for a large canvas")
 struct KitchenTypeScaledTests {
+    /// Before every test, because other suites register the fonts while these run (#748).
+    init() {
+        #expect(KitchenFontFiles.register(KitchenFontFilesTests.bundledURLs).isEmpty)
+    }
+
     @Test func aScaleOfOneIsTheRolesOwnFont() {
         #expect(KitchenTypeRole.cookStep.font(scaledBy: 1) == KitchenTypeRole.cookStep.font)
     }
