@@ -55,6 +55,11 @@ public struct Household: Codable, Equatable, Identifiable, Sendable {
         public fileprivate(set) var checked: Bool
         /// The username of whoever added it. Nil once their account is gone, and until the server has an item added here.
         public let addedBy: String?
+
+        /// Whether it goes by the id it has here, as one an add was already matched to does.
+        fileprivate var isUnnamed: Bool {
+            id.hasPrefix(NativeQueuedMutation.localHouseholdItemPrefix)
+        }
     }
 
     public let id: String
@@ -179,7 +184,7 @@ public struct Households: Codable, Equatable, Sendable {
         let named = Set(serverIDs.values)
         return changingItems(of: add) { items in
             let index = items.firstIndex { item in
-                itemsBeforeUnanswered?.contains(item.id) == false && !named.contains(item.id) && add.action == .add(text: item.text)
+                itemsBeforeUnanswered?.contains(item.id) == false && !named.contains(item.id) && !item.isUnnamed && add.action == .add(text: item.text)
             }
             if let index {
                 let item = items[index]
