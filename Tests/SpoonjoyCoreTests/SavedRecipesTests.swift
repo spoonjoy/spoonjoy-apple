@@ -96,4 +96,26 @@ struct SavedRecipesTests {
         let restored = try JSONDecoder().decode(NativeMutationQueue.self, from: JSONEncoder().encode(queue))
         #expect(Self.list(try Self.saved([]).applying(restored.mutations)) == ["cake true "])
     }
+
+    @Test("a cookbook add that doesn't carry its recipe finds it on the device")
+    func knownRecipe() throws {
+        let toast = Recipe(
+            id: "toast", title: "Toast", description: nil, servings: nil,
+            chef: ChefSummary(id: "chef_ari", username: "ari"), coverImageURL: nil, coverProvenanceLabel: nil, coverSourceType: nil, coverVariant: nil,
+            href: "/recipes/toast", canonicalURL: URL(string: "https://spoonjoy.app/recipes/toast")!,
+            attribution: try Self.summary("toast").attribution, createdAt: Self.at, updatedAt: Self.at, steps: [], cookbooks: []
+        )
+        let add = NativeQueuedMutation.cookbookAddRecipe(cookbookID: "winter", recipeID: "toast", clientMutationID: "a", createdAt: Self.at)
+        #expect(Self.list(try Self.saved([("soup", true, [])]).applying([add], known: [toast])) == ["toast false winter", "soup true "])
+    }
+
+    @MainActor
+    @Test("a list that has grown past its first page reloads whole")
+    func reloadsEveryRecipe() async throws {
+        let rows = try (1...60).map { try Self.summary("recipe\($0)") }
+        let page = RecipeCatalogPage(query: nil, limit: 60, cursor: nil, nextCursor: nil, hasMore: false, rows: rows, source: .cache(serverRevision: nil, lastValidatedAt: Date()))
+        let viewModel = RecipeCatalogViewModel(page: page)
+        try await viewModel.load(query: nil)
+        #expect(viewModel.state.rows.count == 60)
+    }
 }
