@@ -76,11 +76,14 @@ struct CookTimerClockTests {
         // An alarm goes off a moment before the end the clock recorded for it.
         clock.retain(activeAlarmIDs: [], now: Self.t0.addingTimeInterval(59))
         #expect(clock.records.isEmpty)
-        #expect(clock.cookStarts == [Self.a.uuidString: Self.cook("rang")])
+        #expect(clock.cookStarts.keys.sorted() == [Self.a.uuidString])
+        #expect(clock.cookStarts[Self.a.uuidString]?.recipeID == "rang")
+        #expect(clock.cookStarts[Self.a.uuidString]?.rangAt == Self.t0.addingTimeInterval(60))
 
         // Ending a timer the clock no longer has changes nothing.
+        let ended = clock
         clock.end(alarmID: Self.a, now: Self.t0)
-        #expect(clock.cookStarts == [Self.a.uuidString: Self.cook("rang")])
+        #expect(clock == ended)
     }
 
     @Test func aStartedCookIsForgottenOnceTheKitchenWouldDropIt() {

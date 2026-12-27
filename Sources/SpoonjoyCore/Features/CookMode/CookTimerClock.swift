@@ -25,6 +25,8 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         /// The `startedAt` of the cook's progress, so a timer never counts towards the recipe's next cook.
         public let cook: String
         public let at: Date
+        /// When the timer ran to its end; nil while it runs.
+        public fileprivate(set) var rangAt: Date?
 
         public init(owner: String, recipeID: String, cook: String, at: Date) {
             self.owner = owner
@@ -74,6 +76,8 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         }
         if record.pausedRemaining != nil || record.endsAt > now.addingTimeInterval(Self.endAllowance) {
             cookStarts[alarmID.uuidString] = nil
+        } else {
+            cookStarts[alarmID.uuidString]?.rangAt = record.endsAt
         }
     }
 
@@ -90,6 +94,14 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
             return
         }
         records[alarmID.uuidString] = Record(duration: record.duration, endsAt: now.addingTimeInterval(remaining), pausedRemaining: nil)
+    }
+
+    /// When a timer rings, or rang. A paused one would ring its remaining time after `now`.
+    func ringsAt(alarmID: String, now: Date) -> Date? {
+        guard let record = records[alarmID] else {
+            return cookStarts[alarmID]?.rangAt
+        }
+        return record.pausedRemaining.map(now.addingTimeInterval) ?? record.endsAt
     }
 
     /// The timers still running at `now`: paused ones, and those that have not reached their end. An in-app timer (the
