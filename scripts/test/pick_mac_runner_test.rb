@@ -48,9 +48,9 @@ class PickMacRunnerTest < Minitest::Test
   def test_the_swift_jobs_use_the_local_mac_only_when_picked
     SWIFT_JOBS.each do |id|
       job = native.fetch("jobs").fetch(id)
-      assert_equal "${{ needs.mac-runner.outputs.swift == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}", job.fetch("runs-on"), id
-      assert_equal "mac-runner", job.fetch("needs"), id
-      assert_equal "${{ !cancelled() }}", job.fetch("if"), "#{id} runs even when Mac runner fails"
+      assert_equal "${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}", job.fetch("runs-on"), id
+      assert_equal "swift-runner", job.fetch("needs"), id
+      assert_equal "${{ !cancelled() }}", job.fetch("if"), "#{id} runs even when Swift runner fails"
       ruby = job.fetch("steps").find { |step| step["uses"].to_s.start_with?("ruby/setup-ruby@") }
       assert_equal "runner.environment == 'github-hosted'", ruby["if"], id if ruby
     end
@@ -68,11 +68,20 @@ class PickMacRunnerTest < Minitest::Test
 
   # A skipped job skips every job downstream whose if has no status function, and TestFlight needs the
   # release note behind App bundle.
-  def test_the_mac_runner_job_never_skips
-    job = native.fetch("jobs").fetch("mac-runner")
-    refute job.key?("if"), "Mac runner must not skip, or the release note TestFlight needs skips with it"
-    assert_equal "ubuntu-24.04", job.fetch("runs-on")
-    assert_equal true, job.fetch("steps").last.fetch("continue-on-error"), "a failed pick falls back to hosted"
+  def test_the_jobs_that_pick_never_skip
+    { "mac-runner" => "", "swift-runner" => " swift" }.each do |id, argument|
+      job = native.fetch("jobs").fetch(id)
+      refute job.key?("if"), "#{id} must not skip, or the release note TestFlight needs skips with it"
+      assert_equal "ubuntu-24.04", job.fetch("runs-on")
+      assert_equal true, job.fetch("steps").last.fetch("continue-on-error"), "a failed pick falls back to hosted"
+      assert_equal "ruby scripts/pick-mac-runner.rb#{argument}", job.fetch("steps").last.fetch("run")
+    end
+  end
+
+  # rerun-unplaced-mac-jobs.rb reruns Mac runner to move a stuck App bundle, which reruns every job that needs it.
+  def test_only_app_bundle_needs_the_mac_runner_job
+    needing = native.fetch("jobs").select { |_, job| Array(job["needs"]).include?("mac-runner") }.keys
+    assert_equal ["app-bundle"], needing
   end
 
   def test_app_bundle_keeps_derived_data_in_runner_temp
@@ -190,9 +199,9 @@ class PickMacRunnerTest < Minitest::Test
         env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
                 "GITHUB_OUTPUT" => File.join(dir, "out"), "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} #{state} 40 5" }
         PickMacRunner.stub(:active_local_runs, ahead) do
-          PickMacRunner.stub(:attempt_started, nil) { PickMacRunner.main(env, out: StringIO.new) }
+          PickMacRunner.stub(:attempt_started, nil) { PickMacRunner.main(env, out: StringIO.new, swift: true) }
         end
-        assert_equal "swift=#{expected}", File.readlines(env["GITHUB_OUTPUT"], chomp: true).last, [event, ahead, state].inspect
+        assert_equal "mac=#{expected}", File.readlines(env["GITHUB_OUTPUT"], chomp: true).last, [event, ahead, state].inspect
       end
     end
   end
@@ -211,13 +220,14 @@ class PickMacRunnerTest < Minitest::Test
       SH
       File.chmod(0o755, File.join(dir, "gh"))
       path = ENV.fetch("PATH")
-      count = lambda do |reply|
+      count = lambda do |reply, own_run: nil|
         ENV.update("PATH" => "#{dir}:#{path}", "REPLY_2" => reply)
-        PickMacRunner.active_local_runs("o/r")
+        PickMacRunner.active_local_runs("o/r", own_run)
       ensure
         ENV.update("PATH" => path, "REPLY_2" => nil)
       end
       assert_equal 1, count.("Not Found (HTTP 404)"), "one run, though two of its jobs are there"
+      assert_equal 0, count.("Not Found (HTTP 404)", own_run: "1"), "a run is not ahead of itself"
       assert_raises(RuntimeError) { count.("Server Error (HTTP 502)") }
     end
   end
@@ -266,7 +276,7 @@ class PickMacRunnerTest < Minitest::Test
       output = File.join(dir, "out")
       env = { "GITHUB_EVENT_NAME" => "pull_request", "GITHUB_REF" => "refs/pull/1/merge", "GITHUB_OUTPUT" => output }
       assert_equal "hosted", PickMacRunner.main(env, out: StringIO.new)
-      assert_equal "mac=hosted\nswift=hosted\n", File.read(output)
+      assert_equal "mac=hosted\n", File.read(output)
     end
   end
 end

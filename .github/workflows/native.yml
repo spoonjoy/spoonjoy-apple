@@ -153,9 +153,9 @@ jobs:
   swift-tests:
     # One job runs the whole suite once, with coverage. It is the required "Swift tests" check.
     name: Swift tests
-    needs: mac-runner
+    needs: swift-runner
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.mac-runner.outputs.swift == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
+    runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -183,9 +183,9 @@ jobs:
     # The Journeys suite's behaviour, headless: Ouro Reins drives the shell over journey kitchens with every request
     # refused (ReinsNetworkGuard), so no simulator, QA server or account is involved. It is the required "Reins journeys" check.
     name: Reins journeys
-    needs: mac-runner
+    needs: swift-runner
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.mac-runner.outputs.swift == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
+    runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -222,9 +222,9 @@ jobs:
 
   native-scenario-verifier:
     name: Native scenario verifier
-    needs: mac-runner
+    needs: swift-runner
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.mac-runner.outputs.swift == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
+    runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -236,6 +236,12 @@ jobs:
           ruby-version: '3.3'
           bundler-cache: true
       - uses: ./.github/actions/select-swift-toolchain
+      - name: Install the gems on the local Mac, apart from its own
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -euo pipefail
+          echo "BUNDLE_PATH=$RUNNER_TEMP/bundle" >> "$GITHUB_ENV"
+          BUNDLE_PATH="$RUNNER_TEMP/bundle" bundle install --quiet
       - name: Check native project and surface contracts
         # These read the Xcode project with plutil, sips and sw_vers, so they stay on macOS.
         run: |
@@ -257,7 +263,7 @@ jobs:
           ruby scripts/fail-on-warning.rb --log "$scenario_log"
 
   mac-runner:
-    # Picks where App bundle and the Swift jobs run (see the note at the top). It never skips: a skipped job skips every job downstream
+    # Picks where App bundle runs (see the note at the top). It never skips: a skipped job skips every job downstream
     # whose if has no status function, and TestFlight needs the release note behind App bundle.
     name: Mac runner
     runs-on: ubuntu-24.04
@@ -267,7 +273,6 @@ jobs:
       contents: read
     outputs:
       mac: ${{ steps.pick.outputs.mac }}
-      swift: ${{ steps.pick.outputs.swift }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -282,6 +287,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SPOONJOY_LOCAL_MAC: ${{ vars.SPOONJOY_LOCAL_MAC }}
         run: ruby scripts/pick-mac-runner.rb
+
+  swift-runner:
+    # Picks where the three Swift jobs run. It is apart from Mac runner because rerunning Mac runner, to pick again for a
+    # stuck App bundle, reruns every job that needs it (scripts/rerun-unplaced-mac-jobs.rb). It never skips either.
+    name: Swift runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      mac: ${{ steps.pick.outputs.mac }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/pick-mac-runner.rb
+          sparse-checkout-cone-mode: false
+      - name: Pick the local Mac or a hosted runner
+        id: pick
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPOONJOY_LOCAL_MAC: ${{ vars.SPOONJOY_LOCAL_MAC }}
+        run: ruby scripts/pick-mac-runner.rb swift
 
   app-bundle:
     name: App bundle
@@ -316,7 +346,7 @@ jobs:
           /opt/homebrew/opt/ruby@3.3/bin/ruby -e 'abort "Ruby #{RUBY_VERSION} is not 3.3" unless RUBY_VERSION.start_with?("3.3.")'
       - uses: ./.github/actions/select-xcode
       # Every xcodebuild here uses $RUNNER_TEMP/DerivedData, which the runner empties after each job, so the local
-      # Mac keeps no build products and never shares DerivedData with other work on it.
+      # Mac keeps no DerivedData and never shares DerivedData with other work on it.
       - name: Build iOS and macOS app bundles
         run: |
           set -euo pipefail
