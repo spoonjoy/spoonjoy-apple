@@ -154,8 +154,15 @@ extension SpoonjoyReinsShell: ReinsDrivable {
             return ReinsNode("spoonjoy", state: shellState, child: ReinsNode("sheet", state: ["sheet": .string(sheet.name)], child: sheetNode(sheet)))
         }
         // Signed out, every page but Settings is the sign-in screen (SpoonjoyRootView.signedOutContent).
-        if store.bootstrapState.shellPresentation(isShowingSettings: navigation.route == .settings) == .signedOut {
+        switch store.bootstrapState.shellPresentation(isShowingSettings: navigation.route == .settings) {
+        case .signedOut:
             return ReinsNode("spoonjoy", state: shellState, child: navigation.route == .settings ? standaloneSettingsNode : signedOutNode)
+        case .settingsAfterSyncFailure:
+            return ReinsNode("spoonjoy", state: shellState, child: standaloneSettingsNode)
+        case .syncFailed(let message):
+            return ReinsNode("spoonjoy", state: shellState, child: syncFailedNode(message))
+        case .kitchen, .restoring:
+            break
         }
         guard let cover = compactTabs.fullScreenRoute, case .recipeDetail(let id, .cook) = cover, let recipe = content.recipe(id: id) else {
             return ReinsNode("spoonjoy", state: shellState, child: tabbed)
