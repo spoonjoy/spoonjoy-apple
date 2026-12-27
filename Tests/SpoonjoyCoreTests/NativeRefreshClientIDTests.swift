@@ -888,9 +888,10 @@ struct NativeRefreshClientIDTests {
         // before the new one.
         let old = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.productionURL)
         let new = Self.repository(vault: vault, chosen: chosen, serverBaseURL: Self.qaURL) { () async throws in
+            let clientIDBefore = try await vault.loadClientID()
             await #expect(throws: TokenRefreshError.missingSession) { try await Self.signIn(way, to: old) }
             #expect(try await vault.loadSession() == nil)
-            #expect(try await vault.loadClientID() != "cm_native_production")
+            #expect(try await vault.loadClientID() == clientIDBefore)
         }
         if way == .browser { _ = try await Self.startBrowserSignIn(old) }
         #expect(try await old.restoreState() == .signedOut)
@@ -987,7 +988,7 @@ struct NativeRefreshClientIDTests {
         #expect(try await vault.loadClientID() == nil)
     }
 
-    @Test("Siri's sign-out tells only the server that issued the session, and never clears one from a server chosen meanwhile")
+    @Test("signing out tells only the server that issued the session, and never clears one from a server chosen meanwhile")
     func signOutStaysOnItsOwnServer() async throws {
         let (leftover, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
         let sent = ClientIDLog()
@@ -1011,6 +1012,77 @@ struct NativeRefreshClientIDTests {
         try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
         try await slow.signOut { _, _ in throw URLError(.notConnectedToInternet) }
         #expect(try await vault.loadSession() == nil)
+    }
+
+    @Test("once another server is chosen, late work for the old one changes nothing saved", arguments: [nil, RefreshLock()])
+    func lateWorkForTheOldServerSavesNothing(lock: RefreshLock?) async throws {
+        let vault = InMemoryTokenVault()
+        let saved = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old")
+        try await vault.saveSession(saved)
+        let chosen = ChosenServer(Self.productionURL)
+        let old = RefreshCoordinator(
+            vault: vault,
+            refresh: { _, _ in
+                chosen.choose(Self.qaURL)
+                return Self.response()
+            },
+            serverBaseURL: Self.productionURL,
+            isChosenServer: { chosen.isChosen(Self.productionURL) },
+            refreshLock: lock
+        )
+
+        // A sign-in to the new server could be saved at any moment now, so nothing may be written or cleared.
+        #expect(try await old.validSession(at: Self.now).accessToken == "sj_access_new")
+        #expect(try await vault.loadSession() == saved)
+        try await old.signOut { _, _ in }
+        #expect(try await vault.loadSession() == saved)
+    }
+
+    @Test("a refresh in one window doesn't bring back a session that Siri or another window signed out", arguments: [nil, RefreshLock()])
+    func lateRefreshLeavesTheAccountSignedOut(lock: RefreshLock?) async throws {
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        let window = RefreshCoordinator(
+            vault: vault,
+            refresh: { _, _ in
+                try await RefreshCoordinator(vault: vault, refresh: { _, _ in Self.response() }).signOut { _, _ in }
+                return Self.response()
+            },
+            refreshLock: lock
+        )
+        await #expect(throws: TokenRefreshError.missingSession) { try await window.validSession(at: Self.now) }
+        #expect(try await vault.loadSession() == nil)
+    }
+
+    @Test("a refresh in one window doesn't replace a sign-in made in another meanwhile")
+    func lateRefreshLeavesANewSignIn() async throws {
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in")
+        let window = RefreshCoordinator(vault: vault, refresh: { _, _ in
+            try await vault.saveSession(signedIn)
+            return Self.response()
+        })
+        _ = try await window.validSession(at: Self.now)
+        #expect(try await vault.loadSession() == signedIn)
+    }
+
+    @Test("a refreshed session is saved when the vault can't say what it holds")
+    func refreshIsSavedWhenTheVaultCannotBeRead() async throws {
+        let inner = InMemoryTokenVault()
+        try await inner.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        // Unless the person has moved to another server.
+        for isChosen in [false, true] {
+            let vault = FailingReadVault(inner)
+            let coordinator = RefreshCoordinator(vault: vault, refresh: { _, _ in
+                await vault.failReads()
+                return Self.response()
+            }, isChosenServer: { isChosen })
+            _ = try await coordinator.validSession(at: Self.now)
+            if !isChosen { #expect(try await inner.loadSession()?.refreshToken == "sj_refresh_old") }
+        }
+        // The server has already used up the old token, so dropping the new one would end the session.
+        #expect(try await inner.loadSession()?.refreshToken == "sj_refresh_new")
     }
 
     @Test("adopting a session another process stored never writes to the vault")
@@ -1178,6 +1250,24 @@ private actor SaveCountingVault: TokenVault {
 private actor CallCounter {
     private(set) var count = 0
     func bump() { count += 1 }
+}
+
+private actor FailingReadVault: TokenVault {
+    private let inner: InMemoryTokenVault
+    private var failsReads = false
+
+    init(_ inner: InMemoryTokenVault) { self.inner = inner }
+
+    func failReads() { failsReads = true }
+    func loadClientID() async throws -> String? { try await inner.loadClientID() }
+    func saveClientID(_ clientID: String) async throws { try await inner.saveClientID(clientID) }
+    func clearClientID() async throws { try await inner.clearClientID() }
+    func loadSession() async throws -> AuthSession? {
+        if failsReads { throw CocoaError(.fileReadNoPermission) }
+        return try await inner.loadSession()
+    }
+    func saveSession(_ session: AuthSession) async throws { try await inner.saveSession(session) }
+    func clearSession() async throws { try await inner.clearSession() }
 }
 
 private actor ClientIDLog {
