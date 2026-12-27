@@ -20,6 +20,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
 
         let first = try viewModel(visible).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -101,6 +103,8 @@ struct ShoppingMutationCoordinatorTests {
             recordShoppingList: { visible = $0 },
             recordFeedback: { feedback = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let first = try viewModel(visible).plan(.setItemChecked(
             itemID: "item_lemons",
             checked: true,
@@ -158,6 +162,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let add = try viewModel(baseline).plan(.addItem(
             name: "mint",
             quantity: 1,
@@ -260,6 +266,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { visible },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let staleViewModel = viewModel(baseline)
         let first = try staleViewModel.plan(.setItemChecked(
             itemID: "item_lemons",
@@ -314,6 +322,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let first = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
             checked: true,
@@ -392,6 +402,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { visible },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let staleViewModel = viewModel(baseline)
         let add = try staleViewModel.plan(.addItem(
             name: "sage",
@@ -442,6 +454,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { _ in }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let first = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
             checked: true,
@@ -560,6 +574,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { _ in }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let plan = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
             checked: true,
@@ -1392,6 +1408,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
 
         #expect(try await coordinator.submit(first) == .recovering)
         #expect(try await coordinator.submit(second) == .recovering)
@@ -1834,6 +1852,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
 
         #expect(try await coordinator.submit(add) == .recovering)
         let check = try viewModel(visible).plan(.setItemChecked(itemID: localMint.id, checked: true, clientMutationID: "cm_dependency_check"))
@@ -1895,6 +1915,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
 
         #expect(try await coordinator.submit(restore) == .recovering)
         let check = try viewModel(visible).plan(.setItemChecked(itemID: restoredID, checked: true, clientMutationID: "cm_restore_deleted_check"))
@@ -1942,6 +1964,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
 
         #expect(try await coordinator.submit(restore) == .recovering)
         let finalCheck = try viewModel(visible).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_restore_checked_final"))
@@ -1966,6 +1990,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let restore = try viewModel(baseline).plan(.addItem(name: "basil", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: "herb", clientMutationID: "cm_reject_restored_basil"))
         let restoreTask = Task { try await coordinator.submit(restore) }
         await gate.waitUntilEntered(count: 1)
@@ -2010,6 +2036,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             recordShoppingList: { _ in }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
 
         #expect(try await coordinator.submit(add) == .recovering)
         let check = try viewModel(duplicateBaseline).plan(.setItemChecked(itemID: duplicateID, checked: true, clientMutationID: "cm_duplicate_key_check"))
@@ -2079,6 +2107,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             recordShoppingList: { _ in }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let creator = Task { try await coordinator.submit(recipe) }
         while fetchContinuation == nil { await Task.yield() }
         let unresolvedLocalID = "item_local_cm_ambiguous_recipe-ingredient-2"
@@ -2275,6 +2305,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: recipeCoordinator)
+        defer { limit.cancel() }
         let recipe = try viewModel(baseline).plan(.addRecipeIngredients(
             recipeID: "recipe_dependency",
             scaleFactor: 1,
@@ -2348,6 +2380,17 @@ struct ShoppingMutationCoordinatorTests {
         }
     }
 
+    /// Ends every change still waiting after 30 seconds. One that is never finished would otherwise hang the test run: its
+    /// wait ignores cancellation, so a time limit on the test couldn't end it.
+    @MainActor
+    private func endLongWaits(in coordinator: ShoppingMutationCoordinator, sourceLocation: SourceLocation = #_sourceLocation) -> Task<Void, Never> {
+        Task {
+            guard (try? await Task.sleep(for: .seconds(30))) != nil else { return }
+            Issue.record("A change was still waiting after 30 seconds", sourceLocation: sourceLocation)
+            coordinator.resetScope()
+        }
+    }
+
     private static let offline = APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil))
     private static let cancelled = APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
 
@@ -2381,6 +2424,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         signedIn.coordinator = coordinator
         #expect(try await coordinator.submit(addPlan("mint", to: baseline)) == .recovering)
         let now = viewModel(visible, connectivity: plannedOffline ? .offline : .online)
@@ -2417,6 +2462,8 @@ struct ShoppingMutationCoordinatorTests {
             recordShoppingList: { _ in },
             recordFeedback: { feedback = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         signedIn.coordinator = coordinator
         await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await coordinator.submit(addPlan("mint", to: baseline)) }
         // Sage is refused while this retry runs, and then the retry fails.
@@ -2452,6 +2499,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         signedIn.coordinator = coordinator
         let check = try viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_check"))
         await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await coordinator.submit(check) }
@@ -2487,6 +2536,8 @@ struct ShoppingMutationCoordinatorTests {
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         #expect(try await coordinator.submit(addPlan("mint", to: baseline)) == .recovering)
         let now = viewModel(visible)
         let plans = try [
@@ -2561,6 +2612,8 @@ struct ShoppingMutationCoordinatorTests {
                 recordShoppingList: { _ in if isSignedOut { reachedNextAccount = true } },
                 recordFeedback: { if isSignedOut, $0 != nil { reachedNextAccount = true } }
             )
+            let limit = endLongWaits(in: coordinator)
+            defer { limit.cancel() }
             signedIn.coordinator = coordinator
             let plan = try addPlan("mint", to: baseline)
             if step.signOutAt <= 1 {
@@ -2677,6 +2730,8 @@ struct ShoppingMutationCoordinatorTests {
             recordShoppingList: { visible = $0 },
             recordFeedback: { feedback = $0 }
         )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
         let add = try viewModel(baseline).plan(.addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_refused_replay"))
         #expect(try await coordinator.submit(add) == .recovering)
         #expect(feedback?.title == "Spoonjoy tried to add mint")
