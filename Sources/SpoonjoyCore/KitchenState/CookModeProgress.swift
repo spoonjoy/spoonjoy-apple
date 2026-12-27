@@ -322,8 +322,9 @@ public struct CookModeProgress: Codable, Equatable {
     /// found by its id in this recipe when it has one here, since the server's index is in the recipe as it holds it.
     /// A new cook starts here when this one was finished, or when the server's goes back to the first step with nothing
     /// checked: another device finished it, and what was done in that cook says nothing about the next. One whose checks
-    /// all went was cleared there, and is cleared here on the same step.
-    public func applyingSyncProgress(_ progress: CookSyncProgress, updatedAt: String) -> CookModeProgress {
+    /// all went was cleared there, and is cleared here too; if it also turned to another step, it has carried on since.
+    /// The server can't tell a clear from the last check coming off, so `cleared` says which it was where that is known.
+    public func applyingSyncProgress(_ progress: CookSyncProgress, updatedAt: String, cleared: Bool? = nil) -> CookModeProgress {
         let cook = isFinished ? startingOver(at: updatedAt) : self
         let applied = cook.copy(
             activeStepIndex: progress.activeStepID.flatMap { stepIDs.firstIndex(of: $0) } ?? progress.activeStepIndex,
@@ -335,9 +336,13 @@ public struct CookModeProgress: Codable, Equatable {
         if cook.syncProgress.holdsACook, !applied.syncProgress.holdsACook {
             return applied.startingOver(at: updatedAt)
         }
-        return RecipePageChecks(cook: cook).hasProgress && !RecipePageChecks(cook: applied).hasProgress
+        let lostItsChecks = RecipePageChecks(cook: cook).hasProgress && !RecipePageChecks(cook: applied).hasProgress
+        guard cleared ?? lostItsChecks else {
+            return applied
+        }
+        return applied.activeStepIndex == cook.activeStepIndex
             ? applied.clearingProgress(at: updatedAt)
-            : applied
+            : applied.startingFresh(onStep: applied.activeStepIndex, at: updatedAt)
     }
 
     public func snapshot() throws -> Data {

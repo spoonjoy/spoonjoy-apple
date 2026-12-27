@@ -225,7 +225,11 @@ struct CookModeView: View {
             guard let incoming, !incoming.syncProgress.isSame(as: progress.syncProgress) else {
                 return
             }
-            progress = progress.applyingSyncProgress(incoming.syncProgress, updatedAt: incoming.updatedAt)
+            progress = progress.applyingSyncProgress(
+                incoming.syncProgress,
+                updatedAt: incoming.updatedAt,
+                cleared: incoming.clearedStepID != nil
+            )
         }
         .keepsScreenAwake()
         .onAppear {
