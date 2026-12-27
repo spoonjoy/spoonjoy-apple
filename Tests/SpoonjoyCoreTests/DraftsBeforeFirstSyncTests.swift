@@ -61,6 +61,8 @@ struct DraftsBeforeFirstSyncTests {
         let vault = InMemoryTokenVault()
         let server = Server()
         private(set) var app: NativeLiveAppStore!
+        /// What the person does while the first sync is still finishing, as Spotlight drops the drafts it knew before it.
+        var duringFirstSync: (@MainActor () -> Void)?
 
         var appStateFile: URL { directory.appendingPathComponent("native-app-state.json") }
         var content: NativeShellContentState { app.bootstrapState.contentState }
@@ -87,9 +89,15 @@ struct DraftsBeforeFirstSyncTests {
                 appStateStoreProvider: { appStateStore },
                 configuration: configuration,
                 cacheEnvironment: .production,
+                captureDraftEntityIndexPurge: { [weak self] _ in await self?.actDuringFirstSync() },
                 cookSessionClient: { _ in OffCookSessionClient() },
                 now: clock
             ))
+        }
+
+        private func actDuringFirstSync() {
+            duringFirstSync?()
+            duringFirstSync = nil
         }
 
         private func repository() -> NativeAuthSessionRepository {
@@ -274,10 +282,107 @@ struct DraftsBeforeFirstSyncTests {
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"] == nil)
         await phone.app.bootstrap()
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "first")
-        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.broughtBackID != nil)
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.stagedPhoto?.localStageID == "stage_first")
         phone.app.recordSpoonCookLogDraft(nil, forRecipeID: "soup")
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"] == nil)
+    }
+
+    @Test("logging a cook takes away only what was logged, not the older log the sync joined to it")
+    func loggingKeepsTheOlderLog() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt", photo: "stage_soup"), forRecipeID: "soup")
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        let logged = Self.cookLog("soup", note: "less water")
+        phone.app.recordSpoonCookLogDraft(logged, forRecipeID: "soup")
+        await phone.reconnect(as: "chef_ari")
+
+        let rest = phone.app.finishSpoonCookLogDraft(logged, forRecipeID: "soup")
+        #expect(rest?.note == "more salt")
+        #expect(rest?.stagedPhoto?.localStageID == "stage_soup")
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "more salt")
+        #expect(phone.app.finishSpoonCookLogDraft(rest, forRecipeID: "soup") == nil)
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"] == nil)
+        // Nothing written, nothing taken away.
+        phone.app.recordSpoonCookLogDraft(logged, forRecipeID: "soup")
+        #expect(phone.app.finishSpoonCookLogDraft(nil, forRecipeID: "soup")?.note == "less water")
+    }
+
+    @Test("what is written while the first sync finishes is kept once, as it was last written")
+    func writingDuringTheFirstSync() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "less water"), forRecipeID: "soup")
+        phone.app.recordCaptureDraft(Self.capture("new"))
+        var wrote = false
+        phone.duringFirstSync = {
+            wrote = true
+            phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "less water and"), forRecipeID: "soup")
+        }
+        await phone.reconnect(as: "chef_ari")
+        #expect(wrote)
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "less water and")
+    }
+
+    @Test("a cook log waiting behind another is kept when the person signs out before it comes back")
+    func waitingCookLogSurvivesSigningOut() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "first", photo: "stage_first"), forRecipeID: "soup")
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "second", photo: "stage_second"), forRecipeID: "soup")
+        await phone.reconnect(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(nil, forRecipeID: "soup")
+        try await phone.signOut()
+
+        try await phone.signIn(as: "chef_bo")
+        phone.app.recordCookProgress(try Self.cook("bread"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "first")
+    }
+
+    @Test("an open cook log form shows what was saved elsewhere, and never its own letters again")
+    func openFormFollowsTheSavedLog() {
+        let log = { (note: String) in Self.cookLog("soup", note: note) }
+        var form = SpoonCookLogFormDraft(saved: nil)
+        // Its own typing comes back as it is saved, one letter late.
+        let typed = [form.isNew(log("l")), form.isNew(log("le")), form.isNew(log("le"))]
+        #expect(typed == [true, true, false])
+        let echoes = [form.shouldShow(log("l")), form.shouldShow(log("le"))]
+        #expect(echoes == [false, false])
+
+        // The first sync joins an older log, or brings one to a form that was emptied, or another form logs the cook.
+        let elsewhere = [form.shouldShow(log("more salt\nle")), form.isNew(log("more salt\nle"))]
+        #expect(elsewhere == [true, false])
+        let emptied = [form.isNew(nil), form.shouldShow(nil), form.shouldShow(log("more salt")), form.shouldShow(nil)]
+        #expect(emptied == [true, false, true, true])
+    }
+
+    @Test("open cook mode takes the finished steps of the older cook the sync joined to it")
+    func openCookTakesFinishedSteps() throws {
+        let older = try Self.cook("soup", done: "step_1", step: "step_2").rememberingAutoStarted(["step_1"])
+        let open = try Self.cook("soup", minutesIn: 5)
+        let shown = open.following(older.continued(by: open))
+        #expect(shown.completedStepIDs == ["step_1"])
+        #expect(shown.autoStartedStepIDs == ["step_1"])
+        #expect(shown.activeStepIndex == 1)
+        #expect(shown.following(shown) == shown)
+
+        // Steps done are news even when the step, scale and checks are the same.
+        let sameStep = try Self.cook("soup", minutesIn: 5, done: "step_1")
+        #expect(open.following(sameStep).completedStepIDs == ["step_1"])
+
+        // The recipe gained a step at the front since the older cook, which stays on the step it was at.
+        let longer = CookModeProgress(recipeID: "soup", stepIDs: ["step_0", "step_1", "step_2"], startedAt: Self.stamp(5))
+        #expect(older.continued(by: longer).currentStepID == "step_2")
     }
 
     @Test("when an account is signed out everywhere, its work leaves this phone and nobody else's does")
@@ -329,7 +434,12 @@ struct DraftsBeforeFirstSyncTests {
         #expect(phone.content.captureDraft == nil)
         try await phone.signOut()
 
-        try await phone.signIn(as: " Chef_Ari", thenOffline: true)
+        try await phone.signIn(as: "Chef_Ari", thenOffline: true)
+        // The server tells usernames that differ only by case apart, so the phone does too.
+        #expect(phone.content.captureDraft == nil)
+        try await phone.signOut()
+
+        try await phone.signIn(as: " chef_ari", thenOffline: true)
         #expect(phone.content.captureDraft?.id == "aris")
         await phone.reconnect(as: "chef_ari")
         #expect(phone.content.captureDraft?.id == "aris")
