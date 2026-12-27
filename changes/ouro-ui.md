@@ -1,6 +1,6 @@
 ---
-testflight: At a large text size, find a button whose words wrap onto several lines. Its corners stay clear of the words.
-platforms: [ios, mac]
+testflight: At the largest text sizes, the main buttons' corners stay clear of wrapped words. On a shut Duo, a tall sheet keeps its margins as it closes.
+platforms: [ios]
 order: 90
 ---
-When a button had too much to say for one line, its round corners could close in on the first words and the last. Now the corners hold back, and every word gets out of the kitchen in one piece.
+When large text left a button with too much to say for one line, its round corners could close in on the first words and the last. Now the corners hold back, and every word gets out of the kitchen in one piece.
