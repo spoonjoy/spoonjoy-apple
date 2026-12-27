@@ -468,7 +468,9 @@ struct RecipeDetailView: View {
         }
         .ouroFoldSheet(isPresented: $isOrganizeSheetPresented, closeLabel: nil) {
             if let organizing {
-                OrganizeRecipeSheet(recipeID: viewModel.id, organizers: organizing.organizers, save: organize)
+                OrganizeRecipeSheet(recipeID: viewModel.id, recipeTitle: viewModel.title, organizers: organizing.organizers) { change in
+                    try await organizing.save(viewModel.id, change)
+                }
 #if os(macOS)
                     .frame(minWidth: 460, idealWidth: 520, minHeight: 480, idealHeight: 600)
 #endif
@@ -1570,20 +1572,6 @@ struct RecipeDetailView: View {
 
     private func hasAction(_ id: RecipeDetailActionID) -> Bool {
         viewModel.actions.availableActionIDs.contains(id)
-    }
-
-    /// The sheet closes at once and the page shows the change; it is sent now, or when there is a connection.
-    private func organize(_ change: RecipeOrganizerChange) {
-        guard let organizing else { return }
-        Task {
-            do {
-                try await organizing.save(viewModel.id, change)
-                actionErrorMessage = nil
-            } catch {
-                actionStatusMessage = nil
-                actionErrorMessage = "Could not organize this recipe."
-            }
-        }
     }
 
     private func cookbookTitle(for action: RecipeAction) -> String? {
