@@ -64,6 +64,106 @@ struct KitchenTableSpread<Leading: View, Trailing: View>: View {
     }
 }
 
+/// A page that reads as one column, except on a foldable held open like a book: there `leading` takes the left page
+/// and `trailing` the right, split where the system says the fold is (`BookSpreadLayout.atFold`), so nothing sits on
+/// the hinge, and each page scrolls on its own. Phones, iPads and a closed Duo keep the one column, `leading` above
+/// `trailing`.
+struct KitchenTableFoldPage<Leading: View, Trailing: View>: View {
+    private let maxContentWidth: CGFloat
+    private let bottomReserve: CGFloat
+    private let leading: (Bool) -> Leading
+    private let trailing: (Bool) -> Trailing
+
+    /// Each side is told whether the page is split, so a page can move a section to the other side, or narrow one, on
+    /// the spread and leave the one column as it is.
+    init(
+        maxContentWidth: CGFloat = 720,
+        bottomReserve: CGFloat = KitchenTableTheme.compactDockReserve,
+        @ViewBuilder leading: @escaping (_ isSpread: Bool) -> Leading,
+        @ViewBuilder trailing: @escaping (_ isSpread: Bool) -> Trailing
+    ) {
+        self.maxContentWidth = maxContentWidth
+        self.bottomReserve = bottomReserve
+        self.leading = leading
+        self.trailing = trailing
+    }
+
+    init(
+        maxContentWidth: CGFloat = 720,
+        bottomReserve: CGFloat = KitchenTableTheme.compactDockReserve,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.init(maxContentWidth: maxContentWidth, bottomReserve: bottomReserve, leading: { _ in leading() }, trailing: { _ in trailing() })
+    }
+
+    var body: some View {
+        FoldLayoutReader { layout in
+            if layout.isSpread {
+                KitchenTableSpread(layout: layout) {
+                    KitchenTableSpreadPage(.leading, bottomReserve: bottomReserve) { leading(true) }
+                } trailing: {
+                    KitchenTableSpreadPage(.trailing, bottomReserve: bottomReserve) { trailing(true) }
+                }
+            } else {
+                KitchenTablePage(maxContentWidth: maxContentWidth, bottomReserve: bottomReserve) {
+                    leading(false)
+                    trailing(false)
+                }
+            }
+        }
+    }
+}
+
+/// One scrolling page of a spread, set as `KitchenTablePage` sets its one column.
+struct KitchenTableSpreadPage<Content: View>: View {
+    private let side: SpreadPageSide
+    private let bottomReserve: CGFloat
+    private let content: () -> Content
+
+    init(_ side: SpreadPageSide, bottomReserve: CGFloat = KitchenTableTheme.compactDockReserve, @ViewBuilder content: @escaping () -> Content) {
+        self.side = side
+        self.bottomReserve = bottomReserve
+        self.content = content
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: KitchenTableTheme.pageSpacing) {
+                content()
+            }
+            .spreadPagePadding(side, top: 20, bottom: bottomReserve)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // The right page holds what the one column scrolls through, so it takes that column's place when the phone is
+        // folded or opened, and gives it back (`KitchenTablePage`).
+        .ouroKeepsScroll(side == .trailing ? "page" : "page.leading")
+        .background(KitchenTableTheme.page.ignoresSafeArea())
+        .paperTopEdge()
+    }
+}
+
+/// Resolves `BookSpreadLayout.atFold` for the space it is given: a spread only where the system reports a fold, and one
+/// page, laid out as if this reader weren't there, everywhere else. What is inside keeps its state as the phone folds.
+struct FoldLayoutReader<Content: View>: View {
+    @ViewBuilder let content: (BookSpreadLayout) -> Content
+    @State private var division: SpreadDivision?
+
+    var body: some View {
+        Group {
+            if let division {
+                GeometryReader { proxy in
+                    content(BookSpreadLayout.atFold(width: Double(proxy.size.width), height: Double(proxy.size.height), division: division))
+                }
+            } else {
+                content(.singlePage)
+            }
+        }
+        .ouroKeepsState(layout: division != nil)
+        .readingHingeDivision($division)
+    }
+}
+
 extension View {
     /// Pads one page of a spread: a wider margin on the gutter side keeps text and tap targets off the fold.
     func spreadPagePadding(_ side: SpreadPageSide, top: CGFloat = 24, bottom: CGFloat = 40) -> some View {
