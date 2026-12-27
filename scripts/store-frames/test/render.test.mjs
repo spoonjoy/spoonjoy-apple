@@ -37,7 +37,7 @@ test("the checked-in spec is valid and matches the App Store sizes in listing.js
   assert.deepEqual(validateSpec(spec), []);
   const listing = JSON.parse(readFileSync(join(ROOT, "distribution/app-store/listing.json"), "utf8"));
   for (const [name, set] of Object.entries(spec.sets)) {
-    const sizes = listing.screenshots[name]?.sizes ?? [];
+    const sizes = (listing.screenshots[name] ?? listing.mac.screenshots[name])?.sizes ?? [];
     assert.ok(sizes.some(([w, h]) => w === set.size[0] && h === set.size[1]), `${name} ${set.size} is an App Store size`);
     assert.ok(set.shots.slice(0, 3).every((shot) => !shot.scene.endsWith("-dark")), `${name} leads with light scenes`);
   }
@@ -52,7 +52,7 @@ test("the spec refuses bad shots", () => {
   const errors = validateSpec(spec).join("\n");
   assert.match(errors, /keep duo.png looks like 05-duo.png/);
   assert.match(errors, /y: shot id 05-cook is used twice, or shares its number/);
-  for (const what of ["device is iphone, ipad or duo", "looks like 01-cook", "used twice", "no palette b", "no headline", "names a Store scene"]) {
+  for (const what of ["device is iphone, ipad, duo or mac", "looks like 01-cook", "used twice", "no palette b", "no headline", "names a Store scene"]) {
     assert.match(errors, new RegExp(what));
   }
 });
@@ -129,6 +129,24 @@ test("a sideways iPad shot with whole_screen shows the bottom of the screen", { 
   assert.ok(blue("02-whole.png") > 100, "whole_screen shows it");
   assert.deepEqual(validateSpec({ palettes: spec.palettes, sets: { phone: { ...spec.sets.pad, device: "iphone", orientation: undefined } } }),
     ["phone/02-whole: whole_screen is for a sideways iPad shot"]);
+});
+
+// A Mac photograph is a window with clear corners: a bezel would box it in, and a black corner would show round it.
+test("a Mac window sits on the palette with no bezel, and its clear corners stay clear", { timeout: 60000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "store-frames-"));
+  const spec = { palettes: { green: ["#00FF00", "#00FF00", "#FBFAF4", "#F3D9CF"] },
+    sets: { mac: { size: [480, 300], device: "mac", shots: [{ id: "01-cook", scene: "cook-mode", palette: "green", headline: "h" }] } } };
+  writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
+  mkdirSync(join(dir, "scenes/mac"), { recursive: true });
+  const html = frameHtml(spec.sets.mac, spec.sets.mac.shots[0], spec.palettes, "/tmp/s.png");
+  assert.doesNotMatch(html, /#0d0c0b|class="island"/, "no bezel and no island");
+  writeFileSync(join(dir, "scenes/mac/cook-mode.png"), encodeOpaque(solid(480, 300, [0, 0, 255, 255])));
+  execFileSync(process.execPath, [join(HERE, "../render.mjs"), "--spec", join(dir, "spec.json"), "--scenes", join(dir, "scenes"), "--out", join(dir, "out")], { encoding: "utf8" });
+  const { pixels, width, height } = decode(readFileSync(join(dir, "out/mac/01-cook.png")));
+  const at = (x, y) => [...pixels.subarray((y * width + x) * 3, (y * width + x) * 3 + 3)];
+  const row = height - 1;
+  assert.deepEqual(at(width / 2, row), [0, 0, 255], "the window runs off the bottom");
+  assert.deepEqual([at(47, row)[2], at(49, row)[2]], [0, 255], "the window's edge touches the palette");
 });
 
 test("a scene taken on the wrong device is refused", { timeout: 60000 }, () => {
