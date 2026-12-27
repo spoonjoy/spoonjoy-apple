@@ -213,11 +213,17 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
     }
 
     private func filteredRows(for request: RecipeCatalogListRequest) -> [RecipeSummary] {
-        guard let query = request.query?.lowercased(), !query.isEmpty else {
-            return page.rows
-        }
+        page.rows.matching(request.query)
+    }
+}
 
-        return page.rows.filter { row in
+public extension [RecipeSummary] {
+    /// The recipes a search for `query` keeps: by title, description or chef, and all of them for no query.
+    func matching(_ query: String?) -> [RecipeSummary] {
+        guard let query = query?.lowercased(), !query.isEmpty else {
+            return self
+        }
+        return filter { row in
             row.title.localizedCaseInsensitiveContains(query) ||
                 row.description?.localizedCaseInsensitiveContains(query) == true ||
                 row.chef.username.localizedCaseInsensitiveContains(query)

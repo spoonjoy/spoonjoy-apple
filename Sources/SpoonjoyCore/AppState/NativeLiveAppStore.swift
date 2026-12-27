@@ -326,6 +326,8 @@ public struct NativeShellContentState {
     public let recipes: [Recipe]
     public let cookbooks: [Cookbook]
     public let cachedProfiles: [NativeCachedProfile]
+    /// The cook's tags, categories and tools. Nil until they are first read, and on a server that has none.
+    public let organizers: KitchenOrganizers?
     public let kitchen: KitchenFixtureState
     public let shoppingList: ShoppingListState?
     public let captureDraft: CaptureDraft?
@@ -355,6 +357,12 @@ public struct NativeShellContentState {
 
     public var currentChefID: String? {
         trustedAccountID
+    }
+
+    /// My Recipes with `filter`, before any search.
+    public func myRecipesCatalog(filteredBy filter: OrganizerFilter) -> RecipeCatalogPage {
+        let page = myRecipesCatalog
+        return organizers.map { personalRecipeCatalogPage(rows: filter.applied(to: page.rows, organizers: $0)) } ?? page
     }
 
     public var myRecipesCatalog: RecipeCatalogPage {
@@ -1073,6 +1081,7 @@ public struct NativeShellContentState {
         recipes: [Recipe]? = nil,
         cookbooks: [Cookbook]? = nil,
         cachedProfiles: [NativeCachedProfile]? = nil,
+        organizers: KitchenOrganizers? = nil,
         shoppingList: ShoppingListState? = nil,
         captureDraft: CaptureDraft?? = nil,
         cookProgressByRecipeID: [String: CookModeProgress]? = nil,
@@ -1093,6 +1102,7 @@ public struct NativeShellContentState {
             recipes: recipes ?? self.recipes,
             cookbooks: cookbooks ?? self.cookbooks,
             cachedProfiles: cachedProfiles ?? self.cachedProfiles,
+            organizers: organizers ?? self.organizers,
             kitchen: kitchen,
             shoppingList: shoppingList ?? self.shoppingList,
             captureDraft: captureDraft ?? self.captureDraft,
@@ -1141,6 +1151,7 @@ public struct NativeShellContentState {
             recipes: [],
             cookbooks: [],
             cachedProfiles: [],
+            organizers: nil,
             kitchen: KitchenFixtureState(
                 status: .bootstrap,
                 leadObject: .recipe(id: "live-empty", title: "Spoonjoy"),
@@ -1216,6 +1227,7 @@ public struct NativeShellContentState {
             recipes: recipes,
             cookbooks: cookbooks,
             cachedProfiles: cachedProfiles,
+            organizers: KitchenOrganizers.cached(in: syncSnapshot.cachedRecords)?.applying(syncSnapshot.queue.mutations),
             kitchen: restoredKitchen(
                 cacheSnapshot: cacheSnapshot,
                 recipes: recipes,
@@ -1717,6 +1729,7 @@ public struct NativeShellContentState {
         recipes: [Recipe],
         cookbooks: [Cookbook],
         cachedProfiles: [NativeCachedProfile],
+        organizers: KitchenOrganizers?,
         kitchen: KitchenFixtureState,
         shoppingList: ShoppingListState?,
         captureDraft: CaptureDraft?,
@@ -1739,6 +1752,7 @@ public struct NativeShellContentState {
         self.recipes = recipes
         self.cookbooks = cookbooks
         self.cachedProfiles = cachedProfiles
+        self.organizers = organizers
         self.kitchen = kitchen
         self.shoppingList = shoppingList
         self.captureDraft = captureDraft
@@ -2486,6 +2500,7 @@ public final class NativeLiveAppStore: ObservableObject {
             apply(.queuedWork(currentContentState.copy(
                 recipes: optimisticRecipes,
                 cookbooks: optimisticCookbooks,
+                organizers: currentContentState.organizers.map { $0.applying(mutations) },
                 shoppingList: optimisticShoppingList,
                 queuedMutations: nextQueue.mutations,
                 offlineIndicatorState: indicator
@@ -3851,7 +3866,7 @@ public final class NativeLiveAppStore: ObservableObject {
             authSessionState: boundAuthState
         )
         let drainedOverlayMutations = report.drainedMutations.filter {
-            !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache
+            !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesOrganizersCache
         }
         let restoredContent = try await restoreFromCache(
             authSessionState: boundAuthState,
@@ -3910,8 +3925,12 @@ public final class NativeLiveAppStore: ObservableObject {
         let cookExchange = Task { @MainActor [self] in
             await runCookExchange(session: session)
         }
+        let organizers = Task { @MainActor [self] in
+            await refreshOrganizers()
+        }
         await refreshSettingsAfterSync(authSessionState: boundAuthState, canReportFailure: settingsRefreshCanReportFailure)
         await cookExchange.value
+        await organizers.value
         } catch {
             NativeLiveAppStoreTelemetry.bootstrapFailed(
                 stage: "liveAPI:\(String(describing: trigger))",
@@ -3973,6 +3992,18 @@ public final class NativeLiveAppStore: ObservableObject {
                 contentState: currentContentState
             )
         }
+    }
+
+    /// Reads the cook's tags, categories and tools after the kitchen is on screen, then updates what is shown. A failure
+    /// keeps the saved copy, and the next sync reads again.
+    private func refreshOrganizers() async {
+        let scope = currentQueueScope()
+        guard let accountID = scope.accountID, let environment = scope.environment,
+              let organizers = try? await dependencies.syncEngine.refreshOrganizers(configuration: configuration, accountID: accountID, environment: environment),
+              currentQueueScope() == scope else {
+            return
+        }
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(organizers: organizers)))
     }
 
     private func refreshSettingsSurfaceCache(authSessionState: NativeAuthSessionState) async throws -> SettingsSurfaceResult? {

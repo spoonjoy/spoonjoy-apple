@@ -354,6 +354,7 @@ struct RecipeDetailView: View {
     @OuroKeptState private var actionStatusMessage: String? = nil
     @OuroKeptState private var activeConfirmationDialog: RecipeActionConfirmationDialog? = nil
     @OuroKeptState private var isCookbookSaveSheetPresented = false
+    @OuroKeptState private var isOrganizeSheetPresented = false
     @State private var didPresentCookLogForScreenshot = false
     @OuroKeptState private var localSavedCookbookIDs: Set<String>? = nil
     @OuroKeptState private var localHasIngredientsInShoppingList: Bool? = nil
@@ -388,6 +389,7 @@ struct RecipeDetailView: View {
     @ScaledMetric(relativeTo: .title3) private var scaledUtilityButtonSize = RecipeHeroMetrics.utilityButtonSize
     @ScaledMetric(relativeTo: .body) private var scaledBylineAvatarSize = RecipeHeroMetrics.bylineAvatarSize
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.recipeOrganizing) private var organizing
     @OuroKeptState private var moderationPrompt: ModerationPrompt? = nil
 
     var body: some View {
@@ -426,6 +428,14 @@ struct RecipeDetailView: View {
                         }
                     }
                 }
+            }
+        }
+        .ouroFoldSheet(isPresented: $isOrganizeSheetPresented, closeLabel: nil) {
+            if let organizing {
+                OrganizeRecipeSheet(recipeID: viewModel.id, organizers: organizing.organizers, save: organize)
+#if os(macOS)
+                    .frame(minWidth: 460, idealWidth: 520, minHeight: 480, idealHeight: 600)
+#endif
             }
         }
         .ouroFoldSheet(isPresented: $isCookLogSheetPresented, closeLabel: nil) {
@@ -781,6 +791,19 @@ struct RecipeDetailView: View {
                     .accessibilityIdentifier("recipeDetail.story")
             }
             recipeMetaRow
+            recipeOrganizersLine
+        }
+    }
+
+    /// What the cook filed their own recipe under, which only they see: "weeknight · Soup · Dutch oven".
+    @ViewBuilder private var recipeOrganizersLine: some View {
+        if viewModel.ownerTools.editRoute != nil, let organizers = organizing?.organizers, let line = organizers.line(on: viewModel.id) {
+            Text(line)
+                .font(KitchenTableTheme.meta)
+                .foregroundStyle(KitchenTableTheme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(organizers.spokenLine(on: viewModel.id))
+                .accessibilityIdentifier("recipeDetail.organizers")
         }
     }
 
@@ -1394,6 +1417,14 @@ struct RecipeDetailView: View {
                 Label("Edit recipe", systemImage: "pencil")
             }
             .accessibilityIdentifier("recipeDetail.edit")
+            if organizing != nil {
+                Button {
+                    isOrganizeSheetPresented = true
+                } label: {
+                    Label("Organize", systemImage: "tag")
+                }
+                .accessibilityIdentifier("recipeDetail.organize")
+            }
         }
 
         if let coverControlsRoute = viewModel.ownerTools.coverControlsRoute {
@@ -1439,6 +1470,20 @@ struct RecipeDetailView: View {
 
     private func hasAction(_ id: RecipeDetailActionID) -> Bool {
         viewModel.actions.availableActionIDs.contains(id)
+    }
+
+    /// The sheet closes at once and the page shows the change; it is sent now, or when there is a connection.
+    private func organize(_ change: RecipeOrganizerChange) {
+        guard let organizing else { return }
+        Task {
+            do {
+                try await organizing.save(viewModel.id, change)
+                actionErrorMessage = nil
+            } catch {
+                actionStatusMessage = nil
+                actionErrorMessage = "Could not organize this recipe."
+            }
+        }
     }
 
     private func runAction(_ action: RecipeAction) {
