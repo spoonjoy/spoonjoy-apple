@@ -36,6 +36,7 @@ actor FakePlanServer: URLSessionPerforming {
     private var oldestCursor = 0
     private var changesPerPage = 50
     private var isOnline = true
+    private var hasPlanner = true
     private var holdsReads = false
     private var heldReads: [CheckedContinuation<Void, Never>] = []
 
@@ -57,6 +58,8 @@ actor FakePlanServer: URLSessionPerforming {
     /// A day passes: the server no longer knows the changes it was sent.
     func forgetAnswers() { recorded = [:] }
     func setOnline(_ online: Bool) { isOnline = online }
+    /// A server from before the meal planner: it knows none of the plan's addresses.
+    func dropPlanner() { hasPlanner = false }
     /// The server is slow: from now on, reading the plan gets no answer until `answerReads`.
     func holdReads() { holdsReads = true }
     func answerReads() {
@@ -108,6 +111,9 @@ actor FakePlanServer: URLSessionPerforming {
         let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(components.path)?\(components.query ?? "")")
+        guard hasPlanner else {
+            return Self.failure(Refusal(status: 404, code: "not_found", message: "Unknown Spoonjoy API v1 endpoint: \(components.path)"), request)
+        }
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         guard let id = body["clientMutationId"] as? String ?? query["clientMutationId"] else {
             // What the server read before it went slow is what it answers.
