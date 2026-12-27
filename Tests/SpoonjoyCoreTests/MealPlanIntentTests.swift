@@ -180,24 +180,33 @@ struct MealPlanIntentTests {
         let week = Self.week([
             Self.meal("m", "Soup", on: Self.today.adding(days: -1), listed: true),
             stew, Self.meal("b", "Curry", listed: true), Self.meal("c", "Pie", listed: true),
-            Self.meal("g", "Lasagne", on: Self.today.adding(days: 1), state: .deleted)
+            Self.meal("g", "Lasagne", on: Self.today.adding(days: 1), state: .deleted),
+            Self.meal("h", "Trifle", on: Self.today.adding(days: 2), listed: true, state: .deleted)
         ])
+        let onlyGone = Self.week([Self.meal("g", "Lasagne", listed: true, state: .deleted)])
+        #expect(try NativeIntentActionResolver().shopForWeek(Self.plan(onlyGone), createdAt: Self.createdAt) == .nothing)
+        #expect(NativeIntentDialog.nothingToShopFor(onlyGone) == "There's nothing left to shop for in this week's plan.")
         func said(_ added: Int, _ missing: Int) -> String {
-            NativeIntentDialog.shoppedForWeek(week, wasWaiting: false, sync: .shopped(MealPlanShopAnswer(added: added, missing: missing)))
+            NativeIntentDialog.shoppedForWeek(Self.plan(week), wasWaiting: false, sync: .shopped(MealPlanShopAnswer(added: added, missing: missing)))
         }
-        #expect(said(1, 1) == "Added the ingredients for 1 meal this week to your shopping list. 2 meals were already on it. Lasagne isn't on it: its recipe is gone.")
-        #expect(said(0, 1) == "Nothing new went on your shopping list for this week. 3 meals were already on it. Lasagne isn't on it: its recipe is gone.")
-        #expect(said(3, 0) == "Added the ingredients for 3 meals this week to your shopping list. 1 meal was already on it.")
-        #expect(said(4, 0) == "Added the ingredients for 4 meals this week to your shopping list.")
+        #expect(said(1, 2) == "Added the ingredients for 1 meal this week to your shopping list. 2 meals were already added. Lasagne and Trifle aren't on it: their recipes are gone.")
+        #expect(said(0, 0) == "Nothing new went on your shopping list for this week. 2 meals were already added.")
+        #expect(NativeIntentDialog.shoppedForWeek(
+            Self.plan(Self.week([stew, Self.meal("b", "Curry", listed: true)])), wasWaiting: false, sync: .shopped(MealPlanShopAnswer(added: 1, missing: 0))
+        ) == "Added the ingredients for 1 meal this week to your shopping list. 1 meal was already added.")
+        #expect(NativeIntentDialog.shoppedForWeek(
+            Self.plan(Self.week([stew, stew])), wasWaiting: false, sync: .shopped(MealPlanShopAnswer(added: 2, missing: 0))
+        ) == "Added the ingredients for 2 meals this week to your shopping list.")
     }
 
     @Test("a trip that isn't sent yet says so, and asking again sends the one that waits")
     func shoppingWaits() throws {
         let next = Self.today.adding(days: 7)
-        func said(_ sync: NativeIntentSyncOutcome, wasWaiting: Bool) -> String {
-            NativeIntentDialog.shoppedForWeek(Self.week([], of: next), wasWaiting: wasWaiting, sync: sync)
+        func said(_ sync: NativeIntentSyncOutcome, wasWaiting: Bool, failure: MealPlanReadFailure? = nil) -> String {
+            NativeIntentDialog.shoppedForWeek(Self.plan(Self.week([], of: next), failure: failure), wasWaiting: wasWaiting, sync: sync)
         }
         #expect(said(.pending, wasWaiting: false) == "The ingredients for next week's meals will go on your shopping list the next time Spoonjoy syncs.")
+        #expect(said(.pending, wasWaiting: false, failure: .offline) == "Spoonjoy couldn't check your plan. Anything still to add for next week will go on your shopping list the next time it syncs.")
         #expect(said(.pending, wasWaiting: true) == "The ingredients for next week's meals are still waiting to go on your shopping list.")
         #expect(said(.synced, wasWaiting: false) == "Sent next week's meals to your shopping list.")
         #expect(said(.rejected(message: "No."), wasWaiting: true) == "Spoonjoy couldn't save that change: No.")
@@ -217,15 +226,27 @@ struct MealPlanIntentTests {
     func nothingToShopFor() throws {
         let resolver = NativeIntentActionResolver()
         let cases = [
-            (Self.week([Self.meal("a", "Stew", listed: true)]), "The ingredients for this week's meals are already on your shopping list."),
+            (Self.week([Self.meal("a", "Stew", listed: true)]), "The ingredients for this week's meals were already added to your shopping list."),
             (Self.week([]), "There's nothing left to shop for in this week's plan.")
         ]
         for (week, sentence) in cases {
             #expect(try resolver.shopForWeek(Self.plan(week), createdAt: Self.createdAt) == .nothing)
             #expect(NativeIntentDialog.nothingToShopFor(week) == sentence)
         }
-        #expect(throws: MealPlanReadFailure.failed) {
-            try resolver.shopForWeek(Self.plan(Self.week([], isRead: false), failure: .failed), createdAt: Self.createdAt)
+    }
+
+    @Test("an old copy that has nothing to add doesn't decide it: the server is asked, once")
+    func shopsWhenThePlanCouldNotBeRead() throws {
+        let resolver = NativeIntentActionResolver()
+        let left = MealPlanDays(from: Self.today, to: MealPlanDay("2026-06-07")!)
+        for week in [Self.week([Self.meal("a", "Stew", listed: true)]), Self.week([]), Self.week([], isRead: false)] {
+            let shop = try #require(try resolver.shopForWeek(Self.plan(week, failure: .offline), createdAt: Self.createdAt).queued?.nativeQueuedMutation)
+            #expect(shop.plannedShoppingDays == left)
+            // Asked again before that is sent, it is sent again.
+            #expect(try resolver.shopForWeek(Self.plan(week, queued: [shop], failure: .failed), createdAt: Self.createdAt) == .send([shop.clientMutationID]))
+            #expect(throws: MealPlanReadFailure.signedOut) {
+                try resolver.shopForWeek(Self.plan(week, failure: .signedOut), createdAt: Self.createdAt)
+            }
         }
     }
 
