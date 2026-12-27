@@ -47,8 +47,8 @@ struct HeldChangeRelaunchTests {
         #expect(second.bootstrapState.contentState.queuedMutations.isEmpty)
     }
 
-    @Test("an edit that clashes with one made elsewhere can still be settled, and its choice is what waits to be sent", arguments: [true, false])
-    func clashingEdit(keepsMine: Bool) async throws {
+    @Test("an edit that clashes with one made elsewhere can still be settled, and its choice is what waits to be sent", arguments: [NativeRecipeEditChoice.mine, .theirs])
+    func clashingEdit(choice: NativeRecipeEditChoice) async throws {
         let phone = try HeldChangePhone([Self.changes[0]])
         defer { phone.erase() }
         _ = try await phone.launch(HeldChangeTransport(Self.recipe, result: .conflict(
@@ -57,10 +57,10 @@ struct HeldChangeRelaunchTests {
 
         let store = try await phone.launch(HeldChangeTransport(Self.recipe, result: nil))
         #expect(store.bootstrapState.contentState.recipeEditorConflict(for: "soup")?.recipeEdit == Self.clash)
-        try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: keepsMine ? .mine : .theirs)
+        try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: choice)
         await store.waitForSync()
         #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
-        #expect(try await phone.saved().first?.recipeEdit?.changes.map(\.field) == (keepsMine ? [.title, .servings] : [.servings]))
+        #expect(try await phone.saved().map(\.recipeEdit) == [Self.clash.resolved(keeping: choice)])
     }
 
     @Test("once the server takes it, nothing says it was turned down")

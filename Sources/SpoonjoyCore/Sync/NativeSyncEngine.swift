@@ -1962,7 +1962,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         case .recipeCreate:
             return try APIRequestSupport.privateJSON(method: .post, pathComponents: ["api", "v1", "recipes"], body: recipeCreateRequestBody())
         case .recipeUpdate:
-            return try json(.patch, ["api", "v1", "recipes", requiredString("recipeId")], excluding: ["recipeId", Self.recipeEditBaseKey])
+            return try json(.patch, ["api", "v1", "recipes", requiredString("recipeId")], excluding: ["recipeId", Self.recipeEditBaseKey, Self.recipeEditGivesWayKey])
         case .recipeDelete:
             return try queryDeleteNoBody(["api", "v1", "recipes", requiredString("recipeId")])
         case .recipeFork:
@@ -5053,8 +5053,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     // Saved now, so losing the connection or closing the app before this sync ends doesn't lose the answer.
                     try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
                         NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.map { queued in
-                            queued.clientMutationID == conflict.clientMutationID && queued.recipeEdit == mutation.recipeEdit
-                                ? queued.recording(conflict) : queued
+                            queued.clientMutationID == conflict.clientMutationID ? queued.recording(conflict) : queued
                         }))
                     }
                     blockedDependencyKeys.insert(mutation.dependencyKey)
@@ -5107,7 +5106,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         }
 
         let drained = drainedMutations
-        let loaded = originalQueue.mutations
+        let loadedClientMutationIDs = Set(originalQueue.mutations.map(\.clientMutationID))
         let unsent = remaining
         let replacements = idReplacements
         // Write the drain's outcome into the queue as it is now, in one store step: edits this drain loaded are
@@ -5118,7 +5117,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             return NativeQueueUpdate(
                 queue: try Self.queueAfterDrain(
                     current: snapshot.queue,
-                    loaded: loaded,
+                    loadedClientMutationIDs: loadedClientMutationIDs,
                     unsent: unsent,
                     idReplacements: replacements
                 ),
@@ -5739,14 +5738,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
     /// the drain ran is kept in place, with local ids the drain resolved replaced by server ids.
     static func queueAfterDrain(
         current: NativeMutationQueue,
-        loaded: [NativeQueuedMutation],
+        loadedClientMutationIDs: Set<String>,
         unsent: [NativeQueuedMutation],
         idReplacements: [String: String]
     ) throws -> NativeMutationQueue {
-        let loadedByID = Dictionary(uniqueKeysWithValues: loaded.map { ($0.clientMutationID, $0) })
         let unsentByID = Dictionary(uniqueKeysWithValues: unsent.map { ($0.clientMutationID, $0) })
         return try NativeMutationQueue(mutations: current.mutations.compactMap { mutation in
-            guard let loaded = loadedByID[mutation.clientMutationID], loaded.recipeEdit == mutation.recipeEdit else {
+            guard loadedClientMutationIDs.contains(mutation.clientMutationID) else {
                 return mutation.replacingResourceIDs(idReplacements)
             }
             return unsentByID[mutation.clientMutationID]
@@ -5927,6 +5925,8 @@ extension NativeQueuedMutation {
     /// Where a recipe edit keeps the value each changed field had when the edit was made. It stays on this
     /// device: the request leaves it out.
     static let recipeEditBaseKey = "editBase"
+    /// Where a recipe edit keeps the names of the fields that give way. It stays on this device too.
+    static let recipeEditGivesWayKey = "editGivesWay"
 
     /// The recipe edit this mutation sends, for a recipe update.
     public var recipeEdit: NativeRecipeEdit? {
@@ -5939,6 +5939,12 @@ extension NativeQueuedMutation {
         } else {
             base = [:]
         }
+        let givesWay: [JSONValue]
+        if case .array(let fields)? = values[Self.recipeEditGivesWayKey] {
+            givesWay = fields
+        } else {
+            givesWay = []
+        }
         return NativeRecipeEdit(
             changes: NativeRecipeEditField.allCases.compactMap { field in
                 guard containsValue(field.rawValue) else {
@@ -5947,33 +5953,37 @@ extension NativeQueuedMutation {
                 return NativeRecipeFieldChange(
                     field: field,
                     value: optionalStringValue(field.rawValue),
-                    base: base[field.rawValue].map { _ in NativeRecipeFieldBase(optionalStringValue(field.rawValue, in: base)) }
+                    base: base[field.rawValue].map { _ in NativeRecipeFieldBase(optionalStringValue(field.rawValue, in: base)) },
+                    givesWay: givesWay.contains(.string(field.rawValue))
                 )
             },
             expectedUpdatedAt: stringValue("expectedUpdatedAt")
         )
     }
 
-    /// `mutations` with the held recipe edit `clientMutationID` replaced by the edit the cook settled on, or
-    /// removed when nothing is left to send. Every other mutation stays as it is.
+    /// `mutations` with `held` replaced by the edit the cook settled on. That is a new edit with its own change ID: the
+    /// server may already have taken `held`, or still be answering it, and it takes one change ID for one edit only. If
+    /// `held` has just left the queue, the new edit goes first, where it was.
     static func settlingRecipeEdit(
-        _ clientMutationID: String,
-        with resolved: NativeRecipeEdit?,
+        _ held: NativeQueuedMutation,
+        of recipeID: String,
+        with resolved: NativeRecipeEdit,
+        clientMutationID: String,
         in mutations: [NativeQueuedMutation]
     ) -> [NativeQueuedMutation] {
-        mutations.compactMap { mutation in
-            guard mutation.clientMutationID == clientMutationID else {
-                return mutation
-            }
-            return resolved.map(mutation.replacingRecipeEdit)
-        }
+        var settled = mutations.filter { $0.clientMutationID != held.clientMutationID }
+        settled.insert(
+            .recipeUpdate(recipeID: recipeID, clientMutationID: clientMutationID, edit: resolved, createdAt: held.createdAt),
+            at: mutations.firstIndex { $0.clientMutationID == held.clientMutationID } ?? 0
+        )
+        return settled
     }
 
     /// This recipe update with `edit` in place of the edit it sends, keeping its identity and its place in
     /// the queue. It is a new edit to the server, so it doesn't wait out the old one's retry.
     public func replacingRecipeEdit(_ edit: NativeRecipeEdit) -> NativeQueuedMutation {
         var kept = values
-        for key in NativeRecipeEditField.allCases.map(\.rawValue) + ["expectedUpdatedAt", Self.recipeEditBaseKey] {
+        for key in NativeRecipeEditField.allCases.map(\.rawValue) + ["expectedUpdatedAt", Self.recipeEditBaseKey, Self.recipeEditGivesWayKey] {
             kept[key] = nil
         }
         return NativeQueuedMutation(
@@ -6003,6 +6013,10 @@ extension NativeQueuedMutation {
             values["expectedUpdatedAt"] = .string(expectedUpdatedAt)
         }
         values[Self.recipeEditBaseKey] = .object(base)
+        let givesWay = edit.changes.filter(\.givesWay).map { JSONValue.string($0.field.rawValue) }
+        if !givesWay.isEmpty {
+            values[Self.recipeEditGivesWayKey] = .array(givesWay)
+        }
         return values
     }
 }

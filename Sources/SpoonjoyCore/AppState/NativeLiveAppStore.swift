@@ -2584,20 +2584,25 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     /// Settles a recipe edit held because the recipe was changed elsewhere too. Keeping the cook's edit sends
-    /// it again on top of the current version; keeping the other version drops only the conflicting fields and
-    /// still sends the cook's other changes. Either way the edit is based on the version the cook just saw, so
+    /// it again on top of the current version; keeping the other version sends its values for the conflicting
+    /// fields and still sends the cook's other changes. Either way the edit is based on the version the cook just saw, so
     /// a change made elsewhere after that is caught again rather than overwritten.
     public func resolveRecipeEditConflict(clientMutationID: String, keeping choice: NativeRecipeEditChoice) async throws {
         guard let conflict = currentContentState.syncConflicts.first(where: { $0.clientMutationID == clientMutationID }),
-              case .recipeEdit(let editConflict) = conflict.kind else {
+              case .recipeEdit(let editConflict) = conflict.kind,
+              let held = currentContentState.queuedMutations.first(where: { $0.clientMutationID == clientMutationID }),
+              let recipeID = held.recipeID else {
             return
         }
         let resolved = editConflict.resolved(keeping: choice)
+        let settledID = "settled-recipe-edit-\(UUID().uuidString.lowercased())"
         let scope = currentQueueScope()
         try await dependencies.syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
             NativeQueueUpdate(queue: try NativeMutationQueue(mutations: NativeQueuedMutation.settlingRecipeEdit(
-                clientMutationID,
+                held,
+                of: recipeID,
                 with: resolved,
+                clientMutationID: settledID,
                 in: snapshot.queue.mutations
             )))
         }
