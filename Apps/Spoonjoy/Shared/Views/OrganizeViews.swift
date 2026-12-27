@@ -17,6 +17,7 @@ extension EnvironmentValues {
 struct OrganizeRecipeSheet: View {
     let save: (RecipeOrganizerChange) -> Void
     @OuroKeptState private var form: RecipeOrganizeForm
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.ouroFoldSheetClose) private var close
 
     init(recipeID: String, organizers: KitchenOrganizers, save: @escaping (RecipeOrganizerChange) -> Void) {
@@ -69,7 +70,10 @@ struct OrganizeRecipeSheet: View {
     }
 
     private func addField(_ kind: OrganizerKind) -> some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .bottom, spacing: 8))
+        return layout {
             OuroTextField(
                 kind.addTitle,
                 text: Binding(get: { form.typed[kind] ?? "" }, set: { form.typed[kind] = $0 }),
@@ -128,7 +132,6 @@ struct RecipesFilterSheet: View {
                     .padding(.vertical, 12)
                     .frame(maxWidth: 720)
                     .frame(maxWidth: .infinity)
-                    .background(KitchenTableTheme.page)
             }
             .navigationTitle("Filter")
 #if os(iOS)
