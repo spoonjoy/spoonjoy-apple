@@ -52,22 +52,23 @@ stateDiagram-v2
 | `OtherRecipesStillGo` | An unreadable change never keeps another recipe's change from being sent. |
 | `OnlyYouDiscardIt` | It stays until you discard it. |
 | `HeldChangeCanBeDiscarded` | Once the app has shown it as held, its recipe offers Discard whenever the app is open, connected or not. If a change ahead of it is held too, that one's banner comes first. |
-| `RefusedChangeSaysSo` | While the server's last answer to a change is no, its recipe says so, with the way to settle it, whenever the app is open and no sync is running. |
+| `RefusedChangeSaysSo` | Once the server has turned a change down, and until it is sent or settled, its recipe says so, with the way to settle it, whenever the app is open and no sync is running. |
 | `NothingToReviewOnceDiscarded` | Once nothing held is left, nothing asks you to review it after the sync ends. |
 | `SameRecipeWaitsItsTurn` | A later change to its recipe isn't sent ahead of the ones before it. |
 
 - `Unreadable.cfg`: the app now. Every rule holds.
 - `RefusalForgotten.cfg`: the phone doesn't save that the server turned a change down. `RefusedChangeSaysSo` breaks.
-- `RefusalSavedAtTheEnd.cfg`: it saves that when the sync ends. `RefusedChangeSaysSo` still breaks when the connection goes before then, so the app saves it as soon as the server answers.
+- `RefusalSavedAtTheEnd.cfg`: it saves that when the sync ends. `RefusedChangeSaysSo` still breaks when the sync is cut short before then, so the app saves it as soon as the server answers.
+- `RefusalLostOnRetry.cfg`: it forgets that when a later sync can't send the change, because the connection went or the server asks for it later. `RefusedChangeSaysSo` breaks.
 - `UnreadableReplaced.cfg`: the app also finds the change in the saved queue, but a sync that holds another change replaces what it shows. `HeldChangeCanBeDiscarded` breaks when the change ahead is turned down.
 - `UnreadableOnlyHeld.cfg`: the sync holds the change, and only a finished sync shows it. `HeldChangeCanBeDiscarded` breaks when the app opens again, until a sync ends, and `NothingToReviewOnceDiscarded` breaks when you discard it while a sync runs.
 - `UnreadableBefore.cfg`: the change stops the sync. `OtherRecipesStillGo` breaks.
 
-`OrganizerStoreTests` has the path of `UnreadableReplaced.cfg` and the two of `UnreadableOnlyHeld.cfg` (reopening without a connection) as tests, and one that relaunches with the change held, discards it and relaunches again. `RecipeOrganizeSendTests` has the path of `UnreadableBefore.cfg`. `HeldChangeRelaunchTests` has the path of `RefusalSavedAtTheEnd.cfg`, and reopens the app without a connection after a refusal.
+`OrganizerStoreTests` has the path of `UnreadableReplaced.cfg` and the two of `UnreadableOnlyHeld.cfg` (reopening without a connection) as tests, and one that relaunches with the change held, discards it and relaunches again. `RecipeOrganizeSendTests` has the path of `UnreadableBefore.cfg`. `HeldChangeRelaunchTests` has the path of `RefusalLostOnRetry.cfg`, checks that the refusal is saved before the sync ends, and reopens the app without a connection after a refusal.
 
-The model leaves out a sync that ends early to sign in again. If the server asks for a refused change later and the connection then goes before the sync ends, the recipe still shows the earlier refusal until the next sync.
+The model leaves out a sync that ends early to sign in again, and settling a clashing edit or discarding a different change while a sync runs. `HeldChangeRelaunchTests` covers those last two.
 
-Each file allows two syncs. The chart is drawn with `MaxSyncs = 1`, which keeps it small enough to draw.
+Each file allows two syncs. With two, `Unreadable.cfg` has too many states to chart, so set `MaxSyncs = 1` in it to draw the one below.
 
 ```sh
 statechart UnreadableChange.tla --config Unreadable.cfg --view unreadable-view.mjs --out /tmp/unreadable-change

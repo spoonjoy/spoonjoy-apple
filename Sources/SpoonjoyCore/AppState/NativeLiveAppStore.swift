@@ -1077,12 +1077,6 @@ public struct NativeShellContentState {
         spoonCookLogDraftsByRecipeID[recipeID]
     }
 
-    /// This content with `held` first, then the held changes it already has, since a sync reports only the ones it reached.
-    func showing(_ held: [NativeSyncConflict]) -> NativeShellContentState {
-        let ids = Set(held.map(\.clientMutationID))
-        return copy(syncConflicts: held + syncConflicts.filter { !ids.contains($0.clientMutationID) })
-    }
-
     func copy(
         recipes: [Recipe]? = nil,
         cookbooks: [Cookbook]? = nil,
@@ -2555,7 +2549,6 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
 
-        let existingConflicts = currentContentState.syncConflicts
         let clientMutationIDsToDiscard = Self.clientMutationIDsToDiscard(
             from: storedQueue,
             startingAt: trimmedClientMutationID
@@ -2566,10 +2559,8 @@ public final class NativeLiveAppStore: ObservableObject {
             environment: scope.environment
         )
 
-        let restoredContent = try await restoreFromCache(authSessionState: currentContentState.authSessionState)
-        let content = restoredContent.showing(existingConflicts.filter { !clientMutationIDsToDiscard.contains($0.clientMutationID) })
-        let remainingConflicts = content.syncConflicts
-        if let conflict = remainingConflicts.first {
+        let content = try await restoreFromCache(authSessionState: currentContentState.authSessionState)
+        if let conflict = content.syncConflicts.first {
             apply(.conflict(content.copy(
                 offlineIndicatorState: OfflineIndicatorState(display: .conflict(recordID: conflict.clientMutationID, mutationID: conflict.clientMutationID), dismissal: nil)
             )))
@@ -2610,6 +2601,8 @@ public final class NativeLiveAppStore: ObservableObject {
                 in: snapshot.queue.mutations
             )))
         }
+        // A sync already running goes once more, to send the choice.
+        queueVersion += 1
         apply(.queuedWork(currentContentState.copy(
             syncConflicts: currentContentState.syncConflicts.filter { $0.clientMutationID != clientMutationID }
         )))
@@ -3900,11 +3893,10 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         var settingsRefreshCanReportFailure = false
-        // A held change discarded while the sync ran is gone, so there is nothing left to review.
-        let queuedClientMutationIDs = Set(content.queuedMutations.map(\.clientMutationID))
-        let conflicts = report.conflicts.filter { queuedClientMutationIDs.contains($0.clientMutationID) }
-        if let conflict = conflicts.first {
-            apply(.conflict(content.showing(conflicts).copy(
+        // The queue has every held change, so one settled or discarded while the sync ran leaves nothing to review.
+        let reported = Set(report.conflicts.map(\.clientMutationID))
+        if let conflict = content.syncConflicts.first(where: { reported.contains($0.clientMutationID) }) {
+            apply(.conflict(content.copy(
                 offlineIndicatorState: OfflineIndicatorState(display: .conflict(recordID: conflict.clientMutationID, mutationID: conflict.clientMutationID), dismissal: nil)
             )))
         } else if case .authRequired? = report.pausedReason {

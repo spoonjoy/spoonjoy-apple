@@ -1340,8 +1340,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     public private(set) var retryCount: Int
     public private(set) var nextRetryAt: String?
     public private(set) var lastError: String?
-    /// Why the server turned this change down, saved with it so the app can say so however it is opened. Nil once the
-    /// change is settled, or the server only asks for it later.
+    /// Why the server turned this change down, saved with it so the app can say so however it is opened. It stays while
+    /// the change can't be sent again, and is nil once the change is settled.
     public private(set) var conflict: NativeSyncConflict?
     public let queueableKind: NativeQueuedMutationKind
     private let values: [String: JSONValue]
@@ -1852,7 +1852,6 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         copy.retryCount += 1
         copy.lastError = message
         copy.nextRetryAt = nextRetryAt
-        copy.conflict = nil
         return copy
     }
 
@@ -1863,10 +1862,11 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         return copy
     }
 
-    /// This change, held because the server turned it down.
+    /// This change, held because the server turned it down. One this build can't read says so itself, so that isn't saved: a
+    /// build that can read it has nothing to hold it for.
     func recording(_ conflict: NativeSyncConflict) -> NativeQueuedMutation {
         var copy = recordingError(conflict.message)
-        copy.conflict = conflict
+        copy.conflict = unreadableConflict == nil ? conflict : nil
         return copy
     }
 
@@ -5053,7 +5053,8 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     // Saved now, so losing the connection or closing the app before this sync ends doesn't lose the answer.
                     try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
                         NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.map { queued in
-                            queued.clientMutationID == conflict.clientMutationID ? queued.recording(conflict) : queued
+                            queued.clientMutationID == conflict.clientMutationID && queued.recipeEdit == mutation.recipeEdit
+                                ? queued.recording(conflict) : queued
                         }))
                     }
                     blockedDependencyKeys.insert(mutation.dependencyKey)
@@ -5106,7 +5107,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         }
 
         let drained = drainedMutations
-        let loadedClientMutationIDs = Set(originalQueue.mutations.map(\.clientMutationID))
+        let loaded = originalQueue.mutations
         let unsent = remaining
         let replacements = idReplacements
         // Write the drain's outcome into the queue as it is now, in one store step: edits this drain loaded are
@@ -5117,7 +5118,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             return NativeQueueUpdate(
                 queue: try Self.queueAfterDrain(
                     current: snapshot.queue,
-                    loadedClientMutationIDs: loadedClientMutationIDs,
+                    loaded: loaded,
                     unsent: unsent,
                     idReplacements: replacements
                 ),
@@ -5734,17 +5735,18 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
     }
 
     /// The queue after a drain, built from the queue as it is when the drain finishes. An edit the drain loaded is
-    /// replaced by its unsent form, or dropped if it was sent or was discarded meanwhile. An edit queued while the drain
-    /// ran is kept in place, with local ids the drain resolved replaced by server ids.
+    /// replaced by its unsent form, or dropped if it was sent or was discarded meanwhile. An edit queued or settled while
+    /// the drain ran is kept in place, with local ids the drain resolved replaced by server ids.
     static func queueAfterDrain(
         current: NativeMutationQueue,
-        loadedClientMutationIDs: Set<String>,
+        loaded: [NativeQueuedMutation],
         unsent: [NativeQueuedMutation],
         idReplacements: [String: String]
     ) throws -> NativeMutationQueue {
+        let loadedByID = Dictionary(uniqueKeysWithValues: loaded.map { ($0.clientMutationID, $0) })
         let unsentByID = Dictionary(uniqueKeysWithValues: unsent.map { ($0.clientMutationID, $0) })
         return try NativeMutationQueue(mutations: current.mutations.compactMap { mutation in
-            guard loadedClientMutationIDs.contains(mutation.clientMutationID) else {
+            guard let loaded = loadedByID[mutation.clientMutationID], loaded.recipeEdit == mutation.recipeEdit else {
                 return mutation.replacingResourceIDs(idReplacements)
             }
             return unsentByID[mutation.clientMutationID]

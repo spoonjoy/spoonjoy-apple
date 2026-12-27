@@ -24,7 +24,7 @@ export const step = (action) => ({
   SyncStarts: "a sync starts",
   SyncFindsNoConnection: "a sync finds no connection",
   AheadIsTurnedDown: "the server turns down the change ahead of it",
-  AheadIsToldToTryLater: "the change ahead of it has to try later",
+  AheadIsToldToTryLater: "the change ahead of it can't be sent yet",
   AheadIsSent: "the change ahead of it is sent",
   AheadIsGone: "the sync finds nothing ahead of it",
   UnreadableWaits: "it waits behind the change ahead",
