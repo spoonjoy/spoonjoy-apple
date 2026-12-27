@@ -664,12 +664,12 @@ final class JourneyApp {
     }
 
     /// Swipes up until `element` can be tapped, for rows below the first screen. Stops after a few swipes either way.
-    func swipeUpUntilHittable(_ element: XCUIElement, swipesLeft: Int = 6) {
+    func swipeUpUntilHittable(_ element: XCUIElement, on page: XCUIElement? = nil, swipesLeft: Int = 6) {
         guard !element.isHittable, swipesLeft > 0 else {
             return
         }
-        app.swipeUp()
-        swipeUpUntilHittable(element, swipesLeft: swipesLeft - 1)
+        (page ?? app).swipeUp()
+        swipeUpUntilHittable(element, on: page, swipesLeft: swipesLeft - 1)
     }
 
     /// Drags until `element` sits fully below the navigation bar and above the tab bar or keyboard, for a control
