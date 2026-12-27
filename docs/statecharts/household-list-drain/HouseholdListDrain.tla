@@ -9,9 +9,10 @@
 \* HideCopy: the server's copy of milk whose answer was lost is shown beside the one still waiting.
 \* CheckIsNamed: a check whose item is no longer waiting is sent under the id the item has on this device.
 \* AskWhatBecame: reading that you were taken out refuses what waits for the household, without asking the server.
+\* SaveAtOnce: this device's copy learns what the server took only when the sync ends, not as each change is answered.
 EXTENDS Naturals
 
-CONSTANTS MaxRuns, MaxReads, ReadAgain, HideCopy, CheckIsNamed, AskWhatBecame
+CONSTANTS MaxRuns, MaxReads, ReadAgain, HideCopy, CheckIsNamed, AskWhatBecame, SaveAtOnce
 
 VARIABLES
     queued,     \* changes in the stored queue
@@ -25,7 +26,7 @@ VARIABLES
     milk,       \* on the server: "never", "on", "checked" or "off"
     member,     \* you are in the household
     saved,      \* this device's copy: "gone" (no household), "none" (no milk), "on" or "checked"
-    count,      \* how many syncs changed the copy
+    count,      \* how many changes the server took that the copy knows of
     reading,    \* "no", "asked" or "answered"
     readCount,  \* `count` when the question left
     answer,     \* what the server answered, as `saved`
@@ -56,6 +57,13 @@ IsOn == milk \in {"on", "checked"}
 AsRead == IF ~member THEN "gone" ELSE IF IsOn THEN milk ELSE "none"
 \* The server's list changed, so no answer given before describes it.
 Outdated == current' = FALSE /\ answerCurrent' = FALSE
+\* What a change the server took does to this device's copy.
+With(o) == CASE saved = "gone" -> "gone"
+             [] o = "add" -> (IF saved = "none" THEN "on" ELSE saved)
+             [] o = "addChecked" -> "checked"
+             [] o = "check" /\ saved = "on" -> "checked"
+             [] OTHER -> saved
+CopyLearns(o) == IF SaveAtOnce THEN saved' = With(o) /\ count' = count + 1 ELSE UNCHANGED <<saved, count>>
 
 ASyncStarts ==
     /\ pc = "idle" /\ runs < MaxRuns /\ queued # {}
@@ -78,9 +86,11 @@ ServerTakesAdd ==
     /\ milk' = (IF milk = "never" THEN "on" ELSE milk)
     /\ IF milk = "never" THEN Outdated ELSE UNCHANGED <<current, answerCurrent>>
     /\ queued' = queued \ {"Add"} /\ marked' = FALSE /\ took' = TRUE /\ pc' = "Check"
-    /\ IF member /\ milk # "off" THEN named' = TRUE /\ outcome' = "add" ELSE UNCHANGED <<named, outcome>>
+    /\ IF member /\ milk # "off"
+         THEN named' = TRUE /\ outcome' = "add" /\ CopyLearns("add")
+         ELSE CopyLearns("same") /\ UNCHANGED <<named, outcome>>
     /\ sentAgain' = (sentAgain \/ refused)
-    /\ UNCHANGED <<refused, unsent, member, saved, count, reading, readCount, answer, reads, stray, tookBack, runs>>
+    /\ UNCHANGED <<refused, unsent, member, reading, readCount, answer, reads, stray, tookBack, runs>>
 
 \* You are no longer in the household, and it never got the milk.
 ServerRefusesAdd ==
@@ -112,9 +122,9 @@ CheckHasNoItem ==
 CheckIsSent ==
     /\ pc = "Check" /\ "Check" \in queued /\ "Add" \notin unsent /\ named
     /\ queued' = queued \ {"Check"} /\ took' = TRUE /\ pc' = "write"
-    /\ outcome' = (IF outcome = "add" THEN "addChecked" ELSE "check")
+    /\ outcome' = (IF outcome = "add" THEN "addChecked" ELSE "check") /\ CopyLearns("check")
     /\ IF member /\ milk = "on" THEN milk' = "checked" /\ Outdated ELSE UNCHANGED <<milk, current, answerCurrent>>
-    /\ UNCHANGED <<refused, marked, named, unsent, member, saved, count, reading, readCount, answer, reads, notes>>
+    /\ UNCHANGED <<refused, marked, named, unsent, member, reading, readCount, answer, reads, notes>>
 
 CheckNeverArrives ==
     /\ pc = "Check" /\ "Check" \in queued /\ "Add" \notin unsent /\ named
@@ -124,12 +134,8 @@ CheckNeverArrives ==
 SyncWritesBack ==
     /\ pc = "write" /\ pc' = "idle" /\ runs' = runs + 1
     /\ queued' = queued \cap unsent
-    /\ saved' = CASE saved = "gone" -> "gone"
-                  [] outcome = "add" -> (IF saved = "none" THEN "on" ELSE saved)
-                  [] outcome = "addChecked" -> "checked"
-                  [] outcome = "check" /\ saved = "on" -> "checked"
-                  [] OTHER -> saved
-    /\ count' = (IF took THEN count + 1 ELSE count)
+    /\ saved' = (IF SaveAtOnce THEN saved ELSE With(outcome))
+    /\ count' = (IF took /\ ~SaveAtOnce THEN count + 1 ELSE count)
     /\ UNCHANGED <<refused, marked, named, unsent, outcome, took, server, current, read, stray, sentAgain, tookBack>>
 
 TheAppQuits ==
@@ -185,6 +191,8 @@ ItemShowsOnce == ~("Add" \in queued /\ ~refused /\ saved \in {"on", "checked"} /
 RefusalIsTrue == (refused /\ "Add" \in queued) => milk = "never"
 \* Reading never puts an older list over what this device knows the server took.
 ReadTakesNothingBack == ~tookBack
+\* An item the server took stays on the list you see, even when the app quits before the sync ends.
+TakenItemStays == ("Add" \notin queued /\ member /\ IsOn) => saved # "none"
 \* A read that nothing overtook leaves the list as the server has it.
 ReadIsListShown == (pc = "idle" /\ current /\ count > 0 /\ queued = {}) => saved = AsRead
 ====

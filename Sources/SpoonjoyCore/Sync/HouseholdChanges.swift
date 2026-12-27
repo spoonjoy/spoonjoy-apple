@@ -74,17 +74,8 @@ extension NativeQueuedMutation {
     /// The server's id for the item this added. Nil when the answer's household no longer has it: a change sent again is
     /// answered with the id of an item that someone may have taken off since.
     func addedHouseholdItemID(in answer: JSONValue) -> String? {
-        guard let answer = try? answer.decoded(HouseholdItemAnswer.self),
-              let items = answer.household?.lists.flatMap(\.items),
-              items.contains(where: { $0.id == answer.itemId }) else {
-            return nil
-        }
-        return answer.itemId
-    }
-
-    private struct HouseholdItemAnswer: Decodable {
-        let itemId: String
-        let household: Household?
+        let answer = try? answer.decoded(HouseholdAnswer.self)
+        return answer?.household?.lists.flatMap(\.items).first { $0.id == answer?.itemID }?.id
     }
 
     /// What a failed answer means for a change to a shared list. Nil where it means what it does for any other change.

@@ -126,10 +126,11 @@ public struct Households: Codable, Equatable, Sendable {
     /// This copy with a household as the server has it after a change, or without it when the cook is no longer in it.
     func replacing(_ householdID: String, with household: Household?, isUnanswered: Bool) -> Households {
         var copy = changed()
-        if let index = all.firstIndex(where: { $0.id == householdID }) {
-            copy.all.replaceSubrange(index...index, with: household.map { [$0] } ?? [])
-        } else if let household {
-            copy.all.append(household)
+        copy.all.removeAll { $0.id == householdID }
+        if let household {
+            // By name, then by id, as the server sorts them, so the next read moves nothing.
+            let index = copy.all.firstIndex { ($0.name, $0.id) > (household.name, household.id) } ?? copy.all.endIndex
+            copy.all.insert(household, at: index)
         }
         return copy.noting(isUnanswered: isUnanswered, before: itemIDs)
     }
@@ -166,18 +167,30 @@ public struct Households: Codable, Equatable, Sendable {
         }
     }
 
-    /// This copy without the server's copy of an item whose add has no answer yet: one with the same words on that list,
-    /// among those that came since. Any of them will do, because they read the same.
-    func hidingServerCopy(of add: HouseholdItemChange) -> Households {
+    /// This copy with a queued change made, if it is one to a shared list. A page that was open when the server named an
+    /// item still knows it by the id it had here.
+    func applying(_ mutation: NativeQueuedMutation) -> Households {
+        mutation.replacingResourceIDs(serverIDs).householdChange.map(applying) ?? self
+    }
+
+    /// This copy with an item whose add has no answer yet shown once, by the id it has here: the server's copy of it is
+    /// one with the same words on that list, among those that came since. It stays as the server has it, checked or not.
+    func recognizing(_ add: HouseholdItemChange) -> Households {
         let named = Set(serverIDs.values)
         return changingItems(of: add) { items in
             let index = items.firstIndex { item in
                 itemsBeforeUnanswered?.contains(item.id) == false && !named.contains(item.id) && add.action == .add(text: item.text)
             }
             if let index {
-                items.remove(at: index)
+                let item = items[index]
+                items[index] = Household.Item(id: add.itemID, text: item.text, checked: item.checked, addedBy: item.addedBy)
             }
         }
+    }
+
+    /// Whether the item a change is about is on a list here.
+    func hasItem(of change: HouseholdItemChange) -> Bool {
+        household(id: change.householdID)?.lists.contains { $0.id == change.listID && $0.items.contains { $0.id == change.itemID } } == true
     }
 
     private var itemIDs: Set<String> {

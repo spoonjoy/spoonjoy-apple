@@ -14,6 +14,8 @@ struct HouseholdStoreTests {
     }
 
     private struct App {
+        /// The app opened again on the same device.
+        let reopen: @MainActor @Sendable () -> NativeLiveAppStore
         let store: NativeLiveAppStore
         let server: FakeHouseholdServer
         let vault: InMemoryTokenVault
@@ -44,7 +46,7 @@ struct HouseholdStoreTests {
         let transport: @Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport = { refresher in
             URLSessionAPITransport(session: server, authenticationRefresher: refresher)
         }
-        let app = App(store: NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
+        let makeStore: @MainActor @Sendable () -> NativeLiveAppStore = { NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
             authSessionRepository: NativeAuthSessionRepository(
                 vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
                 exchangeCode: { _, _, _, _ in tokens }, refresh: { _, _ in tokens }, revoke: { _, _ in }, now: { now }
@@ -59,7 +61,8 @@ struct HouseholdStoreTests {
             cookSessionClient: { _ in OffCookSessionClient() },
             householdTransport: readsHouseholds ? transport : nil,
             now: { now }
-        )), server: server, vault: vault, syncStore: syncStore)
+        )) }
+        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore)
         try await app.signIn("chef_ari")
         await server.start("home", role: "owner", items: ["eggs"])
         try await body(app)
@@ -195,6 +198,55 @@ struct HouseholdStoreTests {
         }
     }
 
+    @Test("signing out takes the households off the device and keeps what is unsent, which goes out after signing in again")
+    func signOut() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.setOnline(false)
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            try await app.store.performSettingsSessionOperation(.logout)
+            #expect(app.households == nil)
+            #expect(HouseholdSync.saved(in: await app.syncStore.loadSnapshot()) == nil)
+
+            await app.server.setOnline(true)
+            try await app.signIn("chef_ari")
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+            #expect(app.items == ["eggs", "milk"])
+        }
+    }
+
+    @Test("a page still open when the server named an item changes it at once by the id it had")
+    func changeByOldID() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            app.store.requestSync()
+            await app.store.waitForSync()
+            try await app.store.queueMutation(.householdRemoveItem(
+                id: NativeQueuedMutation.localHouseholdItemID(addedBy: "cm_milk"), from: "list_home", in: "home", clientMutationID: "cm_remove", createdAt: Self.createdAt
+            ))
+            #expect(app.items == ["eggs"])
+        }
+    }
+
+    @Test("someone with shared lists and nothing else sees them as the app opens with no connection")
+    func opensOffline() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.setOnline(false)
+            let reopened = app.reopen()
+            await reopened.bootstrap()
+            #expect(reopened.bootstrapState.contentState.households?.household(id: "home") != nil)
+            if case .restoringCache = reopened.bootstrapState { Issue.record("still loading") }
+            await reopened.waitForSync()
+        }
+    }
+
     @Test("signing out while the households are being read shows none")
     func signOutDuringRead() async throws {
         try await Self.withApp { app in
@@ -202,11 +254,11 @@ struct HouseholdStoreTests {
             await app.store.waitForSync()
             await app.server.add("salt", to: "home")
             await app.server.whileNextReadTravels {
-                try await app.vault.clearSession()
-                await app.store.bootstrap()
+                try await app.store.performSettingsSessionOperation(.signOutLocally)
             }
-            try? await app.store.refreshHouseholds()
+            try await app.store.refreshHouseholds()
             #expect(app.households == nil)
+            #expect(HouseholdSync.saved(in: await app.syncStore.loadSnapshot()) == nil)
         }
     }
 
