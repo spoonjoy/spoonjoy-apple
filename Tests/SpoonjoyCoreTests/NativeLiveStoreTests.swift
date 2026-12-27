@@ -7572,6 +7572,8 @@ private final class FakeAppleDevice {
     weak var store: NativeLiveAppStore?
     private let platform: NativeAPNSPlatform
     private var failsNextRequest = false
+    private var isAsking = false
+    private var hasAnswered = false
     private var whileAsked: (@MainActor () async throws -> Void)?
 
     init(platform: NativeAPNSPlatform = .ios) {
@@ -7603,8 +7605,11 @@ private final class FakeAppleDevice {
 
     func failNextRequest() { failsNextRequest = true }
 
-    /// Runs `action` once, while Apple is making the next token.
-    func duringNextRequest(_ action: @escaping @MainActor () async throws -> Void) { whileAsked = action }
+    /// Runs `action` once, while Apple is making the next token, or once it is made but hasn't reached the store yet.
+    func duringNextRequest(afterAnswer: Bool = false, _ action: @escaping @MainActor () async throws -> Void) {
+        hasAnswered = afterAnswer
+        whileAsked = action
+    }
 
     private func askApple() async throws -> NotificationAPNsAction {
         timesAsked += 1
@@ -7612,10 +7617,19 @@ private final class FakeAppleDevice {
             failsNextRequest = false
             throw NotificationAPNsNativeBridgeError.deviceTokenRequestTimedOut
         }
+        guard !isAsking else {
+            throw NotificationAPNsNativeBridgeError.deviceTokenRequestAlreadyPending
+        }
+        isAsking = true
+        defer { isAsking = false }
         isAccepting = true
         if let action = whileAsked {
             whileAsked = nil
             try await action()
+            // Stopping cancels a token that is still being made, but not one Apple has already sent.
+            guard isAccepting || hasAnswered else {
+                throw NotificationAPNsNativeBridgeError.deviceTokenUnavailable
+            }
         }
         return .registerDevice(
             deviceID: "phone_1",
@@ -9690,7 +9704,7 @@ extension NativeLiveStoreTests {
             let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
             try await FakeAppleDevice().turnOn(in: Self.phone(directory: directory, vault: vault, syncStore: syncStore, api: api))
 
-            device.duringNextRequest { try await vault.clearSession() }
+            device.duringNextRequest(afterAnswer: true) { try await vault.clearSession() }
             let window = try await Self.phone(
                 directory: directory, vault: vault, syncStore: syncStore, api: api, deviceNotifications: device.notifications
             )
@@ -10050,6 +10064,215 @@ extension NativeLiveStoreTests {
             device.failNextRequest()
             await #expect(throws: NotificationAPNsNativeBridgeError.deviceTokenRequestTimedOut) { try await device.turnOn(in: store) }
             #expect(device.isAccepting)
+        }
+    }
+
+    @MainActor
+    @Test("a Turn On that fails leaves a later one alone, whichever finishes first", arguments: [false, true])
+    func failedTurnOnLeavesALaterOneAlone(laterFinishesFirst: Bool) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let api = DeviceNotificationsAPI()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let store = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari", "chef_ari"])
+            await store.bootstrap()
+            await store.deviceRenewal?.value
+
+            // The later one is sent while the first waits for the server, and answered before or after it fails.
+            let (firstFailed, fail) = AsyncStream.makeStream(of: Void.self)
+            let (laterSent, sent) = AsyncStream.makeStream(of: Void.self)
+            let later = Task { @MainActor in
+                for await _ in laterSent {}
+                try await device.turnOn(in: store)
+            }
+            await api.duringNextRequest {
+                await api.duringNextRequest {
+                    if !laterFinishesFirst {
+                        for await _ in firstFailed {}
+                    }
+                }
+                sent.finish()
+                if laterFinishesFirst {
+                    try? await later.value
+                } else {
+                    while await api.requests.count < 2 { await Task.yield() }
+                }
+                await api.refuseNextRequest()
+            }
+            await #expect(throws: APITransportError.self) { try await device.turnOn(in: store) }
+            fail.finish()
+            try await later.value
+
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+            #expect(device.timesStopped == 0)
+        }
+    }
+
+    @MainActor
+    @Test("a second tap on Turn On while Apple makes the token doesn't cancel the first")
+    func secondTapLeavesTheFirstTurnOnAlone() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let api = DeviceNotificationsAPI()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let store = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"])
+            await store.bootstrap()
+            await store.deviceRenewal?.value
+
+            device.duringNextRequest {
+                await #expect(throws: NotificationAPNsNativeBridgeError.deviceTokenRequestAlreadyPending) {
+                    try await device.turnOn(in: store)
+                }
+            }
+            try await device.turnOn(in: store)
+
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+        }
+    }
+
+    @MainActor
+    @Test("a Turn On that fails in one window leaves the notifications of someone who signed in in another")
+    func failedTurnOnLeavesTheNextAccountAlone() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let api = DeviceNotificationsAPI()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let old = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"])
+            await old.bootstrap()
+            await old.deviceRenewal?.value
+            let new = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_sam", "chef_sam"])
+
+            await api.duringNextRequest {
+                await #expect(throws: Never.self) {
+                    try await Self.signInAgain(new, vault: vault)
+                    try await device.turnOn(in: new)
+                }
+                await api.refuseNextRequest()
+            }
+            await #expect(throws: APITransportError.self) { try await device.turnOn(in: old) }
+
+            #expect(Self.notificationsAreOn(new))
+            #expect(device.isAccepting)
+        }
+    }
+
+    @MainActor
+    @Test("signing out while a second Turn On is sent tells the server, though the first has failed")
+    func signingOutStopsTheTurnOnStillBeingSent() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let api = DeviceNotificationsAPI()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let store = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"])
+            await store.bootstrap()
+            await store.deviceRenewal?.value
+
+            await api.duringNextRequest {
+                await api.refuseNextRequest()
+                await #expect(throws: APITransportError.self) { try await device.turnOn(in: store) }
+                await #expect(throws: Never.self) { try await store.performSettingsSessionOperation(.logout) }
+            }
+            try await device.turnOn(in: store)
+
+            #expect(await api.requests == [Self.register, Self.register, Self.revokeDevice])
+            #expect(!device.isAccepting)
+        }
+    }
+
+    /// Makes the saved kitchen impossible to read, or to move aside, while `action` runs.
+    @MainActor
+    private static func whileSavedDataIsUnreadable(in directory: URL, _ action: @MainActor () async throws -> Void) async throws {
+        let path = directory.appendingPathComponent("cache.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path) }
+        try await action()
+    }
+
+    @MainActor
+    @Test("someone else signing in over an expired session stops the first account's notifications, though the saved data can't be read")
+    func signingInOverAnExpiredSessionWithUnreadableDataStopsTheOldAccount() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = try Self.sharedPhone(
+                directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari", nil, "chef_sam", "chef_sam", nil, "chef_ari"]
+            )
+            await store.bootstrap()
+            try await device.turnOn(in: store)
+            await store.bootstrap()
+            #expect(device.isAccepting)
+
+            try await Self.whileSavedDataIsUnreadable(in: directory) {
+                try await Self.signInAgain(store, vault: vault)
+                #expect(!device.isAccepting)
+            }
+            await store.bootstrap()
+            await store.deviceRenewal?.value
+            #expect(!device.isAccepting)
+
+            await store.bootstrap()
+            try await Self.signInAgain(store, vault: vault)
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+        }
+    }
+
+    @MainActor
+    @Test("an account with notifications on gets them back once its saved data can be read again")
+    func notificationsReturnOnceSavedDataCanBeRead() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            try await device.turnOn(in: Self.launched(Self.sharedPhone(
+                directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"]
+            )))
+
+            let relaunched = FakeAppleDevice()
+            relaunched.acceptFromEarlierLaunch()
+            let store = try Self.sharedPhone(directory: directory, vault: vault, device: relaunched, api: api, syncsAs: ["chef_ari", "chef_ari"])
+            try await Self.whileSavedDataIsUnreadable(in: directory) {
+                _ = await Self.launched(store)
+                #expect(!Self.notificationsAreOn(store))
+            }
+            _ = await Self.launched(store)
+
+            #expect(Self.notificationsAreOn(store))
+            #expect(relaunched.isAccepting)
+        }
+    }
+
+    @MainActor
+    private static func launched(_ store: NativeLiveAppStore) async -> NativeLiveAppStore {
+        await store.bootstrap()
+        await store.deviceRenewal?.value
+        return store
+    }
+
+    @MainActor
+    @Test("a session the server ended wipes saved data that can't be read")
+    func endedSessionWipesUnreadableSavedData() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let api = DeviceNotificationsAPI()
+            let device = FakeAppleDevice()
+            _ = try await Self.launched(Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"]))
+            let file = directory.appendingPathComponent("cache.json")
+            #expect(try String(contentsOf: file, encoding: .utf8).contains("chef_ari"))
+
+            let store = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: ScriptedLiveStoreSyncTransport(bootstraps: [.failure(TokenRefreshError.sessionRevoked)])
+            )
+            try await Self.whileSavedDataIsUnreadable(in: directory) { await store.bootstrap() }
+
+            #expect(try await vault.loadSession() == nil)
+            #expect(try !String(contentsOf: file, encoding: .utf8).contains("chef_ari"))
         }
     }
 
