@@ -5112,7 +5112,7 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
-    @Test("live store resets mismatched app snapshots before recording local state")
+    @Test("live store resets mismatched app snapshots before recording local work, but not for a page opened before the account is known")
     func liveStoreResetsMismatchedAppSnapshotsBeforeRecordingLocalState() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
             func mismatchedStore(_ name: String) throws -> NativeAppStateStore {
@@ -5134,7 +5134,7 @@ struct NativeLiveStoreTests {
                 transport: ScriptedLiveStoreSyncTransport(),
                 appStateStoreProvider: { routeStore }
             )
-            // Once the launch restore has run, a snapshot from another scope is replaced.
+            // A page opened with nobody signed in is not worth another account's saved drafts.
             await routeLiveStore.bootstrap()
             routeLiveStore.recordingOpenedRoute(.settings)
             #expect(try routeStore.loadOrCreate(fallback: .bootstrap(
@@ -5142,8 +5142,28 @@ struct NativeLiveStoreTests {
                 accountID: "signed-out",
                 environment: .production,
                 savedAt: Self.isoString(Self.now)
-            )).value.isScoped(accountID: "signed-out", environment: .production))
+            )).value.isScoped(accountID: "other-account", environment: .local))
 
+            // With the account known, its page does replace a snapshot from another scope.
+            let signedInRouteStore = try mismatchedStore("signed-in-route")
+            let signedInLiveStore = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: ScriptedLiveStoreSyncTransport(),
+                appStateStoreProvider: { signedInRouteStore }
+            )
+            await signedInLiveStore.bootstrap()
+            #expect(signedInLiveStore.bootstrapState.contentState.trustedAccountID == "chef_ari")
+            signedInLiveStore.recordingOpenedRoute(.settings)
+            #expect(try signedInRouteStore.loadOrCreate(fallback: .bootstrap(
+                shoppingList: nil,
+                accountID: "chef_ari",
+                environment: .production,
+                savedAt: Self.isoString(Self.now)
+            )).value.isScoped(accountID: "chef_ari", environment: .production))
+
+            // Once the launch restore has run, work recorded on this device replaces a snapshot from another scope.
             let progressStore = try mismatchedStore("progress")
             let progressLiveStore = Self.liveStore(
                 directory: directory,

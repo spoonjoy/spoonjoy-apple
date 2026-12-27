@@ -2069,8 +2069,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
             let authState = try await authorizedAuthState(from: restoredAuthState)
             guard case .authenticated(let session) = authState else {
-                let restoringContent = try await restoreFromCache(authSessionState: authState)
-                apply(.signedOut(restoringContent))
+                apply(.signedOut(await signedOutContent()))
                 return
             }
 
@@ -2190,8 +2189,19 @@ public final class NativeLiveAppStore: ObservableObject {
         await wipeLocalAccountStores()
         try? await dependencies.authSessionRepository.clearLocalSession()
         configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
-        let content = (try? await restoreFromCache(authSessionState: .signedOut)) ?? emptyContent(authSessionState: .signedOut, display: .synced)
-        apply(.signedOut(content))
+        apply(.signedOut(await signedOutContent()))
+    }
+
+    /// The sign-in screen needs nothing saved, so data that can't be read must not keep anyone from it. Changes an
+    /// account hasn't sent are left in their file for when it can be read again.
+    private func signedOutContent() async -> NativeShellContentState {
+        if let content = try? await restoreFromCache(authSessionState: .signedOut) {
+            return content
+        }
+        if !isStaleSyncPass {
+            restoredRoute = nil
+        }
+        return emptyContent(authSessionState: .signedOut, display: .synced)
     }
 
     /// Work the chef made on this device that no server has seen yet. It must stay on screen, under the chef's
@@ -3228,6 +3238,11 @@ public final class NativeLiveAppStore: ObservableObject {
             guard isScoped || hasFinishedLaunchRestore else {
                 routeAwaitingLaunchRestore = route
                 persistPendingLaunchRecords(appStateStore) { $0.routeStateIdentifier = route.stateIdentifier }
+                return
+            }
+            // Until a sync names the account, the chef may be the one whose drafts these are: opening a page, such as
+            // closing Settings over the sign-in screen, must not replace them.
+            guard isScoped || trustedAccountID(for: currentContentState.authSessionState) != nil else {
                 return
             }
             let baseSnapshot = isScoped ? record.value : fallback
