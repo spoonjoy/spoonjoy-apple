@@ -1,0 +1,122 @@
+name: See the released fixes working (throwaway probe)
+
+# spoonjoy-apple#673. Each release is built from its exact commit on a Mac of its own, and only test files are laid over
+# it. At most two Macs at once. Results are read by a person: nothing here gates anything.
+on:
+  push:
+    branches: ['probe/see-673-fixes*']
+
+permissions:
+  contents: read
+
+env:
+  SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
+  SPOONJOY_V2_REF: 3e8dae4199a6600fcc58dd0f0648362709d8f52b
+
+jobs:
+  see:
+    name: ${{ matrix.build }}
+    runs-on: xcode-27
+    timeout-minutes: 290
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - build: 272, with every fix
+            commit: cef99aa22862dec2ed24a7b41d1ec25a0f04d507
+            walks: cook screens feel server duo
+          - build: 271, before the fixes in 272
+            commit: 3570667ad78bed3f27282078b3df8ea226518c70
+            walks: screens duo
+          - build: 270, before the finished cook fix
+            commit: 3ef0964b5b77ef87156dfe7d80852d582d8d6e32
+            walks: cook
+          - build: 266, before the own-server fix
+            commit: 0df6270576454827386b2b6af60d754a566cc48e
+            walks: server
+    env:
+      WALKS: ${{ matrix.walks }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ matrix.commit }}
+          path: release
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Build the release from its commit
+        timeout-minutes: 50
+        run: bash probe/see/see.sh build
+      - name: Check out the server people run themselves
+        if: ${{ contains(matrix.walks, 'server') }}
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: spoonjoy/spoonjoy-v2
+          ref: ${{ env.SPOONJOY_V2_REF }}
+          path: .ci/spoonjoy-v2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: ${{ contains(matrix.walks, 'server') }}
+        with:
+          node-version: '22'
+      - name: Build and start two of those servers
+        if: ${{ contains(matrix.walks, 'server') }}
+        timeout-minutes: 25
+        env:
+          VITE_POSTHOG_DISABLED: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/see-out"
+          cd .ci/spoonjoy-v2
+          corepack enable
+          corepack prepare pnpm@10.28.1 --activate
+          pnpm install --frozen-lockfile
+          pnpm run build > "$RUNNER_TEMP/see-out/server-build.log" 2>&1
+          (cd self-host && npm ci --omit=dev --no-audit --no-fund)
+          echo '{"type":"module"}' > build/server/package.json
+          start() {
+            mkdir -p "$RUNNER_TEMP/server-$1"
+            APP_DIR="$PWD" DATA_DIR="$RUNNER_TEMP/server-$1" PORT="$2" NODE_ENV=production nohup env "${@:3}" node self-host/server.mjs > "$RUNNER_TEMP/see-out/server-$1.log" 2>&1 &
+          }
+          # One as it comes, which calls itself local, and one whose owner had it call itself production.
+          start local 8080 SPOONJOY_BACKUP_SCHEDULE=off
+          start production 8082 SPOONJOY_BACKUP_SCHEDULE=off SPOONJOY_NATIVE_ENVIRONMENT=production
+          for one in local:8080 production:8082; do
+            for _ in $(seq 1 120); do curl -sf -o /dev/null "http://localhost:${one#*:}/health/ready" && break; sleep 1; done
+            curl -sf "http://localhost:${one#*:}/api/v1/health"; echo
+            "$GITHUB_WORKSPACE/scripts/self-hosted-journey-account.sh" --base-url "http://localhost:${one#*:}" --out "$RUNNER_TEMP/see-secrets/server-${one%:*}.json"
+          done
+      - name: Create disposable QA accounts
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 5 --out "$RUNNER_TEMP/see-secrets/accounts.json"
+      - name: Walk
+        id: walk
+        timeout-minutes: 200
+        run: bash probe/see/see.sh walk
+      - name: Print app crash reports
+        if: ${{ always() }}
+        run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports" || true
+      - name: Rotate the accounts' passwords
+        id: rotate
+        if: ${{ always() }}
+        run: scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$RUNNER_TEMP/see-secrets/accounts.json"
+      - name: Scan the results for passwords
+        id: scan
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          for file in "$RUNNER_TEMP"/see-secrets/*.json; do
+            scripts/journey-qa-accounts.sh scan --accounts "$file" "$RUNNER_TEMP/see-out"
+          done
+      - name: Remove credentials
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/see-secrets"
+      - name: Keep what was seen
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' && steps.rotate.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: see-${{ matrix.commit }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/see-out
+          retention-days: 30
