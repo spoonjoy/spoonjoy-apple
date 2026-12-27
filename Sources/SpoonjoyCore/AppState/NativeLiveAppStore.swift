@@ -3028,7 +3028,12 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         // From here a sync leaves the device alone, so it can't stop what is being turned on.
         markDeviceUpToDate()
-        return try await request()
+        do {
+            return try await request()
+        } catch {
+            stopDeviceIfSavedAsOff()
+            throw error
+        }
     }
 
     private func markDeviceUpToDate() {
@@ -3054,7 +3059,12 @@ public final class NativeLiveAppStore: ObservableObject {
         let generation = authGeneration
         let signOutCount = dependencies.deviceNotifications?.signOutCount
         deviceTurningOn = change.isOn ? change.deviceID : nil
-        defer { deviceTurningOn = nil }
+        defer {
+            deviceTurningOn = nil
+            if change.isOn {
+                stopDeviceIfSavedAsOff()
+            }
+        }
         // When someone signs out while it is sent, the answer belongs to the account that left.
         guard try await submitDeviceNotifications(plan), generation == authGeneration else {
             return
@@ -3100,9 +3110,8 @@ public final class NativeLiveAppStore: ObservableObject {
             if await isStillSignedIn(), signOutCount == device.signOutCount, !device.isUpToDate(for: accountID) {
                 if deviceNotifications != nil {
                     isDone = await renewDeviceNotifications(device.register)
-                } else if deviceNotificationsAreSavedAsOff() {
-                    device.stopAnyoneElses()
-                    isDone = true
+                } else {
+                    isDone = stopDeviceIfSavedAsOff()
                 }
             }
             deviceRenewal = nil
@@ -3139,10 +3148,18 @@ public final class NativeLiveAppStore: ObservableObject {
         currentContentState.notificationAPNsSurfaceViewModel.flatMap { $0.isRegistered ? $0 : nil }
     }
 
-    /// Reads the saved answer, because the screen can be empty for a moment while a sync has trouble.
-    private func deviceNotificationsAreSavedAsOff() -> Bool {
+    /// When this account has notifications off, any the device still takes are someone else's, so it stops: after a sync,
+    /// and after a Turn On that failed, because asking Apple for a token makes the device take them again. False when
+    /// they are on, or can't be read. It reads the saved answer, because the screen can be empty for a moment while a
+    /// sync has trouble.
+    @discardableResult
+    private func stopDeviceIfSavedAsOff() -> Bool {
         let saved = try? loadOrCreateCacheSnapshot(authSessionState: currentContentState.authSessionState).value
-        return saved != nil && saved?.record(for: .apnsStatus) == nil
+        let isOff = saved != nil && saved?.record(for: .apnsStatus) == nil
+        if isOff {
+            dependencies.deviceNotifications?.stop()
+        }
+        return isOff
     }
 
     /// The server keeps sending to a device after it signs out, so whoever uses it next would see this account's
