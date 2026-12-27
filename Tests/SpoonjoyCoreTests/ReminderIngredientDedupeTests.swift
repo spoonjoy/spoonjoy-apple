@@ -23,6 +23,7 @@ struct ReminderIngredientKeyTests {
         ("extra-virgin olive oil", "extra virgin olive oil"), ("half-and-half", "half and half"),
         ("salt & pepper", "salt and pepper"), ("Crème fraîche", "creme fraiche"),
         ("peas", "pea"), ("oats", "oat"), ("lentils", "lentil"), ("bananas", "banana"),
+        ("salt to taste", "salt"), ("Salt, to taste", "salt"), ("salt (to taste)", "salt"), ("to taste", "to taste"),
         ("gas", "gas"), ("a", "a"), ("", ""), ("   ", "")
     ])
     func keys(raw: String, expected: String) {
@@ -77,6 +78,9 @@ struct ReminderQuantityParsingTests {
         Case(text: "Parsley (Optional)", value: nil, unit: "optional", name: "Parsley"),
         Case(text: "salt, to taste", value: nil, unit: nil, name: "salt, to taste"),
         Case(text: "Tomatoes (the ripe ones)", value: nil, unit: nil, name: "Tomatoes (the ripe ones)"),
+        Case(text: "Ginger (1 1-inch piece)", value: 1, unit: "1-inch piece", name: "Ginger"),
+        Case(text: "Butter (2-3 tbsp + 1 stick)", value: nil, unit: nil, name: "Butter (2-3 tbsp + 1 stick)"),
+        Case(text: "Milk (1 Oatly + 2 Lidl)", value: nil, unit: nil, name: "Milk (1 Oatly + 2 Lidl)"),
         Case(text: "2", value: 2, unit: nil, name: ""),
         Case(text: "2 cups", value: 2, unit: "cup", name: ""),
         Case(text: "", value: nil, unit: nil, name: "")
@@ -91,7 +95,7 @@ struct ReminderQuantityParsingTests {
     }
 
     @Test("a title with several amounts splits into each of them and the name", arguments: [
-        "Butter (2 tbsp + 1 stick)", "Butter (2 tbsp + 1 stick) (2 tbsp + 1 stick)"
+        "Butter (2 tbsp + 1 stick)", "Butter (2 tbsp + 1 stick) (2 tbsp + 1 stick)", "Butter (1 tbsp + 1 stick) (4 tbsp + 2 sticks) (2 tbsp + 1 stick)"
     ])
     func parseSeveral(text: String) {
         let parsed = ReminderIngredientText.parse(text)
@@ -518,12 +522,52 @@ struct ReminderSyncPlannerTests {
         }
     }
 
-    @Test("a name that already says it gets no amount after it, and keeps a measured one")
-    func judgedInTheName() {
-        let alone = ReminderSyncPlanner.plan(incoming: [ingredient("salt, to taste", 2)], existing: [], source: recipe)
-        #expect(alone.operations == [.create(title: "salt, to taste", notes: "some · Carbonara [sj:recipe-1]")])
-        let measured = ReminderSyncPlanner.plan(incoming: [ingredient("salt", 2, "tsp"), ingredient("salt, to taste", 1, "whole")], existing: [], source: recipe)
-        #expect(measured.operations == [.create(title: "salt (2 tsp)", notes: "2 tsp · Carbonara [sj:recipe-1]")])
+    @Test("words in the name count as the amount, in any spelling and either order", arguments: ["salt, to taste", "salt (to taste)", "Salt to taste."])
+    func judgedInTheName(name: String) {
+        let word = String(name.prefix(4))
+        for unit in [nil, "whole"] {
+            let salt = [ingredient(name, 2, unit)]
+            for sends in 1...3 {
+                #expect(sendAll(Array(repeating: (salt, recipe), count: sends)).map(\.title) == ["\(word) (to taste)"], "after \(sends)")
+            }
+        }
+        let measured = ingredient("salt", 2, "tsp")
+        #expect(sendAll([([measured, ingredient(name, 1)], recipe)]).map(\.title) == ["salt (2 tsp + to taste)"])
+        #expect(sendAll([([ingredient(name, 1), measured], recipe)]).map(\.title) == ["\(word) (2 tsp + to taste)"])
+    }
+
+    @Test("a name that is only the words, or holds them inside longer brackets, stays whole", arguments: ["to taste", "parsley (chopped, to taste)"])
+    func judgedWordsThatCantLeaveTheName(name: String) {
+        let sent = [ingredient(name, 1)]
+        for sends in 1...3 {
+            #expect(sendAll(Array(repeating: (sent, recipe), count: sends)).map(\.title) == [name], "after \(sends)")
+        }
+    }
+
+    @Test("words in brackets that no recipe's amount put there stay, however often it is sent")
+    func keepsWordsTheNotesDontAccountFor() {
+        func thirdSend(_ sent: [ReminderIncomingIngredient], _ list: [ReminderExisting]) -> [String] {
+            (1...3).reduce(list) { list, _ in apply(ReminderSyncPlanner.plan(incoming: sent, existing: list, source: recipe), to: list) }.map(\.title)
+        }
+        #expect(thirdSend([ingredient("parsley (optional)")], []) == ["parsley (optional)"])
+        #expect(thirdSend([ingredient("salt")], [existing("a", "Salt (to taste)", notes: "some · Carbonara [sj:recipe-1]")]) == ["Salt (to taste)"])
+        #expect(thirdSend([ingredient("eggs", 2)], [existing("a", "eggs (2) (optional)", notes: "2 · Carbonara [sj:recipe-1]")]) == ["eggs (2 + optional)"])
+        #expect(thirdSend([ingredient("eggs", 1)], [existing("a", "Eggs (2) (optional)")]) == ["Eggs (3 + optional)"])
+        #expect(thirdSend([ingredient("salt", 1, "tsp")], [existing("a", "Salt, to taste")]) == ["Salt, to taste (1 tsp)"])
+    }
+
+    @Test("a recipe that no longer says to taste takes the words off")
+    func dropsWordsTheRecipeDropped() {
+        let list = sendAll([([ingredient("salt", 1, "to taste")], recipe), ([ingredient("salt", 2, "tsp")], recipe)])
+        #expect(list.map(\.title) == ["salt (2 tsp)"])
+    }
+
+    @Test("brackets Spoonjoy wouldn't have written stay as a person typed them", arguments: [
+        "Butter (2-3 tbsp + 1 stick)", "Butter (2 for tonight + 1 for Freezer)", "Butter (1 Oatly + 2 Lidl)"
+    ])
+    func keepsTypedBrackets(title: String) {
+        let plan = ReminderSyncPlanner.plan(incoming: [ingredient("butter", 1, "cup")], existing: [existing("a", title)], source: recipe)
+        #expect(plan.operations == [.update(id: "a", title: "\(title) (1 cup)", notes: "1 cup · Carbonara [sj:recipe-1]", reopen: false)])
     }
 
     @Test("two recipes and the shopping list all wanting salt to taste say so once")
@@ -550,11 +594,12 @@ struct ReminderSyncPlannerTests {
         #expect(ReminderSyncPlanner.plan(incoming: salt, existing: after, source: recipe).isNoOp)
     }
 
-    @Test("an old reminder with a number after the name's own words loses it")
-    func correctsOldNumberAfterTheName() {
-        let before = [existing("a", "salt, to taste (1)", notes: "1 · Carbonara [sj:recipe-1]")]
-        let plan = ReminderSyncPlanner.plan(incoming: [ingredient("salt, to taste", 1)], existing: before, source: recipe)
-        #expect(plan.operations == [.update(id: "a", title: "salt, to taste", notes: "some · Carbonara [sj:recipe-1]", reopen: false)])
+    @Test("an old reminder with a number after the name's own words loses it, and gains no second", arguments: ["salt, to taste", "salt to taste"])
+    func correctsOldNumberAfterTheName(name: String) {
+        let before = [existing("a", "\(name) (1)", notes: "1 · Carbonara [sj:recipe-1]")]
+        let plan = ReminderSyncPlanner.plan(incoming: [ingredient(name, 1)], existing: before, source: recipe)
+        #expect(plan.operations == [.update(id: "a", title: name, notes: "to taste · Carbonara [sj:recipe-1]", reopen: false)])
+        #expect(ReminderSyncPlanner.plan(incoming: [ingredient(name, 1)], existing: apply(plan, to: before), source: recipe).isNoOp)
     }
 
     @Test("what a person typed is kept: their own to taste, and several amounts")
@@ -583,6 +628,21 @@ struct ReminderSyncPlannerTests {
         let after = apply(ReminderSyncPlanner.plan(incoming: butter, existing: before, source: recipe), to: before)
         #expect(after.map(\.title) == ["butter \(amounts)"])
         #expect(ReminderSyncPlanner.plan(incoming: butter, existing: after, source: recipe).isNoOp)
+    }
+
+    /// What the old app left when a second recipe, or more servings, changed the amounts between sends.
+    @Test("sending again puts right a reminder that repeats different amounts")
+    func correctsRepeatedDifferentAmounts() {
+        let butter = [ingredient("butter", 2, "tbsp"), ingredient("butter", 1, "stick")]
+        let before = [existing("a", "butter (2 tbsp + 1 stick) (3 tbsp + 1 stick)", notes: "2 tbsp + 1 stick · Carbonara [sj:recipe-1]\n1 tbsp · Pancakes [sj:recipe-2]")]
+        let after = apply(ReminderSyncPlanner.plan(incoming: butter, existing: before, source: recipe), to: before)
+        #expect(after.map(\.title) == ["butter (3 tbsp + 1 stick)"])
+    }
+
+    @Test("one amount whose unit holds a number is written once too")
+    func resendsUnitWithANumber() {
+        let ginger = ([ingredient("ginger", 1, "1-inch piece")], recipe)
+        #expect(sendAll([ginger, ginger, ginger]).map(\.title) == ["ginger (1 1-inch piece)"])
     }
 
     @Test("a completed to-taste reminder reopens under the same name")
