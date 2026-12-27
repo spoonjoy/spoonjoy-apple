@@ -29,7 +29,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
 
   def verify(dir, superseded_ok:, ancestor: true, allow_rollback: false)
     TestFlightReleaseCandidateVerifier.new(
-      source_sha: SOURCE, repository: "spoonjoy/spoonjoy-apple", allow_rollback: allow_rollback,
+      source_sha: SOURCE, repository: "spoonjoy/spoonjoy-apple", platform: "ios", allow_rollback: allow_rollback,
       rollback_reason: allow_rollback ? "test" : "", rollback_notes: "", output_dir: dir,
       evidence: Evidence.new(ancestor, true), superseded_ok: superseded_ok, github_output: File.join(dir, "out")
     ).verify
@@ -71,7 +71,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     steps.select { |step| step["run"].to_s.include?("verify-testflight-release-candidate.rb") }
   end
 
-  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, note_attempt: 1, queue: nil)
+  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, checks: GreenCommit::REQUIRED_CHECKS, queue: nil)
     time = "2026-12-24T00:00:00Z"
     { "checked-out-sha.txt" => SOURCE, "is-main-ancestor.txt" => "true",
       "main-ref.json" => { "object" => { "sha" => main } },
@@ -79,12 +79,10 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
                                               "head_branch" => "main", "event" => "push",
                                               "path" => ".github/workflows/native.yml", "status" => "completed",
                                               "conclusion" => conclusion, "created_at" => time, "updated_at" => time }] },
-      "jobs.json" => { "jobs" => (GreenCommit::REQUIRED_CHECKS + ["TestFlight release note"]).map do |name|
+      "jobs.json" => { "jobs" => checks.map do |name|
         { "name" => name, "status" => "completed", "conclusion" => "success" }
       end },
-      "artifacts.json" => { "artifacts" => [{ "id" => 9, "name" => "testflight-release-notes-#{SOURCE}", "expired" => false }] },
-      "testflight-release-notes.json" => { "schemaVersion" => 1, "sourceSha" => SOURCE, "nativeRunId" => 7,
-                                             "nativeRunAttempt" => note_attempt, "generatedAt" => time, "notes" => "A tale." } }
+      "changelog-notes.txt" => "A tale." }
       .each { |name, content| File.write(File.join(dir, name), content.is_a?(String) ? content : JSON.generate(content)) }
     skip_mac_checks(dir, queue) if queue
     script = File.expand_path("../verify-testflight-release-candidate.rb", __dir__)
@@ -100,7 +98,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     runs = JSON.parse(File.read(File.join(dir, "runs.json")))
     runs["workflow_runs"] << runs["workflow_runs"].first.merge("id" => 5, "event" => "merge_group", "head_branch" => "gh-readonly-queue/main/pr-1-abc")
     jobs = JSON.parse(File.read(File.join(dir, "jobs.json")))["jobs"]
-    mac = ->(job) { !["Contracts", "TestFlight release note"].include?(job["name"]) }
+    mac = ->(job) { job["name"] != "Contracts" }
     File.write(File.join(dir, "runs.json"), JSON.generate(runs))
     { "jobs.json" => "skipped", "jobs-5.json" => conclusion }.each do |name, ended|
       File.write(File.join(dir, name), JSON.generate("jobs" => jobs.map { |job| mac.(job) ? job.merge("conclusion" => ended) : job }))
@@ -150,20 +148,118 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       Dir.mktmpdir do |dir|
         out, status = run_step(dir, run, main: MAIN, env: { "ALLOW_ROLLBACK" => "true", "SUPERSEDED_OK" => "false",
                                                              "ROLLBACK_REASON" => "a bad build" })
+        refute status.success?, "the changelog can't say what a rollback takes away"
+        assert_match(/rollback notes are required/, out)
+        out, status = run_step(dir, run, main: MAIN, env: { "ALLOW_ROLLBACK" => "true", "SUPERSEDED_OK" => "false",
+                                                             "ROLLBACK_REASON" => "a bad build", "ROLLBACK_NOTES" => "Back to Tuesday's build." })
         assert status.success?, out
         assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")))
+        assert_equal "Back to Tuesday's build.", sent_notes(dir)
       end
     end
   end
 
-  # Rerunning a run's failed jobs keeps the note an earlier attempt wrote.
-  def test_accepts_a_note_from_this_or_an_earlier_attempt_of_the_run
-    run = verify_steps.first["run"]
-    { 1 => true, 2 => true, 3 => false, 0 => false, "1" => false }.each do |note_attempt, accepted|
+  # The note in the file that the step's output names for the upload.
+  def sent_notes(dir)
+    path = File.read(File.join(dir, "out"))[/^release_notes_path=(.+)$/, 1]
+    JSON.parse(File.read(path, encoding: "UTF-8")).fetch("notes")
+  end
+
+  def test_the_upload_gets_the_changelogs_note_and_a_rollback_gets_its_own
+    asked = { "ALLOW_ROLLBACK" => "true", "SUPERSEDED_OK" => "false", "ROLLBACK_REASON" => "a bad build", "ROLLBACK_NOTES" => "Back to Tuesday’s crème." }
+    verify_steps.each do |step|
       Dir.mktmpdir do |dir|
-        out, status = run_step(dir, run, attempt: 2, note_attempt: note_attempt)
-        assert_equal accepted, status.success?, "note from attempt #{note_attempt.inspect} of 2: #{out}"
-        assert_match(/release note Native run attempt/, out) unless accepted
+        assert run_step(dir, step["run"]).last.success?
+        assert_equal "A tale.", sent_notes(dir)
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, step["run"], main: MAIN, env: asked.merge("LC_ALL" => "C"))
+        assert status.success?, out
+        assert_equal "Back to Tuesday’s crème.", sent_notes(dir)
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, step["run"], env: asked)
+        assert status.success?, out
+        assert_equal "A tale.", sent_notes(dir), "main's newest commit goes back to nothing"
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, step["run"], env: { "ROLLBACK_NOTES" => "Not a rollback." })
+        refute status.success?
+        assert_match(/only valid for an explicit rollback/, out)
+      end
+    end
+  end
+
+  # A main commit from before Reins journeys (#212) has no such job.
+  def test_only_a_rollback_may_lack_reins_journeys
+    old = GreenCommit::REQUIRED_CHECKS - ["Reins journeys"]
+    run = verify_steps.first["run"]
+    rollback = { "ALLOW_ROLLBACK" => "true", "SUPERSEDED_OK" => "false", "ROLLBACK_REASON" => "a bad build", "ROLLBACK_NOTES" => "Back to Tuesday's build." }
+    Dir.mktmpdir { |dir| assert run_step(dir, run, main: MAIN, checks: old, env: rollback).last.success? }
+    Dir.mktmpdir do |dir|
+      out, status = run_step(dir, run, checks: old)
+      refute status.success?
+      assert_match(/missing required Native job Reins journeys/, out)
+    end
+  end
+
+  def test_each_build_asks_for_its_own_platforms_notes
+    assert_equal %w[ios mac], verify_steps.map { |step| step["run"][/--platform (\w+)/, 1] }
+    workflow = YAML.safe_load(File.read(File.expand_path("../../.github/workflows/testflight.yml", __dir__)), aliases: true)
+    assert_equal "read", workflow.dig("permissions", "deployments"), "the last build is a deployment"
+    workflow.fetch("jobs").slice("publish-internal", "publish-mac-app-store").each do |id, job|
+      assert_equal "read", job.fetch("permissions").fetch("deployments"), id if job["permissions"]
+      source = job.fetch("steps").find { |step| step.dig("with", "path") == "release-source" }
+      assert_equal 0, source.dig("with", "fetch-depth"), "#{id} compares with the last build's commit"
+    end
+  end
+
+  # Real git, and a GitHub that lists `builds`: [platform, sha, build number], newest record first.
+  def notes_for(platform, *builds)
+    replies = builds.each_with_index.map do |(built_for, sha, build), index|
+      { "task" => "testflight:build", "sha" => sha, "payload" => { "platform" => built_for, "build" => build || (900 - index) } }
+    end
+    runner = CommandRunner.new
+    runner.define_singleton_method(:capture) do |*arguments, **options|
+      next super(*arguments, **options) unless arguments.first == "gh"
+
+      CommandRunner::Result.new(stdout: JSON.generate(replies), stderr: "", status: 0)
+    end
+    LiveCandidateEvidence.new(repository: "o/r", output_dir: Dir.tmpdir, runner: runner).changelog_notes(platform)
+  end
+
+  def commit(message, files)
+    files.each do |name, front|
+      path = "changes/#{name}.md"
+      next File.delete(path) unless front
+
+      FileUtils.mkdir_p("changes")
+      File.write(path, "---\ntestflight: #{front.sub('|', "\n")}\n---\nA tale of #{name}.\n")
+    end
+    assert system("git", "add", "-A") && system("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", message)
+    `git rev-parse HEAD`.strip
+  end
+
+  # The merge queue lands a pull request as several commits, and only some commits become builds (#689).
+  def test_what_to_test_counts_from_the_platforms_last_build
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        assert system("git", "init", "-q", "-b", "main")
+        old = commit("start", "waiting" => "Waiting line…", "edited" => "First words.", "gone" => "Gone line.")
+        commit("the fix, with its fragment", "fix" => "Fixed line.", "mac-only" => "Mac line.|platforms: [mac]", "edited" => "New words.")
+        last = commit("its tests", "gone" => nil)
+
+        assert_equal "New in this build:\n• New words.\n• Fixed line.\n\nNot on the App Store yet:\n• Waiting line…", notes_for("ios", ["ios", old])
+        assert_equal "No change you can see in this build: its tests\n\nNot on the App Store yet:\n• New words.\n• Fixed line.\n• Waiting line…",
+                     notes_for("ios", ["ios", last], ["ios", old])
+        assert_match(/\ANew in this build:.*• Mac line\./m, notes_for("mac", ["ios", last], ["mac", old]), "the iPhone's builds say nothing about the Mac's")
+        assert_match(/\ANo change you can see/, notes_for("ios", ["ios", old, 7], ["ios", last, 8]), "an older run was rerun, and recorded its build again")
+        everything = "New in this build:\n• New words.\n• Fixed line.\n• Waiting line…"
+        assert_equal everything, notes_for("ios"), "no build is recorded, so nothing can be called old"
+        assert_equal everything, notes_for("ios", ["ios", "c" * 40]), "nor when the build's commit isn't in the clone"
+
+        commit("nothing waits", "waiting" => nil, "edited" => nil, "fix" => nil)
+        assert_equal "We can't tell what changed since your last build. The newest change: nothing waits", notes_for("ios")
       end
     end
   end
@@ -273,7 +369,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     assert_equal [refused, []], read_main(refused)
   end
 
-  def test_the_fetch_of_main_and_the_note_download_wait_out_an_outage_too
+  def test_the_fetch_of_main_waits_out_an_outage_too
     git_down = "command failed (git fetch): fatal: unable to access 'https://github.com/o/r/': The requested URL returned error: 502"
     Dir.mktmpdir do |dir|
       waits = 0
@@ -291,20 +387,11 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       capture_io { assert evidence.call(runner).main_ancestor?(SOURCE, MAIN) }
       assert_equal ["git fetch --no-tags", "git fetch --no-tags", "git merge-base --is-ancestor"], runner.commands
       assert_equal 1, waits
-
-      runner = AnsweringRunner.new(OUTAGE, OUTAGE, "")
-      # Nothing is downloaded here, so the missing note is what stops it once the download works.
-      capture_io do
-        evidence.call(runner).release_notes_path(7, "notes")
-      rescue CandidateVerificationError => error
-        refute_equal OUTAGE, error.message
-      end
-      assert_equal ["gh run download"] * 3, runner.commands
     end
   end
 
   # Runs testflight.yml's own step against a gh that fails `failures` times first.
-  def select_commit(failures)
+  def select_commit(failures, env = {})
     workflow = YAML.safe_load(File.read(File.expand_path("../../.github/workflows/testflight.yml", __dir__)), aliases: true)
     step = workflow.dig("jobs", "release-gate", "steps").find { |entry| entry["id"] == "select" }
     Dir.mktmpdir do |dir|
@@ -318,10 +405,17 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
       out = File.join(dir, "out")
       _log, status = Open3.capture2e({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "EVENT_NAME" => "workflow_run", "RUN_HEAD_SHA" => SOURCE,
-                                       "SOURCE_SHA" => "", "ALLOW_ROLLBACK" => "", "ROLLBACK_REASON" => "", "GITHUB_REPOSITORY" => "o/r",
-                                       "GITHUB_OUTPUT" => out, "GITHUB_STEP_SUMMARY" => File.join(dir, "summary") }, "bash", "-c", step.fetch("run"))
+                                       "SOURCE_SHA" => "", "ALLOW_ROLLBACK" => "", "ROLLBACK_REASON" => "", "ROLLBACK_NOTES" => "", "GITHUB_REPOSITORY" => "o/r",
+                                       "GITHUB_OUTPUT" => out, "GITHUB_STEP_SUMMARY" => File.join(dir, "summary") }.merge(env), "bash", "-c", step.fetch("run"))
       [status.success?, File.exist?(out) ? File.read(out) : ""]
     end
+  end
+
+  def test_the_release_gate_asks_for_a_rollbacks_reason_and_notes_at_once
+    asked = { "EVENT_NAME" => "workflow_dispatch", "SOURCE_SHA" => SOURCE, "ALLOW_ROLLBACK" => "true" }
+    refute select_commit(0, asked.merge("ROLLBACK_NOTES" => "Back to Tuesday's build.")).first
+    refute select_commit(0, asked.merge("ROLLBACK_REASON" => "a bad build", "ROLLBACK_NOTES" => " ")).first
+    assert select_commit(0, asked.merge("ROLLBACK_REASON" => "a bad build", "ROLLBACK_NOTES" => "Back to Tuesday's build.")).first
   end
 
   def test_the_release_gate_waits_out_an_outage_and_never_guesses
