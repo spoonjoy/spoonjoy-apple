@@ -121,6 +121,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
         out, status = run_step(dir, run, main: MAIN)
         assert status.success?, out
         assert_match(/^superseded=true$/, File.read(File.join(dir, "out")))
+        assert_match(/^::notice title=Already answered::Skipping \h{40}: a newer TestFlight run/, out)
       end
       Dir.mktmpdir do |dir|
         out, status = run_step(dir, run, main: MAIN, env: { "ALLOW_ROLLBACK" => "true", "SUPERSEDED_OK" => "false",

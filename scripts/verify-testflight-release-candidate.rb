@@ -503,7 +503,8 @@ if $PROGRAM_NAME == __FILE__
     )
     attestation = verifier.verify
     if attestation["superseded"]
-      puts "Skipping #{attestation.fetch("sourceSha")}: a newer TestFlight run has already uploaded its build."
+      # The title is what the org's list of waits goes by: ourostack/.github tools/waiting/waiting.mjs.
+      puts "::notice title=Already answered::Skipping #{attestation.fetch("sourceSha")}: a newer TestFlight run has already uploaded its build."
       exit 0
     end
     puts "Verified TestFlight release candidate #{attestation.fetch("sourceSha")} from Native run #{attestation.fetch("nativeRunId")}."
