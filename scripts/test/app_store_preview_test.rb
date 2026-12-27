@@ -33,6 +33,7 @@ class AppStorePreviewTest < Minitest::Test
       return answer(Net::HTTPServiceUnavailable, "503", "{}") if (@busy -= 1) >= 0
 
       found = table[uri.path + (uri.query.to_s[/filter%5Bplatform%5D=(\w+)/, 1] || "")]
+      raise found if found.is_a?(Exception)
       return answer(Net::HTTPNotFound, "404", '{"errors":[{"title":"Not found","detail":"no"}]}') if found.nil?
 
       answer(Net::HTTPOK, "200", found.is_a?(String) ? found : JSON.generate("data" => found))
@@ -52,7 +53,7 @@ class AppStorePreviewTest < Minitest::Test
     @png = {}
     { "ios/phone" => %w[01-a.png 02-b.png], "mac/desk" => %w[01-m.png] }.each do |folder, names|
       FileUtils.mkdir_p(File.join(@dir, "pictures", folder))
-      names.each { |name| File.binwrite(File.join(@dir, "pictures", folder, name), @png[name] = "png #{name}") }
+      names.each { |name| File.binwrite(File.join(@dir, "pictures", folder, name), @png[name] = png(name)) }
     end
     @apple = Apple.new(same_as_ours)
     @client = AppStorePreview::ReadOnlyClient.new(key_id: "K", issuer_id: "I", private_key_pem: OpenSSL::PKey::EC.generate("prime256v1").to_pem)
@@ -63,14 +64,21 @@ class AppStorePreviewTest < Minitest::Test
     FileUtils.remove_entry(@dir)
   end
 
+  # An opaque 10x20 PNG, as far as its header goes, different for each name.
+  def png(name, color: 2)
+    chunk = ->(type, data) { [data.bytesize].pack("N") + type + data + [0].pack("N") }
+    "\x89PNG\r\n\x1A\n".b + chunk.call("IHDR", [10, 20, 8, color, 0, 0, 0].pack("NNC5")) + chunk.call("tEXt", name) + chunk.call("IDAT", "") + chunk.call("IEND", "")
+  end
+
   def listing
     { "bundleId" => "app.example", "platform" => "IOS", "version" => { "versionString" => "1.0", "copyright" => "2026 A" },
       "categories" => { "primary" => "FOOD_AND_DRINK", "secondary" => "LIFESTYLE" }, "contentRightsDeclaration" => "NONE", "ageRating" => { "gambling" => false },
       "review" => { "contactEmail" => "ours@app.example", "demoAccountRequired" => true, "notes" => "our-note" },
       "localizations" => { "en-US" => { "name" => "App", "subtitle" => "Cook", "privacyPolicyUrl" => "https://app.example/p",
-                                        "description" => "Cook from it.\n\nHands free.", "keywords" => "cook" } },
-      "screenshots" => { "phone" => { "displayType" => "PHONE" } },
-      "mac" => { "localizations" => { "en-US" => { "keywords" => "desk" } }, "screenshots" => { "desk" => { "displayType" => "DESKTOP" } } } }
+                                        "description" => "Cook from it.\n\nHands free.", "keywords" => "cook", "promotionalText" => "New", "supportUrl" => "https://app.example/s",
+                                        "marketingUrl" => "https://app.example" } },
+      "screenshots" => { "phone" => { "displayType" => "PHONE", "sizes" => [[10, 20]] } },
+      "mac" => { "localizations" => { "en-US" => { "keywords" => "desk" } }, "screenshots" => { "desk" => { "displayType" => "DESKTOP", "sizes" => [[10, 20]] } } } }
   end
 
   def row(id, attributes) = { "id" => id, "attributes" => attributes }
@@ -83,7 +91,8 @@ class AppStorePreviewTest < Minitest::Test
   # App Store Connect holding exactly what the listing says, with a live version and, on the iPhone, one in review.
   def same_as_ours
     review = { "contactEmail" => "ours@app.example", "contactPhone" => "+15550100", "demoAccountName" => "demo-user", "demoAccountRequired" => true, "notes" => "our-note" }
-    words = { "locale" => "en-US", "description" => "Cook from it.\n\nHands free.\n" }
+    words = { "locale" => "en-US", "description" => "Cook from it.\n\nHands free.\n", "promotionalText" => "New",
+              "supportUrl" => "https://app.example/s", "marketingUrl" => "https://app.example" }
     table = {
       "/v1/apps" => [row("app", "primaryLocale" => "en-US", "contentRightsDeclaration" => "NONE")],
       "/v1/apps/app/appStoreVersionsIOS" => [row("i9", "versionString" => "1.9", "appStoreState" => "READY_FOR_SALE", "copyright" => "2026 A"),
@@ -104,12 +113,12 @@ class AppStorePreviewTest < Minitest::Test
   end
 
   # [whether everything was read, the page, the log]
-  def preview
+  def preview(env: ENVIRONMENT)
     apple = @apple
     log = StringIO.new
     start = Net::HTTP.method(:start)
     Net::HTTP.define_singleton_method(:start) { |*_args, **_options, &block| block.call(apple) }
-    whole = AppStorePreview.run(client: @client, listing: listing, pictures: File.join(@dir, "pictures"), out: @out, commit: "abc", env: ENVIRONMENT, log: log)
+    whole = AppStorePreview.run(client: @client, listing: listing, pictures: File.join(@dir, "pictures"), out: @out, commit: "abc", env: env, log: log)
     [whole, File.read(File.join(@out, "preview.md")), log.string]
   ensure
     Net::HTTP.define_singleton_method(:start, start)
@@ -117,11 +126,14 @@ class AppStorePreviewTest < Minitest::Test
 
   def differ_everywhere
     @apple.table["/v1/apps"].first["attributes"]["contentRightsDeclaration"] = "SOME"
-    @apple.table["/v1/appInfos/info/appInfoLocalizations"].first["attributes"].merge!("name" => "Old App")
+    @apple.table["/v1/appInfos/info/appInfoLocalizations"].first["attributes"].merge!("name" => "Old App", "subtitle" => "Old", "privacyPolicyUrl" => "https://old.example/p")
     @apple.table["/v1/appInfos/info/primaryCategory"] = { "id" => "GAMES" }
+    @apple.table["/v1/appInfos/info/secondaryCategory"] = '{"data":null}'
     @apple.table["/v1/appInfos/info/ageRatingDeclaration"]["attributes"]["gambling"] = nil
+    %w[IOS MAC_OS].each { |platform| @apple.table["/v1/apps/app/appStoreVersions#{platform}"].each { |version| version["attributes"]["copyright"] = "1999" } }
     %w[i10 m1].each do |id|
-      @apple.table["/v1/appStoreVersions/#{id}/appStoreVersionLocalizations"].first["attributes"].merge!("description" => "Typed by hand.\n\n<b>Bold</b>", "keywords" => nil)
+      @apple.table["/v1/appStoreVersions/#{id}/appStoreVersionLocalizations"].first["attributes"].merge!("description" => "Typed by hand.\n\n<b>Bold</b>", "keywords" => nil,
+                                                                                                                    "promotionalText" => "Old", "supportUrl" => "https://old.example/s", "marketingUrl" => "")
       @apple.table["/v1/appStoreVersions/#{id}/appStoreReviewDetail"]["attributes"].merge!(
         "contactEmail" => "typed@app.example", "contactPhone" => "+15550199", "demoAccountName" => "Applename", "notes" => "their-secret-note"
       )
@@ -141,8 +153,10 @@ class AppStorePreviewTest < Minitest::Test
   end
 
   def test_a_version_open_for_editing_is_the_one_the_next_release_starts_from
-    @apple.table["/v1/apps/app/appStoreVersionsIOS"].first["attributes"]["appStoreState"] = "PREPARE_FOR_SUBMISSION"
-    assert_includes preview[1], "Apple's 1.9 (PREPARE_FOR_SUBMISSION)"
+    %w[PREPARE_FOR_SUBMISSION READY_FOR_REVIEW DEVELOPER_REJECTED REJECTED METADATA_REJECTED INVALID_BINARY].each do |state|
+      @apple.table["/v1/apps/app/appStoreVersionsIOS"].first["attributes"]["appStoreState"] = state
+      assert_includes preview[1], "Apple's 1.9 (#{state})"
+    end
   end
 
   def test_every_difference_shows_both_sides_and_still_ends_green
@@ -153,8 +167,13 @@ class AppStorePreviewTest < Minitest::Test
     [iphone, mac].each { |part| assert_includes part, "<td valign=\"top\">Typed by hand.<br><br>&lt;b&gt;Bold&lt;/b&gt;</td><td valign=\"top\">Cook from it.<br><br>Hands free.</td>" }
     assert_includes iphone, "<td valign=\"top\"><i>nothing</i></td><td valign=\"top\">cook</td>"
     assert_includes iphone, "<td valign=\"top\">GAMES</td><td valign=\"top\">FOOD_AND_DRINK</td>"
-    ["Content rights", "en-US name", "Age rating gambling", "Pictures phone (PHONE)", "while a version of the app is with App Review"].each { |text| assert_includes iphone, text }
-    ["Content rights", "en-US name", "category", "Age rating"].each { |text| refute_includes mac, text, "only the iPhone sends what both share" }
+    words = %w[description keywords promotionalText supportUrl marketingUrl].map { |field| "en-US #{field}" } + ["Copyright"]
+    review = %w[contactEmail demoAccountName contactPhone notes].map { |field| "App Review #{field}" }
+    shared = ["Content rights", "en-US name", "en-US subtitle", "en-US privacyPolicyUrl", "Primary category", "Secondary category", "Age rating gambling"]
+    named = ->(part) { part.scan(/^\*\*(.+)\*\*$/).flatten.sort }
+    assert_equal (words + review + shared + ["Pictures phone (PHONE)"]).sort, named.call(iphone)
+    assert_equal (words + review + ["Pictures desk (DESKTOP)"]).sort, named.call(mac), "only the iPhone sends what both share"
+    assert_includes iphone, "while a version of the app is with App Review"
     assert_equal %w[apple/01-apple.png ours/01-a.png], Dir.chdir(File.join(@out, "pictures/IOS/phone")) { Dir.glob("*/*").sort }
   end
 
@@ -195,6 +214,28 @@ class AppStorePreviewTest < Minitest::Test
     assert_match(/^::error::iPhone and iPad: /, log)
   end
 
+  # Apple's answer can quote what somebody typed there, so a broken one is never shown.
+  def test_a_broken_answer_or_a_dropped_connection_ends_red_keeps_the_rest_and_quotes_nothing
+    @apple.table["/v1/appStoreVersions/i10/appStoreVersionLocalizations"].first["attributes"]["keywords"] = "old"
+    ['{"data":{"attributes":{"notes":"their-secret-note", oops', EOFError.new("their-secret-note")].each do |trouble|
+      @apple.table["/v1/appStoreVersions/i10/appStoreReviewDetail"] = trouble
+      whole, page, log = preview
+      refute whole
+      assert_includes page, "Apple's 1.10 (IN_REVIEW)"
+      assert_includes page, "**en-US keywords**"
+      assert_includes page.split("## Mac").last, "Nothing differs."
+      refute_includes page + log, "their-secret-note"
+    end
+  end
+
+  def test_a_picture_that_cannot_be_downloaded_is_only_said
+    differ_everywhere
+    @apple.table["/09-hand.png/10x20bb.png"] = EOFError.new
+    whole, page, = preview
+    assert whole
+    assert_includes page, "phone: Apple&#39;s picture 1 could not be downloaded to look at."
+  end
+
   def test_a_short_trouble_at_apple_is_asked_again
     @apple.busy = 2
     assert preview.first
@@ -213,7 +254,56 @@ class AppStorePreviewTest < Minitest::Test
     FileUtils.rm_r(File.join(@dir, "pictures/ios/phone"))
     whole, page, = preview
     assert whole
-    assert_includes page, "phone: there are no photographs for our pictures, so Apple keeps its own."
+    assert_includes page, "PHONE: Apple has pictures and we have none to send, so they stay."
+  end
+
+  # What would make apple-distribution-kit hold the version. Nothing may read as "nothing differs", and nothing failed.
+  def assert_waits(reason)
+    whole, page, log = preview
+    iphone = page.split("## Mac").first
+    assert whole
+    assert_includes iphone, "**A release would wait.** #{CGI.escapeHTML(reason)}"
+    refute_includes iphone, "Nothing differs."
+    assert_includes log, "::warning::iPhone and iPad: a release would wait. #{reason}"
+  end
+
+  def test_a_language_apple_lacks_would_hold_a_release
+    %w[i10 m1].each { |id| @apple.table["/v1/appStoreVersions/#{id}/appStoreVersionLocalizations"].first["attributes"]["locale"] = "fr-FR" }
+    @apple.table["/v1/apps"].first["attributes"]["primaryLocale"] = "fr-FR"
+    assert_waits "The listing has en-US and Apple's page doesn't."
+  end
+
+  def test_unfinished_pictures_in_a_set_we_do_not_send_would_hold_a_release
+    @apple.table["/v1/appStoreVersionLocalizations/li10/appScreenshotSets"] << row("old", "screenshotDisplayType" => "OLD")
+    @apple.table["/v1/appScreenshotSets/old/appScreenshots"] = [shot("01-o.png", "o", state: "AWAITING_UPLOAD")]
+    assert_waits "Apple's OLD set has unfinished pictures, and we have none to put in their place."
+  end
+
+  def test_pictures_apple_would_refuse_would_hold_a_release
+    path = File.join(@dir, "pictures/ios/phone/02-b.png")
+    { png("clear", color: 6) => "phone/02-b.png has transparency; App Store screenshots must not", @png["01-a.png"] => "phone has the same picture twice" }.each do |body, reason|
+      File.binwrite(path, body)
+      assert_waits reason
+    end
+  end
+
+  def test_our_own_pictures_still_being_processed_are_no_difference_until_apple_fails_one
+    shots = @apple.table["/v1/appScreenshotSets/si10/appScreenshots"]
+    shots.last["attributes"]["assetDeliveryState"]["state"] = "UPLOAD_COMPLETE"
+    _, page, = preview
+    assert_includes page, "phone: Apple has our pictures and is still working on them."
+    refute_includes page, "Pictures phone"
+    shots.last["attributes"]["assetDeliveryState"]["state"] = "FAILED"
+    assert_includes preview[1], "Pictures phone (PHONE)"
+  end
+
+  def test_pictures_in_another_order_are_a_difference
+    @apple.table["/v1/appScreenshotSets/si10/appScreenshots"].reverse!
+    assert_includes preview[1], "Pictures phone (PHONE)"
+  end
+
+  def test_a_secret_this_run_does_not_have_is_said
+    assert_includes preview(env: ENVIRONMENT.except("APP_REVIEW_CONTACT_PHONE"))[1], "No secret here for App Review contactPhone"
   end
 
   # The workflow can't write to GitHub, and hands the keys only to the script above.
