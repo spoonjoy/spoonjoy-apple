@@ -17,6 +17,7 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         executionTimeAllowance = 900
+        continueAfterFailure = true
     }
 
     /// A search is typed on the closed Duo and the caret is still in its field.
