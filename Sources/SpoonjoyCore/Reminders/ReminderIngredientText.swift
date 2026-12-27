@@ -64,7 +64,7 @@ public enum ReminderIngredientText {
         }
         text = text.replacingOccurrences(of: "&", with: " and ")
         text = replacing(#"[^a-z0-9]+"#, in: text, with: " ")
-        text = replacing("(?<=[a-z0-9]) (?:\(RecipeQuantityFormatter.wordsNamesCarry)) ?$", in: text, with: "")
+        text = replacing("(?<=[a-z0-9])(?: (?:\(RecipeQuantityFormatter.wordsNamesCarry)))+ ?$", in: text, with: "")
         var words = text.split(separator: " ").map(String.init)
         while words.count > 1, let first = words.first, leadingDescriptors.contains(first) {
             words.removeFirst()
@@ -173,7 +173,11 @@ public enum ReminderIngredientText {
         guard !unit.isEmpty else {
             return nil
         }
-        return unitTable[unit] ?? singularized(unit)
+        if let known = unitTable[unit] {
+            return known
+        }
+        // `singularized` leaves short words like "gas" alone, but a short unit takes a plain s: "2 dls".
+        return (2...3).contains(unit.count) && unit.hasSuffix("s") ? String(unit.dropLast()) : singularized(unit)
     }
 
     static func displayUnit(_ unit: String, value: Double) -> String {
@@ -254,10 +258,19 @@ public enum ReminderIngredientText {
         let texts = text.components(separatedBy: " + ")
         let quantities = texts.compactMap(ReminderQuantity.parse)
         guard quantities.count == texts.count,
-              zip(quantities, texts).allSatisfy({ $0.isJudged || $0.displayText == $1 }) else {
+              zip(quantities, texts).allSatisfy({ $0.isJudged || isWritten($0, as: $1) }) else {
             return nil
         }
         return quantities
+    }
+
+    private static func isWritten(_ quantity: ReminderQuantity, as text: String) -> Bool {
+        guard let value = quantity.value, let unit = quantity.unit else {
+            return quantity.displayText == text
+        }
+        // Spoonjoy writes 0.999 cup as "1.0 cup" and 1.005 as "1 cups", so near one either form is its own.
+        let values = abs(value - 1) < 0.01 ? [1, 2] : [value]
+        return !unit.contains(",") && values.contains { text.hasSuffix(" " + displayUnit(unit, value: $0)) }
     }
 
     /// Splits "2 cups flour", "Flour (2 cups)", "Eggs x2", "Flour - 2 cups", "Salt (to taste)" or
