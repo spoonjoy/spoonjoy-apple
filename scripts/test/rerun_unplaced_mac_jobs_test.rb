@@ -46,6 +46,13 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal :none, decide(jobs: jobs).first
   end
 
+  def test_a_builds_unsaved_pages_leave_its_phones_to_be_rerun
+    phone = job("Feel / Spoonjoy on iPhone 17 at abc", "cancelled", runner: "", messages: [UNPLACED])
+    pages = job("Pages / Spoonjoy pages from iPhone 17 at abc", "failure", runner: "GitHub Actions 1")
+    assert_equal :rerun, decide(event: "workflow_run", branch: "main", jobs: [phone, pages]).first
+    assert_equal :none, decide(event: "workflow_run", branch: "main", jobs: [pages]).first
+  end
+
   def test_leaves_a_job_cancelled_for_another_reason_alone
     assert_equal :none, decide(jobs: [job("Swift tests", "cancelled", runner: "", messages: [])]).first
     assert_equal :none, decide(jobs: [job("Swift tests", "cancelled", runner: "GitHub Actions 1", messages: [UNPLACED])]).first

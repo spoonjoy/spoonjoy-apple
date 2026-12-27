@@ -136,7 +136,8 @@ module RerunUnplacedMacJobs
   def decide(event:, attempt:, jobs:, branch:)
     return [:none, "#{event} runs of #{branch} are not rerun: nothing waits on them"] unless waited_on?(event, branch)
 
-    failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
+    # Saving a build's pages (feel-each-build.yml) never turns its run red, so its failure is no reason to leave the phones out.
+    failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) && !job["name"].start_with?("Pages /") }
     failed.reject! { |job| stopped_as_leftover?(job) } if event == "merge_group"
     unplaced, rest = failed.partition { |job| unplaced?(job) }
     died, other = rest.partition { |job| machine_died?(job) && !step_failed?(job) && !PUBLISHERS.include?(job["name"]) }

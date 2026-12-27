@@ -102,13 +102,15 @@ jobs:
         for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done
 
   # The main pages, saved and compared with the last ones: length, buttons, and taps to start cooking. What grew goes in
-  # this run's summary (ourostack/ouro-ui-apple#578). It judges nothing, and never fails.
+  # this run's summary (ourostack/ouro-ui-apple#578). It judges nothing, and never turns this run red.
   pages:
     name: Pages
     needs: build
-    # Not in the phones' lane, where it would push out a build waiting there.
+    # Not in the phones' lane, where it would push out a build waiting there. So it can take a second Mac beside them.
     concurrency:
       group: spoonjoy-pages-each-build
+    # More than the phones get: actions, to fetch the last build's pages, and issues, to say on one of ours what grew.
+    permissions: { contents: read, actions: read, issues: write }
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
       tooling-ref: ${{ needs.build.outputs.kit }}

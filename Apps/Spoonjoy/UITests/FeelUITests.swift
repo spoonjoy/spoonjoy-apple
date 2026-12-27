@@ -210,8 +210,9 @@ final class FeelUITests: XCTestCase {
     func testSaveThePages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["OURO_FEEL_PAGES"] == "1", "feel-each-build.yml runs this once a build is out")
         openApp()
-        save { $0.savePages() }
-        for name in ["Recipe", "Cookbook", "Chefs", "Account and settings", "Add a recipe"] {
+        save { $0.savePage("Kitchen") }
+        // Tabs too: savePages() waits for a tab it tapped to be selected, and Search turns into its field instead.
+        for name in ["Recipes tab", "Cookbooks tab", "Shopping List tab", "Search tab", "Recipe", "Cookbook", "Chefs", "Account and settings", "Add a recipe"] {
             let screen = try XCTUnwrap(Self.everyLanding.first { $0.name == name })
             app.terminate()
             openApp()
@@ -223,7 +224,16 @@ final class FeelUITests: XCTestCase {
             save { $0.savePage(name) }
         }
 
-        // What people open Spoonjoy to do, a page at a time, so the review can count the taps.
+        // What somebody new meets first: signed out, since nothing here says who is signed in.
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["signin.settings"].firstMatch.waitForExistence(timeout: 60), "the first screen isn't signing in")
+        save { $0.savePage("First run 1: Sign in") }
+
+        // What people open Spoonjoy to do, a page at a time, so the review can count the taps. Last, because the
+        // kitchen then offers to keep cooking.
         app.terminate()
         openApp()
         save { $0.savePage("Main job 1: Kitchen") }
@@ -232,14 +242,6 @@ final class FeelUITests: XCTestCase {
         cook.tap()
         XCTAssertTrue(app.buttons["cookMode.next"].firstMatch.waitForExistence(timeout: 30), "cooking didn't start")
         save { $0.savePage("Main job 2: Cooking") }
-
-        // What somebody new meets first: signed out, since nothing here says who is signed in.
-        app.terminate()
-        app = XCUIApplication()
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-        XCTAssertTrue(app.buttons["signin.settings"].firstMatch.waitForExistence(timeout: 60), "the first screen isn't signing in")
-        save { $0.savePage("First run 1: Sign in") }
 
         func save(_ pages: (OuroFeel) -> FeelResult) {
             let feel = OuroFeel(app)
