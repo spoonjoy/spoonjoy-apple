@@ -247,6 +247,7 @@ struct PlatformNavigationView: View {
             }
         }
         .ouroKeepsState()
+        .environment(\.hasUnsavedShoppingChanges, shoppingMutationFeedback?.isUnsaved == true)
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
         }
@@ -295,7 +296,8 @@ struct PlatformNavigationView: View {
                     .padding(.bottom, usesCompactMobileShell ? 96 : 24)
                     .transition(.opacity)
                     .task(id: listAddNotice) {
-                        try? await Task.sleep(for: .seconds(4))
+                        // A failure also says what to do, which takes longer to read.
+                        try? await Task.sleep(for: .seconds(listAddNotice.isFailure ? 10 : 4))
                         if self.listAddNotice == listAddNotice {
                             self.listAddNotice = nil
                         }
@@ -2709,7 +2711,7 @@ struct PlatformNavigationView: View {
                 let outcome = try await performShoppingAction(plan)
                 notice = .added(recipeTitle: recipe.title, outcome: outcome)
             } catch {
-                notice = .failed(recipeTitle: recipe.title, error: error)
+                notice = .failed(action, recipeTitle: recipe.title, error: error)
             }
             listAddNotice = notice
             AccessibilityNotification.Announcement(notice.message).post()
@@ -3215,6 +3217,8 @@ final class CookLaunchSources {
 
 extension EnvironmentValues {
     @Entry var cookLaunchSources: CookLaunchSources?
+    /// The shopping list has changes it couldn't save, waiting on its Retry.
+    @Entry var hasUnsavedShoppingChanges = false
 }
 
 extension View {
