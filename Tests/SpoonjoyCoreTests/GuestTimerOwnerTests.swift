@@ -49,11 +49,14 @@ struct GuestTimerOwnerTests {
             guest.follow(state, timers: timers) { cancelled.append($0) }
             #expect(state.timerOwner.flatMap { timers.alarmIDsByStep[step($0)] } == alarm, "no one can stop the timer")
             #expect(!state.hasOpenedAccount)
+            // With the guest's pages gone and no account's yet, the app shows the timers over whatever is on screen.
+            #expect(state.isFindingAccount == !state.isGuest)
         }
 
         let known = NativeAppBootstrapState.offlineStale(try content(session: "chef"))
         guest.follow(known, timers: timers) { cancelled.append($0) }
         #expect(known.timerOwner == "chef")
+        #expect(!known.isFindingAccount, "the recipe's own page lists them again")
         #expect(timers.alarmIDsByStep == [step("chef"): alarm])
         #expect(cancelled.isEmpty)
     }
