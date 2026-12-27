@@ -482,7 +482,7 @@ struct NativeMobileDesignContractTests {
                 ".lineLimit(1)",
                 ".fixedSize(horizontal: false, vertical: true)",
                 "Rectangle()",
-                ".frame(maxWidth: .infinity, maxHeight: 1)"
+                ".frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)"
             ],
             forbids: [
                 ".layoutPriority(-1)"
