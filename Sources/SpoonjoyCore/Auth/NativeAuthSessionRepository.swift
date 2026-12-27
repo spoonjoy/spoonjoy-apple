@@ -221,7 +221,8 @@ public actor NativeAuthSessionRepository {
             tokenType: response.tokenType,
             expiresAt: now().addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            signInID: UUID().uuidString
         )
         try await save(session)
         return session
@@ -251,7 +252,8 @@ public actor NativeAuthSessionRepository {
             tokenType: response.tokenType,
             expiresAt: now().addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            signInID: UUID().uuidString
         )
         try await save(session)
         return session
@@ -279,7 +281,8 @@ public actor NativeAuthSessionRepository {
             tokenType: response.tokenType,
             expiresAt: now().addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            signInID: UUID().uuidString
         )
         try await save(session)
         return session
