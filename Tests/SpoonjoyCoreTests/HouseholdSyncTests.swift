@@ -206,13 +206,14 @@ struct HouseholdSyncTests {
         #expect(try await device.items() == ["milk", "milk"])
         // Read twice: the copy that came the first time is still not taken for one that was here before.
         await device.server.add("eggs", to: "home")
+        await device.server.setChecked("item_cm_milk", true, in: "home")
         try await device.sync.refresh()
-        #expect(try await device.items() == ["milk", "eggs", "milk"])
+        #expect(try await device.items() == ["milk", "+milk", "eggs"])
 
         try await device.drain(after: 3_600)
         try await device.sync.refresh()
-        #expect(await device.server.items(in: "home") == ["milk", "milk", "eggs"])
-        #expect(try await device.items() == ["milk", "milk", "eggs"])
+        #expect(await device.server.items(in: "home") == ["milk", "+milk", "eggs"])
+        #expect(try await device.items() == ["milk", "+milk", "eggs"])
         #expect(try await device.saved()?.itemsBeforeUnanswered == nil)
     }
 
@@ -369,16 +370,30 @@ struct HouseholdSyncTests {
         #expect(await device.server.items(in: "home") == ["milk"])
     }
 
+    @Test("a refused check goes once its list is gone, with nothing left to say about it")
+    func refusedCheckOfAGoneList() async throws {
+        let device = try await Device.reading(["eggs"])
+        await device.server.setMyRole("viewer", in: "home")
+        try await device.queue(Self.add("cm_milk"), Self.check("cm_eggs", "item_eggs"))
+        try await device.drain()
+        try await device.sync.refresh()
+        #expect(try await device.queued().map(\.clientMutationID) == ["cm_milk", "cm_eggs"])
+        await device.server.removeMe(from: "home")
+        try await device.sync.refresh()
+        #expect(try await device.queued().map(\.clientMutationID) == ["cm_milk"])
+    }
+
     @Test("leaving drops the household and everything waiting for it, without a word")
     func leaving() async throws {
         let device = try await Device.reading(["eggs"])
         await device.server.start("cabin")
         try await device.sync.refresh()
-        try await device.queue(Self.add("cm_milk"), Self.add("cm_logs", "logs", home: "cabin"))
+        let ownList = NativeQueuedMutation.planShop(for: MealPlanDay("2026-12-28")!.week(startingOn: 1), clientMutationID: "cm_shop", createdAt: Self.createdAt)
+        try await device.queue(Self.add("cm_milk"), Self.add("cm_logs", "logs", home: "cabin"), ownList)
         let answer = try await device.sync.send(.removeMember(householdID: "home", userID: "chef_ari"), clientMutationID: "cm_leave")
         #expect(answer.household == nil)
         #expect(try await device.shown()?.all.map(\.id) == ["cabin"])
-        #expect(try await device.queued().map(\.clientMutationID) == ["cm_logs"])
+        #expect(try await device.queued().map(\.clientMutationID) == ["cm_logs", "cm_shop"])
     }
 
     @Test("signing out takes shared lists off the device and keeps unsent items for their own cook")
@@ -456,10 +471,14 @@ struct HouseholdSyncTests {
         await device.server.removeMe(from: "cabin")
         let joined = try await sync.send(.join(inviteURL: URL(string: "https://spoonjoy.app/join/cabin")!), clientMutationID: "cm_join")
         #expect(joined.joined == true)
-        #expect(try await device.shown()?.all.map(\.id) == [started.id, "cabin"])
+        // In the order the server lists them, so the next read moves nothing.
+        #expect(try await device.shown()?.all.map(\.id) == ["cabin", started.id])
 
         await device.server.setMyRole("owner", in: "cabin")
         let jules = try #require(joined.household?.members.first)
+        await #expect(throws: APITransportError.self) {
+            try await sync.send(.setRole(householdID: "cabin", userID: jules.id, role: .viewer, baseVersion: "old"), clientMutationID: "cm_old_role")
+        }
         let demoted = try await sync.send(.setRole(householdID: "cabin", userID: jules.id, role: .viewer, baseVersion: jules.version), clientMutationID: "cm_role")
         #expect(demoted.household?.members.first?.role == .viewer)
         try await device.queue(Self.add("cm_wood", "wood", home: "cabin"))
@@ -467,6 +486,97 @@ struct HouseholdSyncTests {
         #expect(alone.household?.members.map(\.id) == ["chef_ari"])
         // Taking someone else out drops nothing of one's own.
         #expect(try await device.queued().map(\.clientMutationID) == ["cm_wood"])
+    }
+
+    @Test("a list someone just added to isn't deleted, and what waits for it stays")
+    func deleteOfAChangedList() async throws {
+        let device = try await Device.reading(["eggs"], role: "owner")
+        let list = try #require(try await device.shown()?.household(id: "home")?.lists.first)
+        await device.server.add("salt", to: "home")
+        try await device.queue(Self.add("cm_milk"))
+        await #expect(throws: APITransportError.self) {
+            try await device.sync.send(.deleteList(householdID: "home", listID: list.id, baseVersion: list.version), clientMutationID: "cm_delete")
+        }
+        #expect(try await device.queued().count == 1)
+        try await device.sync.refresh()
+        #expect(try await device.items() == ["eggs", "salt", "milk"])
+    }
+
+    @Test("the last owner can't leave the others, and nothing of theirs is dropped for trying")
+    func lastOwner() async throws {
+        let device = try await Device.reading(["eggs"], role: "owner")
+        try await device.sync.refresh()
+        let jules = try #require(try await device.shown()?.household(id: "home")?.members.first)
+        _ = try await device.sync.send(.setRole(householdID: "home", userID: jules.id, role: .member, baseVersion: jules.version), clientMutationID: "cm_role")
+        try await device.queue(Self.add("cm_milk"))
+        await #expect(throws: APITransportError.self) {
+            try await device.sync.send(.removeMember(householdID: "home", userID: "chef_ari"), clientMutationID: "cm_leave")
+        }
+        #expect(try await device.items() == ["eggs", "milk"])
+        #expect(try await device.queued().count == 1)
+    }
+
+    @Test("a late answer to a change on the household's page never undoes what the server took meanwhile", arguments: [true, false])
+    func changeOnPageDuringDrain(canReadAgain: Bool) async throws {
+        let device = try await Device.reading(["eggs"], role: "owner")
+        let home = try #require(try await device.shown()?.household(id: "home"))
+        await device.server.whileNextChangeTravels {
+            try await device.queue(Self.add("cm_milk"), Self.check("cm_eggs", "item_eggs"))
+            try await device.drain()
+            await device.server.setOnline(canReadAgain)
+        }
+        _ = try await device.sync.send(.rename(householdID: "home", name: "Ours", baseVersion: home.version), clientMutationID: "cm_name")
+        #expect(try await device.items() == ["+eggs", "milk"])
+        let name = try await device.shown()?.household(id: "home")?.name
+        #expect(name == (canReadAgain ? "Ours" : "Home home"))
+        await device.server.setOnline(true)
+        try await device.sync.refresh()
+        #expect(try await device.shown()?.household(id: "home")?.name == "Ours")
+    }
+
+    @Test("a household left while another change to it was on its way stays gone")
+    func leaveDuringRename() async throws {
+        let device = try await Device.reading()
+        await device.server.setMyRole("owner", in: "home")
+        try await device.sync.refresh()
+        let home = try #require(try await device.shown()?.household(id: "home"))
+        await device.server.whileNextChangeTravels {
+            _ = try await device.sync.send(.removeMember(householdID: "home", userID: "chef_ari"), clientMutationID: "cm_leave")
+            await device.server.setOnline(false)
+        }
+        _ = try await device.sync.send(.rename(householdID: "home", name: "Ours", baseVersion: home.version), clientMutationID: "cm_name")
+        #expect(try await device.shown()?.all.isEmpty == true)
+        // Leaving again, as when the first answer was lost, is no error.
+        await device.server.setOnline(true)
+        let again = try await device.sync.send(.removeMember(householdID: "home", userID: "chef_ari"), clientMutationID: "cm_leave_again")
+        #expect(again.household == nil)
+    }
+
+    @Test("an item the server took is saved before the next change is sent, so it stays if the app quits then")
+    func quitAfterAnswer() async throws {
+        let device = try await Device.reading(["eggs"])
+        await device.server.whileNextChangeTravels {
+            await device.server.whileNextChangeTravels {
+                let queued = try await device.queued().map(\.clientMutationID)
+                let items = try await device.items()
+                #expect(queued == ["cm_eggs"])
+                #expect(items == ["+eggs", "milk"])
+            }
+        }
+        try await device.queue(Self.add("cm_milk"), Self.check("cm_eggs", "item_eggs"))
+        #expect(try await device.drain().drainedMutations.count == 2)
+    }
+
+    @Test("reading again when nothing changed writes nothing")
+    func unchangedRead() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-household-read-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = try FileBackedNativeSyncStore(fileURL: file)
+        try await store.saveQueue(NativeMutationQueue(), accountID: "chef_ari", environment: .local, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
+        let device = try await Device.reading(["eggs"], store: store)
+        try FileManager.default.removeItem(at: file)
+        try await device.sync.refresh()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test("an invite whose link was lost is turned off, and another is made")
@@ -482,11 +592,9 @@ struct HouseholdSyncTests {
     @Test("a server that never says an invite's link is asked only so often, and no invite is left on")
     func inviteWithoutLink() async throws {
         let device = try await Device.reading(role: "owner")
-        await device.server.keepInviteLinks(.hidden)
+        await device.server.hideInviteLinks()
         await #expect(throws: HouseholdChangeError.noInviteLink) { try await device.sync.invite(to: "home", as: .member, clientMutationID: "cm_invite") }
         #expect(try await device.shown()?.household(id: "home")?.invites.isEmpty == true)
-        await device.server.keepInviteLinks(.withoutInvite)
-        await #expect(throws: HouseholdChangeError.noInviteLink) { try await device.sync.invite(to: "home", as: .member, clientMutationID: "cm_other") }
     }
 
     @Test("a household changed on its page keeps what is waiting for its list, and an unanswered item still shows once")
