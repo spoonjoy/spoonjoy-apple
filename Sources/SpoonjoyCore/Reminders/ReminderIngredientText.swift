@@ -252,30 +252,29 @@ public enum ReminderIngredientText {
 
     private static let trailingBracket = #"^(.*?)\s*(\(([^()]*)\))$"#
 
-    /// The amounts in a title's bracket when Spoonjoy would write them the same way, and nil for anything else a
-    /// person put there: "2 for tonight + 1 for Freezer" is theirs, and stays as it is.
-    private static func writtenAmounts(_ text: String) -> [ReminderQuantity]? {
+    /// The amounts in a title's bracket when they are Spoonjoy's, and nil for anything else a person put there: "2 for
+    /// tonight + 1 for Freezer" is theirs, and stays as it is. On a reminder with Spoonjoy's notes, its amounts are in
+    /// units those notes give. Without notes, they are written just as Spoonjoy writes them.
+    private static func writtenAmounts(_ text: String, notedUnits: Set<String?>?) -> [ReminderQuantity]? {
         let texts = text.components(separatedBy: " + ")
         let quantities = texts.compactMap(ReminderQuantity.parse)
-        guard quantities.count == texts.count,
-              zip(quantities, texts).allSatisfy({ $0.isJudged || isWritten($0, as: $1) }) else {
+        guard quantities.count == texts.count, zip(quantities, texts).allSatisfy({ quantity, text in
+            quantity.isJudged || notedUnits?.contains(quantity.unit) ?? (quantity.displayText == text && !text.contains(","))
+        }) else {
             return nil
         }
         return quantities
     }
 
-    private static func isWritten(_ quantity: ReminderQuantity, as text: String) -> Bool {
-        guard let value = quantity.value, let unit = quantity.unit else {
-            return quantity.displayText == text
-        }
-        // Spoonjoy writes 0.999 cup as "1.0 cup" and 1.005 as "1 cups", so near one either form is its own.
-        let values = abs(value - 1) < 0.01 ? [1, 2] : [value]
-        return !unit.contains(",") && values.contains { text.hasSuffix(" " + displayUnit(unit, value: $0)) }
+    /// Whether an earlier bracket is several of Spoonjoy's amounts. Its units may have left the notes since.
+    private static func isSeveralAmounts(_ text: String, notedUnits: Set<String?>?) -> Bool {
+        [notedUnits, nil].contains { (writtenAmounts(text, notedUnits: $0) ?? []).count > 1 }
     }
 
     /// Splits "2 cups flour", "Flour (2 cups)", "Eggs x2", "Flour - 2 cups", "Salt (to taste)" or
-    /// "Butter (2 tbsp + 1 stick)" into its quantities and a name.
-    public static func parse(_ text: String) -> ReminderParsedText {
+    /// "Butter (2 tbsp + 1 stick)" into its quantities and a name. `notedUnits` are the units in the reminder's notes from
+    /// Spoonjoy, when it has them.
+    static func parse(_ text: String, notedUnits: Set<String?>? = nil) -> ReminderParsedText {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let leading = firstMatch(
             #"^(\#(numberPattern))(?:\s*(?:-|–|to)\s*(\#(numberPattern)))?\s*(?:x\b)?\s*(.*)$"#,
@@ -293,18 +292,18 @@ public enum ReminderIngredientText {
             }
             return ReminderParsedText(quantities: [ReminderQuantity(value: value, unit: unit)], name: rest)
         }
-        if let trailing = firstMatch(trailingBracket, in: trimmed), let quantities = writtenAmounts(trailing[3]) {
+        if let trailing = firstMatch(trailingBracket, in: trimmed), let quantities = writtenAmounts(trailing[3], notedUnits: notedUnits) {
             var name = trailing[1]
             // Spoonjoy once wrote the amounts again after the old ones on each send. Only the last are current.
             while let earlier = firstMatch(trailingBracket, in: name),
-                  earlier[2] == trailing[2] || (quantities.count > 1 && (writtenAmounts(earlier[3]) ?? []).count > 1) {
+                  earlier[2] == trailing[2] || (quantities.count > 1 && isSeveralAmounts(earlier[3], notedUnits: notedUnits)) {
                 name = earlier[1]
             }
             guard quantities.allSatisfy(\.isJudged) else {
                 return ReminderParsedText(quantities: quantities, name: name)
             }
             // "Eggs (2) (optional)" gives a number too.
-            let rest = parse(name)
+            let rest = parse(name, notedUnits: notedUnits)
             return ReminderParsedText(quantities: rest.quantities + quantities, name: rest.name)
         }
         let trailingPatterns = [

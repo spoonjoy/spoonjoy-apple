@@ -152,10 +152,10 @@ public enum ReminderSyncPlanner {
             }
 
             let notes = parseNotes(match.notes)
-            let written = ReminderIngredientText.parse(match.title)
+            let noted = notes.shares.flatMap(\.quantities)
+            let written = ReminderIngredientText.parse(match.title, notedUnits: notes.shares.isEmpty ? nil : Set(noted.map(\.unit)))
             let displayName = written.name.isEmpty ? group.displayName : written.name
             // "Parsley (optional)" got its words from the recipe's name or a person, not from an amount in the notes.
-            let noted = notes.shares.flatMap(\.quantities)
             let ownWords = written.quantities.filter { $0.isJudged && !noted.contains($0) }
 
             if match.isCompleted {

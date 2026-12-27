@@ -564,11 +564,14 @@ struct ReminderSyncPlannerTests {
     }
 
     @Test("brackets Spoonjoy wouldn't have written stay as a person typed them", arguments: [
-        "Butter (2-3 tbsp + 1 stick)", "Butter (2 for tonight + 1 for Freezer)", "Butter (1 Oatly + 2 Lidl)"
+        "Butter (2-3 tbsp + 1 stick)", "Butter (2 for tonight + 1 for Freezer)", "Butter (1 Oatly + 2 Lidl)",
+        "Butter (1 for the kids + 1 for work)", "Butter (1 - 2 cups)", "Butter (1 tub, salted)"
     ])
     func keepsTypedBrackets(title: String) {
         let plan = ReminderSyncPlanner.plan(incoming: [ingredient("butter", 1, "cup")], existing: [existing("a", title)], source: recipe)
         #expect(plan.operations == [.update(id: "a", title: "\(title) (1 cup)", notes: "1 cup · Carbonara [sj:recipe-1]", reopen: false)])
+        let noted = ReminderSyncPlanner.plan(incoming: [ingredient("butter", 1, "cup")], existing: [existing("a", title, notes: "2 tsp · Carbonara [sj:recipe-1]")], source: recipe)
+        #expect(noted.operations == plan.operations)
     }
 
     @Test("two recipes and the shopping list all wanting salt to taste say so once")
@@ -642,7 +645,9 @@ struct ReminderSyncPlannerTests {
 
     @Test("amounts near one, short units and units with a number are written once too", arguments: [
         ("flour (1.0 cup + 2 tbsp)", 0.999, "cup"), ("flour (1 cups + 2 tbsp)", 1.005, "cup"),
-        ("flour (2 dls + 2 tbsp)", 2, "dl"), ("flour (1 1-inch piece + 2 tbsp)", 1, "1-inch piece"), ("flour (1 1-inch piece)", 1, "1-inch piece")
+        ("flour (2 dls + 2 tbsp)", 2, "dl"), ("flour (1 1-inch piece + 2 tbsp)", 1, "1-inch piece"), ("flour (1 1-inch piece)", 1, "1-inch piece"),
+        ("flour (1 1/2-inch piece)", 1, "1/2-inch piece"), ("flour (1 cup, packed)", 1, "cup, packed"),
+        ("flour (1.0 + 2 tbsp)", 0.999, ""), ("flour (2.0 + 2 tbsp)", 1.998, "")
     ] as [(String, Double, String)])
     func resendsAwkwardAmounts(title: String, quantity: Double, unit: String) {
         let second = title.contains("+") ? [ingredient("flour", 2, "tbsp")] : []
