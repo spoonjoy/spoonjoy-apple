@@ -259,6 +259,10 @@ public struct CookModeProgress: Codable, Equatable {
     /// saved earlier that the first sync joined to it. A change made here is already in the store, so it is no news.
     public func following(_ incoming: CookModeProgress) -> CookModeProgress {
         let moved = incoming.syncProgress.isSame(as: syncProgress) ? self : applyingSyncProgress(incoming.syncProgress, updatedAt: incoming.updatedAt)
+        // A cook finished in another window starts over here, so what it had done isn't this cook's.
+        guard !incoming.isFinished else {
+            return moved
+        }
         return moved.copy(
             completedStepIDs: moved.completedStepIDs + incoming.completedStepIDs,
             autoStartedStepIDs: moved.autoStartedStepIDs + incoming.autoStartedStepIDs
