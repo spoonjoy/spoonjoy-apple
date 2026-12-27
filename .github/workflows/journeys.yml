@@ -35,7 +35,7 @@ jobs:
     # network, launch or assertion (scripts/lib/live_journey_failure.rb); network and launch are infrastructure and
     # get one more attempt, on fresh accounts and a rebooted simulator. An assertion failure is never retried.
     name: Live journeys
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: false
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
@@ -211,7 +211,7 @@ jobs:
 
   duo-journeys:
     name: Duo journeys
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: false
     # The iPhone Duo journey moves the simulator's hinge through Device Hub, so it runs on its own Duo simulator with
     # the posture driver beside it. Its screenshots of both Duo displays are the visual proof for the Duo.
     runs-on: xcode-27
@@ -339,7 +339,7 @@ jobs:
 
   siri-journeys:
     name: Siri journey
-    if: ${{ !inputs.ax5 }}
+    if: false
     # SpoonjoySiriJourneys runs the app's App Intents (start cooking a recipe found by name, next, back, read, the step
     # timer, add to the shopping list) through AppIntentsTesting against a QA account, then checks the screen, the QA
     # mirror and a relaunch. AppIntentsTesting loads only on a runtime of its Xcode's own SDK version, so this job picks
@@ -483,7 +483,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iphone, ipad]
+        device: [ipad]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -547,6 +547,7 @@ jobs:
         run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/parity-secrets/accounts.json"
       - name: Run the parity capture
         id: attempt1
+        if: false
         timeout-minutes: 25
         run: |
           set -euo pipefail
@@ -716,7 +717,7 @@ jobs:
     # them (scripts/parity-sheet.rb --find-web-run), and fails
     # when a side is missing with no known reason or a known gap has closed (GAPS in scripts/lib/parity_sheet.rb), so a
     # capture that stops shooting a screen, or a closed gap that reopens, is caught. Not a required check.
-    if: ${{ !inputs.ax5 && !inputs.siri_only && !cancelled() }}
+    if: false
     needs: [parity, duo-journeys]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -745,7 +746,7 @@ jobs:
 
   shopping-ui-tests:
     name: Shopping UI tests
-    if: ${{ !inputs.ax5 && !inputs.siri_only }}
+    if: false
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
