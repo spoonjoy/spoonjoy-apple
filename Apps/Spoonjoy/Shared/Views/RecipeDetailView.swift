@@ -1252,12 +1252,14 @@ struct RecipeDetailView: View {
                 }
 
                 // Web sets "You are here" beside the step's time (`StepCard.tsx`); the step's name keeps its own line here.
+                // At the accessibility sizes the cues stack, as Clear progress drops under its heading below.
                 if section.durationLabel != nil || isCurrent {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .center, spacing: 10) {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 8) {
                             stepCues(section, isCurrent: isCurrent)
                         }
-                        VStack(alignment: .leading, spacing: 8) {
+                    } else {
+                        HStack(alignment: .center, spacing: 10) {
                             stepCues(section, isCurrent: isCurrent)
                         }
                     }
