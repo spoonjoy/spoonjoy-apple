@@ -298,3 +298,109 @@ extension CookSyncJourney {
         )
     }
 }
+
+/// A cook that is only a started timer (#728), through the app's own wiring: the kitchen shows the recipe as cooking,
+/// and logging the cook on the recipe page takes it off again, for good. QA is never told of timers, so its Cooking now
+/// list can't do either. Cancelled, rung and finished timers, and other chefs', are proved headless in
+/// SpoonjoyReinsTests.
+@MainActor
+final class CookTimerJourney: JourneyTestCase {
+    /// Account 2 cooks nothing else in this target, so its newest recipe leads the kitchen, cooking or not.
+    func testLoggingACookEndsAStartedTimersCookJourney() async throws {
+        let account = try JourneyAccounts.account(2)
+        let token = try JourneyAccounts.runToken()
+        // A second attempt runs on the same account, which can't have two recipes with one title.
+        let title = "Journey \(token) Baked Beans \(Int.random(in: 1000...9999)) J2"
+        let qa = try await JourneyQAClient.signIn(account)
+        let recipeID = try await qa.createRecipe(
+            title: title,
+            steps: [
+                RecipeStepDraft(
+                    stepNum: 1,
+                    stepTitle: "Simmer the beans",
+                    description: "Simmer the beans until tender.",
+                    duration: 45,
+                    ingredients: [RecipeIngredientDraft(quantity: 1, unit: "cup", name: "Journey\(token)beans")],
+                    outputStepNums: []
+                ),
+                RecipeStepDraft(
+                    stepNum: 2,
+                    stepTitle: "Serve",
+                    description: "Spoon the beans into bowls.",
+                    duration: nil,
+                    ingredients: [],
+                    outputStepNums: []
+                )
+            ]
+        )
+        let journey = JourneyApp.launchFresh()
+        journey.signIn(as: account.username, password: account.password)
+        assertLead(journey, title, offers: JourneyCopy.startCooking, "Before its timer starts, the recipe does not lead the kitchen idle.")
+
+        // UI: the step's timer, and nothing else in the cook.
+        tapOnTheKitchen(journey, JourneyID.kitchenRecipeCook)
+        let ring = journey.element(JourneyID.cookTimerRing)
+        XCTAssertTrue(ring.waitForExistence(timeout: JourneyApp.networkTimeout), "Step 1 has no timer ring. Screen: \(journey.screen)")
+        journey.swipeUpUntilHittable(ring)
+        ring.tap()
+        XCTAssertTrue(
+            journey.element(JourneyID.cookTimerRunning).waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "Tapping the ring did not start the step's timer. Screen: \(journey.screen)"
+        )
+        journey.tap(JourneyID.cookClose)
+        assertLead(journey, title, offers: JourneyCopy.keepCooking, "The kitchen does not show the recipe whose timer runs as cooking.")
+        journey.attachScreenshot(named: "timer-01-kitchen-cooking", to: self)
+
+        // Live: the cook is logged on the recipe page, and QA holds it.
+        tapOnTheKitchen(journey, JourneyID.kitchenRecipeOpen)
+        let start = journey.element(JourneyID.cookLogStart)
+        XCTAssertTrue(start.waitForExistence(timeout: JourneyApp.networkTimeout), "The recipe has no way to log a cook. Screen: \(journey.screen)")
+        journey.scrollClearOfBars(start)
+        start.tap()
+        journey.enterText("More salt next time.", into: JourneyID.cookLogNote)
+        let save = journey.element(JourneyID.cookLogSave)
+        journey.scrollClearOfBars(save)
+        save.tap()
+        let chefs = try await qa.cooks(of: recipeID, waitingFor: account.username)
+        XCTAssertEqual(chefs, [account.username], "QA should hold one cook of the recipe.")
+        journey.goBack()
+        assertLead(journey, title, offers: JourneyCopy.startCooking, "The recipe is still cooking in the kitchen after its cook was logged.")
+        journey.attachScreenshot(named: "timer-02-kitchen-after-logging", to: self)
+
+        verifyAfterRelaunch(journey) {
+            journey.openTab(JourneyCopy.kitchenTab)
+            // The list is built from the saved timers and QA's answer, so wait for both before reading the kitchen.
+            journey.waitForCookingNowFromServer()
+            assertLead(journey, title, offers: JourneyCopy.startCooking, "The logged cook came back to the kitchen after a relaunch.")
+            XCTAssertFalse(
+                journey.element(JourneyID.kitchenCookingNowCard, labelContaining: title).exists,
+                "The logged cook is under Cooking now after a relaunch. Screen: \(journey.screen)"
+            )
+            journey.attachScreenshot(named: "timer-03-kitchen-after-relaunch", to: self)
+        }
+    }
+
+    /// The kitchen leads with the recipe, and its cook button says `button`: Keep cooking while the recipe is on the
+    /// stove, Start cooking otherwise.
+    private func assertLead(
+        _ journey: JourneyApp,
+        _ title: String,
+        offers button: String,
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertTrue(
+            journey.kitchenLead(titled: title, offering: button).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "\(message) Screen: \(journey.screen)",
+            file: file,
+            line: line
+        )
+    }
+
+    private func tapOnTheKitchen(_ journey: JourneyApp, _ id: String) {
+        let button = journey.element(id)
+        journey.scrollClearOfBars(button)
+        button.tap()
+    }
+}
