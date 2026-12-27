@@ -23,8 +23,8 @@ struct CookingNowTimedCooksTests {
         return clock
     }
 
-    private static func timed(_ starts: [(String, String, String, TimeInterval)], owner: String? = "me", progress: CookModeProgress?, recipe: Recipe = pasta) -> [String: Date] {
-        CookingNowBoard.timedCooks(clock: clock(starts), owner: owner, progress: progress.map { ["pasta": $0] } ?? [:], recipes: [recipe, CookingNowTests.recipe("soup", title: "Soup", cover: nil)])
+    private static func timed(_ starts: [(String, String, String, TimeInterval)], owner: String? = "me", progress: CookModeProgress?) -> [String: Date] {
+        CookingNowBoard.timedCooks(clock: clock(starts), owner: owner, progress: progress.map { ["pasta": $0] } ?? [:])
     }
 
     @Test("the latest timer the signed-in chef started in the current cook counts")
@@ -38,22 +38,32 @@ struct CookingNowTimedCooksTests {
         #expect(Self.timed([("me", "pasta", Self.started, 30)], progress: progress.startingOver(at: "2026-10-24T09:30:00Z")).isEmpty, "a timer counts after starting over")
     }
 
-    @Test("a cook the chef logged after the timer was started is over")
-    func aLoggedCookIsOver() throws {
-        let progress = try Self.progress()
-        func shown(chefID: String = "me", createdAgo: TimeInterval, deletedAt: String? = nil, createdAt: String? = nil) -> Bool {
-            let spoon = RecipeDetailRecentSpoon(
-                id: "s", chefID: chefID, recipeID: "pasta", cookedAt: nil, photoURL: nil, note: nil, nextTime: nil, deletedAt: deletedAt,
-                createdAt: createdAt ?? ISO8601DateFormatter().string(from: Self.now.addingTimeInterval(-createdAgo)), updatedAt: Self.started,
-                chef: ChefSummary(id: chefID, username: chefID)
-            )
-            return !Self.timed([("me", "pasta", Self.started, 60)], progress: progress, recipe: Self.pasta.replacingRecentSpoons([spoon])).isEmpty
+    @Test("logging a cook ends the chef's timed cook of that recipe, until another timer is started")
+    func loggingTheCookEndsIt() throws {
+        let progress = ["pasta": try Self.progress(), "soup": try Self.progress("soup")]
+        var clock = Self.clock([("me", "pasta", Self.started, 60), ("me", "soup", Self.started, 60), ("you", "pasta", Self.started, 60)])
+        func timed(_ owner: String) -> Set<String> {
+            Set(CookingNowBoard.timedCooks(clock: clock, owner: owner, progress: progress).keys)
         }
-        #expect(!shown(createdAgo: 10))
-        #expect(shown(createdAgo: 600), "an earlier cook's log ends this one")
-        #expect(shown(chefID: "you", createdAgo: 10), "another chef's log ends this cook")
-        #expect(shown(createdAgo: 10, deletedAt: Self.started), "a deleted log ends this cook")
-        #expect(shown(createdAgo: 10, createdAt: "not a date"))
+        clock.cookLogged(recipeID: "pasta", owner: "me")
+        #expect(timed("me") == ["soup"])
+        #expect(timed("you") == ["pasta"], "another chef's log ended this chef's cook")
+        #expect(clock.records.count == 3, "logging a cook stopped a timer")
+
+        clock.start(alarmID: UUID(), duration: 60, now: Self.now, startedIn: .init(owner: "me", recipeID: "pasta", cook: Self.started, at: Self.now))
+        #expect(timed("me") == ["pasta", "soup"])
+    }
+
+    @Test("only a new cook log, with a photo or without, says a recipe was logged")
+    func changesThatLogACook() {
+        func log(photo: Bool) -> NativeQueuedMutation {
+            photo
+                ? .spoonCreatePhoto(recipeID: "pasta", photo: NativeStagedMediaUpload(localStageID: "stage", fileName: "p.jpg", contentType: "image/jpeg", byteCount: 1), clientMutationID: "m", note: nil, nextTime: nil, cookedAt: nil, useAsRecipeCover: false, createdAt: Self.started)
+                : .spoonCreate(recipeID: "pasta", clientMutationID: "m", note: "Good", nextTime: nil, cookedAt: nil, photoURL: nil, useAsRecipeCover: false, createdAt: Self.started)
+        }
+        #expect(log(photo: false).loggedCookRecipeID == "pasta")
+        #expect(log(photo: true).loggedCookRecipeID == "pasta")
+        #expect(NativeQueuedMutation.recipeDelete(recipeID: "pasta", clientMutationID: "m", createdAt: Self.started).loggedCookRecipeID == nil)
     }
 
     @Test("a timer alone lists the recipe on its step, touched when the timer was started, until the cook is finished")
