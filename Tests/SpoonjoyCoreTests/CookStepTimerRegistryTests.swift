@@ -220,6 +220,10 @@ struct CookStepTimerRegistryTests {
         registry.takeOver(from: "guest", to: "chef") { cancelled.append($0) }
         #expect(cancelled == [theirSecond])
         #expect(registry.alarmIDsByStep == [key("chef", "soup"): onlyTheirs, key("chef", "bread"): mine, key("other", "soup"): anothers])
+
+        let before = registry.alarmIDsByStep
+        registry.takeOver(from: "chef", to: "chef") { cancelled.append($0) }
+        #expect(registry.alarmIDsByStep == before && cancelled == [theirSecond], "their own timers were stopped")
     }
 
     @Test("saved timers come back after a relaunch, skipping unreadable IDs")
