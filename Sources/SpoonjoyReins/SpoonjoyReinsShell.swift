@@ -120,6 +120,8 @@ public struct SpoonjoyReinsPageState {
     public internal(set) var openedURLs: [URL] = []
     /// The cook's units when the shell has no kitchen folder to keep them in (Nodes/UnitSystemReins.swift).
     var unitSystem: UnitSystem = .original
+    /// The layout choices and the account that made them; nil until a cook changes one (Nodes/RecipeLayoutReins.swift).
+    var recipeLayout: (owner: String?, layout: RecipeLayout)?
 
     public init() {}
 }
