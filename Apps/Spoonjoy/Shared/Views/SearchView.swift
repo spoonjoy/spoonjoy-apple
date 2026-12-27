@@ -270,7 +270,14 @@ struct SearchView: View {
         Binding(
             get: { search.text },
             set: { text in
+                let hadQuery = search.hasQuery
                 search.update(query: text, scope: search.scope)
+                // The debounce plans nothing for an empty field, so its old results would stay.
+                if hadQuery && !search.hasQuery {
+                    Task {
+                        await searchTask(search)
+                    }
+                }
             }
         )
     }
