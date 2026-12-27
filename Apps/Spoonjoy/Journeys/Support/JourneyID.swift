@@ -162,6 +162,8 @@ enum JourneyID {
     /// The recipe page's Save button, and its sheet's button that keeps the recipe in Saved or takes it out.
     static let recipeDetailSave = "recipeDetail.save"
     static let recipeDetailSaveInSaved = "recipeDetail.save.saved"
+    /// Said in the sheet, under the row whose save failed.
+    static let recipeDetailSaveFailure = "recipeDetail.save.failure"
     /// The success or error line under the recipe's actions.
     static let recipeDetailStatus = "recipeDetail.status"
 
