@@ -9,7 +9,7 @@ module OuroUIPin
   def self.requirement(package_swift)
     pattern = /\.package\(url: "#{Regexp.escape(URL)}", (exact|revision): "([^"]+)"\)/
     # A pin in a comment is an old note. Two live pins say two things, so neither is read.
-    pins = package_swift.gsub(%r{^\s*//.*$}, "").scan(pattern)
+    pins = package_swift.gsub(%r{/\*.*?\*/}m, "").gsub(%r{^\s*//.*$}, "").scan(pattern)
     return nil unless pins.one?
 
     kind, value = pins.first

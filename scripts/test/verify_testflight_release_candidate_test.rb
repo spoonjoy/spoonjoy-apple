@@ -325,7 +325,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   end
 
   def test_the_release_gate_waits_out_an_outage_and_never_guesses
-    published = "source_sha=#{SOURCE}\npublish=true\n"
+    published = "kit_from=#{SOURCE}\nsource_sha=#{SOURCE}\npublish=true\n"
     assert_equal [true, published], select_commit(0)
     assert_equal [true, published], select_commit(3)
     assert_equal [false, ""], select_commit(4)

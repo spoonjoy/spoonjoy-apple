@@ -100,6 +100,7 @@ class OuroUIPinTest < Minitest::Test
 
   def test_a_pin_in_a_comment_is_not_read
     assert_equal "v1.22.0", OuroUIPin.ref(%(// .package(url: "#{OuroUIPin::URL}", exact: "0.4.0")\n#{package(%(exact: "1.22.0"))}))
+    assert_nil OuroUIPin.ref(%(/* .package(url: "#{OuroUIPin::URL}",\n exact: "0.4.0") */\n/* #{package(%(exact: "0.4.0"))} */\n#{package(%(branch: "main"))}))
   end
 
   # An empty ref would check out main, so a version nobody can read stops the build.
@@ -135,8 +136,15 @@ class OuroUIPinTest < Minitest::Test
       end
       # The gate reads the version of the build going out, except for a rollback. The check after a release always reads
       # today's: after a rollback, the old build's can lack scripts main's workflow runs, and it would fail for nothing.
-      commit = name == "testflight.yml" ? "${{ steps.select.outputs.kit_from }}" : "${{ github.sha }}"
-      assert_equal commit, reading[-2].dig("with", "ref"), "#{name}: whose version the phones run"
+      from = { "ref" => "${{ github.sha }}", "sparse-checkout" => "scripts", "persist-credentials" => false }
+      # The script always comes from main: a rolled-back commit can be older than the script.
+      assert_equal from, reading[0].fetch("with"), "#{name}: where the script comes from"
+      if name == "testflight.yml"
+        assert_equal({ "ref" => "${{ steps.select.outputs.kit_from }}", "path" => "tested", "sparse-checkout" => "/Package.swift",
+                       "sparse-checkout-cone-mode" => false, "persist-credentials" => false }, reading[1].fetch("with"), "whose version the phones run")
+        assert_equal "${{ inputs.allow_rollback }}", jobs.dig(reads, "env", "ALLOW_ROLLBACK"), "only somebody who asks gets a rollback"
+      end
+      [reads, phones].each { |job| refute jobs.fetch(job).key?("continue-on-error"), "#{name}: #{job}" }
     end
   end
 end
