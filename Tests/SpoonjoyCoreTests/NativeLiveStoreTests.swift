@@ -2593,7 +2593,7 @@ struct NativeLiveStoreTests {
             #expect(content.settingsSurfaceViewModel.profileDraft?.username == "settingscapture")
             #expect(content.settingsSurfaceViewModel.apiTokenRows.map(\.name) == ["Capture validation key"])
             #expect(content.settingsSurfaceViewModel.oauthConnectionRows.map(\.clientName) == ["Capture OAuth App"])
-            #expect(content.settingsSurfaceViewModel.primaryAuthAction == nil)
+            #expect(content.settingsSurfaceViewModel.accountStatus == .loaded)
             #expect(content.settingsSurfaceViewModel.connectivity == .offline)
             #expect(await syncTransport.capturedBearerTokens().isEmpty)
         }
@@ -2795,7 +2795,7 @@ struct NativeLiveStoreTests {
             #expect(content.authSessionState == .refreshRequired(expiredSession))
             #expect(content.configuration.bearerToken == "sj_access_expired_cache")
             #expect(content.settingsSurfaceViewModel.profileDraft?.username == "expiredcache")
-            #expect(content.settingsSurfaceViewModel.primaryAuthAction == nil)
+            #expect(content.settingsSurfaceViewModel.accountStatus == .loaded)
             #expect(await syncTransport.capturedBearerTokens().isEmpty)
         }
     }
@@ -2842,7 +2842,7 @@ struct NativeLiveStoreTests {
             #expect(content.authSessionState == .signedOut)
             #expect(content.offlineIndicatorState.display == .offline)
             #expect(content.settingsSurfaceViewModel.profileDraft == nil)
-            #expect(content.settingsSurfaceViewModel.primaryAuthAction != nil)
+            #expect(content.settingsSurfaceViewModel.accountStatus == .signedOut)
             #expect(await syncTransport.capturedBearerTokens().isEmpty)
         }
     }
@@ -5823,7 +5823,7 @@ struct NativeLiveStoreTests {
             offlineIndicatorState: OfflineIndicatorState(display: .synced, dismissal: nil)
         )
         #expect(signedOut.settingsSurfaceViewModel.sections.map(\.id) == [.session, .environment, .offline])
-        #expect(signedOut.settingsSurfaceViewModel.primaryAuthAction?.target == .login)
+        #expect(signedOut.settingsSurfaceViewModel.accountStatus == .signedOut)
         #expect(signedOut.notificationAPNsSurfaceViewModel == nil)
         #expect(try signedOut.settingsSurfaceViewModel.actionPlanner.plan(.updateProfile(
             email: "signed-out@example.com",
@@ -5847,7 +5847,7 @@ struct NativeLiveStoreTests {
             offlineIndicatorState: OfflineIndicatorState(display: .offline, dismissal: nil)
         )
         #expect(signedInWithoutSettings.settingsSurfaceViewModel.sections.map(\.id) == [.environment, .offline])
-        #expect(signedInWithoutSettings.settingsSurfaceViewModel.primaryAuthAction == nil)
+        #expect(signedInWithoutSettings.settingsSurfaceViewModel.accountStatus == .notLoaded)
         #expect(signedInWithoutSettings.settingsSurfaceViewModel.offlineIndicator.display == .offline)
         #expect(try signedInWithoutSettings.settingsSurfaceViewModel.actionPlanner.plan(.updateProfile(
             email: "signed-in@example.com",
