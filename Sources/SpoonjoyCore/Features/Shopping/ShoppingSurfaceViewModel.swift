@@ -608,7 +608,8 @@ public final class ShoppingMutationCoordinator {
             enqueueRecovery(plan, requiresReplay: false, feedback: ShoppingMutationFeedback(
                 identity: plan.identity,
                 state: .recovering,
-                message: "Saved. Refresh the shopping list to confirm the latest server state.",
+                title: "Your change was saved",
+                message: "The list here may be out of date. Retry to refresh it.",
                 retryIntent: .reconcileOnly(plan.identity)
             ))
             reprojectVisibleState()
@@ -657,7 +658,8 @@ public final class ShoppingMutationCoordinator {
             pendingRecoveries[index].feedback = ShoppingMutationFeedback(
                 identity: plan.identity,
                 state: .recovering,
-                message: "Confirming this shopping change…",
+                title: Self.unconfirmedTitle,
+                message: Self.unconfirmedMessage,
                 retryIntent: .reconcileOnly(plan.identity)
             )
         }
@@ -711,7 +713,8 @@ public final class ShoppingMutationCoordinator {
         retain(ShoppingMutationFeedback(
             identity: persistedEntries.first?.plan.identity,
             state: .failed,
-            message: "Couldn't save queued shopping changes. Try again.",
+            title: "Couldn't save your shopping changes",
+            message: "They're on this list but not saved yet. Retry before you close Spoonjoy.",
             retryIntent: .persistAlreadyAppliedBatch(batch.map(\.clientMutationID))
         ))
         persistedEntries.forEach { $0.answer.give(.failure(failure)) }
@@ -731,10 +734,12 @@ public final class ShoppingMutationCoordinator {
             dependentEntries.contains { $0.generation == candidate.generation }
         }
         reprojectVisibleState()
+        let failure = entry.plan.action.map { ShoppingChangeFailure($0, in: entry.plan.originalShoppingList, error: error) }
         retain(ShoppingMutationFeedback(
             identity: entry.plan.identity,
             state: .failed,
-            message: "Couldn't update this shopping item. Try again.",
+            title: failure?.title ?? "Couldn't update your list",
+            message: failure?.message ?? ChangeFailure.tryAgain,
             retryIntent: .resubmitWithNewID(entry.plan.identity)
         ))
         entry.answer.give(.failure(error))
@@ -768,7 +773,8 @@ public final class ShoppingMutationCoordinator {
                     enqueueRecovery(entry.plan, requiresReplay: false, feedback: ShoppingMutationFeedback(
                         identity: entry.plan.identity,
                         state: .recovering,
-                        message: "Confirming this shopping change…",
+                        title: Self.unconfirmedTitle,
+                        message: Self.unconfirmedMessage,
                         retryIntent: .reconcileOnly(entry.plan.identity)
                     ))
                     reprojectVisibleState()
@@ -783,7 +789,8 @@ public final class ShoppingMutationCoordinator {
         enqueueRecovery(entry.plan, requiresReplay: true, feedback: ShoppingMutationFeedback(
             identity: entry.plan.identity,
             state: .recovering,
-            message: "Confirming this shopping change…",
+            title: Self.unconfirmedTitle,
+            message: Self.unconfirmedMessage,
             retryIntent: .reconcileThenReplaySameID(entry.plan.identity)
         ))
         reprojectVisibleState()
@@ -1292,6 +1299,9 @@ public final class ShoppingMutationCoordinator {
         )
     }
 
+    private static let unconfirmedTitle = "Spoonjoy hasn't confirmed your change"
+    private static let unconfirmedMessage = "It may not be saved yet. Retry to check."
+
     private static func isIndeterminate(_ error: APITransportError) -> Bool {
         if error.isCancelled { return true }
         if case .retrySameRequest = error.retryDecision { return true }
@@ -1319,17 +1329,26 @@ public enum ShoppingMutationRetryIntent: Equatable, Sendable {
 public struct ShoppingMutationFeedback: Equatable, Sendable {
     public let identity: ShoppingSurfaceMutationIdentity?
     public let state: ShoppingMutationFeedbackState
+    public let title: String
     public let message: String
     public let retryIntent: ShoppingMutationRetryIntent
+
+    /// Whether the coordinator's own retry finishes this. A change the server turned down has to be made again instead.
+    public var isFinishedByRecovery: Bool {
+        if case .resubmitWithNewID = retryIntent { return false }
+        return true
+    }
 
     public init(
         identity: ShoppingSurfaceMutationIdentity?,
         state: ShoppingMutationFeedbackState,
+        title: String,
         message: String,
         retryIntent: ShoppingMutationRetryIntent
     ) {
         self.identity = identity
         self.state = state
+        self.title = title
         self.message = message
         self.retryIntent = retryIntent
     }
@@ -1340,20 +1359,20 @@ public struct ShoppingAddItemFormState: Equatable, Sendable {
     public var itemQuantity: String
     public var itemUnit: String
     public var actionStatusMessage: String?
-    public var actionErrorMessage: String?
+    public var actionFailure: ShoppingChangeFailure?
 
     public init(
         itemName: String = "",
         itemQuantity: String = "",
         itemUnit: String = "",
         actionStatusMessage: String? = nil,
-        actionErrorMessage: String? = nil
+        actionFailure: ShoppingChangeFailure? = nil
     ) {
         self.itemName = itemName
         self.itemQuantity = itemQuantity
         self.itemUnit = itemUnit
         self.actionStatusMessage = actionStatusMessage
-        self.actionErrorMessage = actionErrorMessage
+        self.actionFailure = actionFailure
     }
 
     @MainActor
@@ -1364,8 +1383,16 @@ public struct ShoppingAddItemFormState: Equatable, Sendable {
     ) async {
         let trimmedName = itemName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedQuantity = itemQuantity.trimmingCharacters(in: .whitespacesAndNewlines)
+        func failure(reason: String? = nil, error: (any Error)? = nil) -> ShoppingChangeFailure {
+            ShoppingChangeFailure(
+                .addItem(name: trimmedName, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: clientMutationID),
+                in: viewModel.shoppingList,
+                reason: reason,
+                error: error
+            )
+        }
         guard !trimmedName.isEmpty else {
-            actionErrorMessage = "Enter an item before adding it to your shopping list."
+            actionFailure = failure(reason: "Enter an item before adding it to your shopping list.")
             actionStatusMessage = nil
             return
         }
@@ -1376,7 +1403,7 @@ public struct ShoppingAddItemFormState: Equatable, Sendable {
         } else if let parsedQuantity = Double(trimmedQuantity), parsedQuantity.isFinite, parsedQuantity > 0 {
             quantity = parsedQuantity
         } else {
-            actionErrorMessage = "Enter a valid quantity."
+            actionFailure = failure(reason: "Enter a valid quantity.")
             actionStatusMessage = nil
             return
         }
@@ -1396,9 +1423,9 @@ public struct ShoppingAddItemFormState: Equatable, Sendable {
             itemQuantity = ""
             itemUnit = ""
             actionStatusMessage = outcome == .queuedForSync ? "Saved for sync" : "Shopping list updated"
-            actionErrorMessage = nil
+            actionFailure = nil
         } catch {
-            actionErrorMessage = "Shopping action failed."
+            actionFailure = failure(error: error)
             actionStatusMessage = nil
         }
     }
