@@ -22,6 +22,10 @@ struct RecipeActionParityTests {
         let removed = try #require(RecipeSaveFailure(.removeFromCookbook(cookbookID: "winter", clientMutationID: "c")))
         #expect(removed.title == "Couldn't remove the recipe")
         #expect(RecipeSaveFailure(.fork(clientMutationID: "d", titleOverride: "Mine")) == nil)
+
+        #expect(kept.message == "Try again in a moment.")
+        let gone = APITransportError(kind: .apiError, requestID: nil, statusCode: 404, apiError: nil, retryDecision: .doNotRetry)
+        #expect(RecipeSaveFailure(.setInSaved(true, clientMutationID: "e"), error: gone)?.message == "The recipe was deleted or is no longer shared with you.")
     }
 
     @Test("recipe detail exposes native action metadata without inventing new social surfaces")

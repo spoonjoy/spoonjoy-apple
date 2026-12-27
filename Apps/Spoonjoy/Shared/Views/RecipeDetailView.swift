@@ -1598,8 +1598,8 @@ struct RecipeDetailView: View {
     }
 
     /// Under its row while the Save sheet is open, and otherwise on the page, which the sheet would cover.
-    private func showFailure(of action: RecipeAction, reason: String? = nil) {
-        if isCookbookSaveSheetPresented, let failure = RecipeSaveFailure(action, reason: reason) {
+    private func showFailure(of action: RecipeAction, reason: String? = nil, error: (any Error)? = nil) {
+        if isCookbookSaveSheetPresented, let failure = RecipeSaveFailure(action, reason: reason, error: error) {
             withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) { saveFailure = failure }
         } else {
             actionStatusMessage = nil
@@ -1631,7 +1631,7 @@ struct RecipeDetailView: View {
                     openRoute(successRoute)
                 }
             } catch {
-                showFailure(of: action)
+                showFailure(of: action, error: error)
             }
         }
     }
