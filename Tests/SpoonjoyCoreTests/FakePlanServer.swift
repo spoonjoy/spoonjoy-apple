@@ -1,11 +1,13 @@
 import Foundation
 @testable import SpoonjoyCore
 
-/// The meal plan API as spoonjoy-v2's docs/api.md describes it, in memory. Requests arrive as the app sends them.
+/// The meal plan API in memory, answering as spoonjoy-v2 does: `api-v1-plan.server.ts` for the plan, `plan.ts` for the
+/// rules, and `api-idempotency.server.ts` for a change sent again, whose recorded answer comes back as it was for a day.
+/// A change that failed is not recorded, so it runs again. Requests arrive as the app sends them.
 actor FakePlanServer: URLSessionPerforming {
-    struct Refusal: Sendable {
-        /// What `error.details.entry` says of the meal: nothing, that it is gone, or that it is still there.
-        enum Meal: Sendable { case unsaid, gone, there }
+    struct Refusal: Error {
+        /// What `error.details` says of the meal: nothing, that it was never here, that it is gone, or that it is still there.
+        enum Meal: Sendable { case unsaid, unknown, gone, there }
 
         let status: Int
         let code: String
@@ -15,6 +17,7 @@ actor FakePlanServer: URLSessionPerforming {
         var details: [String: Any] {
             switch meal {
             case .unsaid: [:]
+            case .unknown: ["resource": "plan_entry", "entryId": "entry"]
             case .gone: ["entry": NSNull()]
             case .there: ["entry": ["id": "entry"]]
             }
@@ -26,6 +29,9 @@ actor FakePlanServer: URLSessionPerforming {
     private(set) var bodies: [String: [String: JSONValue]] = [:]
     private var entries: [String: [String: Any]] = [:]
     private var log: [String] = []
+    /// What each accepted change was answered, and the request it answered, by `clientMutationId`.
+    private var recorded: [String: (request: String, answer: [String: Any])] = [:]
+    private var losesAnswer = Set<String>()
     private var refusals: [String: Refusal] = [:]
     private var oldestCursor = 0
     private var changesPerPage = 50
@@ -35,12 +41,21 @@ actor FakePlanServer: URLSessionPerforming {
         "entry_\(clientMutationID)"
     }
 
+    /// A plan that never had a meal answers a plain time; any other, a place in its changes.
+    private static func cursor(after changes: Int) -> String {
+        changes == 0 ? "1970-01-01T00:00:00.000Z" : "v1.\(changes)"
+    }
+
     // MARK: What the test arranges
 
     func refuse(_ clientMutationID: String, _ refusal: Refusal) { refusals[clientMutationID] = refusal }
     func accept(_ clientMutationID: String) { refusals[clientMutationID] = nil }
+    /// The server takes this change, but its answer never arrives. Sent again, it is answered.
+    func loseAnswer(to clientMutationID: String) { losesAnswer.insert(clientMutationID) }
+    /// A day passes: the server no longer knows the changes it was sent.
+    func forgetAnswers() { recorded = [:] }
     func setOnline(_ online: Bool) { isOnline = online }
-    func forgetChanges() { oldestCursor = log.count + 1 }
+    func forgetChanges() { oldestCursor = log.count }
     func setChangesPerPage(_ count: Int) { changesPerPage = count }
     func ids() -> [String] { entries.keys.sorted() }
     func day(of id: String) -> String? { entries[id]?["date"] as? String }
@@ -50,6 +65,12 @@ actor FakePlanServer: URLSessionPerforming {
     /// Someone plans this from another device.
     func plan(_ id: String, on date: String, _ mealType: String = "dinner") {
         put(id, ["kind": "recipe", "date": date, "mealType": mealType, "recipeId": "recipe_\(id)"])
+    }
+
+    /// Someone moves this from another device.
+    func move(_ id: String, to date: String) {
+        entries[id]!["date"] = date
+        log.append(id)
     }
 
     func remove(_ id: String) {
@@ -68,62 +89,92 @@ actor FakePlanServer: URLSessionPerforming {
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(components.path)?\(components.query ?? "")")
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        if let id = body["clientMutationId"] as? String ?? query["clientMutationId"] {
-            bodies[id] = request.httpBody.flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: $0) }
-            if let refusal = refusals[id] {
-                return Self.failure(refusal, request)
-            }
+        guard let id = body["clientMutationId"] as? String ?? query["clientMutationId"] else {
+            return read(components.path, query, request)
         }
-        let entryID = components.path.split(separator: "/").last.map(String.init)!
-        switch (method, components.path) {
-        case ("GET", "/api/v1/plan"):
+        bodies[id] = request.httpBody.flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: $0) }
+        let sent = "\(method) \(components.path) \(body.sorted { $0.key < $1.key })"
+        if let earlier = recorded[id] {
+            guard earlier.request == sent else {
+                return Self.failure(Refusal(status: 409, code: "idempotency_conflict"), request)
+            }
+            return Self.success(earlier.answer, request)
+        }
+        if let refusal = refusals[id] {
+            return Self.failure(refusal, request)
+        }
+        switch write(method, components.path, body, id) {
+        case .failure(let refusal):
+            return Self.failure(refusal, request)
+        case .success(let answer):
+            recorded[id] = (sent, answer.data)
+            if losesAnswer.remove(id) != nil {
+                throw URLError(.timedOut)
+            }
+            return Self.success(answer.data, request)
+        }
+    }
+
+    private func read(_ path: String, _ query: [String: String], _ request: URLRequest) -> (Data, URLResponse) {
+        if path == "/api/v1/plan" {
             let days = query["from"]!...query["to"]!
             return Self.success([
-                "firstDayOfWeek": 1, "syncCursor": "c\(log.count)",
+                "firstDayOfWeek": 1, "syncCursor": Self.cursor(after: log.count),
                 "entries": entries.values.filter { days.contains($0["date"] as! String) }
             ], request)
-        case ("GET", "/api/v1/plan/sync"):
-            let from = Int(query["cursor"]!.dropFirst())!
-            guard from >= oldestCursor else {
-                return Self.failure(Refusal(status: 400, code: "invalid_cursor"), request)
-            }
-            let page = log.dropFirst(from).prefix(changesPerPage)
-            return Self.success([
-                "changes": page.map { id in
-                    ["id": id, "action": entries[id] == nil ? "delete" : "upsert", "entry": entries[id] as Any? ?? NSNull()]
-                },
-                "nextCursor": "c\(from + page.count)", "hasMore": from + page.count < log.count
-            ], request)
+        }
+        let from = query["cursor"]!.hasPrefix("v1.") ? Int(query["cursor"]!.dropFirst(3))! : 0
+        guard from >= oldestCursor else {
+            return Self.failure(Refusal(status: 400, code: "invalid_cursor"), request)
+        }
+        // Each meal comes once, at its last change, as it is now.
+        let waiting = log.indices.dropFirst(from).filter { log.lastIndex(of: log[$0]) == $0 }
+        let page = waiting.prefix(changesPerPage)
+        return Self.success([
+            "changes": page.map { index in
+                let id = log[index]
+                return ["id": id, "action": entries[id] == nil ? "delete" : "upsert", "entry": entries[id] as Any? ?? NSNull()]
+            },
+            "nextCursor": Self.cursor(after: page.last.map { $0 + 1 } ?? from), "hasMore": page.count < waiting.count
+        ], request)
+    }
+
+    private struct Answer { let data: [String: Any] }
+
+    private func write(_ method: String, _ path: String, _ body: [String: Any], _ clientMutationID: String) -> Result<Answer, Refusal> {
+        let entryID = path.split(separator: "/").last.map(String.init)!
+        switch (method, path) {
         case ("POST", "/api/v1/plan/entries"):
-            let id = Self.entryID(for: body["clientMutationId"] as! String)
-            if entries[id] == nil, log.contains(id) {
-                return Self.success(["created": false, "removed": true, "id": id, "entry": NSNull()], request)
+            let id = Self.entryID(for: clientMutationID)
+            let isNew = !log.contains(id)
+            if isNew {
+                put(id, body)
             }
-            put(id, body)
-            return Self.success(["created": true, "removed": false, "id": id, "entry": entries[id]!], request)
+            return .success(Answer(data: ["created": isNew, "removed": entries[id] == nil, "id": id, "entry": entries[id] as Any? ?? NSNull()]))
         case ("POST", "/api/v1/plan/shopping-list"):
             let days = (body["from"] as! String)...(body["to"] as! String)
             for (id, entry) in entries where entry["kind"] as? String == "recipe" && days.contains(entry["date"] as! String) {
                 entries[id]!["onShoppingList"] = true
                 log.append(id)
             }
-            return Self.success(["added": 1, "missing": 0], request)
+            return .success(Answer(data: ["added": 1, "missing": 0]))
+        case _ where !log.contains(entryID):
+            return .failure(Refusal(status: 404, code: "not_found", meal: .unknown))
         case ("PATCH", _):
-            guard entries[entryID] != nil else {
-                return Self.failure(log.contains(entryID)
-                    ? Refusal(status: 409, code: "edit_conflict", meal: .gone)
-                    : Refusal(status: 404, code: "not_found"), request)
+            guard let entry = entries[entryID] else {
+                return .failure(Refusal(status: 409, code: "edit_conflict", meal: .gone))
             }
-            entries[entryID]!["date"] = body["date"]
-            entries[entryID]!["mealType"] = body["mealType"]
-            log.append(entryID)
-            return Self.success(["entry": entries[entryID]!], request)
+            if entry["date"] as? String != body["date"] as? String || entry["mealType"] as? String != body["mealType"] as? String {
+                entries[entryID]!["date"] = body["date"]
+                entries[entryID]!["mealType"] = body["mealType"]
+                log.append(entryID)
+            }
+            return .success(Answer(data: ["entry": entries[entryID]!]))
         default:
-            guard log.contains(entryID) else {
-                return Self.failure(Refusal(status: 404, code: "not_found"), request)
+            if entries[entryID] != nil {
+                remove(entryID)
             }
-            remove(entryID)
-            return Self.success(["removed": true, "id": entryID], request)
+            return .success(Answer(data: ["removed": true, "id": entryID]))
         }
     }
 

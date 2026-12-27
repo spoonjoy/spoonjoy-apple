@@ -1355,6 +1355,9 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     /// Why the server will never take this change (a meal whose recipe is gone). It stays in the queue so its page can
     /// say so, and is not sent again. Nil for every other change, and in queues saved before there were refusals.
     public private(set) var refusal: String?
+    /// Whether the server may have made this change without its answer arriving. Saved before a change to the meal plan
+    /// is sent, so it holds even if the app quits meanwhile. False for every other change, and in queues saved before.
+    public private(set) var mayBeOnServer: Bool
     public let queueableKind: NativeQueuedMutationKind
     private let values: [String: JSONValue]
     private let media: [String: NativeStagedMediaUpload]
@@ -1834,6 +1837,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         self.nextRetryAt = nil
         self.lastError = nil
         self.refusal = nil
+        self.mayBeOnServer = false
         self.queueableKind = queueableKind
         self.values = values
         self.media = media
@@ -1848,6 +1852,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         nextRetryAt: String?,
         lastError: String?,
         refusal: String?,
+        mayBeOnServer: Bool,
         queueableKind: NativeQueuedMutationKind,
         values: [String: JSONValue],
         media: [String: NativeStagedMediaUpload]
@@ -1860,6 +1865,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         self.nextRetryAt = nextRetryAt
         self.lastError = lastError
         self.refusal = refusal
+        self.mayBeOnServer = mayBeOnServer
         self.queueableKind = queueableKind
         self.values = values
         self.media = media
@@ -1882,6 +1888,13 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     func recordingRefusal(_ message: String) -> NativeQueuedMutation {
         var copy = recordingError(message)
         copy.refusal = message
+        copy.mayBeOnServer = false
+        return copy
+    }
+
+    func recordingSend() -> NativeQueuedMutation {
+        var copy = self
+        copy.mayBeOnServer = true
         return copy
     }
 
@@ -1908,6 +1921,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             nextRetryAt: nextRetryAt,
             lastError: lastError,
             refusal: refusal,
+            mayBeOnServer: mayBeOnServer,
             queueableKind: queueableKind,
             values: nextValues,
             media: media
@@ -1969,6 +1983,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             nextRetryAt: nextRetryAt,
             lastError: lastError,
             refusal: refusal,
+            mayBeOnServer: mayBeOnServer,
             queueableKind: queueableKind,
             values: nextValues,
             media: media
@@ -3792,6 +3807,7 @@ extension NativeQueuedMutation {
         case nextRetryAt
         case lastError
         case refusal
+        case mayBeOnServer
         case kind
     }
 
@@ -3844,6 +3860,7 @@ extension NativeQueuedMutation {
             nextRetryAt: try container.decodeIfPresent(String.self, forKey: .nextRetryAt),
             lastError: try container.decodeIfPresent(String.self, forKey: .lastError),
             refusal: try container.decodeIfPresent(String.self, forKey: .refusal),
+            mayBeOnServer: try container.decodeIfPresent(Bool.self, forKey: .mayBeOnServer) ?? false,
             queueableKind: queueableKind,
             values: values,
             media: media
@@ -3860,6 +3877,7 @@ extension NativeQueuedMutation {
         try container.encodeIfPresent(nextRetryAt, forKey: .nextRetryAt)
         try container.encodeIfPresent(lastError, forKey: .lastError)
         try container.encodeIfPresent(refusal, forKey: .refusal)
+        try container.encodeIfPresent(mayBeOnServer ? true : nil, forKey: .mayBeOnServer)
 
         var kindContainer = container.nestedContainer(keyedBy: DynamicCodingKey.self, forKey: .kind)
         try kindContainer.encode(queueableKind.rawValue, forKey: DynamicCodingKey("type"))
@@ -3896,6 +3914,7 @@ extension NativeQueuedMutation {
             nextRetryAt: nextRetryAt,
             lastError: lastError,
             refusal: refusal,
+            mayBeOnServer: mayBeOnServer,
             queueableKind: queueableKind,
             values: values,
             media: resolvedMedia
@@ -4922,10 +4941,12 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         var conflicts: [NativeSyncConflict] = []
         var blockers: [NativeSyncMutationBlocker] = []
         var blockedDependencyKeys = Set<String>()
-        var planAdds = PlanAddOutcomes()
         var pausedReason: NativeSyncPauseReason?
         var retryAfterSeconds: Int?
-        var idReplacements: [String: String] = [:]
+        // A page may still name a meal by the id it had here before the server took it.
+        var idReplacements = originalQueue.mutations.contains(where: \.changesMealPlannedHere)
+            ? MealPlanSync.savedPlan(in: try await store.loadSnapshot())?.serverIDs ?? [:]
+            : [:]
 
         var index = 0
         // An accepted edit leaves the queue as soon as the server takes it. If the sync then fails, write the
@@ -4944,12 +4965,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     index += 1
                     continue
                 }
-                if planAdds.drops(mutation, before: originalQueue.mutations.dropFirst(index + 1)) {
-                    index += 1
-                    continue
-                }
                 if let refusal = mutation.refusal {
-                    // Its page still shows why, and nothing else waits for it but changes to the meal it never made.
+                    let later = originalQueue.mutations.dropFirst(index + 1).map { $0.replacingResourceIDs(idReplacements) }
+                    if mutation.isRefusalSettled(by: later) {
+                        index += 1
+                        continue
+                    }
+                    // Its page still shows why, and nothing waits for it but changes to a meal it never planned.
                     remaining.append(mutation)
                     conflicts.append(NativeSyncConflict(
                         clientMutationID: mutation.clientMutationID,
@@ -4957,14 +4979,22 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                         serverRevision: nil,
                         message: refusal
                     ))
-                    planAdds.recordRefusal(of: mutation)
                     index += 1
                     continue
                 }
-                guard !planAdds.holds(mutation) else {
-                    remaining.append(mutation)
-                    index += 1
-                    continue
+                if mutation.changesMealPlannedHere {
+                    // The server doesn't know this meal by the id it has here, so this change is never sent under it.
+                    // It waits while the meal does. If the meal isn't waiting, it is off the plan: refused and then
+                    // removed, or removed on another device before the server said what it is called.
+                    guard let add = remaining.first(where: { $0.queueableKind == .planAddEntry && $0.dependencyKey == mutation.dependencyKey }) else {
+                        index += 1
+                        continue
+                    }
+                    if add.refusal != nil {
+                        remaining.append(mutation)
+                        index += 1
+                        continue
+                    }
                 }
                 guard !mutation.isHeld(byBlockedDependencyKeys: blockedDependencyKeys) else {
                     remaining.append(mutation)
@@ -4990,6 +5020,16 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     continue
                 }
 
+                var sent = mutation
+                if mutation.mutatesMealPlan, !mutation.mayBeOnServer {
+                    // Saved first: if the answer never comes, `MealPlanSync` must know the server may have made the change.
+                    let marked = mutation.recordingSend()
+                    sent = marked
+                    try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
+                        NativeQueueUpdate(queue: snapshot.queue.replacing(marked))
+                    }
+                }
+
                 let result: NativeSyncMutationResult
                 if !mutation.missingStagedMediaStageIDs.isEmpty {
                     // The photo was removed from this device after the edit was queued; sending would upload nothing.
@@ -5009,9 +5049,6 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 case .success(let revision, let idRemaps):
                     drainedClientMutationIDs.append(mutation.clientMutationID)
                     drainedMutations.append(mutation.recordingIDRemaps(idRemaps))
-                    if idRemaps.isEmpty {
-                        planAdds.recordRemovedMeal(of: mutation)
-                    }
                     for remap in idRemaps {
                         idReplacements[remap.localID] = remap.serverID
                     }
@@ -5062,13 +5099,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                         // The request was cut short by cancellation (a screen change cancels the sync task that
                         // was running). Nothing failed, so do not back the edit off: keep it, unchanged, ready
                         // for the next drain, which may start right away.
-                        remaining.append(mutation)
+                        remaining.append(sent)
                         remaining.append(contentsOf: originalQueue.mutations.dropFirst(index + 1).map { $0.replacingResourceIDs(idReplacements) })
                         index = originalQueue.mutations.count
                         continue
                     }
                     retryAfterSeconds = Self.shortestRetryDelay(retryAfterSeconds, afterSeconds)
-                    remaining.append(mutation.recordingRetry(
+                    remaining.append(sent.recordingRetry(
                         message: message,
                         nextRetryAt: NativeSyncClockFormatting.isoString(clock().addingTimeInterval(TimeInterval(afterSeconds)))
                     ))
@@ -5938,6 +5975,7 @@ extension NativeQueuedMutation {
             nextRetryAt: nextRetryAt,
             lastError: lastError,
             refusal: refusal,
+            mayBeOnServer: mayBeOnServer,
             queueableKind: queueableKind,
             values: Self.recipeEditValues(edit, into: kept),
             media: media
@@ -6054,6 +6092,19 @@ extension NativeQueuedMutation {
         [.planAddEntry, .planMoveEntry, .planRemoveEntry, .planShop].contains(queueableKind)
     }
 
+    /// Whether this moves or removes a meal the server hasn't named: one planned on this device.
+    var changesMealPlannedHere: Bool {
+        queueableKind != .planAddEntry && plannedEntryID?.hasPrefix(Self.localPlanEntryPrefix) == true
+    }
+
+    /// Whether one of the `later` changes leaves nothing to say about the server refusing this one: a refused meal
+    /// since removed, a refused move or removal of a meal since changed again, or refused shopping since asked for again.
+    func isRefusalSettled(by later: [NativeQueuedMutation]) -> Bool {
+        later.contains { change in
+            change.dependencyKey == dependencyKey && (queueableKind != .planAddEntry || change.queueableKind == .planRemoveEntry)
+        }
+    }
+
     /// Each planned meal orders on its own. A meal planned on this device orders with the change that added it, and
     /// waits for it.
     private var planDependencyKey: String {
@@ -6087,45 +6138,58 @@ extension NativeQueuedMutation {
         guard mutatesMealPlan, let apiError = error.apiError else {
             return nil
         }
-        let changesEntryOnServer = queueableKind != .planAddEntry && plannedEntryID?.hasPrefix(Self.localPlanEntryPrefix) == false
+        let changesEntry = queueableKind == .planMoveEntry || queueableKind == .planRemoveEntry
         switch apiError.code {
         case "recipe_unavailable", "validation_error":
             return .refused(message: message)
-        case "not_found" where changesEntryOnServer:
-            // The meal is gone, so there is nothing left to move or remove.
+        case "not_found" where changesEntry && apiError.details["resource"] == .string("plan_entry"):
+            // The meal is gone, so there is nothing left to move or remove. A server without a meal plan also answers
+            // not_found, but doesn't say what it didn't find.
             return .success(serverRevision: nil)
-        case NativeRecipeServerVersion.editConflictCode where changesEntryOnServer && apiError.details["entry"] == .null:
+        case NativeRecipeServerVersion.editConflictCode where changesEntry && apiError.details["entry"] == .null:
             return .success(serverRevision: nil)
         default:
             return nil
         }
     }
 
+    /// The meal this change plans, first in its place. Nil for any other change.
+    var addedMeal: MealPlanEntry? {
+        guard queueableKind == .planAddEntry,
+              let id = plannedEntryID,
+              let date = stringValue("date").flatMap({ MealPlanDay($0) }),
+              let mealType = stringValue("mealType").flatMap(MealType.init(rawValue:)) else {
+            return nil
+        }
+        return MealPlanEntry(
+            id: id,
+            date: date,
+            mealType: mealType,
+            position: 0,
+            kind: recipeID == nil ? .note : .recipe,
+            recipe: recipeID.map { recipeID in
+                MealPlanRecipe(
+                    id: recipeID,
+                    title: stringValue("plannedRecipeTitle") ?? "",
+                    coverImageURL: stringValue("plannedRecipeCover").flatMap(URL.init(string:))
+                )
+            },
+            title: stringValue("title") ?? "",
+            note: stringValue("note") ?? "",
+            scaleFactor: doubleValue("scaleFactor") ?? 1
+        )
+    }
+
     /// The plan with this change made. `isAnswered` says the server has taken it: only then are the meals of a
     /// `planShop` on the shopping list.
     func applying(to plan: MealPlan?, isAnswered: Bool = false) -> MealPlan? {
+        if let meal = addedMeal {
+            let plan = plan ?? .unread
+            return plan.adding(meal.moved(to: meal.date, meal.mealType, position: plan.nextPosition(on: meal.date, meal.mealType)))
+        }
         let date = stringValue("date").flatMap { MealPlanDay($0) }
         let mealType = stringValue("mealType").flatMap(MealType.init(rawValue:))
         switch (queueableKind, plannedEntryID, date, mealType) {
-        case (.planAddEntry, let id?, let date?, let mealType?):
-            let plan = plan ?? .unread
-            return plan.adding(MealPlanEntry(
-                id: id,
-                date: date,
-                mealType: mealType,
-                position: plan.nextPosition(on: date, mealType),
-                kind: recipeID == nil ? .note : .recipe,
-                recipe: recipeID.map { recipeID in
-                    MealPlanRecipe(
-                        id: recipeID,
-                        title: stringValue("plannedRecipeTitle") ?? "",
-                        coverImageURL: stringValue("plannedRecipeCover").flatMap(URL.init(string:))
-                    )
-                },
-                title: stringValue("title") ?? "",
-                note: stringValue("note") ?? "",
-                scaleFactor: doubleValue("scaleFactor") ?? 1
-            ))
         case (.planMoveEntry, let id?, let date?, let mealType?):
             return plan?.moving(id: id, to: date, mealType)
         case (.planRemoveEntry, let id?, _, _):

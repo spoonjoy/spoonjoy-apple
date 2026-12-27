@@ -210,14 +210,14 @@ struct MealPlanSyncTests {
         #expect(await device.server.requests.count == 1)
     }
 
-    @Test("a refused move is kept with its reason and the meal can still be moved again")
+    @Test("a refused move doesn't stop the meal being moved again")
     func refusedMove() async throws {
         let server = FakePlanServer()
         await server.plan("entry_old", on: "2026-06-02")
         await server.refuse("cm_bad", .init(status: 400, code: "validation_error", message: "No such day."))
         let device = try Device([Self.move("cm_bad", entry: "entry_old"), Self.move("cm_good", entry: "entry_old", to: Self.today.adding(days: 2))], server: server)
         try await device.drain()
-        #expect(try await device.queued() == ["cm_bad"])
+        #expect(try await device.queued().isEmpty)
         #expect(await server.day(of: "entry_old") == "2026-06-04")
     }
 
@@ -277,6 +277,184 @@ struct MealPlanSyncTests {
         let alone = try Device([Self.add("cm_add")], server: server)
         try await alone.drain()
         #expect(try await alone.saved() == nil)
+    }
+
+    // MARK: Answers that never arrive
+
+    @Test("a meal whose answer was lost shows once, and keeps the changes other devices make coming in")
+    func lostAdd() async throws {
+        let device = try Device([Self.add("cm_add")])
+        try await device.refresh()
+        await device.server.loseAnswer(to: "cm_add")
+        try await device.drain()
+        try await device.refresh()
+        #expect(await device.server.ids() == ["entry_cm_add"])
+        #expect(try await device.shown()?.entries.map(\.id) == [Self.local("cm_add")])
+
+        // Still unanswered: the plan is read all the same.
+        await device.server.plan("curry", on: "2026-06-04")
+        try await device.refresh()
+        #expect(try await device.shown()?.entries.map(\.id).sorted() == ["curry", Self.local("cm_add")])
+
+        try await device.drain(after: 3_600)
+        try await device.refresh()
+        #expect(try await device.shown()?.entries.map(\.id).sorted() == ["curry", "entry_cm_add"])
+    }
+
+    @Test("an old answer never brings back a meal removed since, or an old day", arguments: [false, true])
+    func replayedAnswers(readsBeforeRetry: Bool) async throws {
+        let server = FakePlanServer()
+        await server.plan("curry", on: "2026-06-02")
+        let device = try Device([Self.add("cm_add"), Self.move("cm_move", entry: "curry")], server: server)
+        try await device.refresh()
+        await server.loseAnswer(to: "cm_add")
+        await server.loseAnswer(to: "cm_move")
+        try await device.drain()
+        #expect(try await device.queued() == ["cm_add", "cm_move"])
+        #expect(try await device.shown()?.entries.map(\.id).sorted() == ["curry", Self.local("cm_add")])
+        #expect(try await device.shown()?.entry(id: "curry")?.date == Self.today.adding(days: 1))
+        // Another device removes the one and moves the other, before the retry.
+        await server.remove("entry_cm_add")
+        await server.move("curry", to: "2026-06-05")
+        if readsBeforeRetry {
+            try await device.refresh()
+        }
+        try await device.drain(after: 3_600)
+        try await device.refresh()
+        #expect(try await device.queued().isEmpty)
+        #expect(try await device.shown()?.entries.map(\.id) == ["curry"])
+        #expect(try await device.shown()?.entry(id: "curry")?.date.text == "2026-06-05")
+    }
+
+    @Test("the same holds when the app quits while a change is being sent, and when the days must be read again")
+    func quitWhileSending() async throws {
+        let device = try Device([Self.add("cm_add")])
+        try await device.refresh()
+        await device.server.loseAnswer(to: "cm_add")
+        // The app is gone before the drain can write anything after the send.
+        let quitting = QuittingTransport(FakePlanSyncTransport(server: device.server))
+        await #expect(throws: QuittingTransport.Quit.self) {
+            try await NativeSyncEngine(store: device.store, transport: quitting, clock: { device.now })
+                .bootstrapAndDrain(configuration: Self.configuration, trigger: .foreground, scope: Self.scope)
+        }
+        await device.server.remove("entry_cm_add")
+        await device.server.forgetChanges()
+        try await device.refresh()
+        try await device.drain()
+        #expect(try await device.shown()?.entries.map(\.id) == ["entry_cm_add"])
+        try await device.refresh()
+        #expect(try await device.shown()?.entries.isEmpty == true)
+        // Answered, so the next read starts where this one ended.
+        let reads = await device.server.count(of: "GET", "/api/v1/plan?")
+        try await device.refresh()
+        #expect(await device.server.count(of: "GET", "/api/v1/plan?") == reads)
+    }
+
+    @Test("a change that may be on the server is still known as one after the app is opened again")
+    func unansweredChangeIsSaved() async throws {
+        let device = try Device([Self.add("cm_add")])
+        await device.server.loseAnswer(to: "cm_add")
+        try await device.drain()
+        let queue = try await device.store.loadQueue()
+        #expect(queue.mutations.map(\.mayBeOnServer) == [true])
+        #expect(try JSONDecoder().decode(NativeMutationQueue.self, from: JSONEncoder().encode(queue)) == queue)
+        // One that was never sent is saved as it always was.
+        #expect(!String(decoding: try JSONEncoder().encode(Self.add("cm_new")), as: UTF8.self).contains("mayBeOnServer"))
+    }
+
+    @Test("the same meal planned twice shows twice, whether or not the second was answered")
+    func sameMealTwice() async throws {
+        let device = try Device([Self.add("cm_one")])
+        try await device.drain()
+        try await device.queue(Self.add("cm_two"))
+        await device.server.loseAnswer(to: "cm_two")
+        try await device.drain()
+        try await device.refresh()
+        #expect(try await device.shown()?.entries(on: Self.today).map(\.id) == ["entry_cm_one", Self.local("cm_two")])
+    }
+
+    @Test("a meal sent again a day later is still the same meal")
+    func lostAddAfterADay() async throws {
+        let device = try Device([Self.add("cm_add"), Self.move("cm_move", entry: Self.local("cm_add"))])
+        await device.server.loseAnswer(to: "cm_add")
+        try await device.drain()
+        await device.server.forgetAnswers()
+        try await device.drain(after: 90_000)
+        try await device.refresh()
+        #expect(await device.server.ids() == ["entry_cm_add"])
+        #expect(try await device.shown()?.entries.map(\.date) == [Self.today.adding(days: 1)])
+    }
+
+    // MARK: Changes to a meal this device named
+
+    @Test("a sync cut short after its meal was dropped sends nothing for that meal, and shopping goes on", arguments: [false, true])
+    func followersOfADroppedMeal(isSignedOut: Bool) async throws {
+        let device = try Device([
+            Self.add("cm_gone"), Self.add("cm_other"), Self.move("cm_move", entry: Self.local("cm_gone")),
+            Self.remove("cm_remove", entry: Self.local("cm_gone")), Self.shop("cm_shop")
+        ])
+        await device.server.refuse("cm_gone", .init(status: 409, code: "recipe_unavailable"))
+        await device.server.refuse("cm_other", isSignedOut ? .init(status: 401, code: "authentication_required") : .init(status: 503, code: "unavailable"))
+        try await device.drain()
+        await device.server.accept("cm_other")
+        let report = try await device.drain(after: 3_600)
+        #expect(report.conflicts.isEmpty)
+        #expect(try await device.queued().isEmpty)
+        #expect(await device.server.isListed("entry_cm_other"))
+        #expect(await device.server.requests.allSatisfy { !$0.contains("plan_local_") })
+    }
+
+    @Test("the followers of a meal removed elsewhere go even when the app quits before they are reached")
+    func followersOfARemovedMeal() async throws {
+        let server = FakePlanServer()
+        await server.plan("entry_cm_add", on: "2026-06-02")
+        await server.remove("entry_cm_add")
+        // The add left the queue in an earlier sync; the app quit before its followers' turn.
+        let device = try Device([Self.move("cm_move", entry: Self.local("cm_add")), Self.remove("cm_remove", entry: Self.local("cm_add")), Self.shop("cm_shop")], server: server)
+        #expect(try await device.drain().conflicts.isEmpty)
+        #expect(try await device.queued().isEmpty)
+        #expect(await server.count(of: "PATCH", "/") == 0)
+        #expect(await server.count(of: "DELETE", "/") == 0)
+        #expect(await server.count(of: "POST", "/api/v1/plan/shopping-list") == 1)
+    }
+
+    @Test("a change made on a page that still shows the meal under this device's id reaches the meal")
+    func changeUnderTheOldID() async throws {
+        let device = try Device([Self.add("cm_add")])
+        try await device.drain()
+        try await device.refresh()
+        try await device.queue(Self.move("cm_move", entry: Self.local("cm_add")))
+        #expect(try await device.shown()?.entries.map(\.date) == [Self.today.adding(days: 1)])
+        try await device.drain()
+        #expect(await device.server.day(of: "entry_cm_add") == "2026-06-03")
+        #expect(try await device.queued().isEmpty)
+    }
+
+    @Test("only the plan saying a meal isn't on it counts as gone, not a server without a meal plan")
+    func serverWithoutAPlan() async throws {
+        let server = FakePlanServer()
+        await server.plan("curry", on: "2026-06-02")
+        await server.refuse("cm_move", .init(status: 404, code: "not_found"))
+        let device = try Device([Self.move("cm_move", entry: "curry"), Self.shop("cm_shop")], server: server)
+        #expect(try await device.drain().conflicts.count == 1)
+        #expect(try await device.queued() == ["cm_move", "cm_shop"])
+    }
+
+    @Test("a refused move changes nothing on screen, and goes once the meal is moved again or removed")
+    func refusedMoveOnScreen() async throws {
+        let server = FakePlanServer()
+        await server.plan("curry", on: "2026-06-02")
+        await server.refuse("cm_bad", .init(status: 400, code: "validation_error", message: "No such day."))
+        let device = try Device([Self.move("cm_bad", entry: "curry", to: Self.today.adding(days: 5))], server: server)
+        try await device.refresh()
+        #expect(try await device.drain().conflicts.map(\.message) == ["No such day."])
+        #expect(try await device.shown()?.entry(id: "curry")?.date == Self.today)
+
+        try await device.queue(Self.move("cm_good", entry: "curry", to: Self.today.adding(days: 2)))
+        #expect(try await device.shown()?.entry(id: "curry")?.date == Self.today.adding(days: 2))
+        #expect(try await device.drain().conflicts.isEmpty)
+        #expect(try await device.queued().isEmpty)
+        #expect(try await device.shown()?.entry(id: "curry")?.date == Self.today.adding(days: 2))
     }
 
     // MARK: Order
@@ -371,5 +549,22 @@ struct MealPlanSyncTests {
         #expect(try await device.store.loadSnapshot() == before)
         // The meal still waiting to be sent shows beside the ones read.
         #expect(try await device.shown()?.entries.map(\.id).sorted() == ["curry", Self.local("cm_add")])
+    }
+}
+
+/// Sends each change, then dies before its answer can be used, as an app that is killed does.
+private struct QuittingTransport: NativeSyncTransport {
+    struct Quit: Error {}
+    let transport: FakePlanSyncTransport
+
+    init(_ transport: FakePlanSyncTransport) { self.transport = transport }
+
+    func bootstrap(request: APIRequest, configuration: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        try await transport.bootstrap(request: request, configuration: configuration)
+    }
+
+    func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        _ = try await transport.send(mutation, configuration: configuration)
+        throw Quit()
     }
 }
