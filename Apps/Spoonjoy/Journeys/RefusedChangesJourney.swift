@@ -2,7 +2,7 @@ import SpoonjoyCore
 import XCTest
 
 /// Changes the server turns down, on a cookbook's page and the shopping list: each says what wasn't changed and why, on
-/// screen, where it was asked for. What every kind of failure says is proved in `ChangeFailureTests`; this proves the
+/// screen, without scrolling. What every kind of failure says is proved in `ChangeFailureTests`; this proves the
 /// real server's refusals reach the person. Another device makes each change impossible while its page is open.
 @MainActor
 final class RefusedChangesJourney: JourneyTestCase {
@@ -56,11 +56,14 @@ final class RefusedChangesJourney: JourneyTestCase {
 
     func testRefusedShoppingChangeJourney() async throws {
         let account = try JourneyAccounts.account(2)
-        let name = "journey \(try JourneyAccounts.runToken()) plums j706".lowercased()
+        let token = try JourneyAccounts.runToken().lowercased()
+        let (name, keptName) = ("journey \(token) plums j706", "journey \(token) pears j706")
         let qa = try await JourneyQAClient.signIn(account)
         try await qa.addShoppingItem(name: name, quantity: 2, unit: "each")
-        let list = try await qa.shoppingList(waitingForItemNamed: name)
+        try await qa.addShoppingItem(name: keptName, quantity: 2, unit: "each")
+        let list = try await qa.shoppingList(waitingForItemNamed: keptName)
         let item = try XCTUnwrap(list.receiptItems.first { $0.name.localizedCaseInsensitiveContains(name) })
+        let kept = try XCTUnwrap(list.receiptItems.first { $0.name.localizedCaseInsensitiveContains(keptName) })
 
         let journey = JourneyApp.launchFresh()
         let capture = capture(journey)
@@ -68,16 +71,20 @@ final class RefusedChangesJourney: JourneyTestCase {
         journey.openTab(JourneyCopy.shoppingTab)
         let row = journey.element(JourneyID.shoppingItem(item.id))
         XCTAssertTrue(row.waitForExistence(timeout: JourneyApp.networkTimeout), "The list does not show the item. Screen: \(journey.screen)")
-        journey.swipeUpUntilHittable(row)
+        journey.scrollClearOfBars(row)
 
         try await qa.deleteShoppingItem(item.id)
         row.tap()
         assertFailure("Couldn't move \(item.name) to Basket", id: JourneyID.shoppingFailure, in: journey)
-        XCTAssertTrue(row.isHittable, "The item isn't beside its message. Screen: \(journey.screen)")
+        XCTAssertTrue(row.waitForNonExistence(timeout: JourneyApp.interactionTimeout), "The item is still on the list. Screen: \(journey.screen)")
         try capture.shootPortraitSchemes("shopping-check-refused")
         verifyAfterRelaunch(journey) {
             journey.openTab(JourneyCopy.shoppingTab)
-            XCTAssertTrue(row.waitForNonExistence(timeout: JourneyApp.networkTimeout), "The removed item came back. Screen: \(journey.screen)")
+            XCTAssertTrue(
+                journey.element(JourneyID.shoppingItem(kept.id)).waitForExistence(timeout: JourneyApp.networkTimeout),
+                "The list did not load. Screen: \(journey.screen)"
+            )
+            XCTAssertFalse(row.exists, "The removed item came back. Screen: \(journey.screen)")
         }
     }
 
