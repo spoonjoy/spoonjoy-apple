@@ -67,11 +67,11 @@ class PickMacRunnerTest < Minitest::Test
   end
 
   # A skipped job skips every job downstream whose if has no status function, and TestFlight needs the
-  # release note behind App bundle.
+  # required checks behind these two.
   def test_the_jobs_that_pick_never_skip
     { "mac-runner" => "", "swift-runner" => " swift" }.each do |id, argument|
       job = native.fetch("jobs").fetch(id)
-      refute job.key?("if"), "#{id} must not skip, or the release note TestFlight needs skips with it"
+      refute job.key?("if"), "#{id} must not skip, or the required checks TestFlight needs skip with it"
       assert_equal "ubuntu-24.04", job.fetch("runs-on")
       assert_equal true, job.fetch("steps").last.fetch("continue-on-error"), "a failed pick falls back to hosted"
       assert_equal "ruby scripts/pick-mac-runner.rb#{argument}", job.fetch("steps").last.fetch("run")

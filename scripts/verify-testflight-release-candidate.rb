@@ -96,7 +96,8 @@ class LiveCandidateEvidence
 
   # What to Test for the platform's testers: what changed since its last recorded build (scripts/lib/testflight_builds.rb).
   # The merge queue lands one pull request as several commits, and not every commit becomes a build, so the last commit
-  # alone says too little (#689). With no recorded build, every waiting line is new.
+  # alone says too little (#689). With no recorded build, every waiting line is new, and with none waiting the note
+  # says it can't tell what changed.
   def changelog_notes(platform)
     records = gh_json("repos/#{@repository}/deployments", "-f", "environment=#{TestflightBuilds::ENVIRONMENT}",
                       "-f", "task=#{TestflightBuilds::TASK}", "-f", "per_page=100")
@@ -107,7 +108,7 @@ class LiveCandidateEvidence
     added = if last
               Changelog.added_slugs(@runner.capture("git", "diff", "--name-status", "--no-renames", last, "HEAD", "--", "changes").stdout)
             else
-              fragments.map(&:slug)
+              :unknown
             end
     subject = @runner.capture("git", "log", "-1", "--format=%s", "HEAD").stdout
     Changelog.testflight_notes(fragments, added_slugs: added, subject: subject, platform: platform)
@@ -305,7 +306,8 @@ class TestFlightReleaseCandidateVerifier
     automatic = @superseded_ok && !@allow_rollback
     rollback = @source_sha != main_sha && !automatic
     unless rollback
-      fail_with("rollback notes are only valid for an explicit rollback") unless @rollback_notes.empty?
+      # allow_rollback with main's own newest commit goes back to nothing, so it's an ordinary release.
+      fail_with("rollback notes are only valid for an explicit rollback") unless @rollback_notes.empty? || @allow_rollback
       return false
     end
 
@@ -425,7 +427,7 @@ if $PROGRAM_NAME == __FILE__
       parser.on("--output-dir PATH") { |value| options[:output_dir] = value }
       parser.on("--github-output PATH") { |value| options[:github_output] = value }
       parser.on("--fixture-dir PATH") { |value| options[:fixture_dir] = value }
-    end.parse!
+    end.parse!(ARGV.map { |argument| argument.dup.force_encoding(Encoding::UTF_8) })
 
     %i[source_sha repository platform].each do |key|
       raise CandidateVerificationError, "missing --#{key.to_s.tr("_", "-")}" if options[key].nil? || options[key].empty?

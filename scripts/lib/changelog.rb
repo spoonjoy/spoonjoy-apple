@@ -174,13 +174,16 @@ module Changelog
 
   # TestFlight's What to Test for a platform's build, or for both when no platform is given. Tales this build adds come
   # first; the other waiting tales follow (the ones not yet live on every platform they are for), so a tester who
-  # skipped a build still sees everything new.
+  # skipped a build still sees everything new. added_slugs is :unknown when there is no earlier build to compare with:
+  # every tale then counts as new.
   def self.testflight_notes(fragments, added_slugs:, subject:, platform: nil)
     tales = sorted(fragments.select { |f| f.kind == "tale" && (platform.nil? || f.for?(platform)) })
-    fresh, earlier = tales.partition { |f| added_slugs.include?(f.slug) }
+    fresh, earlier = tales.partition { |f| added_slugs == :unknown || added_slugs.include?(f.slug) }
     line = ->(f) { "• #{f.testflight}#{platform || f.platforms == PLATFORMS ? '' : " (#{f.platforms.map { |p| p == 'ios' ? 'iPhone and iPad' : 'Mac' }.join(', ')} only)"}" }
     out = []
-    if fresh.empty?
+    if fresh.empty? && added_slugs == :unknown
+      out << "We can't tell what changed since your last build. The newest change: #{subject.strip}"
+    elsif fresh.empty?
       out << "No change you can see in this build: #{subject.strip}"
     else
       out << "New in this build:"

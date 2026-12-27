@@ -239,8 +239,8 @@ what you write there. The same successful Native run and required-job checks sti
 commits, and rollbacks without a reason or notes, are rejected.
 
 A rollback to a commit from before `Reins journeys` existed (#212, 2026-11-06) passes without that job,
-but never with it skipped or failed. `rollback_notes` is rejected for ordinary current-main releases and
-cannot bypass a missing, failed, or superseded Native run.
+but never with it skipped or failed. `rollback_notes` is rejected without `allow_rollback`, and
+not used when `source_sha` is main's newest commit, which is an ordinary release. It cannot bypass a missing, failed, or superseded Native run.
 
 ```bash
 gh workflow run testflight.yml \

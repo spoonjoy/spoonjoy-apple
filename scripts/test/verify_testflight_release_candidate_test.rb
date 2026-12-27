@@ -129,6 +129,38 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
                                                              "ROLLBACK_REASON" => "a bad build", "ROLLBACK_NOTES" => "Back to Tuesday's build." })
         assert status.success?, out
         assert_match(/^native_run_id=7$/, File.read(File.join(dir, "out")))
+        assert_equal "Back to Tuesday's build.", sent_notes(dir)
+      end
+    end
+  end
+
+  # The note in the file that the step's output names for the upload.
+  def sent_notes(dir)
+    path = File.read(File.join(dir, "out"))[/^release_notes_path=(.+)$/, 1]
+    JSON.parse(File.read(path, encoding: "UTF-8")).fetch("notes")
+  end
+
+  def test_the_upload_gets_the_changelogs_note_and_a_rollback_gets_its_own
+    asked = { "ALLOW_ROLLBACK" => "true", "SUPERSEDED_OK" => "false", "ROLLBACK_REASON" => "a bad build", "ROLLBACK_NOTES" => "Back to Tuesday’s crème." }
+    verify_steps.each do |step|
+      Dir.mktmpdir do |dir|
+        assert run_step(dir, step["run"]).last.success?
+        assert_equal "A tale.", sent_notes(dir)
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, step["run"], main: MAIN, env: asked.merge("LC_ALL" => "C"))
+        assert status.success?, out
+        assert_equal "Back to Tuesday’s crème.", sent_notes(dir)
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, step["run"], env: asked)
+        assert status.success?, out
+        assert_equal "A tale.", sent_notes(dir), "main's newest commit goes back to nothing"
+      end
+      Dir.mktmpdir do |dir|
+        out, status = run_step(dir, step["run"], env: { "ROLLBACK_NOTES" => "Not a rollback." })
+        refute status.success?
+        assert_match(/only valid for an explicit rollback/, out)
       end
     end
   end
@@ -200,6 +232,9 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
         everything = "New in this build:\n• New words.\n• Fixed line.\n• Waiting line…"
         assert_equal everything, notes_for("ios"), "no build is recorded, so nothing can be called old"
         assert_equal everything, notes_for("ios", ["ios", "c" * 40]), "nor when the build's commit isn't in the clone"
+
+        commit("nothing waits", "waiting" => nil, "edited" => nil, "fix" => nil)
+        assert_equal "We can't tell what changed since your last build. The newest change: nothing waits", notes_for("ios")
       end
     end
   end
