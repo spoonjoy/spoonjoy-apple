@@ -224,6 +224,7 @@ struct NativeRecipeEditTests {
     @Test("replacing a queued edit keeps its identity and drops fields it no longer sends")
     func replacingQueuedEdit() throws {
         let queued = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_soup", clientMutationID: "cm_edit", edit: Self.edit(title: "Better Soup", description: nil), createdAt: Self.createdAt)
+            .recordingRetry(message: "Busy.", nextRetryAt: "2026-12-27T00:00:00.000Z")
             .recordingError("Held.")
         let rebased = NativeRecipeEdit(
             changes: [NativeRecipeFieldChange(field: .title, value: "Better Soup", base: NativeRecipeFieldBase("Soup"))],
@@ -234,6 +235,7 @@ struct NativeRecipeEditTests {
         #expect(replaced.clientMutationID == "cm_edit")
         #expect(replaced.createdAt == Self.createdAt)
         #expect(replaced.lastError == "Held.")
+        #expect(replaced.nextRetryAt == nil, "it is sent without waiting out the old edit's retry")
         #expect(replaced.recipeEdit == rebased)
         #expect(try Self.body(try replaced.requestBuilder()) == [
             "clientMutationId": "cm_edit",

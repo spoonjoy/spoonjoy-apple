@@ -134,7 +134,9 @@ struct HeldChangeRelaunchTests {
             if let store = await app.value {
                 // Settling waits for this sync, so let it save the choice and carry on.
                 Task { try? await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: .theirs) }
-                while try await phone.saved().first?.recipeEdit == old { await Task.yield() }
+                for _ in 0..<2_000 where try await phone.saved().first?.recipeEdit == old {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
             }
             return clashing
         })
@@ -166,7 +168,7 @@ struct HeldChangeRelaunchTests {
         #expect(await afterDiscard.value == [])
     }
 
-    @Test("a change this build can't read isn't saved as turned down, so a build that can read it sends it")
+    @Test("a change this build can't read is held, but isn't saved as turned down")
     func unreadableIsNotARefusal() async throws {
         let phone = try HeldChangePhone([RecipeOrganizeSendTests.unreadable(Self.organize("cm_unreadable"))])
         defer { phone.erase() }
