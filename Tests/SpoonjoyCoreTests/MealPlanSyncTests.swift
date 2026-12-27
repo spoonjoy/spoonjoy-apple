@@ -172,6 +172,23 @@ struct MealPlanSyncTests {
         #expect(try JSONDecoder().decode(NativeQueuedMutation.self, from: Data(old.utf8)).refusal == nil)
     }
 
+    @Test("a saved change that lost a detail still opens, and touches no other meal")
+    func damagedChanges() throws {
+        func dropping(_ key: String, from mutation: NativeQueuedMutation) throws -> NativeQueuedMutation {
+            var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(mutation)) as? [String: Any])
+            var kind = try #require(saved["kind"] as? [String: Any])
+            #expect(kind.removeValue(forKey: key) != nil)
+            saved["kind"] = kind
+            return try JSONDecoder().decode(NativeQueuedMutation.self, from: JSONSerialization.data(withJSONObject: saved))
+        }
+        let untitled = try dropping("plannedRecipeTitle", from: Self.add("cm_add"))
+        let plan = try #require(untitled.applying(to: nil))
+        #expect(plan.entries.map(\.recipe?.title) == [""])
+        let aimless = try dropping("entryId", from: Self.move("cm_move", entry: Self.local("cm_add")))
+        #expect(aimless.applying(to: plan) == plan)
+        #expect(aimless.dependencyKey != untitled.dependencyKey)
+    }
+
     // MARK: Changes the server refuses
 
     @Test("a meal whose recipe is gone is never sent again, says why, and holds up nothing but itself", arguments: [
