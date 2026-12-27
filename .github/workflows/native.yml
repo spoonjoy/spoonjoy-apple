@@ -23,8 +23,8 @@ concurrency:
 # Where the macOS jobs run. GitHub often never places an arm64 job (macos-26, xcode-27) for this GitHub Free org, even
 # with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
-# (spoonjoy-local-mac) when the Mac runner job picks it (it waits behind one job there, a merge-queue run behind two),
-# and on hosted xcode-27 otherwise. This repository is public: the pick sends only the merge queue, main
+# (spoonjoy-local-mac) when the Mac runner job picks it (it waits behind one run there, a merge-queue run behind two),
+# and on hosted xcode-27 otherwise. A merge-queue run that finds no run ahead of it there sends its Swift jobs too. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
@@ -153,13 +153,16 @@ jobs:
   swift-tests:
     # One job runs the whole suite once, with coverage. It is the required "Swift tests" check.
     name: Swift tests
-    runs-on: macos-26-intel
+    needs: mac-runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.mac-runner.outputs.swift == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        if: runner.environment == 'github-hosted'
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -180,7 +183,9 @@ jobs:
     # The Journeys suite's behaviour, headless: Ouro Reins drives the shell over journey kitchens with every request
     # refused (ReinsNetworkGuard), so no simulator, QA server or account is involved. It is the required "Reins journeys" check.
     name: Reins journeys
-    runs-on: macos-26-intel
+    needs: mac-runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.mac-runner.outputs.swift == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -217,13 +222,16 @@ jobs:
 
   native-scenario-verifier:
     name: Native scenario verifier
-    runs-on: macos-26-intel
+    needs: mac-runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.mac-runner.outputs.swift == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        if: runner.environment == 'github-hosted'
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -249,7 +257,7 @@ jobs:
           ruby scripts/fail-on-warning.rb --log "$scenario_log"
 
   mac-runner:
-    # Picks where App bundle runs (see the note at the top). It never skips: a skipped job skips every job downstream
+    # Picks where App bundle and the Swift jobs run (see the note at the top). It never skips: a skipped job skips every job downstream
     # whose if has no status function, and TestFlight needs the release note behind App bundle.
     name: Mac runner
     runs-on: ubuntu-24.04
@@ -259,6 +267,7 @@ jobs:
       contents: read
     outputs:
       mac: ${{ steps.pick.outputs.mac }}
+      swift: ${{ steps.pick.outputs.swift }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -267,7 +276,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Pick the local Mac or a hosted runner
         id: pick
-        # A failed pick leaves the output empty, which means hosted: it never blocks App bundle.
+        # A failed pick leaves the output empty, which means hosted: it never blocks a check.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

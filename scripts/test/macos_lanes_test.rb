@@ -169,7 +169,7 @@ class MacosLanesTest < Minitest::Test
     REQUIRED.each do |id|
       job = workflow("native.yml").fetch("jobs").fetch(id)
       refute job.key?("concurrency"), "native.yml job #{id}: a required check waits in no lane"
-      assert_equal "macos-26-intel", job["runs-on"], "native.yml job #{id}" unless id == "app-bundle"
+      refute_match(/macos-26(?!-intel)|xcode/, job["runs-on"], "native.yml job #{id}") unless id == "app-bundle"
     end
   end
 end
