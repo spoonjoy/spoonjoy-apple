@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       preview:
-        description: Send nothing, and say what the next release would change on each platform's App Store page. Live tales are still retired
+        description: Change nothing at Apple or on GitHub, and say what the next release would change on each platform's App Store page
         required: false
         default: false
         type: boolean
@@ -214,7 +214,7 @@ jobs:
     name: Retire the tales that are live
     needs: release
     if: >-
-      always() && github.ref == 'refs/heads/main' && vars.OURO_CURRENT_CLIENT_ID != '' &&
+      always() && !inputs.preview && github.ref == 'refs/heads/main' && vars.OURO_CURRENT_CLIENT_ID != '' &&
       (needs.release.outputs.ios_live_sha != '' || needs.release.outputs.mac_live_sha != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
