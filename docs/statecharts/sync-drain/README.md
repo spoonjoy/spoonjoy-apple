@@ -122,7 +122,7 @@ stateDiagram-v2
 
 `OrganizerStoreTests` has the path of `UnreadableReplaced.cfg` and the two of `UnreadableOnlyHeld.cfg` (reopening without a connection) as tests, and one that relaunches with the change held, discards it and relaunches again. `RecipeOrganizeSendTests` has the path of `UnreadableBefore.cfg`. `HeldChangeRelaunchTests` has the path of `RefusalLostOnRetry.cfg`, checks that the refusal is saved before the sync ends, and reopens the app without a connection after a refusal.
 
-The model leaves out a sync that ends early to sign in again, and settling a clashing edit or discarding a different change while a sync runs. `HeldChangeRelaunchTests` covers those last two when the server turns the old edit down. If it accepts the old edit just as you settle it, your choice is dropped; nothing covers that yet. A change that waits for the server to be set up shows that instead of an earlier refusal.
+The model leaves out a sync that ends early to sign in again, and discarding a different change while a sync runs, which `HeldChangeRelaunchTests` covers. Settling a clashing edit has its own model below. A change that waits for the server to be set up shows that instead of an earlier refusal.
 
 Each file allows two syncs. With two, `Unreadable.cfg` has too many states to chart, so set `MaxSyncs = 1` in it to draw the one below.
 
@@ -173,4 +173,59 @@ stateDiagram-v2
   class s4 blue
   class s5 blue
   class s6 teal
+```
+
+## A clash: which name do you keep?
+
+`ClashingEdit.tla` follows one rename that clashes with a rename made somewhere else. Every sync sends the held edit again, and if the clash has gone meanwhile (somebody put the old name back) the server takes it while the banner still asks. The model lets you choose at any moment, lets the server's answer get lost, and lets the recipe be renamed elsewhere twice more.
+
+| Rule | In your words |
+|---|---|
+| `YourChoiceStands` | Once your choice has gone through, the recipe doesn't have the name you turned away. |
+| `YourChoiceIsNotRefused` | Your choice isn't refused because the server had already taken the edit you were asked about. |
+| `AsksUntilYouChoose` | A held edit asks until you choose. |
+
+- `ClashingEdit.cfg`: your choice is a new edit that says what you chose, a saved name too. Every rule holds.
+- `ClashingEditBefore.cfg`: your choice rewrites the held edit under the same change ID, or removes it when that leaves nothing to send. `YourChoiceStands` and `YourChoiceIsNotRefused` break.
+
+`RecipeEditServerTests` chooses at each of the three moments that broke: while the server's answer is on its way, after it arrived while the same sync sends other changes, and after it was lost.
+
+The model leaves out sending the held edit once more after its answer was lost, and a choice that is itself sent twice.
+
+```sh
+statechart ClashingEdit.tla --config ClashingEdit.cfg --view clash-view.mjs --out /tmp/clashing-edit
+```
+
+```mermaid
+---
+title: "A recipe renamed here and somewhere else"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: done
+    lg1: waiting
+  }
+  class lg0 teal
+  class lg1 blue
+  s0: Asking which name to keep
+  s1: Your choice waits
+  s2: Your choice is saved
+  s3: Asking, though the server took your edit
+  s4: Your choice waits, the server took your edit
+  s5: Your edit is saved, nothing to ask
+  [*] --> s0
+  s0 --> s1: you choose
+  s1 --> s2: your choice is sent
+  s1 --> s0: your choice clashes with a newer name
+  s0 --> s3: the server takes your edit
+  s3 --> s4: you choose
+  s1 --> s4: the server takes your edit
+  s3 --> s5: the sync ends
+  s4 --> s2: your choice is sent
+  class s0 blue
+  class s1 blue
+  class s2 teal
+  class s3 blue
+  class s4 blue
+  class s5 teal
 ```
