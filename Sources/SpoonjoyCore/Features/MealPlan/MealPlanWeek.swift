@@ -57,11 +57,11 @@ public struct MealPlanWeek: Equatable, Sendable {
         case queued
         case done
 
-        /// "Add 3 meals to the list".
+        /// "Add 3 meals to your shopping list".
         public var label: String? {
             switch self {
             case .nothing: nil
-            case .offer(_, let meals): "Add \(meals) \(meals == 1 ? "meal" : "meals") to the list"
+            case .offer(_, let meals): "Add \(meals) \(meals == 1 ? "meal" : "meals") to your shopping list"
             case .queued: "These meals go on your list when you're online"
             case .done: "These meals are on your list"
             }
@@ -78,7 +78,7 @@ public struct MealPlanWeek: Equatable, Sendable {
 
     public let days: MealPlanDays
     public let today: MealPlanDay
-    /// "Week of Mar 2".
+    /// "Mar 2 – 8": both ends, so a cook knows whether the day they want is in it.
     public let title: String
     /// Whether this device has read the whole week. Until then a day may hold more meals than it shows.
     public let isRead: Bool
@@ -128,7 +128,7 @@ public struct MealPlanWeek: Equatable, Sendable {
         }
         self.days = days
         self.today = today
-        title = "Week of \(dates.short(days.from))"
+        title = dates.range(days)
         isRead = plan.isLoaded(days)
         self.schedule = schedule
         shopping = Self.shopping(for: days, today: today, schedule: schedule)
@@ -242,8 +242,9 @@ struct MealPlanDates {
         write(day, style.weekday(.wide))
     }
 
-    func short(_ day: MealPlanDay) -> String {
-        write(day, style.month(.abbreviated).day())
+    func range(_ days: MealPlanDays) -> String {
+        let format = Date.IntervalFormatStyle(locale: locale, timeZone: .gmt).month(.abbreviated).day()
+        return format.format(days.from.noon(in: .gmt)..<days.to.noon(in: .gmt))
     }
 
     /// "today", "tomorrow", "on Thursday" within a week, "on Thursday, Mar 12" further off.
