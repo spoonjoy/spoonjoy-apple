@@ -812,7 +812,46 @@ struct NativeRefreshClientIDTests {
         #expect(try await vault.loadSession() == qaSession)
     }
 
-    @Test("a repository that had its own server's session leaves a newer one from another server, but a fresh one forgets it")
+    @Test("a sign-in that finishes after the person signed in to another server doesn't replace that session")
+    func lateSignInLeavesAnotherServersSession() async throws {
+        let (vault, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
+        let slowAnswer: @Sendable () async throws -> OAuthTokenResponse = {
+            try await vault.saveClientID("cm_qa")
+            try await vault.saveSession(qaSession)
+            return Self.response()
+        }
+        let production = NativeAuthSessionRepository(
+            vault: vault,
+            clientName: "Spoonjoy Apple Tests",
+            registerClient: { _, _ in "cm_registered" },
+            exchangeCode: { _, _, _, _ in try await slowAnswer() },
+            exchangeAppleCredential: { _ in try await slowAnswer() },
+            exchangePasswordCredential: { _ in try await slowAnswer() },
+            refresh: { _, _ in Self.response() },
+            revoke: { _, _ in },
+            serverBaseURL: Self.productionURL,
+            now: { Self.now }
+        )
+
+        try await vault.clearSession()
+        await #expect(throws: TokenRefreshError.missingSession) { try await production.handleAppleSignInCredential(Self.appleCredential) }
+        #expect(try await vault.loadSession() == qaSession)
+        #expect(try await vault.loadClientID() == "cm_qa")
+
+        try await vault.clearSession()
+        await #expect(throws: TokenRefreshError.missingSession) { try await production.handlePasswordSignInCredential(Self.passwordCredential) }
+        #expect(try await vault.loadSession() == qaSession)
+    }
+
+    @Test("signing in replaces a session another server left behind")
+    func signingInReplacesALeftoverSession() async throws {
+        let (vault, _) = try await Self.vaultMovedToQA(expiresIn: 900)
+        let production = Self.repository(vault: vault, serverBaseURL: Self.productionURL)
+        let signedIn = try await production.handlePasswordSignInCredential(Self.passwordCredential)
+        #expect(try await vault.loadSession() == signedIn)
+    }
+
+    @Test("after launch, a repository leaves a newer session from another server, but at launch it forgets an old one")
     func restoreLeavesTheNewServersSession() async throws {
         let (_, qaSession) = try await Self.vaultMovedToQA(expiresIn: 900)
         let vault = InMemoryTokenVault()
@@ -823,6 +862,14 @@ struct NativeRefreshClientIDTests {
         try await vault.saveSession(qaSession)
         #expect(try await production.restoreState() == .signedOut)
         #expect(try await vault.loadSession() == qaSession)
+
+        // One that launched signed out has launched too.
+        let launchedSignedOut = InMemoryTokenVault()
+        let signedOut = Self.repository(vault: launchedSignedOut, serverBaseURL: Self.productionURL)
+        #expect(try await signedOut.restoreState() == .signedOut)
+        try await launchedSignedOut.saveSession(qaSession)
+        #expect(try await signedOut.restoreState() == .signedOut)
+        #expect(try await launchedSignedOut.loadSession() == qaSession)
 
         // A launch pointed at another server finds an old session, which nobody is using any more.
         #expect(try await Self.repository(vault: vault, serverBaseURL: Self.productionURL).restoreState() == .signedOut)
