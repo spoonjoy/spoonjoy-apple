@@ -22,7 +22,7 @@ public struct SplitDetailNavigation: Equatable, Sendable {
     /// Whether a route is a sidebar destination, which is the root of the column rather than pushed onto it.
     public static func isRoot(_ route: AppRoute) -> Bool {
         switch route {
-        case .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .cookbooks, .chefs, .shoppingList, .search,
+        case .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .cookbooks, .chefs, .plan, .shoppingList, .search,
              .capture, .settings:
             true
         case .recipeDetail, .recipeEditor, .recipeCoverControls, .cookbookDetail, .profile, .profileGraph, .unknownLink:

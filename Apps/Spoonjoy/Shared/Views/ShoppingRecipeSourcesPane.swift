@@ -1,3 +1,4 @@
+import OuroHX
 import SpoonjoyCore
 import SwiftUI
 
@@ -125,33 +126,87 @@ struct ShoppingRecipeSourcesPane: View {
     }
 }
 
+/// A recipe to pick in `RecipePickList`.
+struct RecipePickRow: Identifiable {
+    let id: String
+    let title: String
+    let subtitle: String?
+    let coverImageURL: URL?
+    var isEnabled = true
+}
+
+/// The cook's recipes, searched by title, to pick one from: Shopping's Add from recipe and the plan's Plan a meal.
+struct RecipePickList: View {
+    /// The recipes to show for what the cook typed.
+    let rows: (String) -> [RecipePickRow]
+    let hint: String
+    let rowIdentifier: String
+    /// Offered when the cook has no recipes at all; nil when there are some.
+    var addRecipe: (() -> Void)?
+    let pick: (RecipePickRow) -> Void
+
+    @State private var query = ""
+
+    var body: some View {
+        let rows = rows(query)
+        ScrollView {
+            if let addRecipe {
+                OuroEmptyState("No recipes yet", description: "Recipes you add or save show up here.", alignment: .leading, variant: .outline) {
+                    Button("Add a recipe", action: addRecipe)
+                        .buttonStyle(.ouro(.solid, fullWidth: true))
+                }
+                .padding(KitchenTableTheme.pagePadding)
+            }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(rows) { row in
+                    Button { pick(row) } label: {
+                        KitchenTableObjectRow(title: row.title, subtitle: row.subtitle, titleFont: KitchenTableTheme.indexTitle) {
+                            if let url = row.coverImageURL {
+                                RecipeCoverImage(url: url, title: row.title, showsFallbackLabel: false)
+                            } else {
+                                RecipeInitialTile(title: row.title)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!row.isEnabled)
+                    .accessibilityHint(hint)
+                    .accessibilityIdentifier(rowIdentifier)
+                }
+            }
+            .padding(.horizontal, KitchenTableTheme.pagePadding)
+            .padding(.bottom, KitchenTableTheme.pagePadding)
+        }
+        .overlay {
+            if rows.isEmpty, addRecipe == nil {
+                ContentUnavailableView.search(text: query)
+            }
+        }
+        .background(KitchenTableTheme.page.ignoresSafeArea())
+        .tint(KitchenTableTheme.action)
+        .searchable(text: $query, prompt: "Search recipes")
+    }
+}
+
 /// Shopping's Add from recipe: the cook's recipes, over the list. Picking one puts its ingredients on the list.
 struct ShoppingRecipePicker: View {
     let recipes: [Recipe]
     let addRecipe: (Recipe) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(ShoppingRecipeSources.matching(query, in: recipes), id: \.id) { recipe in
-                        row(recipe)
-                    }
+            RecipePickList(
+                rows: { ShoppingRecipeSources.matching($0, in: recipes).map(row) },
+                hint: "Adds its ingredients to the shopping list.",
+                rowIdentifier: "shopping.pickRecipe"
+            ) { row in
+                if let recipe = recipes.first(where: { $0.id == row.id }) {
+                    addRecipe(recipe)
                 }
-                .padding(.horizontal, KitchenTableTheme.pagePadding)
-                .padding(.bottom, KitchenTableTheme.pagePadding)
+                dismiss()
             }
-            .overlay {
-                if ShoppingRecipeSources.matching(query, in: recipes).isEmpty {
-                    ContentUnavailableView.search(text: query)
-                }
-            }
-            .background(KitchenTableTheme.page.ignoresSafeArea())
-            .tint(KitchenTableTheme.action)
-            .searchable(text: $query, prompt: "Search recipes")
             .navigationTitle("Add from recipe")
 #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -167,27 +222,14 @@ struct ShoppingRecipePicker: View {
 #endif
     }
 
-    private func row(_ recipe: Recipe) -> some View {
+    private func row(_ recipe: Recipe) -> RecipePickRow {
         let count = recipe.steps.flatMap(\.ingredients).count
-        return Button {
-            addRecipe(recipe)
-            dismiss()
-        } label: {
-            KitchenTableObjectRow(
-                title: recipe.title,
-                subtitle: count == 0 ? "No ingredients to add" : "\(count) ingredient\(count == 1 ? "" : "s")",
-                titleFont: KitchenTableTheme.indexTitle
-            ) {
-                if let url = recipe.displayCoverImageURL {
-                    RecipeCoverImage(url: url, title: recipe.title, showsFallbackLabel: false)
-                } else {
-                    RecipeInitialTile(title: recipe.title)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(count == 0)
-        .accessibilityHint("Adds its ingredients to the shopping list.")
-        .accessibilityIdentifier("shopping.pickRecipe")
+        return RecipePickRow(
+            id: recipe.id,
+            title: recipe.title,
+            subtitle: count == 0 ? "No ingredients to add" : "\(count) ingredient\(count == 1 ? "" : "s")",
+            coverImageURL: recipe.displayCoverImageURL,
+            isEnabled: count > 0
+        )
     }
 }
