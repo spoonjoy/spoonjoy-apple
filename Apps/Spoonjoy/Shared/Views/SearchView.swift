@@ -48,61 +48,15 @@ struct SearchView: View {
     }
 
     var body: some View {
-        KitchenTablePage {
-            KitchenTableHeader(
-                title: "Search",
-                subtitle: search.query.isEmpty ? "Find something cookable." : "Results for \(search.query)",
-                hidesTitleInCompactNavigation: true
-            )
-
-            if viewModel.offlineIndicator.display.isVisible {
-                OfflineStatusView(display: viewModel.offlineIndicator.display, onDismiss: onDismissOfflineIndicator)
-            }
-
-            if let errorState = viewModel.errorState {
-                OuroEmptyState(
-                    errorState.title,
-                    systemImage: errorState.systemImage,
-                    description: errorState.message,
-                    alignment: .leading
-                )
-            }
-
-            if viewModel.sections.isEmpty, let emptyState = viewModel.emptyState {
-                OuroEmptyState(
-                    emptyState.title,
-                    systemImage: emptyState.systemImage,
-                    description: emptyState.message,
-                    alignment: .leading
-                ) {
-                    // A narrowed search that finds nothing offers the whole of Spoonjoy as its one way on.
-                    if !search.query.isEmpty, search.scope != .all {
-                        OuroButton("Search everything", systemImage: "magnifyingglass", variant: .soft) {
-                            searchScopeBinding.wrappedValue = .all
-                        }
-                        .accessibilityIdentifier("search.empty.searchEverything")
-                    }
-                }
+        FoldLayoutReader { layout in
+            if layout.isSpread {
+                spread(layout)
             } else {
-                ForEach(viewModel.sections) { section in
-                    SearchSurfaceSectionView(section: section, recipeCovers: recipeCovers, cookbookCovers: cookbookCovers, openRoute: openRoute)
-                }
+                onePage
             }
         }
-#if os(iOS)
-        .safeAreaBar(edge: .top) {
-            scopePicker
-        }
-#endif
         .tint(KitchenTableTheme.herb)
         .navigationTitle("Search")
-        .modifier(SearchFieldChrome(
-            ownsSearchField: !usesCompactNavigation,
-            text: searchTextBinding,
-            scope: searchScopeBinding,
-            scopes: searchableScopeOrder,
-            isFocused: $isSearchFieldFocused
-        ))
         .onAppear {
             focusSearchFieldIfNeeded()
         }
@@ -125,6 +79,108 @@ struct SearchView: View {
                 runtimeContext: screenshotAccessibilityRuntimeContext
             )
             await debounceSearch()
+        }
+    }
+
+    private var onePage: some View {
+        KitchenTablePage {
+            resultsHeader
+            offlineStatus
+            results
+        }
+#if os(iOS)
+        .safeAreaBar(edge: .top) {
+            scopePicker
+                .padding(.horizontal, KitchenTableTheme.pagePadding)
+                .padding(.bottom, 8)
+                .frame(maxWidth: 720)
+        }
+#endif
+        .modifier(SearchFieldChrome(
+            ownsSearchField: !usesCompactNavigation,
+            text: searchTextBinding,
+            scope: searchScopeBinding,
+            scopes: searchableScopeOrder,
+            isFocused: $isSearchFieldFocused
+        ))
+    }
+
+    /// Held open like a book, the field takes the left page and the scopes and results the right, as on the web, so
+    /// nothing sits on the hinge (spoonjoy-apple#654). The system's field spans the whole bar, across the hinge, so here
+    /// the page draws the field.
+    private func spread(_ layout: BookSpreadLayout) -> some View {
+        KitchenTableSpread(layout: layout) {
+            KitchenTableSpreadPage(.leading) {
+                pageField
+                offlineStatus
+            }
+        } trailing: {
+            KitchenTableSpreadPage(.trailing) {
+                resultsHeader
+                results
+            }
+#if os(iOS)
+            .safeAreaBar(edge: .top) {
+                scopePicker
+                    .spreadPagePadding(.trailing, top: 0, bottom: 8)
+            }
+#endif
+        }
+    }
+
+    private var pageField: some View {
+        OuroTextField("Search Spoonjoy", text: searchTextBinding, type: .search, hideLabel: true, clearable: true) {
+            Task {
+                await searchTask(search)
+            }
+        }
+        .focused($isSearchFieldFocused)
+        .accessibilityIdentifier("search.field")
+    }
+
+    private var resultsHeader: some View {
+        KitchenTableHeader(
+            title: "Search",
+            subtitle: search.query.isEmpty ? "Find something cookable." : "Results for \(search.query)",
+            hidesTitleInCompactNavigation: true
+        )
+    }
+
+    @ViewBuilder private var offlineStatus: some View {
+        if viewModel.offlineIndicator.display.isVisible {
+            OfflineStatusView(display: viewModel.offlineIndicator.display, onDismiss: onDismissOfflineIndicator)
+        }
+    }
+
+    @ViewBuilder private var results: some View {
+        if let errorState = viewModel.errorState {
+            OuroEmptyState(
+                errorState.title,
+                systemImage: errorState.systemImage,
+                description: errorState.message,
+                alignment: .leading
+            )
+        }
+
+        if viewModel.sections.isEmpty, let emptyState = viewModel.emptyState {
+            OuroEmptyState(
+                emptyState.title,
+                systemImage: emptyState.systemImage,
+                description: emptyState.message,
+                alignment: .leading
+            ) {
+                // A narrowed search that finds nothing offers the whole of Spoonjoy as its one way on.
+                if !search.query.isEmpty, search.scope != .all {
+                    OuroButton("Search everything", systemImage: "magnifyingglass", variant: .soft) {
+                        searchScopeBinding.wrappedValue = .all
+                    }
+                    .accessibilityIdentifier("search.empty.searchEverything")
+                }
+            }
+        } else {
+            ForEach(viewModel.sections) { section in
+                SearchSurfaceSectionView(section: section, recipeCovers: recipeCovers, cookbookCovers: cookbookCovers, openRoute: openRoute)
+            }
         }
     }
 
@@ -187,9 +243,6 @@ struct SearchView: View {
         }
         .pickerStyle(.segmented)
         .accessibilityIdentifier("search.scopes")
-        .padding(.horizontal, KitchenTableTheme.pagePadding)
-        .padding(.bottom, 8)
-        .frame(maxWidth: 720)
     }
 #endif
 
