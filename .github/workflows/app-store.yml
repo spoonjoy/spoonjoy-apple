@@ -169,6 +169,7 @@ jobs:
           title="App Store screenshots need new photographs"
           missing="$(cat "$RUNNER_TEMP"/store-pictures/*/missing.txt)"
           open="$(gh issue list --state open --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")"
+          # shellcheck disable=SC2016 # Markdown's code fence, not a command.
           if [[ -n "$missing" && -z "$open" ]]; then
             gh issue create --title "$title" --body "$(printf 'The App Store keeps its old screenshots for these sets, because Store scenes has no photographs for them:\n\n```text\n%s\n```\n\nRun "Store scenes" from main. The next App Store run then frames them and sends them with the next version, and closes this issue. Nothing else is held back. The App Store workflow opened this (#576).' "$missing")"
           elif [[ -z "$missing" && -n "$open" ]]; then
