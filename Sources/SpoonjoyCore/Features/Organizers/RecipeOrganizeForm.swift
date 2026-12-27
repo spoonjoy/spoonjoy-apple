@@ -10,6 +10,14 @@ public struct RecipeOrganizeForm: Equatable, Sendable {
     public private(set) var chosen: Set<Organizer.Key>
     /// What is typed in each kind's field.
     public var typed: [OrganizerKind: String] = [:]
+    /// Why the sheet is still open after Save.
+    public private(set) var saveFailure: SaveFailure?
+
+    /// The change couldn't be saved on this device. Anything the server turns down is told on the recipe instead.
+    public struct SaveFailure: Equatable, Sendable {
+        public let title: String
+        public let message: String
+    }
 
     public init(recipeID: String, organizers: KitchenOrganizers) {
         self.recipeID = recipeID
@@ -20,6 +28,14 @@ public struct RecipeOrganizeForm: Equatable, Sendable {
             let all = organizers.organizers(of: kind)
             return (kind, all.filter { carried.contains($0.key) } + all.filter { !carried.contains($0.key) })
         })
+    }
+
+    public mutating func saveFailed(recipeTitle: String) {
+        saveFailure = SaveFailure(title: "Couldn't organize \(recipeTitle)", message: "Your choices are still here. Try again in a moment.")
+    }
+
+    public mutating func saveStarted() {
+        saveFailure = nil
     }
 
     public func isChosen(_ organizer: Organizer) -> Bool {
