@@ -111,6 +111,7 @@ struct PlatformNavigationView: View {
     private let recordCaptureImportRetryHandler: @MainActor @Sendable (NativeQueuedMutation) -> Void
     private let recordCaptureImportBlockerHandler: @MainActor @Sendable (CaptureImportBlocker) -> Void
     private let recordSpoonCookLogDraftHandler: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void
+    private let finishSpoonCookLogDraft: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> SpoonCookLogDraftState?
     private let recordSearchSurfacePageHandler: @MainActor @Sendable (SearchSurfacePage, String) async throws -> Void
     private let searchSurfaceRepositoryHandler: @MainActor @Sendable (SearchSurfaceContext) -> any SearchSurfaceRepository
     private let syncTriggerCoordinator: NativeSyncTriggerCoordinator
@@ -158,6 +159,7 @@ struct PlatformNavigationView: View {
         recordCaptureImportRetry: @escaping @MainActor @Sendable (NativeQueuedMutation) -> Void,
         recordCaptureImportBlocker: @escaping @MainActor @Sendable (CaptureImportBlocker) -> Void,
         recordSpoonCookLogDraft: @escaping @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void,
+        finishSpoonCookLogDraft: @escaping @MainActor @Sendable (SpoonCookLogDraftState?, String) -> SpoonCookLogDraftState?,
         recordSearchSurfacePage: @escaping @MainActor @Sendable (SearchSurfacePage, String) async throws -> Void,
         searchSurfaceRepository: @escaping @MainActor @Sendable (SearchSurfaceContext) -> any SearchSurfaceRepository,
         syncTriggerCoordinator: NativeSyncTriggerCoordinator,
@@ -205,6 +207,7 @@ struct PlatformNavigationView: View {
         self.recordCaptureImportRetryHandler = recordCaptureImportRetry
         self.recordCaptureImportBlockerHandler = recordCaptureImportBlocker
         self.recordSpoonCookLogDraftHandler = recordSpoonCookLogDraft
+        self.finishSpoonCookLogDraft = finishSpoonCookLogDraft
         self.recordSearchSurfacePageHandler = recordSearchSurfacePage
         self.searchSurfaceRepositoryHandler = searchSurfaceRepository
         self.syncTriggerCoordinator = syncTriggerCoordinator
@@ -1472,6 +1475,7 @@ struct PlatformNavigationView: View {
                 ))
             },
             recordSpoonCookLogDraft: recordSpoonCookLogDraft(_:forRecipeID:),
+            finishSpoonCookLogDraft: finishSpoonCookLogDraft,
             discardSpoonCookLogConflict: discardSpoonCookLogConflict(clientMutationID:),
             performShoppingAction: performShoppingAction,
             onDismissOfflineIndicator: dismissOfflineIndicator,

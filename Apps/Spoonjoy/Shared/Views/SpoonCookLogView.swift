@@ -17,6 +17,8 @@ struct SpoonCookLogView: View {
     let draft: SpoonCookLogDraftState?
     let actionDidPlan: @MainActor (SpoonCookLogMutationPlan) async throws -> Void
     let draftDidChange: @MainActor (SpoonCookLogDraftState?) -> Void
+    /// Takes what was logged out of the saved draft, and returns what is left to show.
+    let logDidFinish: @MainActor (SpoonCookLogDraftState?) -> SpoonCookLogDraftState?
     let conflictDidRequestReview: @MainActor (String) async throws -> Void
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
@@ -31,8 +33,7 @@ struct SpoonCookLogView: View {
     @OuroKeptState private var actionErrorMessage: String? = nil
     @OuroKeptState private var actionInFlight = false
     @OuroKeptState private var isLogging: Bool
-    /// This form has saved what it holds, so a draft that appears afterwards can be its own.
-    @State private var hasSavedDraft = false
+    @State private var formDraft: SpoonCookLogFormDraft
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -42,6 +43,7 @@ struct SpoonCookLogView: View {
         draft: SpoonCookLogDraftState? = nil,
         actionDidPlan: @escaping @MainActor (SpoonCookLogMutationPlan) async throws -> Void,
         draftDidChange: @escaping @MainActor (SpoonCookLogDraftState?) -> Void = { _ in },
+        logDidFinish: @escaping @MainActor (SpoonCookLogDraftState?) -> SpoonCookLogDraftState? = { _ in nil },
         conflictDidRequestReview: @escaping @MainActor (String) async throws -> Void = { _ in },
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {}
     ) {
@@ -50,6 +52,8 @@ struct SpoonCookLogView: View {
         self.draft = draft
         self.actionDidPlan = actionDidPlan
         self.draftDidChange = draftDidChange
+        self.logDidFinish = logDidFinish
+        _formDraft = State(initialValue: SpoonCookLogFormDraft(saved: draft))
         self.conflictDidRequestReview = conflictDidRequestReview
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
         _note = OuroKeptState(wrappedValue: draft?.note ?? "")
@@ -93,8 +97,10 @@ struct SpoonCookLogView: View {
                 }
             )
         }
-        .onChange(of: draft) { old, new in
-            showDraftSavedElsewhere(old: old, new: new)
+        .onChange(of: draft) { _, saved in
+            if formDraft.shouldShow(saved) {
+                show(saved)
+            }
         }
         .task(id: viewModel.recipeID) {
             await ScreenshotAccessibilityProofWriter.writeIfNeeded(
@@ -527,34 +533,31 @@ struct SpoonCookLogView: View {
         )
     }
 
-    /// The first sync after signing in can bring back a log saved earlier, or join it to this one, while the form is
-    /// open. Showing it keeps the next letter typed from replacing it. The form's own saves are not shown again.
-    @MainActor private func showDraftSavedElsewhere(old: SpoonCookLogDraftState?, new: SpoonCookLogDraftState?) {
-        guard let new else {
-            return
-        }
-        let isBroughtBack = new.broughtBackID != nil && new.broughtBackID != old?.broughtBackID
-        let isFirstForUntouchedForm = !hasSavedDraft && old == nil
-        guard isBroughtBack || isFirstForUntouchedForm else {
-            return
-        }
-        note = new.note ?? ""
-        nextTime = new.nextTime ?? ""
-        stagedPhoto = new.stagedPhoto.map(Self.attachment)
-        useAsRecipeCover = new.useAsRecipeCover
-        isLogging = true
+    @MainActor private func show(_ saved: SpoonCookLogDraftState?) {
+        note = saved?.note ?? ""
+        nextTime = saved?.nextTime ?? ""
+        selectedPhoto = nil
+        stagedPhoto = saved?.stagedPhoto.map(Self.attachment)
+        useAsRecipeCover = saved?.useAsRecipeCover ?? false
+        isLogging = saved != nil
     }
 
-    @MainActor private func persistDraft() {
-        hasSavedDraft = true
-        draftDidChange(SpoonCookLogDraftState(
+    private var currentDraft: SpoonCookLogDraftState? {
+        SpoonCookLogDraftState(
             recipeID: viewModel.recipeID,
             note: note,
             nextTime: nextTime,
             stagedPhoto: stagedPhoto?.stagedMedia,
             useAsRecipeCover: useAsRecipeCover,
             updatedAt: ISO8601DateFormatter().string(from: Date())
-        ).persistable)
+        ).persistable
+    }
+
+    @MainActor private func persistDraft() {
+        let draft = currentDraft
+        if formDraft.isNew(draft) {
+            draftDidChange(draft)
+        }
     }
 
     @MainActor private func run(_ action: SpoonCookLogAction, onSuccess: (@MainActor () -> Void)? = nil) {
@@ -573,6 +576,7 @@ struct SpoonCookLogView: View {
             return
         }
 
+        let logged = currentDraft
         actionInFlight = true
         Task { @MainActor in
             defer {
@@ -584,13 +588,9 @@ struct SpoonCookLogView: View {
                 actionErrorMessage = nil
                 onSuccess?()
                 if case .create = action {
-                    isLogging = false
-                    note = ""
-                    nextTime = ""
-                    selectedPhoto = nil
-                    stagedPhoto = nil
-                    useAsRecipeCover = false
-                    draftDidChange(nil)
+                    let rest = logDidFinish(logged)
+                    formDraft = SpoonCookLogFormDraft(saved: rest)
+                    show(rest)
                 }
             } catch {
                 actionErrorMessage = "Cook log change could not be saved."

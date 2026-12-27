@@ -107,6 +107,7 @@ struct RecipeDetailRouteView: View {
     /// Told every cook the server has for this recipe, so the saved copy can drop one deleted elsewhere.
     let serverCooksDidLoad: @MainActor ([RecipeDetailRecentSpoon]) async -> Void
     let recordSpoonCookLogDraft: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void
+    let finishSpoonCookLogDraft: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> SpoonCookLogDraftState?
     let discardSpoonCookLogConflict: @MainActor @Sendable (String) async throws -> Void
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
@@ -146,6 +147,7 @@ struct RecipeDetailRouteView: View {
         performSpoonCookLogAction: @escaping @MainActor @Sendable (SpoonCookLogMutationPlan) async throws -> Void,
         serverCooksDidLoad: @escaping @MainActor ([RecipeDetailRecentSpoon]) async -> Void,
         recordSpoonCookLogDraft: @escaping @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void,
+        finishSpoonCookLogDraft: @escaping @MainActor @Sendable (SpoonCookLogDraftState?, String) -> SpoonCookLogDraftState?,
         discardSpoonCookLogConflict: @escaping @MainActor @Sendable (String) async throws -> Void,
         performShoppingAction: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {},
@@ -169,6 +171,7 @@ struct RecipeDetailRouteView: View {
         self.performSpoonCookLogAction = performSpoonCookLogAction
         self.serverCooksDidLoad = serverCooksDidLoad
         self.recordSpoonCookLogDraft = recordSpoonCookLogDraft
+        self.finishSpoonCookLogDraft = finishSpoonCookLogDraft
         self.discardSpoonCookLogConflict = discardSpoonCookLogConflict
         self.performShoppingAction = performShoppingAction
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
@@ -201,6 +204,7 @@ struct RecipeDetailRouteView: View {
                         }
                     },
                     recordSpoonCookLogDraft: recordSpoonCookLogDraft,
+                    finishSpoonCookLogDraft: finishSpoonCookLogDraft,
                     discardSpoonCookLogConflict: discardSpoonCookLogConflict,
                     performShoppingAction: performShoppingAction,
                     onDismissOfflineIndicator: onDismissOfflineIndicator,
@@ -339,6 +343,7 @@ struct RecipeDetailView: View {
     let performRecipeAction: @MainActor @Sendable (RecipeActionPlan) async throws -> Void
     let performSpoonCookLogAction: @MainActor @Sendable (SpoonCookLogMutationPlan) async throws -> Void
     let recordSpoonCookLogDraft: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void
+    let finishSpoonCookLogDraft: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> SpoonCookLogDraftState?
     let discardSpoonCookLogConflict: @MainActor @Sendable (String) async throws -> Void
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
@@ -1379,6 +1384,9 @@ struct RecipeDetailView: View {
             actionDidPlan: performSpoonCookLogAction,
             draftDidChange: { draft in
                 recordSpoonCookLogDraft(draft, viewModel.id)
+            },
+            logDidFinish: { logged in
+                finishSpoonCookLogDraft(logged, viewModel.id)
             },
             conflictDidRequestReview: discardSpoonCookLogConflict,
             onDismissOfflineIndicator: onDismissOfflineIndicator

@@ -552,6 +552,7 @@ struct SpoonjoyRootView: View {
             recordCaptureImportRetry: liveStore.recordCaptureImportRetry,
             recordCaptureImportBlocker: liveStore.recordCaptureImportBlocker,
             recordSpoonCookLogDraft: liveStore.recordSpoonCookLogDraft,
+            finishSpoonCookLogDraft: liveStore.finishSpoonCookLogDraft,
             recordSearchSurfacePage: { page, identity in
                 try liveStore.recordSearchSurfacePage(page, expectedIdentity: identity)
             },
