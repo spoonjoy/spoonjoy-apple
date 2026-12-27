@@ -248,6 +248,10 @@ public struct MealPlan: Codable, Equatable, Sendable {
     /// of more days brings a newer cursor, and taking it would skip changes to the days already here.
     public private(set) var cursor: MealPlanCursor?
 
+    /// What the server calls the meals planned on this device, by the id each had here until then, for a page that was
+    /// already open and a change it makes.
+    private(set) var serverIDs: [String: String] = [:]
+
     /// Before anything was read. A meal planned offline still has somewhere to be.
     public static let unread = MealPlan(firstDayOfWeek: 1, loadedDays: [], entries: [], cursor: nil)
 
@@ -313,6 +317,27 @@ public struct MealPlan: Codable, Equatable, Sendable {
         )
     }
 
+    /// This copy, to be synced from `cursor` next time: read afresh when it is nil.
+    func askingAgain(from cursor: MealPlanCursor?) -> MealPlan {
+        var copy = self
+        copy.cursor = cursor
+        return copy
+    }
+
+    /// This copy knowing which meal the server calls `serverID`.
+    func naming(_ localID: String, _ serverID: String) -> MealPlan {
+        var copy = self
+        copy.serverIDs[localID] = serverID
+        return copy
+    }
+
+    /// This copy with the names `saved` knew, for the meals it still has.
+    func keepingServerIDs(of saved: MealPlan?) -> MealPlan {
+        var copy = self
+        copy.serverIDs = (saved?.serverIDs ?? [:]).filter { entry(id: $0.value) != nil }
+        return copy
+    }
+
     /// This copy with one page of changes. A meal that went to a day this copy hasn't read leaves it: that day would
     /// otherwise look read, with only that meal on it.
     func applying(_ page: MealPlanSyncData) -> MealPlan {
@@ -347,6 +372,15 @@ public struct MealPlan: Codable, Equatable, Sendable {
             }
             return entry.moved(to: date, mealType, position: nextPosition(on: date, mealType))
         }
+    }
+
+    /// This copy without the last meal in the same place with the same contents, if there is one.
+    func removingOne(like meal: MealPlanEntry) -> MealPlan {
+        let match = entries(on: meal.date).last { entry in
+            entry.mealType == meal.mealType && entry.recipe?.id == meal.recipe?.id && entry.title == meal.title
+                && entry.note == meal.note && entry.scaleFactor == meal.scaleFactor
+        }
+        return match.map { removing(id: $0.id) } ?? self
     }
 
     func removing(id: String) -> MealPlan {
