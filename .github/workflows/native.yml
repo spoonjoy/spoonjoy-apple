@@ -117,7 +117,6 @@ jobs:
           ruby scripts/test/advisory_download_test.rb
           ruby scripts/test/review_demo_kitchen_test.rb
           ruby scripts/test/testflight_crash_gate_test.rb
-          ruby scripts/test/release_train_builds_test.rb
           ruby scripts/test/next_app_version_test.rb
           ruby scripts/test/testflight_builds_test.rb
           ruby scripts/test/app_store_candidate_test.rb

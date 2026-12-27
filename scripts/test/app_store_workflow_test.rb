@@ -33,7 +33,11 @@ class AppStoreWorkflowTest < Minitest::Test
         [[ -f "$GH_STATE/open" ]] && ours='{"number":7,"isCrossRepository":false}' || ours=""
         filter="${@: -1}"
         echo "[{\"number\":666,\"isCrossRepository\":true}${ours:+,$ours}]" | jq -r "$filter" ;;
-      "issue list") cat "$GH_STATE/issues" 2>/dev/null || true ;;
+      "issue list")
+        if [[ "$*" == *number,title* ]]; then
+          jq -Rn '[inputs | {number: 9, title: .}]' < <(cat "$GH_STATE/issues" 2>/dev/null) | jq -r "${@: -1}"
+        else cat "$GH_STATE/issues" 2>/dev/null || true; fi ;;
+      "issue close") rm "$GH_STATE/issues" ;;
       "issue create") echo "$4" >> "$GH_STATE/issues"; echo "$6" >> "$GH_STATE/bodies" ;;
       "pr create") touch "$GH_STATE/open"; echo "https://github.com/spoonjoy/spoonjoy-apple/pull/7" ;;
       "pr merge") [[ "$3" == 7 && "$4" == --auto ]] ;;
@@ -284,24 +288,61 @@ class AppStoreWorkflowTest < Minitest::Test
 
   def test_each_platform_is_sent_on_its_own_answer
     release = WORKFLOW.dig("jobs", "release")
-    script = step("release", "Choose each platform's build and write its What's New")["run"]
+    script = step("release", "Choose each platform's build and write its listing")["run"]
     fake = File.join(@tmp, "bin", "ruby")
     File.write(fake, <<~'BASH', perm: 0o755)
       #!/bin/bash
       while [[ $# -gt 0 ]]; do case "$1" in --platform) platform="$2" ;; --github-output) out="$2" ;; esac; shift; done
-      [[ "$platform" == IOS ]] && printf 'send=true\nlive_sha=abc\n' >> "$out" || printf 'send=false\nlive_sha=\n' >> "$out"
+      [[ "$platform" == IOS ]] && printf 'send=true\nsha=def\nlive_sha=abc\n' >> "$out" || printf 'send=false\nsha=def\nlive_sha=\n' >> "$out"
     BASH
     env = @env.merge("RUNNER_TEMP" => @tmp, "GITHUB_OUTPUT" => File.join(@tmp, "outputs"))
     out, status = Open3.capture2e(env, "bash", "-c", script, chdir: @repo)
     assert status.success?, out
     outputs = File.readlines(File.join(@tmp, "outputs"), chomp: true).to_h { |line| line.split("=", 2) }
 
-    assert_equal({ "ios_send" => "true", "ios_live_sha" => "abc", "mac_send" => "false", "mac_live_sha" => "" }, outputs)
-    read = release["outputs"].values + release["steps"].map { |step| step["if"].to_s }
+    assert_equal({ "ios_send" => "true", "ios_sha" => "def", "ios_live_sha" => "abc", "mac_send" => "false", "mac_sha" => "def", "mac_live_sha" => "" }, outputs)
+    read = release["outputs"].values + release["steps"].map { |step| step["if"].to_s } + step("release", "Find the photographs of each build's commit")["env"].values
     used = read.join(" ").scan(/steps\.candidate\.outputs\.(\w+)/).flatten
     assert_equal outputs.keys.sort, used.sort, "every answer is read, and nothing is read that isn't written"
     assert_match(/ios_send == 'true'/, step("release", "iPhone and iPad")["if"])
     assert_match(/mac_send == 'true'/, step("release", "Mac")["if"])
+  end
+
+  # One platform's failure leaves only its own folder out, and the action holds a version whose folder is not there.
+  def test_a_platform_whose_screenshots_fail_has_no_folder_and_the_other_has_its_own
+    File.write(File.join(@tmp, "bin", "node"), <<~'BASH', perm: 0o755)
+      #!/bin/bash
+      while [[ $# -gt 0 ]]; do case "$1" in --rev) rev="$2" ;; --out) out="$2" ;; esac; shift; done
+      [[ "$rev" != bad ]] && mkdir -p "$out"
+    BASH
+    make = step("release", "Make the screenshots")
+    { "bad" => %w[mac], "good" => %w[ios mac] }.each do |ios, folders|
+      env = @env.merge("RUNNER_TEMP" => File.join(@tmp, ios), "IOS_SHA" => ios, "MAC_SHA" => "good", "IOS_RUN" => "1", "MAC_RUN" => "")
+      _, status = Open3.capture2e(env, "bash", "-c", make["run"], chdir: @repo)
+      assert_equal ios == "good", status.success?, "only a whole set is kept for the next run"
+      assert_equal folders, Dir.children(File.join(@tmp, ios, "store-pictures")).sort
+    end
+    assert_equal true, make["continue-on-error"], "the action says why it held the version"
+    { "iPhone and iPad" => "ios", "Mac" => "mac" }.each do |name, folder|
+      assert_equal "${{ runner.temp }}/store-pictures/#{folder}", step("release", name)["with"]["screenshots"]
+    end
+  end
+
+  def test_screenshots_without_photographs_open_one_issue_and_close_it_when_they_have_some
+    %w[ios mac].each { |name| FileUtils.mkdir_p(File.join(@tmp, "store-pictures", name)) }
+    say = lambda do |text|
+      File.write(File.join(@tmp, "store-pictures/ios/missing.txt"), text)
+      File.write(File.join(@tmp, "store-pictures/mac/missing.txt"), "")
+      assert_ran Open3.capture2e(@env.merge("RUNNER_TEMP" => @tmp), "bash", "-c",
+                                 step("release", "Report screenshots that need new photographs")["run"], chdir: @repo)
+    end
+    say.call("")
+    assert_empty calls("issue (create|close)")
+    2.times { say.call("ipad-13: kitchen\n") }
+    assert_equal 1, calls("issue create").length
+    assert_includes File.read(File.join(@state, "bodies")), "ipad-13: kitchen"
+    say.call("")
+    assert_equal ["issue close 9"], calls("issue close")
   end
 
   def test_the_action_that_sends_reads_the_tags_of_its_own_platform

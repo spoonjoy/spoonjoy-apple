@@ -2,7 +2,7 @@
 
 # Run: ruby scripts/test/release_workflow_test.rb
 #
-# main is the only thing that ships. These tests hold the workflows that publish a build and stage the listing to
+# main is the only thing that ships. These tests hold the workflows that publish to
 # that, and the project's files to one version number.
 require "json"
 require "minitest/autorun"
@@ -16,11 +16,6 @@ class ReleaseWorkflowTest < Minitest::Test
     YAML.safe_load(File.read(File.join(ROOT, ".github/workflows", name)), aliases: true)
   end
 
-  def dispatch_inputs(name)
-    # YAML 1.1 reads the bare key `on` as true.
-    workflow(name).fetch(true).fetch("workflow_dispatch").fetch("inputs")
-  end
-
   def source(name)
     File.read(File.join(ROOT, ".github/workflows", name))
   end
@@ -29,7 +24,7 @@ class ReleaseWorkflowTest < Minitest::Test
   # (docs/apple-distribution.md#app-review). No workflow builds, publishes or stages from another branch.
   def test_main_is_the_only_branch_that_ships
     assert_equal ["main"], workflow("native.yml").fetch(true).fetch("push").fetch("branches")
-    %w[testflight.yml stage-app-store-listing.yml store-scenes.yml].each do |name|
+    %w[testflight.yml app-store.yml store-scenes.yml].each do |name|
       refute_match(%r{release_branch|RELEASE_BRANCH|release/}, source(name), name)
     end
     refute File.exist?(File.join(ROOT, ".github/workflows/release-train-drift.yml")),
@@ -63,35 +58,6 @@ class ReleaseWorkflowTest < Minitest::Test
     assert_equal "steps.candidate.outputs.superseded != 'true'", ios.find { |step| step["name"] == "Install pinned source Ruby bundle" }.fetch("if"),
                  "the iOS job never waits for the Mac target check"
     refute_match(/steps\.candidate\.outputs\.superseded/, steps[(gate_index + 1)..].map { |step| step.fetch("if", "") }.join("\n"))
-  end
-
-  def test_staging_reads_the_listing_from_the_commit_proven_green
-    text = source("stage-app-store-listing.yml")
-    assert_includes text, 'ruby scripts/require-green-commit.rb --repository "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"'
-    assert_match(%r{ref: \$\{\{ steps\.green\.outputs\.sha \}\}}, text, "it must check out the commit proven green")
-    assert_match(%r{--listing release-source/distribution/app-store/listing\.json}, text)
-    assert_match(%r{checked_in=release-source/distribution/app-store/screenshots}, source("stage-app-store-listing.yml"))
-    assert_includes source("stage-app-store-listing.yml"), 'node release-source/scripts/store-frames/render.mjs'
-    assert_includes source("stage-app-store-listing.yml"), '--screenshots "${{ steps.frames.outputs.dir }}"'
-  end
-
-  # The release train: BOTH stages iOS, then the Mac, with the builds TestFlight published from the one
-  # commit proven green, found before any App Store Connect secret is in the job.
-  def test_listing_workflows_offer_both_platforms_from_one_commit
-    %w[stage-app-store-listing.yml].each do |name|
-      assert_includes dispatch_inputs(name).fetch("platform").fetch("options"), "BOTH", name
-      steps = workflow(name).fetch("jobs").values.first.fetch("steps")
-      train = steps.index { |step| step["id"] == "train" }
-      refute_nil train, "#{name} must find both builds"
-      assert_equal "inputs.platform == 'BOTH'", steps[train]["if"]
-      assert_match(/scripts\/release-train-builds\.rb .*--sha "\$SOURCE_SHA"/, steps[train]["run"])
-      assert_equal "${{ steps.green.outputs.sha }}", steps[train].dig("env", "SOURCE_SHA")
-      first_secret = steps.index { |step| step.fetch("env", {}).values.any? { |value| value.to_s.include?("secrets.") } }
-      assert_operator train, :<, first_secret, "#{name} must find the builds before any secret is in the job"
-    end
-    stage = source("stage-app-store-listing.yml")
-    assert_match(/passes=\(--dry-run --apply\)/, stage, "BOTH must plan both platforms before it writes either")
-    assert_match(/--build-id "\$BUILD_ID"/, stage)
   end
 
   def test_main_is_1_2

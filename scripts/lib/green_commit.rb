@@ -2,8 +2,8 @@
 
 # Publish only from green: a commit goes to TestFlight or the App Store only after its own Native push run on main
 # passed every check main's branch protection requires. The Mac checks that run skips, because the merge queue had already
-# passed them on the same commit, count as the queue's run left them. TestFlight's candidate verifier and the gate in
-# front of "Stage App Store listing" reads this list.
+# passed them on the same commit, count as the queue's run left them. TestFlight's candidate verifier reads this list,
+# and the App Store workflow sends only builds that TestFlight published.
 module GreenCommit
   # Native's jobs for the required checks on main, by name. Keep in step with the branch protection and AGENTS.md.
   REQUIRED_CHECKS = [

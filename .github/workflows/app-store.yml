@@ -3,7 +3,7 @@ name: App Store
 # Every build of main that TestFlight recorded as fit goes on to App Review by itself, on iPhone and Mac, and goes
 # live when Apple approves it. A version already with App Review keeps its place, and the newest build goes after it.
 # A rejection, or anything else Apple refuses, becomes an `app-review` issue here, for agents. Nobody sends a build by
-# hand. Afterwards the What's New tales that are live are retired from changes/ by a pull request the workflow opens
+# hand. The listing and the screenshots go with it, from the build's own commit. Afterwards the What's New tales that are live are retired from changes/ by a pull request the workflow opens
 # itself. How the shared action works:
 # https://github.com/ourostack/apple-distribution-kit/blob/main/docs/manual.md#every-green-build-reaches-the-app-store
 # What Spoonjoy adds before it: docs/apple-distribution.md#every-green-build-reaches-the-app-store
@@ -15,9 +15,17 @@ on:
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
+    inputs:
+      preview:
+        description: Send nothing, and say what the next release would change on each platform's App Store page
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+  # Finds the photographs that Store scenes kept.
+  actions: read
   issues: write
   pull-requests: read
   deployments: read
@@ -31,7 +39,8 @@ jobs:
     name: Send the newest build to App Review
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # New screenshots are framed and uploaded, and Apple takes up to a few minutes over each platform's.
+    timeout-minutes: 45
     environment: internal-testflight
     outputs:
       # The commit of each platform's live build; empty when nothing is live or it has no record.
@@ -50,12 +59,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ruby scripts/testflight-builds.rb tags
-      - name: Choose each platform's build and write its What's New
+      - name: Choose each platform's build and write its listing
         id: candidate
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          SPOONJOY_REVIEW_DEMO_USERNAME: ${{ secrets.SPOONJOY_REVIEW_DEMO_USERNAME }}
+          SPOONJOY_REVIEW_DEMO_PASSWORD: ${{ secrets.SPOONJOY_REVIEW_DEMO_PASSWORD }}
+          APP_REVIEW_CONTACT_PHONE: ${{ secrets.APP_REVIEW_CONTACT_PHONE }}
         run: |
           set -euo pipefail
           ruby scripts/app-store-candidate.rb --platform IOS --output "$RUNNER_TEMP/app-store-ios.json" --github-output "$RUNNER_TEMP/ios.out"
@@ -80,6 +92,66 @@ jobs:
           }
           report iPhone "$IOS"
           report Mac "$MAC"
+      # The next three steps make $RUNNER_TEMP/store-pictures/ios and mac. One that fails leaves its folder out, and the
+      # action then holds that platform's version and opens the "stuck" issue, so old pictures never go out unnoticed.
+      - name: Find the photographs of each build's commit
+        id: pictures
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS_SHA: ${{ steps.candidate.outputs.ios_sha }}
+          MAC_SHA: ${{ steps.candidate.outputs.mac_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/store-frames/release-pictures.mjs find --rev "$IOS_SHA" --listing "$RUNNER_TEMP/app-store-ios.json" > "$RUNNER_TEMP/ios.pictures"
+          node scripts/store-frames/release-pictures.mjs find --rev "$MAC_SHA" --listing "$RUNNER_TEMP/app-store-mac.json" > "$RUNNER_TEMP/mac.pictures"
+          sed 's/^/ios_/' "$RUNNER_TEMP/ios.pictures" >> "$GITHUB_OUTPUT"
+          sed 's/^/mac_/' "$RUNNER_TEMP/mac.pictures" >> "$GITHUB_OUTPUT"
+      - name: Reuse the screenshots of an earlier run
+        id: made
+        if: steps.pictures.outcome == 'success'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/store-pictures
+          key: store-pictures-${{ steps.pictures.outputs.ios_key }}-${{ steps.pictures.outputs.mac_key }}
+      - name: Make the screenshots
+        id: make
+        if: steps.pictures.outcome == 'success' && steps.made.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS_SHA: ${{ steps.candidate.outputs.ios_sha }}
+          MAC_SHA: ${{ steps.candidate.outputs.mac_sha }}
+          IOS_RUN: ${{ steps.pictures.outputs.ios_run }}
+          MAC_RUN: ${{ steps.pictures.outputs.mac_run }}
+        run: |
+          failed=0
+          make() { node scripts/store-frames/release-pictures.mjs make --rev "$2" --listing "$RUNNER_TEMP/app-store-$1.json" --run "$3" --out "$RUNNER_TEMP/store-pictures/$1" || failed=1; }
+          make ios "$IOS_SHA" "$IOS_RUN"
+          make mac "$MAC_SHA" "$MAC_RUN"
+          exit "$failed"
+      - name: Keep the screenshots for the next run
+        if: steps.make.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/store-pictures
+          key: store-pictures-${{ steps.pictures.outputs.ios_key }}-${{ steps.pictures.outputs.mac_key }}
+      # A set with no photographs keeps Apple's pictures and holds nothing back: photographs take a Mac for hours, and one
+      # red Store scenes run once held 1.3 back for 9 days. So it says so here, until there are some.
+      - name: Report screenshots that need new photographs
+        if: steps.pictures.outcome == 'success' && steps.make.outcome != 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          title="App Store screenshots need new photographs"
+          missing="$(cat "$RUNNER_TEMP"/store-pictures/*/missing.txt)"
+          open="$(gh issue list --state open --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")"
+          if [[ -n "$missing" && -z "$open" ]]; then
+            gh issue create --title "$title" --body "$(printf 'The App Store keeps its old screenshots for these sets, because Store scenes has no photographs for them:\n\n```text\n%s\n```\n\nRun "Store scenes" from main. The next App Store run then frames them and sends them with the next version, and closes this issue. Nothing else is held back. The App Store workflow opened this (#576).' "$missing")"
+          elif [[ -z "$missing" && -n "$open" ]]; then
+            gh issue close "$open" --comment "Every set has its photographs again."
+          fi
       # iPhone and Mac count builds separately, so each platform is its own call with its own tags and its own notes.
       # @main, not a pinned commit, so a fix to the shared step reaches the next run.
       - name: iPhone and iPad
@@ -89,6 +161,9 @@ jobs:
           bundle-id: app.spoonjoy
           platforms: IOS
           listing: ${{ runner.temp }}/app-store-ios.json
+          whole-listing: true
+          screenshots: ${{ runner.temp }}/store-pictures/ios
+          preview: ${{ inputs.preview || false }}
           build-tags: testflight/ios/
           key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
@@ -101,6 +176,9 @@ jobs:
           bundle-id: app.spoonjoy
           platforms: MAC_OS
           listing: ${{ runner.temp }}/app-store-mac.json
+          whole-listing: true
+          screenshots: ${{ runner.temp }}/store-pictures/mac
+          preview: ${{ inputs.preview || false }}
           build-tags: testflight/mac/
           key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}

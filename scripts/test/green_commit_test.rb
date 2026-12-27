@@ -2,7 +2,7 @@
 
 # Run: ruby scripts/test/green_commit_test.rb
 #
-# Publish only from green: TestFlight, "Stage App Store listing" act on a commit only
+# Publish only from green: TestFlight acts on a commit only
 # after its own Native push run passed every check main requires.
 require "minitest/autorun"
 require "yaml"
@@ -93,21 +93,7 @@ class GreenCommitTest < Minitest::Test
     GreenCommit::REQUIRED_CHECKS.each { |name| assert_includes agents, "`#{name}`" }
   end
 
-  # Every workflow that publishes reads the green commit before it touches App Store Connect.
-  def test_publishing_workflows_gate_on_a_green_commit
-    %w[stage-app-store-listing.yml].each do |name|
-      doc = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows", name)))
-      assert_equal "read", doc.fetch("permissions").fetch("actions"), name
-      steps = doc.fetch("jobs").values.first.fetch("steps")
-      gate = steps.index { |step| step["id"] == "green" }
-      refute_nil gate, "#{name} has no green gate"
-      assert_match(/require-green-commit\.rb/, steps[gate].fetch("run"))
-      secret_step = steps.index { |step| step.fetch("env", {}).values.any? { |v| v.to_s.include?("secrets.") } }
-      assert_operator gate, :<, secret_step, "#{name} gates before any step that sees App Store Connect secrets"
-      checkout = steps.index { |step| step.dig("with", "path") == "release-source" }
-      assert_operator gate, :<, checkout
-      assert_equal "${{ steps.green.outputs.sha }}", steps[checkout].dig("with", "ref")
-    end
+  def test_testflight_publishes_only_a_green_commit
     testflight = File.read(File.join(ROOT, "scripts/verify-testflight-release-candidate.rb"))
     assert_includes testflight, "GreenCommit::REQUIRED_CHECKS"
   end
