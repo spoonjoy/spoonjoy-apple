@@ -334,6 +334,7 @@ struct SpoonjoySpotlightIndexer {
         try await donor.deleteDonations(matching: DeleteRecipeIntent.self)
         try await donor.deleteDonations(matching: AddRecipeToCookbookIntent.self)
         try await donor.deleteDonations(matching: AddRecipeIngredientsToShoppingListIntent.self)
+        try await donor.deleteDonations(matching: PlanRecipeIntent.self)
         try await donor.deleteDonations(matching: LogCookIntent.self)
         try await donor.deleteDonations(matching: EditCookLogIntent.self)
         try await donor.deleteDonations(matching: DeleteCookLogIntent.self)
@@ -359,6 +360,7 @@ struct SpoonjoySpotlightIndexer {
         try await donor.deleteDonations(matching: SetShoppingListItemCheckedIntent.self)
         try await donor.deleteDonations(matching: RemoveShoppingListItemIntent.self)
         try await donor.deleteDonations(matching: AddRecipeIngredientsToShoppingListIntent.self)
+        try await donor.deleteDonations(matching: ShopForWeekIntent.self)
         try await donor.deleteDonations(matching: ClearCompletedShoppingItemsIntent.self)
         try await donor.deleteDonations(matching: ClearShoppingListIntent.self)
     }
