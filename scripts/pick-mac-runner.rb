@@ -7,8 +7,8 @@
 # 15:50Z no build here took over 10 minutes, and 8 sent to hosted runners because this Mac was busy were never placed.
 #
 # Swift tests, Reins journeys and Native scenario verifier go there only from a merge-queue run with no run ahead of it.
-# On 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle; the three take under
-# 6 minutes here (run 52055611205). One run's four jobs take about 15, so the next run's App bundle can still wait.
+# On 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle; all four
+# jobs took 15 minutes here (run 52056359957), so the next run's App bundle can still wait.
 #
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
 # <5-minute load>", written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted
@@ -26,14 +26,13 @@ module PickMacRunner
   MAX_RUN_WAIT_SECONDS = 1800
   # The heartbeat's own limit for low-disk, which it doesn't report while the Mac is busy.
   MIN_FREE_GIB = 20
-  # The 5-minute loads a run accepts. On an idle Mac only a merge-queue run goes above 30, where the heartbeat stops
-  # saying "ready". A high load is a risk, not a certain timeout: at 85 to 190 the four builds once took 32 minutes, past
-  # the job's timeout, but two App bundles finished in about 7 while the load reached 89 and 125.
-  # Idle: on 2026-12-24 a load of 31 sent #599 to a hosted runner that never came. After readings of 31 to 40 the next 15
-  # minutes averaged above 60 in 11 of 66 cases; after 41 to 60, in 28 of 65.
-  MAX_IDLE_LOAD = 40
-  # Busy: the build it is running raises the load. On 2026-12-23 two reached 38 and 56 and still took about 7 minutes.
+  # The highest 5-minute load a run accepts while the Mac runs something of ours ("busy"). A high load is a risk, not a
+  # certain timeout: at 85 to 190 the four builds once took 32 minutes, past the job's timeout, but others finished in
+  # about 7 while the load reached 89 and 125. A build alone reaches 56.
   MAX_BUSY_LOAD = 60
+  # A merge-queue run accepts more, on an idle Mac ("loaded") too: the load is mostly the run before it, whose four jobs
+  # reached 111 and still took 15 minutes (run 52056359957), and a hosted Mac can take an hour or never come (#599).
+  MAX_LOAD_OF_MERGE_QUEUE = 120
   # Unfinished runs an App bundle may wait behind there.
   MAX_AHEAD = 1
   MAX_AHEAD_OF_MERGE_QUEUE = 2
@@ -63,7 +62,7 @@ module PickMacRunner
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts (run_started), not when this job runs, so the heartbeat's
   # age is measured from then. A heartbeat read more than MAX_RUN_WAIT_SECONDS ago says too little about the Mac now.
   # A run may wait for a job ahead of it, so a busy Mac with disk and load to spare is fine. A merge-queue run may also
-  # use an idle one the heartbeat calls loaded, up to MAX_IDLE_LOAD.
+  # use an idle one the heartbeat calls loaded, up to MAX_LOAD_OF_MERGE_QUEUE.
   def choose(trusted:, heartbeat:, now:, active_local_runs:, run_started: nil, merge_queue: false)
     return ["hosted", "this run may not use the local Mac"] unless trusted
 
@@ -77,7 +76,9 @@ module PickMacRunner
 
     age = read_at - at.to_i
     return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    max_load = { "loaded" => (MAX_IDLE_LOAD if merge_queue), "busy" => MAX_BUSY_LOAD }[state]
+    max_load = if %w[loaded busy].include?(state) && merge_queue then MAX_LOAD_OF_MERGE_QUEUE
+               elsif state == "busy" then MAX_BUSY_LOAD
+               end
     has_room = max_load && free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= max_load
     usable = state == "ready" || has_room
     return ["hosted", "the local Mac is #{state} (#{free} GiB free, load #{load || 'unknown'})"] unless usable
