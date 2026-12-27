@@ -2715,7 +2715,7 @@ public final class NativeLiveAppStore: ObservableObject {
               let snapshot = try? await dependencies.syncStore.loadSnapshot() else {
             return false
         }
-        return MealPlanSync.savedPlan(in: snapshot)?.cursor == nil
+        return snapshot.holdsNewMeals
     }
 
     /// Reads the plan on its own, after a sync. A failed read leaves the saved plan on screen; the next sync asks again

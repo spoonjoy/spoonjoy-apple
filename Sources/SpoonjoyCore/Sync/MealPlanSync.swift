@@ -165,3 +165,10 @@ struct MealPlanSync {
         NativeSyncCachedRecord(kind: .mealPlan, resourceID: recordID, payload: try JSONValue.encoded(plan), serverRevision: nil)
     }
 }
+
+extension NativeSyncSnapshot {
+    /// Whether a new meal must wait, because the plan was never read (`NativeSyncExecutionScope.holdsNewMeals`).
+    public var holdsNewMeals: Bool {
+        MealPlanSync.savedPlan(in: self)?.cursor == nil
+    }
+}

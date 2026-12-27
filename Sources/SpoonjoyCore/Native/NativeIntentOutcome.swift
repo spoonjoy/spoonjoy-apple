@@ -58,6 +58,9 @@ public enum NativeIntentResultCatalog {
         "SetShoppingListItemCheckedIntent": .finishesInPlace,
         "RemoveShoppingListItemIntent": .finishesInPlace,
         "AddRecipeIngredientsToShoppingListIntent": .finishesInPlace,
+        "ReadMealPlanIntent": .finishesInPlace,
+        "PlanRecipeIntent": .finishesInPlace,
+        "ShopForWeekIntent": .finishesInPlace,
         "ClearCompletedShoppingItemsIntent": .finishesInPlace,
         "ClearShoppingListIntent": .finishesInPlace,
         "LogCookIntent": .finishesInPlace,
@@ -111,21 +114,27 @@ public enum NativeIntentWriteSync {
         guard !clientMutationIDs.isEmpty else {
             return .pending
         }
-        return await withTaskGroup(of: NativeIntentSyncOutcome?.self) { group in
-            group.addTask {
-                do {
-                    return outcome(clientMutationIDs: clientMutationIDs, report: try await sync())
-                } catch {
-                    return .pending
-                }
-            }
+        return await finishing(within: timeout, sleep: sleep) {
+            (try? await sync()).map { outcome(clientMutationIDs: clientMutationIDs, report: $0) }
+        } ?? .pending
+    }
+
+    /// What `work` comes to, or nil once `timeout` has passed: then the work is cancelled.
+    @discardableResult
+    static func finishing<Value: Sendable>(
+        within timeout: Duration,
+        sleep: @escaping @Sendable (Duration) async throws -> Void,
+        _ work: @escaping @Sendable () async -> Value?
+    ) async -> Value? {
+        await withTaskGroup(of: Value?.self) { group in
+            group.addTask(operation: work)
             group.addTask {
                 try? await sleep(timeout)
                 return nil
             }
             let first = await group.next()
             group.cancelAll()
-            return first.flatMap { $0 } ?? .pending
+            return first.flatMap { $0 }
         }
     }
 }
@@ -137,12 +146,14 @@ public enum NativeIntentDialog {
     public static let offlineOnlineOnly = "You're offline, and this change can't wait for a connection. Nothing was changed."
     public static let genericFailure = "Spoonjoy couldn't make that change. Try again, or make it in the app."
 
-    public static func confirmation(_ done: String, sync: NativeIntentSyncOutcome) -> String {
+    /// `waiting` is what to say instead of `done` while the change isn't sent yet, for one whose result only the server
+    /// can make.
+    public static func confirmation(_ done: String, sync: NativeIntentSyncOutcome, waiting: String? = nil) -> String {
         switch sync {
         case .synced:
             done
         case .pending:
-            "\(done) \(pendingSyncSuffix)"
+            waiting ?? "\(done) \(pendingSyncSuffix)"
         case .rejected(let message):
             "Spoonjoy couldn't save that change: \(message)"
         }
