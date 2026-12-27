@@ -469,6 +469,7 @@ struct SpoonjoyRootView: View {
             discardQueuedMutation: { clientMutationID in
                 try await liveStore.discardQueuedMutation(clientMutationID: clientMutationID)
             },
+            serverHasMealPlanner: liveStore.serverHasMealPlanner,
             refreshMealPlan: { days in
                 try await liveStore.refreshMealPlan(showing: days)
             },

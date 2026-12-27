@@ -96,6 +96,37 @@ struct MealPlanStoreTests {
         }
     }
 
+    @Test("the app offers planning until its server says it has no planner, and again once it has one or the server is another")
+    func offersPlanning() async throws {
+        try await Self.withStore { store, server, _ in
+            await server.setOnline(false)
+            await Self.sync(store)
+            #expect(store.serverHasMealPlanner, "nothing is known yet")
+
+            // An ordinary sync finds out, with no visit to the Plan page.
+            await server.setOnline(true)
+            await server.dropPlanner()
+            await Self.sync(store)
+            #expect(!store.serverHasMealPlanner)
+
+            await server.setOnline(false)
+            await #expect(throws: APITransportError.self) { try await store.refreshMealPlan() }
+            #expect(!store.serverHasMealPlanner, "no answer changes nothing")
+
+            await server.setOnline(true)
+            await server.gainPlanner()
+            // What the app runs when it comes back to the front.
+            store.requestSync(trigger: .foreground)
+            await store.waitForSyncAndMealPlan()
+            #expect(store.serverHasMealPlanner)
+            await server.dropPlanner()
+            await Self.sync(store)
+            #expect(!store.serverHasMealPlanner)
+        }
+        // Choosing another server makes a new store (`SpoonjoyServerScopedStore`), which starts out not knowing.
+        try await Self.withStore { store, _, _ in #expect(store.serverHasMealPlanner) }
+    }
+
     @Test("why the plan couldn't be read is worked out from the error, and a reading called off is no failure")
     func readFailures() {
         func transport(_ kind: APITransportErrorKind) -> APITransportError {
