@@ -7577,13 +7577,17 @@ private final class FakeAppleDevice {
         stopAccepting: { [unowned self] in
             isAccepting = false
             timesStopped += 1
-        }
+        },
+        isAccepting: { [unowned self] in isAccepting }
     )
 
     /// The app's vault: signing out of it is what tells the device to stop.
     func vault(_ vault: any TokenVault) -> SignOutReportingTokenVault {
         SignOutReportingTokenVault(vault) { [notifications] in await notifications.signedOut() }
     }
+
+    /// An earlier launch left the device taking notifications.
+    func acceptFromEarlierLaunch() { isAccepting = true }
 
     /// Turn On for This Device in Settings.
     func turnOn(in store: NativeLiveAppStore) async throws {
@@ -9811,6 +9815,189 @@ extension NativeLiveStoreTests {
             #expect(device.timesAsked == 0)
             #expect(!device.isAccepting)
             #expect(await api.requests.isEmpty)
+        }
+    }
+
+    /// A store that syncs as each of these accounts in turn; nil is a session that expired. Like the app, it saves the
+    /// signed-in account's settings after every sync.
+    @MainActor
+    private static func sharedPhone(
+        directory: URL,
+        vault: any TokenVault,
+        device: FakeAppleDevice,
+        api: DeviceNotificationsAPI,
+        syncsAs accountIDs: [String?]
+    ) throws -> NativeLiveAppStore {
+        liveStore(
+            directory: directory,
+            vault: vault,
+            syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+            transport: ScriptedLiveStoreSyncTransport(bootstraps: try accountIDs.map { accountID in
+                guard let accountID else {
+                    return .failure(TokenRefreshError.sessionExpired)
+                }
+                return .result(.syncData(try sampleSyncData(
+                    recipe: sampleRecipe(id: "recipe_saved", title: "Saved Lemon Pasta"),
+                    shoppingItem: nil,
+                    accountID: accountID
+                )))
+            }),
+            recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) },
+            settingsSurfaceFetch: { _, _, _, _, _ in
+                SettingsSurfaceResult(
+                    data: SettingsSurfaceData(
+                        account: nil,
+                        notifications: nil,
+                        apiTokens: [],
+                        oauthConnections: [],
+                        environment: .production,
+                        offline: .unavailable,
+                        source: .live(requestID: "req_settings", validatedAt: Self.now)
+                    ),
+                    persistedRecords: []
+                )
+            },
+            deviceNotifications: device.notifications
+        )
+    }
+
+    @MainActor
+    @Test("someone else signing in over an expired session stops the first account's notifications, and its return brings them back")
+    func signingInOverAnExpiredSessionStopsTheOldAccount() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = try Self.sharedPhone(
+                directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari", nil, "chef_sam", nil, "chef_ari"]
+            )
+            await store.bootstrap()
+            try await device.turnOn(in: store)
+            await store.bootstrap()
+            #expect(store.bootstrapState.contentState.isSessionExpired)
+            #expect(device.isAccepting)
+
+            try await Self.signInAgain(store, vault: vault)
+            #expect(!Self.notificationsAreOn(store))
+            #expect(!device.isAccepting)
+            // Nobody asked for this account's notifications here.
+            #expect(await api.requests == [Self.register])
+
+            await store.bootstrap()
+            try await Self.signInAgain(store, vault: vault)
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+            #expect(await api.requests == [Self.register, Self.register])
+        }
+    }
+
+    @MainActor
+    @Test("the same account signing in over its expired session keeps its notifications throughout")
+    func signingBackInAfterExpiryKeepsDeviceNotifications() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = try Self.sharedPhone(
+                directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari", nil, "chef_ari"]
+            )
+            await store.bootstrap()
+            try await device.turnOn(in: store)
+            await store.bootstrap()
+
+            try await Self.signInAgain(store, vault: vault)
+
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+            #expect(device.timesStopped == 0)
+        }
+    }
+
+    @MainActor
+    @Test("an account that signed out offline gets its notifications back after someone else used the app")
+    func notificationsReturnAfterSomeoneElseUsedTheApp() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = try Self.sharedPhone(
+                directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari", "chef_sam", "chef_ari"]
+            )
+            await store.bootstrap()
+            try await device.turnOn(in: store)
+            await api.goOffline()
+            try await store.performSettingsSessionOperation(.logout)
+            await api.goOnline()
+
+            try await Self.signInAgain(store, vault: vault)
+            #expect(!Self.notificationsAreOn(store))
+            #expect(!device.isAccepting)
+            // Sam's own notifications, turned on and off again, leave Ari's alone.
+            try await device.turnOn(in: store)
+            try await store.performSettingsSessionOperation(.logout)
+            #expect(!device.isAccepting)
+
+            try await Self.signInAgain(store, vault: vault)
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+        }
+    }
+
+    @MainActor
+    @Test("a server ending one account's session keeps the notifications of an account that signed out offline")
+    func endedSessionKeepsAnotherAccountsNotifications() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let api = DeviceNotificationsAPI()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let ari = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"])
+            await ari.bootstrap()
+            try await device.turnOn(in: ari)
+            await api.goOffline()
+            try await ari.performSettingsSessionOperation(.logout)
+            await api.goOnline()
+
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let sam = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: ScriptedLiveStoreSyncTransport(bootstraps: [.failure(TokenRefreshError.sessionRevoked)]),
+                deviceNotifications: device.notifications
+            )
+            try await vault.saveSession(try #require(try await Self.signedInVault(accountID: "chef_sam").loadSession()))
+            await sam.bootstrap()
+            #expect(try await vault.loadSession() == nil)
+
+            let returned = try Self.sharedPhone(directory: directory, vault: vault, device: device, api: api, syncsAs: ["chef_ari"])
+            try await Self.signInAgain(returned, vault: vault)
+            #expect(Self.notificationsAreOn(returned))
+            #expect(device.isAccepting)
+        }
+    }
+
+    @MainActor
+    @Test("turning notifications on while a window checks whose they are is not undone by that check")
+    func turningOnDuringTheCheckKeepsDeviceNotifications() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            device.acceptFromEarlierLaunch()
+            let vault = SlowReadTokenVault(try await device.vault(Self.signedInVault(accountID: "chef_ari")))
+            let store = try Self.sharedPhone(
+                directory: directory, vault: vault, device: device, api: DeviceNotificationsAPI(), syncsAs: ["chef_ari"]
+            )
+            await store.bootstrap()
+            await store.deviceRenewal?.value
+            // Nobody has notifications on here, so whatever an earlier launch left running is stopped.
+            #expect(!device.isAccepting)
+
+            device.notifications.signedOut()
+            await vault.afterNextRead { try await device.turnOn(in: store) }
+            store.renewDeviceNotificationsIfNeeded()
+            await store.deviceRenewal?.value
+
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
         }
     }
 

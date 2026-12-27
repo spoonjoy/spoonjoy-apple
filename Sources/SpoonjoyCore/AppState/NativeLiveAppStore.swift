@@ -2140,7 +2140,9 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         try? await dependencies.syncStore.saveQueue(NativeMutationQueue(), accountID: nil, environment: nil, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
         try? await dependencies.syncStore.clearCheckpoint()
-        if let emptyCache = try? NativeDurableCacheSnapshot(schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: signedOutScope, environment: cacheEnvironment, createdAt: dependencies.now(), records: [], dismissedIndicators: []) {
+        // Someone else who signed out offline keeps their notifications setting; this account's goes with the rest.
+        let cache = try? loadOrCreateCacheSnapshot(authSessionState: currentContentState.authSessionState).value.withoutDeviceNotifications()
+        if let emptyCache = try? cache?.switchingAccount(to: signedOutScope, environment: cacheEnvironment, at: dependencies.now()) {
             try? dependencies.cacheStore.save(emptyCache)
         }
         try? dependencies.appStateStoreProvider()?.save(NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: signedOutScope, environment: cacheEnvironment, savedAt: savedAt))
@@ -2925,7 +2927,15 @@ public final class NativeLiveAppStore: ObservableObject {
         guard await isStillSignedIn(), signOutCount == dependencies.deviceNotifications?.signOutCount else {
             throw NotificationAPNsNativeBridgeError.deviceTokenUnavailable
         }
+        // From here a sync leaves the device alone, so it can't stop what is being turned on.
+        markDeviceUpToDate()
         return try await request()
+    }
+
+    private func markDeviceUpToDate() {
+        if let accountID = trustedAccountID(for: currentContentState.authSessionState) {
+            dependencies.deviceNotifications?.markUpToDate(for: accountID)
+        }
     }
 
     /// Whether this store's account is the one signed in on this device. Siri or another window may have signed it out,
@@ -2954,7 +2964,7 @@ public final class NativeLiveAppStore: ObservableObject {
             deviceStopCount += 1
         } else if signOutCount == dependencies.deviceNotifications?.signOutCount {
             // Otherwise Siri or another window signed out meanwhile, so signing back in has to register again.
-            dependencies.deviceNotifications?.markUpToDate()
+            markDeviceUpToDate()
         }
         // The change is made, so a failed cache write must not report it as failed.
         try? rememberDeviceNotifications(change)
@@ -2975,27 +2985,34 @@ public final class NativeLiveAppStore: ObservableObject {
         return true
     }
 
-    /// Runs after every sync, and registers this device again once per launch, because Apple can change its token at any
-    /// time, and once after each sign-in, because signing out made it turn notifications away. A try that fails goes
-    /// again after the next sync.
+    /// Runs after every sync, and sets this device up once per launch and once after each sign-in. It registers again if
+    /// the account has notifications on, because Apple can change its token at any time and signing out made it turn them
+    /// away. If the account has them off, it stops any that someone else left coming. A try that fails goes again after
+    /// the next sync.
     func renewDeviceNotificationsIfNeeded() {
-        guard let device = dependencies.deviceNotifications, !device.isUpToDate, deviceRenewal == nil,
-              deviceNotifications != nil else {
+        guard let device = dependencies.deviceNotifications, deviceRenewal == nil, !sessionExpired,
+              let accountID = trustedAccountID(for: currentContentState.authSessionState), !device.isUpToDate(for: accountID) else {
             return
         }
         deviceRenewal = Task { @MainActor [self] in
             let signOutCount = device.signOutCount
             var isDone = false
-            // The count is checked after the session is read, because someone can sign out during the read.
-            if await isStillSignedIn(), signOutCount == device.signOutCount {
-                isDone = await renewDeviceNotifications(device.register)
+            // Checked again after the session is read, because someone can sign out or turn them on during the read.
+            if await isStillSignedIn(), signOutCount == device.signOutCount, !device.isUpToDate(for: accountID) {
+                if deviceNotifications != nil {
+                    isDone = await renewDeviceNotifications(device.register)
+                } else if deviceNotificationsAreSavedAsOff() {
+                    device.stopAnyoneElses()
+                    isDone = true
+                }
             }
             deviceRenewal = nil
-            if signOutCount != device.signOutCount {
-                // Someone signed out meanwhile, and may have signed back in while this was in the way.
+            if signOutCount == device.signOutCount, isDone {
+                device.markUpToDate(for: accountID)
+            }
+            if signOutCount != device.signOutCount || accountID != trustedAccountID(for: currentContentState.authSessionState) {
+                // Someone signed out or in meanwhile, while this was in the way.
                 renewDeviceNotificationsIfNeeded()
-            } else if isDone {
-                device.markUpToDate()
             }
         }
     }
@@ -3021,6 +3038,12 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Nil when notifications are off for this device.
     private var deviceNotifications: NotificationAPNsSurfaceViewModel? {
         currentContentState.notificationAPNsSurfaceViewModel.flatMap { $0.isRegistered ? $0 : nil }
+    }
+
+    /// Reads the saved answer, because the screen can be empty for a moment while a sync has trouble.
+    private func deviceNotificationsAreSavedAsOff() -> Bool {
+        let saved = try? loadOrCreateCacheSnapshot(authSessionState: currentContentState.authSessionState).value
+        return saved != nil && saved?.record(for: .apnsStatus) == nil
     }
 
     /// The server keeps sending to a device after it signs out, so whoever uses it next would see this account's
@@ -3931,7 +3954,11 @@ public final class NativeLiveAppStore: ObservableObject {
         let record = try dependencies.cacheStore.loadOrRecover(fallback: fallback)
         guard record.value.accountID == fallback.accountID,
               record.value.environment == fallback.environment else {
-            return NativeDurableCacheStoreRecord(value: fallback, source: .fallback, recovery: record.recovery)
+            return NativeDurableCacheStoreRecord(
+                value: try record.value.switchingAccount(to: fallback.accountID, environment: fallback.environment, at: fallback.createdAt),
+                source: .fallback,
+                recovery: record.recovery
+            )
         }
         return record
     }
