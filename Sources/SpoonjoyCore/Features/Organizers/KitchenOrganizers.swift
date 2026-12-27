@@ -83,11 +83,6 @@ public struct Organizer: Codable, Equatable, Hashable, Identifiable, Sendable {
 
     public var key: Key { Key(kind: kind, slug: slug) }
 
-    /// True for one made on this device that the server hasn't seen.
-    public var isLocal: Bool { id.hasPrefix(Self.localIDPrefix) }
-
-    static let localIDPrefix = "organizer_local_"
-
     public init(id: String, kind: OrganizerKind, name: String, slug: String) {
         self.id = id
         self.kind = kind
@@ -101,7 +96,7 @@ public struct Organizer: Codable, Equatable, Hashable, Identifiable, Sendable {
             return nil
         }
         let slug = OrganizerName.slug(normalized)
-        self.init(id: "\(Self.localIDPrefix)\(kind.rawValue)_\(slug)", kind: kind, name: normalized, slug: slug)
+        self.init(id: "organizer_local_\(kind.rawValue)_\(slug)", kind: kind, name: normalized, slug: slug)
     }
 
     static func areInOrder(_ left: Organizer, _ right: Organizer) -> Bool {
