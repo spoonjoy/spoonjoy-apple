@@ -159,7 +159,7 @@ jobs:
     needs: release-gate
     if: needs.release-gate.outputs.publish == 'true'
     # The workflow comes from Ouro UI for Apple's main, as in our other apps, because Ouro Current can't edit a workflow. The
-    # scripts it runs come from the version Package.swift pins. It gets read access only.
+    # scripts it runs come from the version Package.swift pins at the release commit, or on main for a rollback. It gets read access only.
     permissions: { contents: read }
     uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:

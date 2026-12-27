@@ -72,7 +72,7 @@ struct TestFlightAutomationContractTests {
         )
     }
 
-    @Test("Every external workflow action and distribution toolkit revision is immutable")
+    @Test("Every external action but the phone checks, and the distribution toolkit, is pinned to a commit")
     func workflowDependenciesAreImmutable() throws {
         let workflowPaths = [
             ".github/workflows/native.yml",
