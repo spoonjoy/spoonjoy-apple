@@ -241,9 +241,14 @@ public struct CookModeProgress: Codable, Equatable {
 
     /// One cook out of this one and a later one of the same recipe: everything either checked or did, at the later one's
     /// step and scale unless it never left the start. When either is finished they are two cooks, and the later one counts.
+    /// One that was cleared, or never started, has only its servings to add: nobody is cooking at the step it was left on.
     func continued(by later: CookModeProgress) -> CookModeProgress {
         guard !isFinished, !later.isFinished else {
             return later
+        }
+        let scaleFactor = later.scaleFactor == 1 ? scaleFactor : later.scaleFactor
+        guard hasStarted, later.hasStarted else {
+            return (hasStarted ? self : later).settingScaleFactor(scaleFactor, updatedAt: later.updatedAt)
         }
         return CookModeProgress(
             recipeID: recipeID,
@@ -252,7 +257,7 @@ public struct CookModeProgress: Codable, Equatable {
             completedStepIDs: completedStepIDs + later.completedStepIDs,
             ingredientIDs: later.ingredientIDs,
             stepOutputUseIDs: later.stepOutputUseIDs,
-            scaleFactor: later.scaleFactor == 1 ? scaleFactor : later.scaleFactor,
+            scaleFactor: scaleFactor,
             checkedIngredientIDs: checkedIngredientIDs + later.checkedIngredientIDs,
             checkedStepOutputUseIDs: checkedStepOutputUseIDs + later.checkedStepOutputUseIDs,
             startedAt: startedAt,
@@ -264,15 +269,15 @@ public struct CookModeProgress: Codable, Equatable {
     /// This cook, open on screen, with progress that reached the store another way: from another device, or from a cook
     /// saved earlier that the first sync joined to it. A change made here is already in the store, so it is no news.
     public func following(_ incoming: CookModeProgress) -> CookModeProgress {
+        // A cook finished in another window starts over here, so what it had done isn't this cook's.
+        guard !incoming.isFinished else {
+            return isFinished ? self : startingOver(at: incoming.updatedAt)
+        }
         let moved = incoming.syncProgress.isSame(as: syncProgress) ? self : applyingSyncProgress(
             incoming.syncProgress,
             updatedAt: incoming.updatedAt,
             cleared: incoming.clearedStepID != nil
         )
-        // A cook finished in another window starts over here, so what it had done isn't this cook's.
-        guard !incoming.isFinished else {
-            return moved
-        }
         return moved.copy(
             completedStepIDs: moved.completedStepIDs + incoming.completedStepIDs,
             autoStartedStepIDs: moved.autoStartedStepIDs + incoming.autoStartedStepIDs
