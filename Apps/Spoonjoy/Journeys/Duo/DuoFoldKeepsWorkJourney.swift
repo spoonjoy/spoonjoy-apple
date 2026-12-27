@@ -19,11 +19,13 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
     func testFoldKeepsTheRecipeEditorJourney() async throws {
         let account = try JourneyAccounts.account(3)
         let token = try JourneyAccounts.runToken()
-        let typedTitle = "Journey \(token) Fold Kept Title"
+        // An account can't have two recipes with one title, and a run can take this test twice, keyboard hidden and shown.
+        let pass = Int.random(in: 1000...9999)
+        let typedTitle = "Journey \(token) Fold Kept Title \(pass)"
         let typedStep = "Tear the basil after the fold."
         let qa = try await JourneyQAClient.signIn(account)
         let recipeID = try await qa.createRecipe(
-            title: "Journey \(token) Fold Editor",
+            title: "Journey \(token) Fold Editor \(pass)",
             steps: [
                 RecipeStepDraft(
                     stepNum: 1,
