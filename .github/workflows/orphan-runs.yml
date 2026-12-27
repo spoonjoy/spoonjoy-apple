@@ -1,0 +1,20 @@
+name: Cancel orphaned merge-group runs
+
+# When the merge queue drops or reorders an entry, its merge_group runs keep going and take the Macs the live entry waits
+# for: on 2026-12-27 a dropped entry's Native run still wanted two of them 40 minutes later. This cancels runs whose
+# commit is no longer in the queue. The rule: ourostack/.github tools/orphan-runs/README.md.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cancel:
+    permissions:
+      actions: write
+      contents: read
+    uses: ourostack/.github/.github/workflows/orphan-runs-reusable.yml@main
