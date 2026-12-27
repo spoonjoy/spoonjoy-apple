@@ -28,8 +28,6 @@ struct SpoonjoyRootView: View {
     @State private var guestPages = GuestPages()
     /// This window has shown an account, so once nobody is signed in it opens on the sign-in screen, not on a page.
     @State private var hasShownAccount = false
-    /// A link opened while the app was still checking the account. If that check ends the session, the link still opens.
-    @State private var linkBeingChecked: AppRoute?
     /// Holds the page this window opened until the system names the window, as for the link that launched the app.
     @State private var pageRecorder = OpenedPageRecorder()
 #if os(iOS)
@@ -162,11 +160,11 @@ struct SpoonjoyRootView: View {
             .ouroTheme(.cookbook)
             // A solid primary button, the screen's main action, is charcoal by day and amber at night, as on web.
             .environment(\.ouroAction, KitchenTableTheme.ouroAction)
-            .onChange(of: liveStore.bootstrapState.timerOwner, initial: true) { _, timerOwner in
+            .onChange(of: liveStore.bootstrapState.whoIsHere, initial: true) { _, here in
                 moderation.useAccount(liveStore.bootstrapState.contentState.trustedAccountID)
                 // Step timers are the signed-in account's, or a guest's: another account on this device neither sees nor
                 // stops them.
-                CookModeSessionCenter.shared.setOwner(timerOwner)
+                CookModeSessionCenter.shared.setOwner(here.timerOwner)
                 guest.follow(
                     liveStore.bootstrapState,
                     timers: CookModeSessionCenter.shared.stepTimers,
@@ -428,42 +426,27 @@ struct SpoonjoyRootView: View {
             return
         }
         guestPages = GuestPages()
-        rememberWindowPage(navigation.route)
+        // Until the account is known, the saved page and cooks may be an earlier account's: leave them alone.
+        if liveStore.bootstrapState.hasOpenedAccount {
+            rememberWindowPage(navigation.route)
+        }
     }
 
     private func followAccountOnGuestPages() {
-        if liveStore.bootstrapState.isGuest {
+        if liveStore.bootstrapState.hasOpenedAccount {
+            hasShownAccount = true
+            guestPages = GuestPages()
+            // At once, so the recipe page opens in the account with the cook on it; after a first sync that failed, when a
+            // later one finds the account.
+            guest.handOver(to: liveStore)
+        } else if liveStore.bootstrapState.isGuest {
             // A sign-in that came to nothing: whoever signs in next says for themselves where from.
             guest.signingIn(from: nil)
             if hasShownAccount {
                 hasShownAccount = false
                 guestPages = GuestPages()
-                if let linkBeingChecked, linkBeingChecked == navigation.route {
-                    guestPages.show(linkBeingChecked)
-                }
             } else {
                 openGuestPageAtLaunch()
-            }
-            linkBeingChecked = nil
-        } else if liveStore.bootstrapState.contentState.trustedAccountID != nil {
-            hasShownAccount = true
-            guestPages = GuestPages()
-            forgetLinkOnceChecked()
-            // At once, so the recipe page opens in the account with the cook on it; after a first sync that failed, when a
-            // later one finds the account.
-            guest.handOver(to: liveStore)
-        }
-    }
-
-    /// Once the sync now running has kept the account, a later sign-out has nothing to do with the link.
-    private func forgetLinkOnceChecked() {
-        guard linkBeingChecked != nil else {
-            return
-        }
-        Task {
-            await liveStore.waitForSync()
-            if !liveStore.bootstrapState.isGuest {
-                linkBeingChecked = nil
             }
         }
     }
@@ -929,10 +912,6 @@ struct SpoonjoyRootView: View {
         if liveStore.bootstrapState.isGuest {
             guestPages.show(route)
             return
-        }
-        linkBeingChecked = route
-        if hasShownAccount {
-            forgetLinkOnceChecked()
         }
         liveStore.recordingOpenedRoute(route)
         saveWindowPage(pageRecorder.opened(route))
