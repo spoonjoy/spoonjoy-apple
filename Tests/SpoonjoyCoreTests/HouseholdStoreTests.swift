@@ -218,6 +218,94 @@ struct HouseholdStoreTests {
         }
     }
 
+    /// Adds milk, and changes to another server, with no connection, while the device is still saving it. Says what the
+    /// screen shows as the add ends.
+    private static func addMilkWhileChangingServer(_ app: App) async -> (added: Result<Void, any Error>, queued: Int, showsFailure: Bool) {
+        let (syncStore, store) = (app.syncStore, app.store)
+        let saves = DispatchSemaphore(value: 0)
+        await withCheckedContinuation { (isBusy: CheckedContinuation<Void, Never>) in
+            Task.detached {
+                try await syncStore.updateQueue(accountID: "chef_ari", environment: .production) { snapshot in
+                    isBusy.resume()
+                    saves.wait()
+                    return NativeQueueUpdate(queue: snapshot.queue)
+                }
+            }
+        }
+        let adding = Task.immediate { @MainActor () -> (added: Result<Void, any Error>, queued: Int, showsFailure: Bool) in
+            let added: Result<Void, any Error>
+            do {
+                try await store.queueMutation(Self.add("cm_milk"))
+                added = .success(())
+            } catch {
+                added = .failure(error)
+            }
+            let shown = store.bootstrapState
+            guard case .syncFailed = shown else { return (added, shown.contentState.queuedMutations.count, false) }
+            return (added, shown.contentState.queuedMutations.count, true)
+        }
+        let leaving = Task.immediate { @MainActor in await store.switchEnvironment(.preview) }
+        saves.signal()
+        let result = await adding.value
+        await leaving.value
+        return result
+    }
+
+    @Test("a change to a shared list still being saved when the server changes is kept for the server it was made for")
+    func changeOfServer() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.setOnline(false)
+            let ended = await Self.addMilkWhileChangingServer(app)
+            try ended.added.get()
+            #expect(ended.queued == 0)
+            await app.store.waitForSync()
+            #expect(app.households == nil)
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+
+            await app.server.setOnline(true)
+            await app.store.switchEnvironment(.production)
+            await app.store.waitForSync()
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+            #expect(app.items == ["eggs", "milk"])
+        }
+    }
+
+    @Test("a change that couldn't be saved says nothing on the next server's screen")
+    func failedSaveDuringChangeOfServer() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.setOnline(false)
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            // The queue takes no second change with the same id.
+            let ended = await Self.addMilkWhileChangingServer(app)
+            #expect(throws: (any Error).self) { try ended.added.get() }
+            #expect(!ended.showsFailure)
+        }
+    }
+
+    @Test("a change to a shared list that finds no session is kept, and sent once there is one")
+    func noSession() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.fail("cm_milk", FakeHouseholdServer.Failure(status: 401, code: "invalid_token"))
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            app.store.requestSync()
+            await app.store.waitForSync()
+            #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.clientMutationID) == ["cm_milk"])
+            #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.refusal) == [nil])
+
+            await app.server.fail("cm_milk", nil)
+            try await app.signIn("chef_ari")
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+        }
+    }
+
     @Test("a page still open when the server named an item changes it at once by the id it had")
     func changeByOldID() async throws {
         try await Self.withApp { app in
