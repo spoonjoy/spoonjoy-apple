@@ -1941,13 +1941,23 @@ public final class NativeLiveAppStore: ObservableObject {
             // Shopping changes still waiting to be sent are the last person's, and are kept for them once they have left.
             // Someone whose session ran out is still on screen, so theirs wait for the same password or Apple sign-in. A
             // browser sign-in has no account until its first sync, so it counts as someone else until then.
-            guard let last = oldValue.authSessionState.session, !isOnScreen(last) else { return }
+            let last = oldValue.authSessionState.session
+            guard last == nil || !isOnScreen(last) else { return }
+            let lastArrival = arrival
+            arrival = forgottenPeople.count
+            guard let last else { return }
             let waiting = shoppingMutationCoordinator.resetScope()
             guard !waiting.isEmpty else { return }
             let environment = cacheEnvironment
-            Task { await keep(waiting, for: last, in: environment) }
+            Task { await keep(waiting, for: last, since: lastArrival, in: environment) }
         }
     }
+    /// Everyone this device was told to forget since launch, because their account was deleted or signed out everywhere.
+    /// They are added before their data is removed, and nothing they made under that sign-in is saved from then on.
+    private var forgottenPeople: [SignedInPerson] = []
+    /// How many had been forgotten when whoever is on screen came on screen. Only someone forgotten after that is
+    /// forgotten under this sign-in: the same person may have signed in again since an earlier time.
+    private var arrival = 0
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
     private var sessionExpired = false
     private var unsentChangesMayBeMissing = false
@@ -2341,7 +2351,8 @@ public final class NativeLiveAppStore: ObservableObject {
         if let cached = try? await restoreFromCache(authSessionState: scope) {
             currentContentState = cached
         }
-        // Their shopping changes still waiting go with the account, so they are never saved here, even until the wipe.
+        // Their changes go with the account, so none is saved here from now on, even until the wipe.
+        forgottenPeople += [scope.session?.person].compactMap(\.self)
         if isOnScreen(scope.session) {
             shoppingMutationCoordinator.resetScope()
         }
@@ -2437,7 +2448,7 @@ public final class NativeLiveAppStore: ObservableObject {
         cacheEnvironment = environment
         let authSessionState = currentContentState.authSessionState
         apply(.restoringCache(emptyContent(authSessionState: authSessionState, display: .stale(domain: .accountBootstrap))))
-        await save(waiting, for: authSessionState.session, in: environmentLeft)
+        await save(waiting, for: authSessionState.session, since: arrival, in: environmentLeft)
 
         do {
             guard case .authenticated(let session) = authSessionState else {
@@ -2606,6 +2617,10 @@ public final class NativeLiveAppStore: ObservableObject {
 
     private func persistAlreadyAppliedShoppingBatch(_ mutations: [NativeQueuedMutation]) async throws {
         let maker = currentContentState.authSessionState.session
+        guard !isForgotten(maker, since: arrival) else {
+            shoppingMutationCoordinator.resetScope()
+            throw CancellationError()
+        }
         let environment = cacheEnvironment
         let scope = currentQueueScope()
         for mutation in mutations {
@@ -2642,6 +2657,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 remainingSubmittedClientMutationIDs: [],
                 submittedConflicts: []
             )
+        }
+        guard !isForgotten(currentContentState.authSessionState.session, since: arrival) else {
+            throw TokenRefreshError.missingSession
         }
 
         let maker = currentContentState.authSessionState.session
@@ -3044,6 +3062,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// be uploaded to it. `changes` is the recipe and its photo as the queue would hold them.
     public func executeRecipeCreateRequest(_ request: APIRequestBuilder, making changes: [NativeQueuedMutation] = []) async throws -> String? {
         let maker = currentContentState.authSessionState.session
+        let makerArrival = arrival
         // Once the recipe is made its photo isn't sent yet, and whoever is on screen by then must not send it.
         let photos = { (answer: JSONValue) in
             changes.compactMap { change -> NativeQueuedMutation? in
@@ -3054,7 +3073,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let answer = try await send(request, decode: JSONValue.self, making: changes, thenStillToSend: photos)
         await bootstrap()
         guard isOnScreen(maker) else {
-            await keep(photos(answer), for: maker)
+            await keep(photos(answer), for: maker, since: makerArrival)
             throw TokenRefreshError.missingSession
         }
         return RecipeCreateResponse.recipeID(from: answer)
@@ -3076,6 +3095,7 @@ public final class NativeLiveAppStore: ObservableObject {
         onceTaken: ((AuthSession) async throws -> Void)? = nil
     ) async throws -> Value {
         let maker = currentContentState.authSessionState.session
+        let makerArrival = arrival
         let generation = authGeneration
         let session: AuthSession
         let answer: Value
@@ -3093,8 +3113,9 @@ public final class NativeLiveAppStore: ObservableObject {
             answer = try await transport.send(request, configuration: configuration, decode: valueType).data
         } catch {
             // Signing out ends the request while its maker is still on screen. `missingSession`: another window signed
-            // them out, or signed someone else in.
+            // them out, or signed someone else in. Someone forgotten isn't told to try again, as the screens would queue it.
             let isLeaving = isSigningOut || generation != authGeneration || error as? TokenRefreshError == .missingSession
+                || isForgotten(maker, since: makerArrival)
             // Nothing is kept of a change the server turned down, so its maker hears why if they are still here, or back.
             let transportError = error as? APITransportError
             let isRefused = transportError?.turnedTheChangeDown == true
@@ -3102,13 +3123,13 @@ public final class NativeLiveAppStore: ObservableObject {
             guard !isOnScreen(maker) || (isLeaving && !isRefused && !(isKeptByCaller && isUnanswered)) else {
                 throw error
             }
-            await keep(isRefused ? [] : changes, for: maker)
+            await keep(isRefused ? [] : changes, for: maker, since: makerArrival)
             throw TokenRefreshError.missingSession
         }
         let isStillTheirs = isOnScreen(maker)
         try await onceTaken?(session)
         guard isStillTheirs else {
-            await keep(thenStillToSend?(answer) ?? [], for: maker)
+            await keep(thenStillToSend?(answer) ?? [], for: maker, since: makerArrival)
             throw TokenRefreshError.missingSession
         }
         return answer
@@ -3121,11 +3142,17 @@ public final class NativeLiveAppStore: ObservableObject {
         return currentContentState.authSessionState.session?.person.isSame(as: session.person) ?? false
     }
 
+    /// Whether this device was told to forget `maker` since `arrival`, when they came on screen.
+    private func isForgotten(_ maker: AuthSession?, since arrival: Int) -> Bool {
+        forgottenPeople.dropFirst(arrival).contains { maker?.person.isSame(as: $0) == true }
+    }
+
     /// Saves changes for the person who made them, who is no longer signed in here, and shows whoever is.
-    private func keep(_ changes: [NativeQueuedMutation], for maker: AuthSession?, in environment: NativeCacheEnvironment? = nil) async {
-        await save(changes, for: maker, in: environment ?? cacheEnvironment)
-        // Signing out, even when it fails, ends with a sync of its own. One started here would still be for the account that is leaving.
-        guard !isSigningOut else {
+    private func keep(_ changes: [NativeQueuedMutation], for maker: AuthSession?, since arrival: Int, in environment: NativeCacheEnvironment? = nil) async {
+        await save(changes, for: maker, since: arrival, in: environment ?? cacheEnvironment)
+        // Signing out, even when it fails, ends with a sync of its own, and so does forgetting someone. One started here
+        // would still be for the account that is leaving.
+        guard !isSigningOut, !isForgotten(maker, since: arrival) else {
             return
         }
         queueVersion += 1
@@ -3133,8 +3160,9 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     /// Saves changes where their maker's next sync in `environment` finds them. One of them may be saved there already.
-    private func save(_ changes: [NativeQueuedMutation], for maker: AuthSession?, in environment: NativeCacheEnvironment) async {
-        guard let maker, !changes.isEmpty else {
+    /// Someone forgotten since they came on screen, at `arrival`, leaves nothing.
+    private func save(_ changes: [NativeQueuedMutation], for maker: AuthSession?, since arrival: Int, in environment: NativeCacheEnvironment) async {
+        guard let maker, !changes.isEmpty, !isForgotten(maker, since: arrival) else {
             return
         }
         for change in changes {
@@ -3150,7 +3178,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// away, as it does when the person moves to another server.
     public func keepWaitingShoppingChanges() async {
         let maker = currentContentState.authSessionState.session
-        await save(shoppingMutationCoordinator.resetScope(), for: maker, in: cacheEnvironment)
+        await save(shoppingMutationCoordinator.resetScope(), for: maker, since: arrival, in: cacheEnvironment)
     }
 
     private func send(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
@@ -3588,7 +3616,8 @@ public final class NativeLiveAppStore: ObservableObject {
         let isSomeoneElse = { (other: AuthSession?) in other.map { !$0.person.isSame(as: session.person) } ?? false }
         let isStillOnScreen = !isSomeoneElse(currentContentState.authSessionState.session)
         let signedIn = try? await dependencies.authSessionRepository.restoreState().session
-        // Shopping changes still waiting go with the account. Kept later, they would come back after the wipe.
+        // Changes not sent yet go with the account. Saved from now on, they would come back after the wipe.
+        forgottenPeople.append(session.person)
         if isStillOnScreen {
             shoppingMutationCoordinator.resetScope()
         }
