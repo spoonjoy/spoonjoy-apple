@@ -19,6 +19,23 @@ function solid(width, height, rgba) {
   return { width, height, channels: 4, pixels };
 }
 
+/** An RGBA PNG that keeps its clear pixels, as a photographed Mac window does. */
+function encodeClear({ width, height, pixels }) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const ends = Buffer.alloc(8);
+    ends.writeUInt32BE(data.length, 0);
+    ends.writeUInt32BE(zlib.crc32(body), 4);
+    return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  const lines = Array.from({ length: height }, (_, y) => Buffer.concat([Buffer.from([0]), pixels.subarray(y * width * 4, (y + 1) * width * 4)]));
+  return Buffer.concat([encodeOpaque(solid(1, 1, [0, 0, 0, 255])).subarray(0, 8), chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(Buffer.concat(lines))), chunk("IEND", Buffer.alloc(0))]);
+}
+
 test("an opaque RGBA image comes back as RGB with the same pixels", () => {
   const png = encodeOpaque(solid(5, 3, [162, 74, 56, 255]));
   const back = decode(png);
@@ -140,13 +157,17 @@ test("a Mac window sits on the palette with no bezel, and its clear corners stay
   mkdirSync(join(dir, "scenes/mac"), { recursive: true });
   const html = frameHtml(spec.sets.mac, spec.sets.mac.shots[0], spec.palettes, "/tmp/s.png");
   assert.doesNotMatch(html, /#0d0c0b|class="island"/, "no bezel and no island");
-  writeFileSync(join(dir, "scenes/mac/cook-mode.png"), encodeOpaque(solid(480, 300, [0, 0, 255, 255])));
+  const scene = solid(480, 300, [0, 0, 255, 255]);
+  for (let y = 0; y < 40; y += 1) for (let x = 0; x < 40; x += 1) scene.pixels.set([0, 0, 0, 0], (y * 480 + x) * 4);
+  writeFileSync(join(dir, "scenes/mac/cook-mode.png"), encodeClear(scene));
   execFileSync(process.execPath, [join(HERE, "../render.mjs"), "--spec", join(dir, "spec.json"), "--scenes", join(dir, "scenes"), "--out", join(dir, "out")], { encoding: "utf8" });
   const { pixels, width, height } = decode(readFileSync(join(dir, "out/mac/01-cook.png")));
   const at = (x, y) => [...pixels.subarray((y * width + x) * 3, (y * width + x) * 3 + 3)];
   const row = height - 1;
   assert.deepEqual(at(width / 2, row), [0, 0, 255], "the window runs off the bottom");
   assert.deepEqual([at(47, row)[2], at(49, row)[2]], [0, 255], "the window's edge touches the palette");
+  const [red, green, blue] = at(52, 94);
+  assert.ok(red === 0 && blue === 0 && green > 120, `the palette shows through the clear corner: ${[red, green, blue]}`);
 });
 
 test("a scene taken on the wrong device is refused", { timeout: 60000 }, () => {
