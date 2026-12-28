@@ -24,11 +24,11 @@ concurrency:
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job picks it (it waits behind one run there, a merge-queue run behind two),
 # and on hosted xcode-27 otherwise, except that a pull request's skips instead and leaves the build to the merge queue: those
-# builds took the Macs TestFlight needs (#739). A merge-queue run sends its Swift jobs there by the same rule. This repository is public: the pick sends only the merge queue, main
+# builds took the Macs TestFlight needs (#739). A merge-queue run sends Swift tests there by the same rule. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
-# A push to main skips the four Mac jobs when the merge queue already passed them on the same commit, and the release
+# A push to main skips both Mac jobs when the merge queue already passed them on the same commit, and the release
 # gate then reads the queue's results (scripts/lib/green_commit.rb).
 #
 # Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main, one
@@ -171,99 +171,14 @@ jobs:
           ruby scripts/seed-review-demo-account.rb --validate-only
 
   swift-tests:
-    # One job runs the whole suite once, with coverage. It is the required "Swift tests" check.
+    # Every check that needs the Swift package, on one Mac from one build: the unit tests with coverage, the headless Reins
+    # journeys and the native scenario verifier. As three jobs, each waited for a Mac of its own and compiled the package
+    # again (#811, #221). Each step runs even when one before it failed, so one run reports everything that is wrong.
     name: Swift tests
     needs: swift-runner
     if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 45
-    steps:
-      - name: Check out
-        id: checkout
-        timeout-minutes: 1
-        continue-on-error: true
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - name: Check out (second attempt)
-        if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
-        if: runner.environment == 'github-hosted'
-        with:
-          ruby-version: '3.3'
-          bundler-cache: true
-      - uses: ./.github/actions/select-swift-toolchain
-      - name: Run Swift tests with coverage and enforce 100% SpoonjoyCore coverage
-        run: |
-          set -euo pipefail
-          coverage_log="$RUNNER_TEMP/swift-coverage.log"
-          # The Reins journeys job runs SpoonjoyReinsTests alone: their network guard is process-wide, so here it would
-          # also catch requests from unrelated tests running beside them. Tests run on parallel threads, so coverage
-          # counters are updated atomically: plain ones lose updates and a covered branch can read 0 (#327, #266).
-          swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests 2>&1 | tee "$coverage_log"
-          ruby scripts/fail-on-warning.rb --log "$coverage_log"
-          coverage_json="$(swift test --show-codecov-path)"
-          ruby scripts/enforce-swift-coverage.rb --coverage-json "$coverage_json" --minimum 100 --include 'Sources/SpoonjoyCore'
-
-  reins-journeys:
-    # The Journeys suite's behaviour, headless: Ouro Reins drives the shell over journey kitchens with every request
-    # refused (ReinsNetworkGuard), so no simulator, QA server or account is involved. It is the required "Reins journeys" check.
-    name: Reins journeys
-    needs: swift-runner
-    if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
-    runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
-    timeout-minutes: 30
-    steps:
-      - name: Check out
-        id: checkout
-        timeout-minutes: 1
-        continue-on-error: true
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - name: Check out (second attempt)
-        if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/select-swift-toolchain
-      - name: Run the headless journeys
-        run: |
-          set -euo pipefail
-          started=$(date +%s)
-          swift test --disable-xctest --filter SpoonjoyReinsTests -Xswiftc -warnings-as-errors 2>&1 | tee "$RUNNER_TEMP/reins.log"
-          echo "Headless journeys took $(( $(date +%s) - started ))s (including the build)." >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^. Test run with' "$RUNNER_TEMP/reins.log" >> "$GITHUB_STEP_SUMMARY" || true
-          # A filter that matches nothing passes with no tests run, so the job counts them: at least one per journey file.
-          ran=$(grep -Eo 'Test run with [0-9]+ tests' "$RUNNER_TEMP/reins.log" | grep -Eo '[0-9]+' | tail -1)
-          test "${ran:-0}" -ge 23 || { echo "::error::Reins journeys ran ${ran:-0} tests, expected at least 23"; exit 1; }
-      - name: Drive spoonjoy-reins from the command line
-        run: |
-          set -euo pipefail
-          swift build -Xswiftc -warnings-as-errors --product spoonjoy-reins
-          reins="$(swift build --show-bin-path)/spoonjoy-reins"
-          # A journey that runs exits 0.
-          "$reins" ls 'do openRecipe {"id":"recipe_lemon_pantry_pasta"}' 'do startCooking' 'do nextStep' 'do goBack'
-          # A step the screen doesn't offer is refused: exit 2, with the valid steps named.
-          set +e
-          "$reins" 'do goBack' > "$RUNNER_TEMP/refused.txt"
-          status=$?
-          "$reins" 'do openRecipe {"id":"recipe_nope"}' >> "$RUNNER_TEMP/refused.txt"
-          invalid=$?
-          set -e
-          cat "$RUNNER_TEMP/refused.txt"
-          test "$status" -eq 2 || { echo "::error::goBack on the Kitchen exited $status, expected 2"; exit 1; }
-          test "$invalid" -eq 2 || { echo "::error::opening a recipe that isn't in the kitchen exited $invalid, expected 2"; exit 1; }
-
-  native-scenario-verifier:
-    name: Native scenario verifier
-    needs: swift-runner
-    if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
-    runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
-    timeout-minutes: 15 # 9 minutes at the slowest; a hung Mac holds the queue until this ends (#558)
     steps:
       - name: Check out
         id: checkout
@@ -297,20 +212,89 @@ jobs:
           ruby scripts/check-kitchen-recipe-surfaces.rb
           ruby scripts/check-cook-shopping-surfaces.rb
           ruby scripts/check-search-capture-settings-surfaces.rb
-      - name: Check journey house rules
-        run: swift run -Xswiftc -warnings-as-errors SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
       - name: Check that launch smoke can still use Ouro UI for Apple's simulator script
+        if: ${{ !cancelled() }}
         # Launch smoke is optional on a pull request, so a script that moved could merge and stop every build after it (#690).
         run: python3 -I .github/scripts/calm-new-simulator.py --check .build/checkouts/ouro-ui-apple/scripts
       - name: Generate AASA validation or blocker artifact
+        if: ${{ !cancelled() }}
         run: ruby scripts/validate-aasa.rb --artifact-root "$RUNNER_TEMP/aasa"
-      - name: Run native scenario verifier
+      - name: Build everything once
+        id: build
+        if: ${{ !cancelled() }}
+        # Coverage counters are updated atomically: tests run on parallel threads, and plain counters lose updates, so a
+        # covered branch can read 0 (#327, #266).
         run: |
           set -euo pipefail
-          test -x scripts/verify-native-scenarios.sh
-          scenario_log="$RUNNER_TEMP/native-scenario.log"
-          scripts/verify-native-scenarios.sh --stage final 2>&1 | tee "$scenario_log"
-          ruby scripts/fail-on-warning.rb --log "$scenario_log"
+          swift build --build-tests --enable-code-coverage -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all 2>&1 | tee "$RUNNER_TEMP/build.log"
+          ruby scripts/fail-on-warning.rb --log "$RUNNER_TEMP/build.log"
+          echo "SPOONJOY_BUILT=$(swift build --show-bin-path)" >> "$GITHUB_ENV"
+      - name: Run Swift tests with coverage and enforce 100% SpoonjoyCore coverage
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          coverage_log="$RUNNER_TEMP/swift-coverage.log"
+          # SpoonjoyReinsTests run in the next step, in a process of their own: their network guard is process-wide, so
+          # here it would also catch requests from unrelated tests running beside them.
+          swift test --skip-build --enable-code-coverage --disable-xctest --parallel --skip SpoonjoyReinsTests 2>&1 | tee "$coverage_log"
+          ruby scripts/fail-on-warning.rb --log "$coverage_log"
+          coverage_json="$(swift test --show-codecov-path)"
+          ruby scripts/enforce-swift-coverage.rb --coverage-json "$coverage_json" --minimum 100 --include 'Sources/SpoonjoyCore'
+      - name: Reins journeys
+        # The Journeys suite's behaviour, headless: Ouro Reins drives the shell over journey kitchens with every request
+        # refused (ReinsNetworkGuard), so no simulator, QA server or account is involved.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          swift test --skip-build --disable-xctest --filter SpoonjoyReinsTests 2>&1 | tee "$RUNNER_TEMP/reins.log"
+          grep -E '^. Test run with' "$RUNNER_TEMP/reins.log" >> "$GITHUB_STEP_SUMMARY" || true
+          # A filter that matches nothing passes with no tests run, so the job counts them: at least one per journey file.
+          ran=$(grep -Eo 'Test run with [0-9]+ tests' "$RUNNER_TEMP/reins.log" | grep -Eo '[0-9]+' | tail -1)
+          test "${ran:-0}" -ge 23 || { echo "::error::Reins journeys ran ${ran:-0} tests, expected at least 23"; exit 1; }
+      - name: Drive spoonjoy-reins from the command line
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          reins="$SPOONJOY_BUILT/spoonjoy-reins"
+          # A journey that runs exits 0.
+          "$reins" ls 'do openRecipe {"id":"recipe_lemon_pantry_pasta"}' 'do startCooking' 'do nextStep' 'do goBack'
+          # A step the screen doesn't offer is refused: exit 2, with the valid steps named.
+          set +e
+          "$reins" 'do goBack' > "$RUNNER_TEMP/refused.txt"
+          status=$?
+          "$reins" 'do openRecipe {"id":"recipe_nope"}' >> "$RUNNER_TEMP/refused.txt"
+          invalid=$?
+          set -e
+          cat "$RUNNER_TEMP/refused.txt"
+          test "$status" -eq 2 || { echo "::error::goBack on the Kitchen exited $status, expected 2"; exit 1; }
+          test "$invalid" -eq 2 || { echo "::error::opening a recipe that isn't in the kitchen exited $invalid, expected 2"; exit 1; }
+      - name: Check journey house rules
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: '"$SPOONJOY_BUILT/SpoonjoyJourneyRules" Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh'
+      - name: Native scenario verifier
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          SPOONJOY_SCENARIO_VERIFIER: ${{ env.SPOONJOY_BUILT }}/SpoonjoyScenarioVerifier
+        run: |
+          set -euo pipefail
+          scripts/verify-native-scenarios.sh --stage final 2>&1 | tee "$RUNNER_TEMP/native-scenario.log"
+          ruby scripts/fail-on-warning.rb --log "$RUNNER_TEMP/native-scenario.log"
+
+  # Main's branch protection still asks for these two by name, and counts a skipped job as passed. Their steps run in Swift
+  # tests, so once protection drops the names, delete both, here and in scripts/rerun-unplaced-mac-jobs.rb.
+  reins-journeys:
+    name: Reins journeys
+    if: false
+    runs-on: ubuntu-24.04
+    steps:
+      - run: exit 1
+
+  native-scenario-verifier:
+    name: Native scenario verifier
+    if: false
+    runs-on: ubuntu-24.04
+    steps:
+      - run: exit 1
 
   mac-runner:
     # Picks where App bundle runs (see the note at the top). It never skips: a skipped job skips every job downstream
@@ -354,7 +338,7 @@ jobs:
         run: ruby scripts/pick-mac-runner.rb
 
   swift-runner:
-    # Picks where the three Swift jobs run. It is apart from Mac runner because rerunning Mac runner, to pick again for a
+    # Picks where Swift tests runs. It is apart from Mac runner because rerunning Mac runner, to pick again for a
     # stuck App bundle, reruns every job that needs it (scripts/rerun-unplaced-mac-jobs.rb). It never skips either.
     name: Swift runner
     runs-on: ubuntu-24.04

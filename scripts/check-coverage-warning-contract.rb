@@ -213,8 +213,12 @@ def check_workflow_wiring
     record_failure("workflow must not combine coverage generation with --show-codecov-path")
   end
 
-  unless workflow.include?("swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors")
-    record_failure("workflow must run the warning-enforced SwiftPM coverage generator")
+  unless workflow.include?("swift build --build-tests --enable-code-coverage -Xswiftc -warnings-as-errors")
+    record_failure("workflow must build the package for coverage with warnings as errors")
+  end
+
+  unless workflow.include?("swift test --skip-build --enable-code-coverage --disable-xctest --parallel")
+    record_failure("workflow must run the SwiftPM coverage generator on that build")
   end
 
   unless workflow.include?("swift test --show-codecov-path")

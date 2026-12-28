@@ -2,7 +2,7 @@
 
 # Picks where Native's Mac jobs run: Ari's Mac (the self-hosted runner labelled spoonjoy-local-mac) when it is up and
 # not too busy, otherwise a hosted xcode-27 runner. GitHub's runs-on can't say "whichever is free", so the "Mac runner"
-# job decides for App bundle, and the "Swift runner" job for the rest. App bundle waits behind one run there, and a
+# job decides for App bundle, and the "Swift runner" job for Swift tests. App bundle waits behind one run there, and a
 # merge-queue run's behind two, so that a pull request's waiting build seldom sends the queue's to the hosted runners.
 # In the day to 2026-12-25 15:50Z no build here took over 10 minutes, and 8 sent to hosted runners because this Mac was
 # busy were never placed.
@@ -11,8 +11,8 @@
 # commit that merges. On 2026-12-27 pull requests took 12 of the 22 xcode-27 Macs GitHub gave this repository and
 # TestFlight got 3, so merged changes didn't reach testers (#739).
 #
-# Swift tests, Reins journeys and Native scenario verifier go there only from a merge-queue run, by App bundle's rule. On
-# 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle. The queue tests two
+# Swift tests goes there only from a merge-queue run, by App bundle's rule. On 2026-12-27 the queue stood still for 50
+# minutes waiting for Intel Macs while this Mac was idle. The queue tests two
 # entries at once so that the second one's small jobs wait for a Linux runner while this Mac works on the first: on
 # 2026-12-28 the Mac stood idle for up to 19 minutes at the start of each run (#811).
 #
@@ -146,13 +146,13 @@ module PickMacRunner
     nil
   end
 
-  # `swift` picks for the three Swift jobs instead of App bundle: only a merge-queue run's go there.
+  # `swift` picks for Swift tests instead of App bundle: only a merge-queue run's goes there.
   def main(env = ENV, out: $stdout, swift: false)
     event = env.fetch("GITHUB_EVENT_NAME", "")
     ref = env.fetch("GITHUB_REF", "")
-    jobs = swift ? "Swift jobs" : "App bundle"
+    job = swift ? "Swift tests" : "App bundle"
     if event == "push" && queue_tested?(env, out)
-      return answer("tested", "#{jobs}: skipped, because the merge queue already passed every required check on this commit.", env, out)
+      return answer("tested", "#{job}: skipped, because the merge queue already passed every required check on this commit.", env, out)
     end
 
     active = nil
@@ -174,7 +174,7 @@ module PickMacRunner
       return answer("queue", "App bundle: skipped, because the merge queue builds it before this merges (#{reason}).", env, out)
     end
 
-    answer(runner, "#{jobs}: #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}, #{reason}.", env, out)
+    answer(runner, "#{job}: #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}, #{reason}.", env, out)
   end
 
   def answer(mac, line, env, out)
