@@ -73,6 +73,10 @@ async function make({ rev, sets, id, out }) {
     const lacking = (set) => scenesFor(spec.sets[set]).filter((scene) => !existsSync(sceneFile(scenes, set, spec.sets[set], scene)));
     const framed = sets.filter((set) => spec.sets[set] && lacking(set).length === 0);
     const missing = sets.filter((set) => spec.sets[set] && lacking(set).length > 0);
+    // Store scenes doesn't photograph these, so running it again wouldn't bring them back.
+    const gone = missing.filter((set) => spec.sets[set].scenes_from)
+      .flatMap((set) => lacking(set).map((scene) => `${spec.sets[set].scenes_from}/${scene}.png`));
+    if (gone.length) throw new Error(`${rev.slice(0, 7)} has no ${gone.join(", ")}. Add it back to the repository.`);
     const frames = join(work, "frames");
     if (framed.length) {
       const renderer = join(source, "scripts/store-frames");

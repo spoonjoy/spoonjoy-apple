@@ -8,12 +8,12 @@ require_relative "changelog"
 # What the App Store workflow works out before it hands a platform to apple-distribution-kit's app-store action,
 # which then sends the newest build tagged on main (testflight/ios/<build>, testflight/mac/<build>).
 #
-# 1. Which build. A build TestFlight counted a crash on, or that a tester sent a crash report for, loses its tag in
-#    this clone, so the action sends the one before it. This is what is left of the TestFlight crash gate: iOS 1.2
-#    crashed on launch in App Review and on real phones while every simulator check was green (#355), and TestFlight
-#    had counted those crashes. The gate's 12-hour wait is gone, because it held every fix back half a day to cover a
-#    crash that Launch smoke now catches before the build is recorded. A build nobody has opened yet passes, as it did
-#    before.
+# 1. Which build. A build that is expired, that TestFlight counted a crash on, or that a tester sent a crash report
+#    for, loses its tag in this clone, so the action sends the one before it. The crash part is what is left of the
+#    TestFlight crash gate: iOS 1.2 crashed on launch in App Review and on real phones while every simulator check was
+#    green (#355), and TestFlight had counted those crashes. The gate's 12-hour wait is gone, because it held every fix
+#    back half a day to cover a crash that Launch smoke now catches before the build is recorded. A build nobody has
+#    opened yet passes, as it did before.
 # 2. What's New for that build: the tales in changes/ that were added or changed between the commit of the build
 #    live now and the commit of the build being sent, so an old tale never repeats, even before the workflow has
 #    retired it (changelog.rb retire). A whatsNew written in the listing since the live build wins, as it always has.
@@ -56,7 +56,7 @@ module AppStoreCandidate
     reasons
   end
 
-  # store answers live_build(platform) with the live build's number or nil, crash_reasons(platform, build),
+  # store answers live_build(platform) with the live build's number or nil, reasons_against(platform, build),
   # with_app_review?(platform) and rejected?(platform).
   # root is a whole clone that holds the testflight/ tags.
   # env holds the App Review secrets of SECRETS.
@@ -74,7 +74,7 @@ module AppStoreCandidate
     newer.slice!(same..).each { |build| git.call("tag", "--delete", "testflight/#{short}/#{build}") } if same
     chosen = nil
     newer.each_with_index do |build, index|
-      reasons = index < CHECKED ? store.crash_reasons(platform, build) : ["it is older than the #{CHECKED} newest builds, which all crashed"]
+      reasons = index < CHECKED ? store.reasons_against(platform, build) : ["it is older than the #{CHECKED} newest builds, none of which can be sent"]
       if reasons.empty?
         chosen = build
         break

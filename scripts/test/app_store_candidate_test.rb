@@ -29,7 +29,7 @@ class AppStoreCandidateTest < Minitest::Test
     def with_app_review?(platform) = @with_app_review.include?(platform)
     def rejected?(platform) = @rejected.include?(platform)
 
-    def crash_reasons(_platform, build)
+    def reasons_against(_platform, build)
       @asked << build
       @crashes.fetch(build, [])
     end
@@ -183,6 +183,16 @@ class AppStoreCandidateTest < Minitest::Test
     end
   end
 
+  def test_an_expired_build_is_left_out_because_the_action_would_send_an_older_one_with_its_listing
+    text, = run_script(crashes: 0, expired: "12")
+    assert_match(/Build 12 is not sent: build 12 is expired in TestFlight/, text)
+    assert_match(/build 11 is the newest fit/, text)
+  end
+
+  def test_a_live_build_that_expired_in_testflight_is_not_reported_as_crashing
+    assert_match(/^live_crashed=$/, run_script(crashes: 0, expired: "10").last)
+  end
+
   def test_the_demo_account_is_added_to_the_review_details_only_when_it_is_known
     secret = { "SPOONJOY_REVIEW_DEMO_USERNAME" => "cook", "SPOONJOY_REVIEW_DEMO_PASSWORD" => "apples", "APP_REVIEW_CONTACT_PHONE" => "" }
     review = AppStoreCandidate.plan(platform: "IOS", store: Store.new(live: "10"), root: @dir, env: secret).listing["review"]
@@ -261,7 +271,7 @@ class AppStoreCandidateTest < Minitest::Test
   end
 
   # crashes: what TestFlight counts on the live build 10; nil when App Store Connect can't say. Other builds have none.
-  def run_script(crashes:, mac_review: false, ios_rejected: false)
+  def run_script(crashes:, mac_review: false, ios_rejected: false, expired: nil)
     FileUtils.cp_r(File.expand_path("../../scripts", __dir__), @dir)
     listing = JSON.parse(File.read(File.join(@dir, AppStoreCandidate::LISTING))).merge("bundleId" => "app.example")
     File.write(File.join(@dir, AppStoreCandidate::LISTING), JSON.generate(listing))
@@ -274,7 +284,7 @@ class AppStoreCandidateTest < Minitest::Test
           return { "data" => [{ "id" => "1" }] } if path == "/v1/apps"
           if path == "/v1/builds"
             build = _query.fetch("filter[version]")
-            return { "data" => [{ "id" => build, "attributes" => { "version" => build } }] }
+            return { "data" => [{ "id" => build, "attributes" => { "version" => build, "expired" => build == #{expired.inspect} } }] }
           end
           return { "data" => { "attributes" => { "version" => path.split("/").last } } } if path.match?(%r{\\A/v1/builds/\\d+\\z})
           if path == "/v1/builds/10/metrics/betaBuildUsages"

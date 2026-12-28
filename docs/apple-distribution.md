@@ -8,7 +8,7 @@ is `distribution/apple-distribution.json`; it targets the primary iOS bundle ID
 Current scope:
 
 - iOS/TestFlight internal beta publishing through `ourostack/apple-distribution-kit`.
-- No public App Store submission from this branch.
+- App Store releases for iPhone, iPad and Mac, [from every green build](#every-green-build-reaches-the-app-store).
 - No Apple credentials in source.
 
 Validate the contract with:
@@ -337,7 +337,7 @@ The `publish-mac-app-store` job in `.github/workflows/testflight.yml` runs besid
 
 `open-mac-app.sh` passes when the app shows a window, stays open for 20 seconds and quits when asked. A build that doesn't is never uploaded, so it is never recorded for the App Store. The app it opens is a copy signed for that Mac alone, because macOS won't open an App Store build that didn't come from the App Store, so push, associated domains and Sign in with Apple are off in it. What a failed app was doing, or its crash report, is in the run's `mac-app-store-publish-artifacts` under `open-mac-app`. The script opens and ends apps, so try changes to it on a hosted Mac.
 
-The job never submits for review. Attach the build to the macOS App Store version and submit it from App Store Connect.
+The job itself sends nothing to App Review. The App Store workflow does that with the recorded build, [as for iPhone](#every-green-build-reaches-the-app-store).
 
 ## Feedback from testers
 

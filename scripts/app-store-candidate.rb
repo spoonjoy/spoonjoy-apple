@@ -67,9 +67,20 @@ class Store
     puts "::warning::#{platform}: could not read the live build's crashes: #{e.message}"
   end
 
+  # Why a build must not be sent. The action skips an expired build too, and would send an older one with its listing.
+  def reasons_against(platform, build)
+    return ["build #{build} is expired in TestFlight"] if find(platform, build)&.dig("attributes", "expired")
+
+    crash_reasons(platform, build)
+  end
+
+  def find(platform, build)
+    (@found ||= {})[[platform, build]] ||= @client.get("/v1/builds", "filter[app]" => app_id, "filter[version]" => build,
+                                                       "filter[preReleaseVersion.platform]" => platform, "limit" => 1)["data"].first
+  end
+
   def crash_reasons(platform, build)
-    found = @client.get("/v1/builds", "filter[app]" => app_id, "filter[version]" => build,
-                        "filter[preReleaseVersion.platform]" => platform, "limit" => 1)["data"].first
+    found = find(platform, build)
     return ["App Store Connect has no #{platform} build #{build}"] unless found
 
     AppStoreCandidate.crash_reasons(TestflightCrashGate::Reader.new(@client, app_id: app_id).facts(found.fetch("id")))
