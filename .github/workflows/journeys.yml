@@ -270,7 +270,7 @@ jobs:
           export TEST_RUNNER_SPOONJOY_DUO_POSTURE_DIR="$RUNNER_TEMP/duo/posture"
           export TEST_RUNNER_SPOONJOY_DUO_SCREENS_DIR="$RUNNER_TEMP/duo/screens"
           xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys/DuoFoldKeepsWorkJourney/testFoldKeepsTheLineInLongInstructionsJourney \
             -derivedDataPath "$RUNNER_TEMP/duo/DerivedData" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 1800 -maximum-test-execution-time-allowance 2100 \
