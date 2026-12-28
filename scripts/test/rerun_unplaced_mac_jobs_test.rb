@@ -718,7 +718,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     # Stopping a stuck queue run starts the next one, which must not end the sweep before the pull request is put back.
     refute job.dig("concurrency", "cancel-in-progress")
     wait = wf["jobs"].fetch("queue-wait")
-    assert_equal({ "group" => "rerun-unplaced-mac-jobs-queue-wait", "cancel-in-progress" => true }, wait["concurrency"], "only the newest queue run waits")
+    refute wait.key?("concurrency"), "the queue's second entry must not end the first one's wait"
     assert_operator wait["steps"].first["run"][/\Asleep (\d+)\z/, 1].to_i, :>, RerunUnplacedMacJobs::QUEUE_STUCK_MINUTES * 60
     assert_includes wait["steps"].last["run"], "gh workflow run rerun-unplaced-mac-jobs.yml"
     assert_equal "${{ vars.SPOONJOY_LOCAL_MAC }}", job["steps"].last.dig("env", "SPOONJOY_LOCAL_MAC"), "without it no Mac ever reads as idle"
