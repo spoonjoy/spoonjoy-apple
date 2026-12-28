@@ -1,0 +1,27 @@
+name: Swift tests for 725, 730 and 733 (throwaway probe)
+on:
+  push:
+    branches: [probe/swift-tests-733-3]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-swift-toolchain
+      - name: Swift tests and coverage
+        run: |
+          set -euo pipefail
+          swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests
+          ruby scripts/enforce-swift-coverage.rb --coverage-json "$(swift test --show-codecov-path)" --minimum 100 --include 'Sources/SpoonjoyCore'
+      - name: Reins journeys
+        if: ${{ !cancelled() }}
+        run: swift test --disable-xctest --filter SpoonjoyReinsTests -Xswiftc -warnings-as-errors
