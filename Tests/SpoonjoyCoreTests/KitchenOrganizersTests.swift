@@ -371,6 +371,27 @@ struct RecipeOrganizeSendTests {
         #expect(try await engine.refreshOrganizers(configuration: Self.configuration, accountID: "chef_ari", environment: .production) == nil)
         #expect(await KitchenOrganizers.cached(in: store.loadSnapshot().cachedRecords) == Fixture.kitchen)
     }
+
+    @Test("someone else signing in while the names are read keeps their own kitchen on this device")
+    func refreshAcrossASignIn() async throws {
+        let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue())
+        let engine = NativeSyncEngine(store: store, transport: SignInDuringRead(store: store))
+        #expect(try await engine.refreshOrganizers(configuration: Self.configuration, accountID: "chef_ari", environment: .production) == nil)
+        #expect(await store.loadSnapshot().accountID == "chef_bo")
+        #expect(await KitchenOrganizers.cached(in: store.loadSnapshot().cachedRecords) == nil)
+    }
+}
+
+/// Another person signs in from another window while the names are being read.
+private struct SignInDuringRead: NativeSyncTransport {
+    let store: any NativeSyncStore
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult { .success(cursor: nil, tombstones: []) }
+    func send(_: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult { .success(serverRevision: nil) }
+    func readOrganizers(knownVersion _: String?, configuration _: APIClientConfiguration) async throws -> KitchenOrganizersAnswer {
+        try await store.updateQueue(accountID: "chef_bo", environment: .production) { NativeQueueUpdate(queue: $0.queue) }
+        return .changed(KitchenOrganizersTests.kitchen)
+    }
 }
 
 private struct ServerWithoutOrganizers: NativeSyncTransport {
