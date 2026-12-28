@@ -405,7 +405,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
       out = File.join(dir, "out")
       _log, status = Open3.capture2e({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "EVENT_NAME" => "workflow_run", "RUN_HEAD_SHA" => SOURCE,
-                                       "SOURCE_SHA" => "", "ALLOW_ROLLBACK" => "", "ROLLBACK_REASON" => "", "ROLLBACK_NOTES" => "", "GITHUB_REPOSITORY" => "o/r",
+                                       "SOURCE_SHA" => "", "ALLOW_ROLLBACK" => "", "ROLLBACK_REASON" => "", "ROLLBACK_NOTES" => "", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => SOURCE,
                                        "GITHUB_OUTPUT" => out, "GITHUB_STEP_SUMMARY" => File.join(dir, "summary") }.merge(env), "bash", "-c", step.fetch("run"))
       [status.success?, File.exist?(out) ? File.read(out) : ""]
     end
