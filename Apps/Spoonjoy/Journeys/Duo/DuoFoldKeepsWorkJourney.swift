@@ -325,7 +325,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         XCTAssertLessThan(read, 0.7, "The instructions scrolled too far for the open Duo to reach. Screen: \(journey.screen)")
 
         try DuoHinge.set(.open)
-        open("Fold").assertComes(to: read, "After opening the Duo")
+        opened("Fold").assertComes(to: read, "After opening the Duo")
         try capture("fold-cookwords-2-opened")
 
         // Shut mid-cook, the cover is the kitchen timer until Show step.
@@ -336,9 +336,9 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
 
         // UI: read on with the Duo open, and the shut one follows.
         try DuoHinge.set(.open)
-        open("Fold").assertComes(to: read, "Opened a second time")
-        open("Fold").page.swipeUp(velocity: .slow)
-        let readOn = open("Fold").read
+        opened("Fold").assertComes(to: read, "Opened a second time")
+        opened("Fold").page.swipeUp(velocity: .slow)
+        let readOn = opened("Fold").read
         XCTAssertGreaterThan(readOn, read + 0.05, "The open Duo's instructions did not scroll. Screen: \(journey.screen)")
         try DuoHinge.set(.closed)
         journey.tap(JourneyID.cookCoverGlanceShowStep)
@@ -347,9 +347,9 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
 
         // UI: open again, still partway, the next step starts at its first words, and stays there when shut.
         try DuoHinge.set(.open)
-        open("Fold").assertComes(to: readOn, "Opened a third time")
+        opened("Fold").assertComes(to: readOn, "Opened a third time")
         journey.tap(JourneyID.cookSpreadNext)
-        open("Shape").assertComes(to: 0, "On the next step")
+        opened("Shape").assertComes(to: 0, "On the next step")
         try DuoHinge.set(.closed)
         journey.tap(JourneyID.cookCoverGlanceShowStep)
         shut("Shape").assertComes(to: 0, "After shutting the Duo on the next step")
