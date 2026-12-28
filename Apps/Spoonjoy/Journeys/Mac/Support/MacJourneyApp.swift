@@ -84,47 +84,31 @@ struct JourneyApp {
         click(element(JourneyID.passwordSignIn), "Sign In")
     }
 
-    /// The window SwiftUI opened at launch; its windows carry the scene's name.
+    /// SwiftUI numbers its windows in the order they open: "main-AppWindow-1" is the one from launch.
     var launchWindow: XCUIElement {
-        app.windows.matching(Self.isSwiftUIWindow).firstMatch
+        app.windows.matching(Self.isLaunchWindow).firstMatch
     }
 
-    /// The one New Window opened, which AppKit made (`SpoonjoyMacMainWindowCoordinator`), so it carries no scene name.
+    /// The one New Window opened.
     var secondWindow: XCUIElement {
-        app.windows.matching(NSCompoundPredicate(notPredicateWithSubpredicate: Self.isSwiftUIWindow)).firstMatch
+        app.windows.matching(NSCompoundPredicate(notPredicateWithSubpredicate: Self.isLaunchWindow)).firstMatch
     }
 
-    private static let isSwiftUIWindow = NSPredicate(format: "identifier CONTAINS %@", "AppWindow")
+    private static let isLaunchWindow = NSPredicate(format: "identifier ENDSWITH %@", "AppWindow-1")
 
-    /// New Window brings back a window that is on screen, so the first is put in the Dock for it to open a second.
+    /// Opens a second window over the first, which stays on its kitchen, and turns the second to Settings.
     func openSecondWindow() {
-        let first = launchWindow
-        waitFor(first, timeout: Self.interactionTimeout, "The launch window is missing.")
-        let title = first.title
-        XCTAssertFalse(title.isEmpty, "The launch window has no title to find it by in the Window menu.")
-        app.typeKey("m", modifierFlags: .command)
-        // New Window finds a window still on its way to the Dock, so let it get there.
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: first)
-        _ = XCTWaiter().wait(for: [gone], timeout: 5)
+        waitFor(launchWindow, timeout: Self.interactionTimeout, "The launch window is missing.")
         app.typeKey("n", modifierFlags: [.command, .shift])
         waitFor(secondWindow, timeout: Self.launchTimeout, "New Window opened no second window.")
         waitFor(element(JourneyID.kitchenRoot, in: secondWindow), timeout: Self.networkTimeout, "The second window does not show the kitchen.")
         click(secondWindow.staticTexts[JourneyMacCopy.settings].firstMatch, "Settings in the second window's sidebar")
         waitFor(element(JourneyID.settingsSignOut, in: secondWindow), timeout: Self.launchTimeout, "The second window's Settings has no Sign Out.")
-        bringForward(title)
-        waitFor(element(JourneyID.kitchenRoot, in: launchWindow), timeout: Self.launchTimeout, "The first window did not come back on its kitchen.")
-    }
-
-    /// Chooses a window by its title in the Window menu, which also takes it out of the Dock.
-    func bringForward(_ title: String) {
-        let menu = app.menuBars.menuBarItems[JourneyMacCopy.windowMenu]
-        click(menu, "The Window menu")
-        click(menu.menuItems[title].firstMatch, "“\(title)” in the Window menu")
+        XCTAssertTrue(element(JourneyID.kitchenRoot, in: launchWindow).exists, "Opening Settings in the second window moved the first off its kitchen.")
     }
 
     /// Signs out from the second window's Settings. That also opens the web's sign-out page in the browser.
     func signOutInSecondWindow() {
-        bringForward(secondWindow.title)
         click(element(JourneyID.settingsSignOut, in: secondWindow), "Sign Out")
         let confirm = app.buttons.matching(NSPredicate(
             format: "(label == %@ OR title == %@) AND identifier != %@",
@@ -145,8 +129,7 @@ struct JourneyApp {
     }
 }
 
-/// Copy only the Mac shows, for what carries no identifier: a sidebar row and a menu.
+/// Copy only the Mac shows, for what carries no identifier.
 enum JourneyMacCopy {
     static let settings = "Settings"
-    static let windowMenu = "Window"
 }

@@ -1247,7 +1247,6 @@ struct SettingsTokenConnectionTests {
             ".windowResizability(.contentMinSize)",
             "SpoonjoyMacMainWindowCoordinator.shared.scheduleLaunchWindowCheck()",
             "CommandGroup(replacing: .newItem)",
-            "appDelegate.showMainWindow()",
             "func applicationShouldHandleReopen",
             "showMainWindowIfNeeded()",
             "existingVisibleMainWindow()",

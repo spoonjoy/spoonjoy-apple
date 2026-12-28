@@ -25,7 +25,7 @@ struct SpoonjoyMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: SpoonjoyNewWindowCommands.windowID) {
             SpoonjoyMacWindowRoot()
                 .frame(minWidth: 900, minHeight: 620)
                 // A spoonjoy:// or spoonjoy.app link goes to the window already open. Without this, SwiftUI opens
@@ -37,12 +37,7 @@ struct SpoonjoyMacApp: App {
         .commands {
             SpoonjoyAddRecipeCommands()
             SpoonjoyGoBackCommands()
-            CommandGroup(after: .newItem) {
-                Button("New Window") {
-                    appDelegate.showMainWindow()
-                }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-            }
+            SpoonjoyNewWindowCommands()
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     NotificationCenter.default.post(name: .spoonjoyOpenSettings, object: nil)
@@ -78,6 +73,23 @@ private struct SpoonjoyAddRecipeCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(addRecipe == nil)
+        }
+    }
+}
+
+/// ⇧⌘N always opens another window, on the page the app was last on. A click on the Dock icon is different: it brings
+/// back a window that is already open (`SpoonjoyMacMainWindowCoordinator`).
+private struct SpoonjoyNewWindowCommands: Commands {
+    static let windowID = "main"
+
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("New Window") {
+                openWindow(id: Self.windowID)
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
         }
     }
 }
