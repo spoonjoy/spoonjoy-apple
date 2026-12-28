@@ -6519,6 +6519,51 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("an add on a stalled connection answers in seconds, and the next sync sends it once")
+    func liveStoreQueuesAndSyncsStalledShoppingAdd() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncData = try Self.sampleSyncData(
+                recipe: Self.sampleRecipe(id: "recipe_stalled_add", title: "Mint Pasta"),
+                shoppingItem: Self.sampleShoppingItem(id: "item_stalled_add", name: "salt")
+            )
+            let syncStore = InMemoryNativeSyncStore(
+                accountID: "chef_ari",
+                environment: .production,
+                checkpoint: nil,
+                queue: NativeMutationQueue()
+            )
+            let transport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: transport,
+                recipeEditorAPITransport: { _ in StalledAPITransport() }
+            )
+            await liveStore.bootstrap()
+            guard case .liveSynced(let content) = liveStore.bootstrapState, let shoppingList = content.shoppingList else {
+                Issue.record("Expected a synced shopping list before the add.")
+                return
+            }
+            let plan = try Self.shoppingViewModel(shoppingList, connectivity: .online).plan(.addItem(
+                name: "mint",
+                quantity: nil,
+                unit: nil,
+                categoryKey: nil,
+                iconKey: nil,
+                clientMutationID: "cm_stalled_add"
+            ))
+
+            #expect(try await liveStore.performShoppingMutation(plan) == .queuedForSync)
+            await liveStore.waitForSync()
+
+            #expect(await transport.sentClientMutationIDs() == ["cm_stalled_add"])
+            #expect(try await syncStore.loadQueue().mutations.isEmpty)
+        }
+    }
+
+    @MainActor
     @Test("live store retries shopping reconciliation without replaying a confirmed write")
     func liveStoreRetriesShoppingReconciliationWithoutReplayingConfirmedWrite() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
@@ -7576,6 +7621,18 @@ private actor ShoppingMutationAPITransportRecorder {
 
     func requests() -> [ShoppingMutationAPIRequest] {
         recordedRequests
+    }
+}
+
+/// A connection that never answers.
+private struct StalledAPITransport: SpoonjoyAPITransport {
+    func send<Value: Decodable & Equatable>(
+        _: APIRequestBuilder,
+        configuration _: APIClientConfiguration,
+        decode _: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        try await Task.sleep(for: .seconds(3_600))
+        throw NativeLiveStoreTestError.unexpectedRequest
     }
 }
 

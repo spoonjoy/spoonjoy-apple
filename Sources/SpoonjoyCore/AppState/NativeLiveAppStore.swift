@@ -1895,6 +1895,10 @@ public final class NativeLiveAppStore: ObservableObject {
         },
         recordFeedback: { [weak self] feedback in
             self?.shoppingMutationFeedback = feedback
+        },
+        requestSync: { [weak self] in
+            self?.queueVersion += 1
+            self?.requestSync()
         }
     )
 
