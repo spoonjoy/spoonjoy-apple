@@ -399,7 +399,9 @@ jobs:
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
     if: ${{ !cancelled() && !contains(fromJSON('["tested", "queue"]'), needs.mac-runner.outputs.mac) && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
-    timeout-minutes: 45 # 32 minutes once, on Ari's Mac at a load of 85 to 190
+    # On Ari's Mac, 13 queue runs on 2026-12-28 took 11 to 34 minutes, the last two the slowest. A build stopped here costs
+    # its pull request its place in the queue, and a hung Mac holds the queue until this ends.
+    timeout-minutes: ${{ needs.mac-runner.outputs.mac == 'local' && 75 || 45 }}
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
     # and the index store is only for editors. Warnings are errors in the project's own settings.
     env:
@@ -479,9 +481,12 @@ jobs:
             done
             echo "$scheme $resources: ${#fonts[@]} font and licence files"
           done
-      - name: Build the shipping Release configuration (unsigned)
-        # TestFlight ships Release, so Release-only code (#if !DEBUG paths, iOS 27 minimums) must compile before release day.
+      - name: Compile the Release configuration (unsigned, not optimised)
+        # TestFlight ships Release, so Release-only code (#if !DEBUG paths, iOS 27 minimums) must compile before it merges.
+        # Built as Debug is, file by file and not optimised, because this step was most of the job (#811). TestFlight's
+        # own builds are optimised, after the merge.
         run: |
+          BUILD_FLAGS="$BUILD_FLAGS SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=singlefile"
           set -euo pipefail
           ios_release_log="$RUNNER_TEMP/xcode-ios-release-build.log"
           macos_release_log="$RUNNER_TEMP/xcode-macos-release-build.log"

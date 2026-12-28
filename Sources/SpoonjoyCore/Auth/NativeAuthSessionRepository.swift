@@ -384,6 +384,14 @@ public actor NativeAuthSessionRepository {
         try await refreshCoordinator.sessionAfterRejecting(accessToken: rejectedAccessToken, at: now())
     }
 
+    /// Whether this account's session is on this device now, expired or not. False when the session can't be read.
+    public func isSignedIn(accountID: String) async -> Bool {
+        guard let session = try? await vault.loadSession(), session.accountID == accountID else {
+            return false
+        }
+        return serverBaseURL.map { !session.wasIssued(elsewhereThan: $0) } ?? true
+    }
+
     public func bindAccountID(_ accountID: String) async throws -> AuthSession {
         let session = try await validSession()
         let boundSession = try session.bindingAccountID(accountID)
