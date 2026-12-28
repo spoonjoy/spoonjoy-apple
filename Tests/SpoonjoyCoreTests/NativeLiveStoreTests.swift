@@ -9876,6 +9876,56 @@ extension NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("Sign Out in Settings outside the kitchen tells the server first, then stops the device", arguments: [false, true])
+    func signOutOutsideTheKitchenStopsTheDevice(expired: Bool) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let api = DeviceNotificationsAPI()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            try await device.turnOn(in: Self.phone(
+                directory: directory, vault: vault, syncStore: syncStore, api: api, deviceNotifications: device.notifications
+            ))
+            let down = APITransportError(kind: .apiError, requestID: "req_503", statusCode: 503, apiError: nil, retryDecision: .doNotRetry)
+            let store = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: ScriptedLiveStoreSyncTransport(bootstraps: [.failure(expired ? TokenRefreshError.sessionExpired : down)]),
+                recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) },
+                deviceNotifications: device.notifications
+            )
+            await store.bootstrap()
+            await store.deviceRenewal?.value
+            #expect(device.isAccepting)
+            if expired { await api.refuseNextRequest() }
+            await api.duringNextRequest {
+                #expect(await device.isAccepting)
+                #expect((try? await vault.loadSession()) != nil)
+            }
+
+            let settings = store.bootstrapState.settingsSurfaceViewModel
+            _ = try await store.performSettingsAction(try settings.actionPlanner.plan(.logout)) { _ in }
+
+            #expect(await api.requests == [Self.register, Self.revokeDevice])
+            #expect(!device.isAccepting)
+            #expect(device.timesStopped == 1)
+            #expect(try await vault.loadSession() == nil)
+            // The server heard only in the first case, so only that one forgets the setting.
+            let returned = try await Self.phone(
+                directory: directory,
+                vault: device.vault(Self.signedInVault(accountID: "chef_ari")),
+                syncStore: syncStore,
+                api: api,
+                deviceNotifications: device.notifications
+            )
+            await returned.deviceRenewal?.value
+            #expect(Self.notificationsAreOn(returned) == expired)
+            #expect(device.isAccepting == expired)
+        }
+    }
+
+    @MainActor
     @Test("a relaunch shows the kitchen saved on this device before the network answers")
     func relaunchShowsSavedKitchenBeforeTheNetwork() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
