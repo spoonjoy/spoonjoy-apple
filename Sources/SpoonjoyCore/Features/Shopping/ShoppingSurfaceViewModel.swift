@@ -491,7 +491,8 @@ public final class ShoppingMutationCoordinator {
     private func beforeTimeRunsOut<Value: Sendable>(
         _ request: @escaping @MainActor () async throws -> Value
     ) async throws -> Value {
-        try await withCheckedThrowingContinuation { continuation in
+        if entries.contains(where: \.isOutOfTime) { throw OutOfTime() }
+        return try await withCheckedThrowingContinuation { continuation in
             let answer = Answer(continuation)
             let task = Task { @MainActor in
                 do {
@@ -509,6 +510,14 @@ public final class ShoppingMutationCoordinator {
 
     private func fetchBeforeTimeRunsOut() async throws -> ShoppingListState {
         try await beforeTimeRunsOut { [fetchShoppingList] in try await fetchShoppingList() }
+    }
+
+    /// Takes the journal's first entry out, with the answer it gets if its time runs out, or already has, before the
+    /// list is read.
+    private func removeFirstEntry(whenLate: Result<ShoppingSurfaceMutationOutcome, Error>) {
+        let entry = entries.removeFirst()
+        entry.answer.whenLate = whenLate
+        if entry.isOutOfTime { entry.answer.give(whenLate) }
     }
 
     /// Moves the journal to the queue that survives the app closing, under the same ids, so the server applies each
@@ -574,23 +583,26 @@ public final class ShoppingMutationCoordinator {
             return
         }
         if let error = remoteError as? APITransportError, Self.isIndeterminate(error) {
-            await recoverIndeterminate(entry, error: error)
+            await recoverIndeterminate(entry)
             return
         }
         if let remoteError {
             await rejectDefinite(entry, error: remoteError)
             return
         }
-        entries.removeFirst()
-        entry.answer.whenLate = .success(.synced)
-        do {
-            let reconciled = try await fetchBeforeTimeRunsOut()
+        removeFirstEntry(whenLate: .success(.synced))
+        let reconciled = try? await fetchBeforeTimeRunsOut()
+        guard entry.scopeEpoch == scopeEpoch else {
+            entry.answer.give(.success(.synced))
+            return
+        }
+        if let reconciled {
             baselineShoppingList = reconciled
             settleReflectedRecoveries(in: reconciled)
             reprojectVisibleState()
             clearRetainedFailureResolved(by: plan)
             entry.answer.give(.success(.synced))
-        } catch {
+        } else {
             enqueueRecovery(plan, requiresReplay: false, feedback: ShoppingMutationFeedback(
                 identity: plan.identity,
                 state: .recovering,
@@ -694,12 +706,13 @@ public final class ShoppingMutationCoordinator {
     }
 
     private func rejectDefinite(_ entry: Entry, error: Error) async {
-        entries.removeFirst()
-        entry.answer.whenLate = .failure(error)
-        let hadLaterEntries = !entries.isEmpty
-        if hadLaterEntries, let reconciled = try? await fetchBeforeTimeRunsOut() {
-            baselineShoppingList = reconciled
+        removeFirstEntry(whenLate: .failure(error))
+        let reconciled = entries.isEmpty ? nil : try? await fetchBeforeTimeRunsOut()
+        guard entry.scopeEpoch == scopeEpoch else {
+            entry.answer.give(.failure(error))
+            return
         }
+        baselineShoppingList = reconciled ?? baselineShoppingList
         let rejectedLocalItemIDs = availabilityCreatedItemIDs(for: entry.plan)
         let dependentEntries = entries.filter { dependsOnRejectedItem($0.plan, rejectedLocalItemIDs: rejectedLocalItemIDs) }
         entries.removeAll { candidate in
@@ -718,10 +731,18 @@ public final class ShoppingMutationCoordinator {
         }
     }
 
-    private func recoverIndeterminate(_ entry: Entry, error: Error) async {
+    private func recoverIndeterminate(_ entry: Entry) async {
+        // The entry stays in the journal while the list is read: nobody knows yet whether the server has the change, so
+        // if time runs out it is saved like one that was never sent.
+        var reconciled: ShoppingListState?
+        do {
+            reconciled = try await fetchBeforeTimeRunsOut()
+        } catch is OutOfTime {
+            return
+        } catch {}
+        guard isCurrent(entry) else { return }
         entries.removeFirst()
-        entry.answer.whenLate = .success(.recovering)
-        if let reconciled = try? await fetchBeforeTimeRunsOut() {
+        if let reconciled {
             baselineShoppingList = reconciled
             if mutationIsReflected(entry.plan, in: reconciled) {
                 guard rebindDependentEntries(createdBy: entry.plan, in: reconciled) else {
