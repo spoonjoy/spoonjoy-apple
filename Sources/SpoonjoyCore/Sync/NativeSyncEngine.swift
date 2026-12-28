@@ -724,7 +724,9 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             environment = snapshot.environment
             checkpoint = snapshot.checkpoint
             queue = snapshot.queue
-            records = Dictionary(snapshot.cachedRecords.map { ($0.cacheKey, $0) }, uniquingKeysWith: { $1 })
+            for record in snapshot.cachedRecords {
+                records[record.cacheKey] = record
+            }
             tombstones = snapshot.tombstones
             parkedQueues = snapshot.parkedQueues
         } else {
