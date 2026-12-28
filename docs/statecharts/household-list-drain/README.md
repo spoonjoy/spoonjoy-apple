@@ -19,10 +19,11 @@ A [`/statechart`](https://github.com/cursor/plugins/tree/main/pstack/skills/stat
 - `SendingLocalIDs.cfg`: a check whose item is no longer waiting is sent under the id the item has on this device. `NoCheckOfAnUnnamedItem` breaks.
 - `RefusingUnasked.cfg`: reading that you were taken out refuses what waits for that household there and then. `RefusalIsTrue` breaks when the milk had arrived, so only the server's answer to the item itself refuses it.
 
-Three things are outside the model:
+Four things are outside the model:
 
 - A change made on the household's page is answered with the household too, and that answer can be overtaken the same way. `HouseholdSync.send` makes the same comparison before saving it (`changeOnPageDuringDrain`, `leaveDuringRename`).
 - A deleted list and being made view-only refuse the item as being taken out does (`deletedList`, `madeViewOnly`).
+- A refused check or removal leaves the queue at the next read, because the list as it is says all there is to say (`refusedCheck`). A refused item stays until you dismiss it.
 - The server knows a repeated request for 24 hours. An item sent again after that is judged as a new one: it can come back after someone took it off, or be refused though it had arrived (spoonjoy/spoonjoy-v2#1539).
 
 Run it with pstack's script (it installs TLC through mise, or takes `TLA2TOOLS` and `JAVA`), or with TLC itself:
