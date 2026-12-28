@@ -189,6 +189,12 @@ struct ChangeFailureTests {
 
         #expect(retries([clear("b")], unsaved) == [.recovery, .sameChange])
 
+        // Changes that couldn't be saved can be ones that name no item, and Retry still saves them.
+        let nameless = ShoppingMutationFeedback(identity: nil, state: .failed, title: "Feedback", message: "Why.", retryIntent: .persistAlreadyAppliedBatch(["a"]))
+        let general = try #require(ShoppingFailureNotice.notices(failures: [], feedback: nameless, isChanging: false).first)
+        #expect(general.itemID == nil)
+        #expect(general.retry == .recovery)
+
         // A change waiting on Retry holds up the ones that depend on it, so it is said while they are under way.
         #expect(retries([], unsaved, isChanging: true) == [.recovery])
         #expect(retries([], unconfirmed, isChanging: true) == [.recovery])
