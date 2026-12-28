@@ -675,7 +675,7 @@ public final class ShoppingMutationCoordinator {
         if !entries.isEmpty || ChangeFailure.isGone(error) {
             let reconciled = try? await fetchShoppingList()
             if endedBySignOut(entry) { return }
-            baselineShoppingList = reconciled ?? baselineShoppingList
+            if let reconciled { baselineShoppingList = reconciled }
         }
         refuse(entry.plan, error: error)
         entry.continuation.resume(throwing: error)
@@ -1240,7 +1240,6 @@ public final class ShoppingMutationCoordinator {
             updatedAt: deletedAt
         )
     }
-
 
     private static func isIndeterminate(_ error: APITransportError) -> Bool {
         if error.isCancelled { return true }
