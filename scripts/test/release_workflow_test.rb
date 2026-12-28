@@ -36,6 +36,16 @@ class ReleaseWorkflowTest < Minitest::Test
            "iPhone and Mac are sent separately, so their versions and states differ all the time"
   end
 
+  # Checkout tries a failed fetch again, but git waits for good on a server that says nothing, so a release could sit
+  # until its job's limit (#801). A called workflow doesn't get its caller's env, so each one sets this itself.
+  def test_a_release_checkout_gives_up_on_a_silent_server
+    called = workflow("testflight.yml").fetch("jobs").values.filter_map { |job| job["uses"] }.grep(%r{\A\./})
+    ["testflight.yml", "app-store.yml", *called.map { |uses| File.basename(uses) }].each do |name|
+      env = workflow(name).fetch("env", {})
+      assert_equal [1000, 30], env.values_at("GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME"), name
+    end
+  end
+
   # A rollback to a main commit from before the Mac App Store target (#154) has no Mac export options. Its dispatch
   # publishes iOS and skips the Mac upload with a notice instead of failing the run (#255).
   def test_mac_job_skips_a_source_without_a_mac_app_store_target
