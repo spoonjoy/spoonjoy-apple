@@ -371,11 +371,11 @@ class RerunUnplacedMacJobsTest < Minitest::Test
 
   # Sweeps the given runs, each with an App bundle that has waited for the local Mac since 2000 and the other `jobs`.
   # `entries` holds the queue entry's commit at each read of the pull request (nil: not in the queue), then keeps the last.
-  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false)
+  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false, labels: ["spoonjoy-local-mac"])
     calls = []
     entries = entries.dup
     runs = runs.map { |run| { "head_sha" => "sha#{run['id']}", "run_attempt" => 1, "path" => ".github/workflows/native.yml", "status" => "queued" }.merge(run) }
-    build = queued("App bundle", 0, labels: ["spoonjoy-local-mac"]).merge("started_at" => "2000-01-01T00:00:00Z")
+    build = queued("App bundle", 0, labels: labels).merge("started_at" => "2000-01-01T00:00:00Z")
     reads = Hash.new(0)
     fake = lambda do |*args, token: nil|
       calls << args
@@ -477,6 +477,32 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     out, calls, = sweep_local([QUEUED], comments: [marker] * 2)
     assert_includes out, "attempt 3 was the last"
     assert_empty cancels(calls)
+  end
+
+  # #747's queue run waited for GitHub's Macs from 20:35Z to 22:50Z on 2026-12-27 while Ari's Mac was idle (#739).
+  def test_the_sweep_moves_a_queue_run_github_has_not_placed_to_the_idle_local_mac
+    idle = { "QUEUE_TOKEN" => "app", "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i - 1300} loaded 61 351" }
+    _, calls, error = sweep_local([QUEUED], env: idle, labels: ["xcode-27"])
+    assert_nil error
+    assert_equal ["11"], cancels(calls)
+    assert_equal ["511"], requeues(calls)
+    assert_includes calls.find { |call| call.first(2) == %w[pr comment] }.last, "while Ari's Mac was idle"
+
+    ours = [{ "name" => "Swift tests", "status" => "in_progress", "labels" => ["spoonjoy-local-mac"] }]
+    { "offline" => { env: idle.merge("SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i - 1900} ready 61 5") },
+      "short of disk" => { env: idle.merge("SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} low-disk 9 5") },
+      "running a job of ours" => { env: idle, jobs: ours }, "just placed" => { env: idle, placed: true } }.each do |name, state|
+      _, calls, error = sweep_local([QUEUED], labels: ["xcode-27"], **state)
+      assert_nil error, name
+      assert_empty cancels(calls), name
+    end
+    _, calls, = sweep_local([MAIN], env: idle, labels: ["xcode-27"])
+    assert_empty cancels(calls), "main's run has no place in the queue to go back to"
+  end
+
+  def test_a_queue_run_gets_twenty_minutes_for_a_hosted_mac
+    jobs = [queued("App bundle", 21, labels: ["xcode-27"]), queued("Reins journeys", 19)]
+    assert_equal ["App bundle"], RerunUnplacedMacJobs.stuck_jobs(jobs, hosted_limit: RerunUnplacedMacJobs::QUEUE_STUCK_MINUTES, now: NOW).map { |j| j["name"] }
   end
 
   def test_the_sweep_leaves_a_build_that_just_got_a_mac
@@ -669,9 +695,13 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert on.key?("workflow_dispatch"), "a person can run the sweep at once"
     job = wf["jobs"].fetch("sweep")
     assert_match(/ubuntu/, job["runs-on"])
-    refute job.key?("if"), "every trigger sweeps, a finished Native run included"
+    assert_equal "github.event_name != 'merge_group'", job["if"], "every other trigger sweeps, a finished Native run included"
     assert_includes job["steps"].last["run"], "ruby scripts/rerun-unplaced-mac-jobs.rb --sweep"
+    assert on.key?("merge_group"), "a stalled queue finishes no Native run, so its own run starts the clock"
     assert_equal "rerun-unplaced-mac-jobs-sweep", job.dig("concurrency", "group"), "one sweep at a time"
+    # Stopping a stuck queue run starts the next one, which must not end the sweep before the pull request is put back.
+    refute job.dig("concurrency", "cancel-in-progress")
+    assert_includes wf.dig("jobs", "queue-wait", "steps").last["run"], "gh workflow run rerun-unplaced-mac-jobs.yml"
     assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
     assert_equal true, job["steps"].find { |step| step["id"] == "app-token" }["continue-on-error"], "the sweep does the rest without it"
     pick = native.find { |other| other["name"] == "App bundle" }
