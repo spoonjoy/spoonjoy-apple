@@ -21,6 +21,23 @@ struct HouseholdStoreTests {
         func pass(_ seconds: TimeInterval) { time.withLock { $0 += seconds } }
     }
 
+    /// The download that starts every sync, before anything waiting is sent.
+    fileprivate final class Downloads: Sendable {
+        private let state = Mutex<(count: Int, failure: APITransportError?)>((0, nil))
+        var count: Int { state.withLock { $0.count } }
+        func fail(_ kind: APITransportErrorKind?, statusCode: Int? = nil) {
+            state.withLock {
+                $0.failure = kind.map { APITransportError(kind: $0, requestID: nil, statusCode: statusCode, apiError: nil, retryDecision: .doNotRetry) }
+            }
+        }
+        func start() throws {
+            try state.withLock {
+                $0.count += 1
+                if let failure = $0.failure { throw failure }
+            }
+        }
+    }
+
     fileprivate struct App {
         /// The app opened again on the same device.
         let reopen: @MainActor @Sendable () -> NativeLiveAppStore
@@ -31,6 +48,7 @@ struct HouseholdStoreTests {
         /// Where the kitchen is saved.
         let kitchen: URL
         let clock: Clock
+        let downloads: Downloads
 
         @MainActor var households: Households? { store.bootstrapState.contentState.households }
         @MainActor var items: [String]? { households?.household(id: "home")?.lists.flatMap(\.items).map(\.text) }
@@ -49,9 +67,10 @@ struct HouseholdStoreTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeHouseholdServer()
         let clock = Clock()
+        let downloads = Downloads()
         let configuration = APIClientConfiguration.spoonjoyProduction
         let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
-        let engine = NativeSyncEngine(store: syncStore, transport: FakePlanSyncTransport(server: server), clock: { clock.now })
+        let engine = NativeSyncEngine(store: syncStore, transport: FakePlanSyncTransport(server: server, download: { try downloads.start() }), clock: { clock.now })
         let vault = InMemoryTokenVault()
         try await vault.saveClientID("client_live")
         let tokens = OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
@@ -74,7 +93,7 @@ struct HouseholdStoreTests {
             householdTransport: readsHouseholds ? transport : nil,
             now: { clock.now }
         )) }
-        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore, kitchen: directory.appendingPathComponent("cache.json"), clock: clock)
+        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore, kitchen: directory.appendingPathComponent("cache.json"), clock: clock, downloads: downloads)
         try await app.signIn("chef_ari")
         await server.start("home", role: "owner", items: ["eggs"])
         try await body(app)
@@ -362,6 +381,53 @@ struct HouseholdStoreTests {
             #expect(await app.server.items(in: "home") == ["eggs", "milk"])
             #expect(app.items == ["eggs", "milk"])
             #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+        }
+    }
+
+    @Test("after minutes without a connection, a change goes soon after the open list is read again", arguments: [true, false])
+    func connectionBack(readsFailedToo: Bool) async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            app.downloads.fail(.offline)
+            await app.server.setOnline(!readsFailedToo)
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            await app.store.waitForSync()
+            for seconds in [0.0, 5, 30, 300] {
+                app.clock.pass(seconds)
+                try? await app.store.refreshSharedLists()
+                await app.store.waitForSync()
+            }
+            #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.nextRetryAt) == [nil])
+
+            app.downloads.fail(nil)
+            await app.server.setOnline(true)
+            for seconds in [60.0, 10, 10] {
+                app.clock.pass(seconds)
+                try await app.store.refreshSharedLists()
+                await app.store.waitForSync()
+            }
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+        }
+    }
+
+    @Test("a sync the server answers with an error isn't asked for more often because the open list can be read")
+    func syncFailsAlone() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            app.downloads.fail(.apiError, statusCode: 500)
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            await app.store.waitForSync()
+            let before = app.downloads.count
+            // The seconds since the last try, and the syncs asked for by then.
+            for (seconds, syncs) in [(0.0, 0), (5, 1), (29, 1), (1, 2), (299, 2), (1, 3)] {
+                app.clock.pass(seconds)
+                try await app.store.refreshSharedLists()
+                await app.store.waitForSync()
+                #expect(app.downloads.count - before == syncs)
+            }
         }
     }
 
