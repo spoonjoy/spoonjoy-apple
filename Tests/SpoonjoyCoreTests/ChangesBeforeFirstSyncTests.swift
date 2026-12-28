@@ -706,8 +706,8 @@ struct ChangesBeforeFirstSyncTests {
 
         /// The milk waits for Retry when the list couldn't be read after it. The rest is saved to go out later.
         var outcome: ShoppingSurfaceMutationOutcome { [.made, .calledOff].contains(self) ? .recovering : .queuedForSync }
-        /// Only milk the server is known to have isn't asked for again.
-        var sentLater: Set<String> { self == .made ? ["chef_ari: cm_soap"] : ["chef_ari: cm_milk", "chef_ari: cm_soap"] }
+        /// In the order they were made. Only milk the server is known to have isn't asked for again.
+        var sentLater: [String] { self == .made ? ["chef_ari: cm_soap"] : ["chef_ari: cm_milk", "chef_ari: cm_soap"] }
     }
 
     /// Ari adds milk, then soap. `leaving` begins while the server has the milk, and both changes end before Ari has left.
@@ -728,10 +728,9 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent.isEmpty)
     }
 
-    private static func expectSentOnce(_ phone: Phone, _ expected: Set<String>) async throws {
+    private static func expectSentOnce(_ phone: Phone, _ expected: [String]) async throws {
         try await Waiting.wait(for: "the changes kept for Ari to go out") { await phone.server.sent.count >= expected.count }
-        let sent = await phone.server.sent
-        #expect(Set(sent) == expected && sent.count == expected.count)
+        #expect(await phone.server.sent == expected)
         #expect(await phone.server.made.sorted() == ["chef_ari: cm_milk", "chef_ari: cm_soap"])
         #expect(await phone.server.clashes.isEmpty)
     }

@@ -735,6 +735,54 @@ struct ShoppingMutationCoordinatorTests {
         #expect(feedback == nil)
     }
 
+    /// What keeps Clear All from being sent.
+    enum ClearFinds: CaseIterable, Sendable {
+        case noSession, noConnection, alreadyOffline
+    }
+
+    @MainActor
+    @Test("an add with no answer is saved ahead of the Clear All made after it, so it can't come back", arguments: ClearFinds.allCases, [false, true])
+    func lostAddIsSavedBeforeTheClear(clearFinds: ClearFinds, failsToSaveFirst: Bool) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var writes = 0
+        var attempts: [[String]] = []
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { batch in
+                attempts.append(batch.map(\.clientMutationID))
+                if failsToSaveFirst, attempts.count == 1 { throw ShoppingMutationCoordinatorTestError.persistenceFailed }
+            },
+            executeRemote: { _ in
+                writes += 1
+                if writes == 1 { throw Self.cancelled }
+                if clearFinds == .noSession { throw TokenRefreshError.missingSession }
+                throw Self.offline
+            },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 }
+        )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
+        #expect(try await coordinator.submit(addPlan("mint", to: baseline)) == .recovering)
+        let clear = try viewModel(visible, connectivity: clearFinds == .alreadyOffline ? .offline : .online)
+            .plan(.clearAll(clientMutationID: "cm_clear", confirmation: .confirmed))
+        if failsToSaveFirst {
+            await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await coordinator.submit(clear) }
+            #expect(feedback?.retryIntent == .persistAlreadyAppliedBatch(["cm_mint", "cm_clear"]))
+            #expect(try await coordinator.retryCurrentRecovery() == .queuedForSync)
+        } else {
+            #expect(try await coordinator.submit(clear) == .queuedForSync)
+        }
+        #expect(attempts == Array(repeating: ["cm_mint", "cm_clear"], count: failsToSaveFirst ? 2 : 1))
+        #expect(writes == (clearFinds == .alreadyOffline ? 1 : 2))
+        #expect(visible.activeItems.isEmpty)
+        #expect(feedback == nil)
+        // The queue has both now, so neither is handed over again.
+        #expect(coordinator.resetScope().isEmpty)
+    }
+
     @MainActor
     @Test("a change to try again stays when its sign-in is refused, as the server never turned it down")
     func refusedSignInKeepsTheRetry() async throws {
@@ -2682,7 +2730,7 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
-    @Test("a retry refused while other changes are saved ends only the change that waited on it", arguments: [false, true])
+    @Test("a retry refused while it is saved with other changes ends only the change that waited on it", arguments: [false, true])
     func refusedRetryDuringSave(plannedOffline: Bool) async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
         let signedIn = SignedInCoordinator()
@@ -2717,7 +2765,7 @@ struct ShoppingMutationCoordinatorTests {
         let mint = Task { try await coordinator.submit(checkMint) }
         #expect(try await lemons.value == .queuedForSync)
         await #expect(throws: ShoppingMutationCoordinatorError.dependencyRejected(checkMint.identity)) { try await mint.value }
-        #expect(saved == ["cm_lemons"])
+        #expect(saved == ["cm_mint", "cm_lemons", "cm_check_mint"])
         #expect(visible.item(id: "item_lemons")?.isEffectivelyChecked == true)
         #expect(visible.item(id: "item_local_cm_mint") == nil)
     }
@@ -2813,11 +2861,12 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyAppliedBatch: { saved += $0.map(\.clientMutationID) },
             executeRemote: { _ in
                 writes += 1
-                if writes == 1 { throw Self.cancelled }
+                if writes == 1 { return }
                 for _ in 0..<20 { await Task.yield() }
                 throw Self.offline
             },
-            fetchShoppingList: { baseline },
+            // The mint was added, but not under which ID.
+            fetchShoppingList: { throw ShoppingMutationCoordinatorTestError.readFailed },
             recordShoppingList: { visible = $0 }
         )
         let limit = endLongWaits(in: coordinator)
