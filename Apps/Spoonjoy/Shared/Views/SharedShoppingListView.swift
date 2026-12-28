@@ -25,6 +25,8 @@ struct SharedShoppingListView: View {
     @FocusState private var isDraftFocused: Bool
     /// The checked items Clear asks about, while it asks.
     @State private var clearing: [Household.Item]?
+    /// Counts confirmed Clears, so each one plays its warning.
+    @State private var clearedCount = 0
     @State private var couldNotSave = false
     /// Changes being sent now. The page speaks of waiting only once a try didn't get through, so rows don't jump at each tap.
     @State private var sendingCount = 0
@@ -73,6 +75,7 @@ struct SharedShoppingListView: View {
         .paperTopEdge()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .animation(reduceMotion ? nil : .default, value: list.items)
+        .kitchenHaptic(.destructiveConfirm, trigger: clearedCount)
         .reloadsOnPull { await refresh() }
         .task(id: asksForChanges) {
             guard asksForChanges else {
@@ -231,11 +234,12 @@ struct SharedShoppingListView: View {
         if let clearing {
             OuroBanner(clearing.count == 1 ? "Take 1 checked item off for everyone?" : "Take \(clearing.count) checked items off for everyone?", icon: .none) {
                 HStack(spacing: 12) {
-                    Button("Clear") {
+                    Button("Clear", role: .destructive) {
+                        clearedCount += 1
                         change(list.clearing(clearing, clientMutationID: Self.newID(), createdAt: Self.now))
                         ask(nil)
                     }
-                    .buttonStyle(.ouro(.solid, size: .sm))
+                    .buttonStyle(.ouro(.solid, tone: .destructive, size: .sm))
                     .accessibilityIdentifier("shopping.shared.clear.confirm")
                     Button("Keep") { ask(nil) }
                         .buttonStyle(.ouro(.outline, tone: .secondary, size: .sm))
