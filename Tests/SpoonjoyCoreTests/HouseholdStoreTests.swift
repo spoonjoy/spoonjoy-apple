@@ -123,7 +123,7 @@ struct HouseholdStoreTests {
             app.store.requestSync()
             await app.store.waitForSync()
             await app.store.waitForSync()
-            let gone = "You're no longer in that household, so this wasn't added."
+            let gone = "You're no longer in that household."
             #expect(app.households?.all.isEmpty == true)
             #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.refusal) == [gone])
             #expect(app.store.bootstrapState.contentState.syncConflicts.map(\.message) == [gone])

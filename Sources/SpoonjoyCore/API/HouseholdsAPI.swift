@@ -77,7 +77,7 @@ public enum HouseholdChange: Equatable, Sendable {
         }
     }
 
-    func request(clientMutationID: String) throws -> APIRequestBuilder {
+    public func request(clientMutationID: String) throws -> APIRequestBuilder {
         switch self {
         case .start(let name):
             try write(.post, [], ["name": name], clientMutationID)
