@@ -181,6 +181,27 @@ struct MealPlanStoreTests {
         }
     }
 
+    @Test("a meal planned while a sync runs, before the plan was ever read, waits for the plan to be read too")
+    func addDuringSyncBeforeFirstRead() async throws {
+        try await Self.withStore { store, server, transport in
+            await server.planAgain("old", recipe: "recipe_lemon", scaleFactor: 1, on: Self.today.text)
+            await server.setOnline(false)
+            await Self.sync(store)
+            await server.holdReads()
+            await server.setOnline(true)
+            let meal = Self.add("cm_add")
+            await transport.beforeNextAnswer { try await store.queueMutation(meal) }
+            await store.bootstrap()
+            await server.waitForHeldRead()
+            #expect(await server.bodies["cm_add"] == nil)
+
+            await server.answerReads()
+            await store.waitForSyncAndMealPlan()
+            #expect(await server.ids() == ["entry_cm_add", "old"])
+            #expect(Self.plan(store)?.entries.map(\.id).sorted() == ["entry_cm_add", "old"])
+        }
+    }
+
     @Test("while the server is slow to read the plan, every other change is still sent, and so are the next ones")
     func slowPlanReadHoldsUpNothing() async throws {
         let clear = { (id: String) in NativeQueuedMutation.shoppingClearCompleted(clientMutationID: id, createdAt: Self.createdAt) }
@@ -305,19 +326,46 @@ struct MealPlanStoreTests {
             #expect(await server.ids().isEmpty)
         }
     }
+
+    @Test("a meal planned on a server that turns out to have no planner can be taken off")
+    func removingWithoutPlanner() async throws {
+        try await Self.withStore { store, server, _ in
+            await server.setOnline(false)
+            await Self.sync(store)
+            try await store.queueMutation(Self.add("cm_add"))
+            await server.dropPlanner()
+            await server.setOnline(true)
+            await Self.sync(store)
+            let local = NativeQueuedMutation.localPlanEntryID(addedBy: "cm_add")
+            #expect(Self.plan(store)?.entry(id: local) != nil)
+
+            try await store.removeFromMealPlan(entryID: local, clientMutationID: "cm_remove")
+            #expect(Self.plan(store)?.entry(id: local) == nil)
+            #expect(store.bootstrapState.contentState.queuedMutations.isEmpty)
+        }
+    }
 }
 
 /// `FakePlanSyncTransport`, counting the account syncs.
 private actor CountingBootstraps: NativeSyncTransport {
     private(set) var count = 0
+    private var beforeAnswer: (@Sendable () async throws -> Void)?
     private let transport: FakePlanSyncTransport
 
     init(server: FakePlanServer) {
         transport = FakePlanSyncTransport(server: server)
     }
 
+    /// Does this once, while the next account sync waits for its answer.
+    func beforeNextAnswer(_ action: @escaping @Sendable () async throws -> Void) {
+        beforeAnswer = action
+    }
+
     func bootstrap(request: APIRequest, configuration: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
         count += 1
+        let action = beforeAnswer
+        beforeAnswer = nil
+        try await action?()
         return try await transport.bootstrap(request: request, configuration: configuration)
     }
 

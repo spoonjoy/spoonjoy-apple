@@ -22,8 +22,8 @@ enum NativeSyncDrainTurns {
         var nextWaiterID: UInt64 = 0
         /// A store has an entry while a pass holds its turn; the entry lists the passes waiting, first come first served.
         var waitersByStore: [ObjectIdentifier: [Waiter]] = [:]
-        /// How many turns each store has given.
-        var givenByStore: [ObjectIdentifier: Int] = [:]
+        /// How many drains each store has had.
+        var drainsByStore: [ObjectIdentifier: Int] = [:]
     }
 
     private enum Arrival {
@@ -47,10 +47,15 @@ enum NativeSyncDrainTurns {
         turns.withLock { $0.waitersByStore[ObjectIdentifier(store)]?.count ?? 0 }
     }
 
-    /// How many turns `store` has given so far, or nil before the first. A pass that sees the count go up by one between
-    /// two of its own turns knows nobody else had one in between.
-    static func givenCount(on store: any NativeSyncStore) -> Int? {
-        turns.withLock { $0.givenByStore[ObjectIdentifier(store)] }
+    /// How many drains `store` has had so far. A pass that sees the same count in two of its own turns knows no drain ran
+    /// in between.
+    static func drainCount(on store: any NativeSyncStore) -> Int {
+        turns.withLock { $0.drainsByStore[ObjectIdentifier(store), default: 0] }
+    }
+
+    /// Counts the pass that has `store`'s turn as a drain.
+    static func countDrain(on store: any NativeSyncStore) {
+        turns.withLock { $0.drainsByStore[ObjectIdentifier(store), default: 0] += 1 }
     }
 
     /// Waits for `store`'s turn. Every successful `take` is followed by exactly one `hand`, on every path out.
@@ -69,7 +74,6 @@ enum NativeSyncDrainTurns {
                     }
                     guard turns.waitersByStore[key] != nil else {
                         turns.waitersByStore[key] = []
-                        turns.givenByStore[key, default: 0] += 1
                         return .go
                     }
                     turns.waitersByStore[key]?.append(Waiter(id: id, continuation: continuation))
@@ -105,7 +109,6 @@ enum NativeSyncDrainTurns {
             }
             let next = waiters.removeFirst()
             turns.waitersByStore[key] = waiters
-            turns.givenByStore[key]? += 1
             return next.continuation
         }
         next?.resume()
