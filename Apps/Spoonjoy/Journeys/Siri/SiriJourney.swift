@@ -187,7 +187,7 @@ final class SiriJourney: JourneyTestCase {
 
         var isEmpty: Bool { entries == "empty" && recipes.isEmpty && items.isEmpty }
 
-        func holds(_ title: String, _ item: String) -> Bool {
+        fileprivate func holds(_ title: String, _ item: String) -> Bool {
             entries.localizedCaseInsensitiveContains(title) && entries.localizedCaseInsensitiveContains(item)
                 && !recipes.isEmpty && !items.isEmpty
         }
