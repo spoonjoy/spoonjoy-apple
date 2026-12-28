@@ -35,6 +35,8 @@ struct SpoonjoyRootView: View {
 #if os(macOS)
     /// This window's own last page worth reopening on, which New Window opens when this window is in front.
     @State private var lastSavedPage = AppRoute.kitchen
+    @State private var macWindowID = UUID()
+    @Environment(\.appearsActive) private var appearsActive
 #endif
 #if os(iOS)
     /// The system's name for this window, which outlives the app being killed; nil until the window is up.
@@ -241,8 +243,15 @@ struct SpoonjoyRootView: View {
                 openSettings: { navigation.navigate(to: .settings) },
                 rememberPage: { rememberWindowPage(lastSavedPage) }
             ))
-            // The app menu's Settings… item (⌘,) when no window has the focus, such as with About Spoonjoy in front.
+            .onChange(of: appearsActive, initial: true) { _, active in
+                if active {
+                    SpoonjoyMacWindowActions.lastActiveWindowID = macWindowID
+                }
+            }
+            // The app menu's Settings… item (⌘,) when no window has the focus, such as with About Spoonjoy in front:
+            // only the window last in front turns.
             .onReceive(NotificationCenter.default.publisher(for: .spoonjoyOpenSettings)) { _ in
+                guard SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID else { return }
                 navigation.navigate(to: .settings)
             }
             // `initial`, because a window opened later finds the kitchen already loaded.
@@ -1622,6 +1631,8 @@ extension Notification.Name {
 
 /// What the Mac's menus ask of the window in front.
 struct SpoonjoyMacWindowActions {
+    @MainActor static var lastActiveWindowID: UUID?
+
     let openSettings: @MainActor () -> Void
     /// Makes this window's page the app's last page, which a new window opens on.
     let rememberPage: @MainActor () -> Void

@@ -39,7 +39,7 @@ final class MacWindowsJourney: JourneyTestCase {
         journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
 
         journey.openSecondWindow()
-        journey.click(journey.secondWindow.staticTexts[JourneyMacCopy.shopping].firstMatch, "Shopping in the second window's sidebar")
+        journey.click(journey.secondWindow.staticTexts[JourneyMacCopy.shoppingList].firstMatch, "Shopping in the second window's sidebar")
         XCTAssertTrue(
             journey.element(JourneyID.kitchenRoot, in: journey.secondWindow).waitForNonExistence(timeout: JourneyApp.interactionTimeout),
             "The second window did not leave its kitchen for Shopping."

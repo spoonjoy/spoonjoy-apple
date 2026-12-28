@@ -137,5 +137,5 @@ struct JourneyApp {
 
 /// Copy only the Mac shows, for what carries no identifier.
 enum JourneyMacCopy {
-    static let shopping = "Shopping"
+    static let shoppingList = "Shopping List"
 }
