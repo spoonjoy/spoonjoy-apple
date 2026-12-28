@@ -399,6 +399,8 @@ public final class ShoppingMutationCoordinator {
         }
     }
 
+    /// Forgets every change still waiting, as they are one person's and someone else may be next. Whatever is still under
+    /// way must check `scopeEpoch` after each wait, so that it neither goes on nor puts anything back.
     public func resetScope() {
         scopeEpoch &+= 1
         drainTask?.cancel()
@@ -472,12 +474,14 @@ public final class ShoppingMutationCoordinator {
         entries.removeFirst()
         do {
             let reconciled = try await fetchShoppingList()
+            guard entry.scopeEpoch == scopeEpoch else { return entry.continuation.resume(throwing: CancellationError()) }
             baselineShoppingList = reconciled
             settleReflectedRecoveries(in: reconciled)
             reprojectVisibleState()
             clearRetainedFailureResolved(by: plan)
             entry.continuation.resume(returning: .synced)
         } catch {
+            guard entry.scopeEpoch == scopeEpoch else { return entry.continuation.resume(throwing: CancellationError()) }
             enqueueRecovery(plan, requiresReplay: false, feedback: ShoppingMutationFeedback(
                 identity: plan.identity,
                 state: .recovering,
@@ -492,7 +496,9 @@ public final class ShoppingMutationCoordinator {
     public func retryPendingPersistence() async throws -> ShoppingSurfaceMutationOutcome {
         guard !pendingPersistenceBatch.isEmpty else { return .synced }
         let batch = pendingPersistenceBatch
+        let epoch = scopeEpoch
         try await persistAlreadyAppliedBatch(batch)
+        guard epoch == scopeEpoch else { throw CancellationError() }
         pendingPersistenceBatch = []
         clearRetainedFeedback(matching: pendingPersistenceIdentity)
         pendingPersistenceIdentity = nil
@@ -505,7 +511,10 @@ public final class ShoppingMutationCoordinator {
         }
         guard let pendingRecovery = pendingRecoveries.first else { return .synced }
         let plan = pendingRecovery.plan
-        if let preflight = try? await fetchShoppingList() {
+        let epoch = scopeEpoch
+        let preflight = try? await fetchShoppingList()
+        guard epoch == scopeEpoch else { throw CancellationError() }
+        if let preflight {
             baselineShoppingList = preflight
             settleReflectedRecoveries(in: preflight)
             if !pendingRecoveries.contains(where: { $0.plan.identity == plan.identity }) {
@@ -518,6 +527,7 @@ public final class ShoppingMutationCoordinator {
         }
         if pendingRecovery.requiresReplay, let request = plan.remoteRequestBuilder {
             try await executeRemote(request)
+            guard epoch == scopeEpoch else { throw CancellationError() }
             pendingRecoveries[0].requiresReplay = false
             pendingRecoveries[0].feedback = ShoppingMutationFeedback(
                 identity: plan.identity,
@@ -527,6 +537,7 @@ public final class ShoppingMutationCoordinator {
             )
         }
         let reconciled = try await fetchShoppingList()
+        guard epoch == scopeEpoch else { throw CancellationError() }
         guard mutationIsReflected(plan, in: reconciled) else {
             baselineShoppingList = reconciled
             reprojectVisibleState()
@@ -553,13 +564,17 @@ public final class ShoppingMutationCoordinator {
 
     private func persist(batch: [NativeQueuedMutation], entryCount: Int) async {
         let persistedEntries = Array(entries.prefix(entryCount))
+        let epoch = scopeEpoch
         do {
             try await persistAlreadyAppliedBatch(batch)
+            // A reset has already ended these entries.
+            guard epoch == scopeEpoch else { return }
             entries.removeFirst(entryCount)
             baselineShoppingList = projectedState(from: baselineShoppingList, applying: persistedEntries.map(\.plan))
             reprojectVisibleState()
             persistedEntries.forEach { $0.continuation.resume(returning: .queuedForSync) }
         } catch {
+            guard epoch == scopeEpoch else { return }
             pendingPersistenceBatch = batch
             pendingPersistenceIdentity = persistedEntries.first?.plan.identity
             entries.removeFirst(entryCount)
@@ -578,8 +593,10 @@ public final class ShoppingMutationCoordinator {
     private func rejectDefinite(_ entry: Entry, error: Error) async {
         entries.removeFirst()
         let hadLaterEntries = !entries.isEmpty
-        if hadLaterEntries, let reconciled = try? await fetchShoppingList() {
-            baselineShoppingList = reconciled
+        if hadLaterEntries {
+            let reconciled = try? await fetchShoppingList()
+            guard entry.scopeEpoch == scopeEpoch else { return entry.continuation.resume(throwing: error) }
+            baselineShoppingList = reconciled ?? baselineShoppingList
         }
         let rejectedLocalItemIDs = availabilityCreatedItemIDs(for: entry.plan)
         let dependentEntries = entries.filter { dependsOnRejectedItem($0.plan, rejectedLocalItemIDs: rejectedLocalItemIDs) }
@@ -601,7 +618,9 @@ public final class ShoppingMutationCoordinator {
 
     private func recoverIndeterminate(_ entry: Entry, error: Error) async {
         entries.removeFirst()
-        if let reconciled = try? await fetchShoppingList() {
+        let reconciled = try? await fetchShoppingList()
+        guard entry.scopeEpoch == scopeEpoch else { return entry.continuation.resume(throwing: CancellationError()) }
+        if let reconciled {
             baselineShoppingList = reconciled
             if mutationIsReflected(entry.plan, in: reconciled) {
                 guard rebindDependentEntries(createdBy: entry.plan, in: reconciled) else {
