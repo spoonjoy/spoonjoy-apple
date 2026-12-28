@@ -76,7 +76,8 @@ struct NativeIntentOutcomeTests {
         // These two may have a change waiting from before to send instead, so they say what came of either.
         for name in ["PlanRecipeIntent", "ShopForWeekIntent"] {
             let body = try #require(bodies[name])
-            #expect(body.contains("try await SpoonjoyIntentOutcome.sent(step, savedAt: createdAt)"), "\(name) queues and sends through the shared store")
+            #expect(body.contains("SpoonjoyIntentStateWriter().changeMealPlan(plan, on: day)"), "\(name) queues through the shared store")
+            #expect(body.contains("try await SpoonjoyIntentOutcome.sent(step)"), "\(name) syncs what it queued")
             #expect(body.contains("wasWaiting: sent.wasWaiting, sync: sent.sync"), "\(name) says what came of it")
             #expect(body.contains("try SpoonjoyIntentOutcome.failed(error)"), "\(name) answers a failure with a dialog")
         }
