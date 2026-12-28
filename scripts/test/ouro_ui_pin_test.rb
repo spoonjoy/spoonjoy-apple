@@ -152,7 +152,7 @@ class OuroUIPinTest < Minitest::Test
     pages = workflow("feel-each-build.yml").dig("jobs", "pages")
     assert_equal "ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main", pages.fetch("uses")
     assert_equal "${{ needs.build.outputs.kit }}", pages.dig("with", "tooling-ref")
-    assert_equal true, pages.dig("with", "pages-only"), "it never fails the run"
+    assert_equal true, pages.dig("with", "pages-only"), "a page that won't save would fail the run"
     assert_equal({ "contents" => "read", "actions" => "read", "issues" => "write" }, pages.fetch("permissions"))
     refute pages.key?("secrets")
   end
