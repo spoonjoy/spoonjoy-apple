@@ -643,6 +643,42 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
+    @Test("a retry whose change was settled while it was sent again leaves the others alone", arguments: [false, true])
+    func retryOfASettledChange(anotherWaits: Bool) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate()
+        var server = baseline
+        var sentAgain: Int?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in
+                guard let sent = sentAgain else {
+                    throw APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+                }
+                sentAgain = sent + 1
+                if sent == 0 { try await gate.wait() }
+            },
+            fetchShoppingList: { server },
+            recordShoppingList: { _ in }
+        )
+        let mint = try viewModel(baseline).plan(.addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_settled"))
+        #expect(try await coordinator.submit(mint) == .recovering)
+        if anotherWaits {
+            let basil = try viewModel(baseline).plan(.addItem(name: "basil", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_waits"))
+            #expect(try await coordinator.submit(basil) == .recovering)
+        }
+        sentAgain = 0
+        let first = Task { try await coordinator.retryCurrentRecovery() }
+        await gate.waitUntilEntered(count: 1)
+        server = try #require(mint.updatedShoppingList)
+        #expect(try await coordinator.retryCurrentRecovery() == .synced)
+        await gate.resumeNext()
+        #expect(try await first.value == .synced)
+        #expect(try await coordinator.retryCurrentRecovery() == (anotherWaits ? .recovering : .synced))
+        #expect(sentAgain == (anotherWaits ? 2 : 1))
+    }
+
+    @MainActor
     @Test("saving again what couldn't be saved stops at a reset too")
     func resetOvertakesSavingAgain() async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
