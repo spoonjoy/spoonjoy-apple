@@ -151,8 +151,8 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         waitForNoSheet(in: app)
     }
 
-    /// Add to list is Button(intent:) over the generated AddShoppingListItemIntent, the same App Intent Siri and
-    /// Shortcuts run, so this press goes through the action's one handler (SpoonjoyAddShoppingListItemBinding) to the
+    /// Add to list is the generated AddShoppingListItemButton. Its press runs the action's one handler
+    /// (SpoonjoyAddShoppingListItemBinding), which Siri and Shortcuts reach through AddShoppingListItemIntent, to the
     /// list on screen. The fixture kitchen is synthetic; the screenshot is the Apple proof for the action model.
     func testAddToListRunsTheGeneratedActionIntoTheListOnScreen() {
         ensurePortrait()
@@ -166,7 +166,7 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         addToList.tap()
 
         // The fixture's actionDidPlan answers with an outcome and leaves the list as it was (SpoonjoyRootView), so what
-        // this proves is the path: the press ran the intent's handler, which planned the add on this list's view model,
+        // this proves is the path: the press ran the action's handler, which planned the add on this list's view model,
         // sent it, and gave the list's own feedback. Only that live handler sets this message for a valid form.
         XCTAssertTrue(app.staticTexts["Shopping list updated"].waitForExistence(timeout: 5), "Add to list gave no feedback. \(app.debugDescription)")
         // An empty field reports its placeholder as its value.

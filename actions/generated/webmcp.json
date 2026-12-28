@@ -1,9 +1,10 @@
 {
-  "generator": "ouro-actions 0.16.0",
+  "generator": "ouro-actions 1.17.17",
   "set": "spoonjoy",
   "tools": [
     {
       "name": "add_shopping_list_item",
+      "title": "Add to list",
       "description": "Add or restore one item on the person's shopping list. It adds to the quantity of a matching item still on the list (same ingredient and unit); a removed or cleared matching item comes back at the added quantity, not on top of its old one.",
       "inputSchema": {
         "type": "object",

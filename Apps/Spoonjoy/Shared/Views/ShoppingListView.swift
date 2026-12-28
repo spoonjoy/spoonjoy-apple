@@ -457,7 +457,7 @@ struct ShoppingListView: View {
         return AddShoppingListItemInput(name: name, quantity: quantity, unit: addItemForm.itemUnit.isEmpty ? nil : addItemForm.itemUnit)
     }
 
-    /// Button(intent:) through the generated AddShoppingListItemButton when the form is an input; otherwise the plain
+    /// The generated AddShoppingListItemButton, whose press runs the action's one handler, when the form is an input; otherwise the plain
     /// button, whose press says what to fix ("Enter an item before adding it to your shopping list.").
     @ViewBuilder
     private func addItemControl<Content: View>(@ViewBuilder label: () -> Content) -> some View {

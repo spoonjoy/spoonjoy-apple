@@ -1065,6 +1065,8 @@ enum SpoonjoyAddShoppingListItemBinding {
             if let live = ShoppingLiveAdd.host {
                 // The shopping list is on screen: add through its own view model and queue, so it updates in place.
                 lastSync = try await live(input).intentSync
+                // The list's button runs this handler rather than the intent, so the system doesn't record the press itself.
+                await SpoonjoyInteractionDonor().donateBestEffort(AddShoppingListItemIntent(input))
             } else {
                 lastSync = try await addThroughIntentState(input)
             }

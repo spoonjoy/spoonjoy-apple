@@ -233,7 +233,7 @@ struct NativeIntentOutcomeTests {
         // app binds in SpoonjoyAddShoppingListItemBinding and says what that handler's dialog returns.
         let body = try #require(Self.intentBodies()["AddShoppingListItemIntent"])
         #expect(NativeIntentResultCatalog.modes["AddShoppingListItemIntent"] == .finishesInPlace)
-        #expect(body.contains("AddShoppingListItemAction.run(input)"))
+        #expect(body.contains("AddShoppingListItemAction.run(input, door: .agent)"))
         #expect(body.contains("return .result(dialog:"))
         let binding = try Self.readRepoFile(Self.appIntentsPath)
         #expect(binding.contains("let queued = try await writer.apply(action, savedAt: createdAt)"), "queues through the shared store")
