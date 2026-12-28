@@ -1954,7 +1954,7 @@ extension RecipeDetailView {
                 RecipeSpreadIngredientRow(
                     name: dependency.label,
                     amount: "",
-                    note: "From an earlier step",
+                    note: "Step output",
                     isChecked: dependencyIsChecked(dependency.id),
                     toggle: { toggleDependency(id: dependency.id) }
                 )
