@@ -371,11 +371,11 @@ class RerunUnplacedMacJobsTest < Minitest::Test
 
   # Sweeps the given runs, each with an App bundle that has waited for the local Mac since 2000 and the other `jobs`.
   # `entries` holds the queue entry's commit at each read of the pull request (nil: not in the queue), then keeps the last.
-  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false, labels: ["spoonjoy-local-mac"])
+  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false, labels: ["spoonjoy-local-mac"], since: "2000-01-01T00:00:00Z")
     calls = []
     entries = entries.dup
     runs = runs.map { |run| { "head_sha" => "sha#{run['id']}", "run_attempt" => 1, "path" => ".github/workflows/native.yml", "status" => "queued" }.merge(run) }
-    build = queued("App bundle", 0, labels: labels).merge("started_at" => "2000-01-01T00:00:00Z")
+    build = queued("App bundle", 0, labels: labels).merge("started_at" => since)
     reads = Hash.new(0)
     fake = lambda do |*args, token: nil|
       calls << args
@@ -482,7 +482,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # #747's queue run waited for GitHub's Macs from 20:35Z to 22:50Z on 2026-12-27 while Ari's Mac was idle (#739).
   def test_the_sweep_moves_a_queue_run_github_has_not_placed_to_the_idle_local_mac
     idle = { "QUEUE_TOKEN" => "app", "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i - 1300} loaded 61 351" }
-    _, calls, error = sweep_local([QUEUED], env: idle, labels: ["xcode-27"])
+    _, calls, error = sweep_local([QUEUED], env: idle, labels: ["xcode-27"], since: (Time.now - 1260).utc.iso8601)
     assert_nil error
     assert_equal ["11"], cancels(calls)
     assert_equal ["511"], requeues(calls)
@@ -496,13 +496,10 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       assert_nil error, name
       assert_empty cancels(calls), name
     end
+    _, calls, = sweep_local([QUEUED], env: idle, labels: ["xcode-27"], since: (Time.now - 1140).utc.iso8601)
+    assert_empty cancels(calls), "GitHub has 20 minutes to place it"
     _, calls, = sweep_local([MAIN], env: idle, labels: ["xcode-27"])
     assert_empty cancels(calls), "main's run has no place in the queue to go back to"
-  end
-
-  def test_a_queue_run_gets_twenty_minutes_for_a_hosted_mac
-    jobs = [queued("App bundle", 21, labels: ["xcode-27"]), queued("Reins journeys", 19)]
-    assert_equal ["App bundle"], RerunUnplacedMacJobs.stuck_jobs(jobs, hosted_limit: RerunUnplacedMacJobs::QUEUE_STUCK_MINUTES, now: NOW).map { |j| j["name"] }
   end
 
   def test_the_sweep_leaves_a_build_that_just_got_a_mac
@@ -701,7 +698,11 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal "rerun-unplaced-mac-jobs-sweep", job.dig("concurrency", "group"), "one sweep at a time"
     # Stopping a stuck queue run starts the next one, which must not end the sweep before the pull request is put back.
     refute job.dig("concurrency", "cancel-in-progress")
-    assert_includes wf.dig("jobs", "queue-wait", "steps").last["run"], "gh workflow run rerun-unplaced-mac-jobs.yml"
+    wait = wf["jobs"].fetch("queue-wait")
+    assert_equal({ "group" => "rerun-unplaced-mac-jobs-queue-wait", "cancel-in-progress" => true }, wait["concurrency"], "only the newest queue run waits")
+    assert_operator wait["steps"].first["run"][/\Asleep (\d+)\z/, 1].to_i, :>, RerunUnplacedMacJobs::QUEUE_STUCK_MINUTES * 60
+    assert_includes wait["steps"].last["run"], "gh workflow run rerun-unplaced-mac-jobs.yml"
+    assert_equal "${{ vars.SPOONJOY_LOCAL_MAC }}", job["steps"].last.dig("env", "SPOONJOY_LOCAL_MAC"), "without it no Mac ever reads as idle"
     assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
     assert_equal true, job["steps"].find { |step| step["id"] == "app-token" }["continue-on-error"], "the sweep does the rest without it"
     pick = native.find { |other| other["name"] == "App bundle" }
