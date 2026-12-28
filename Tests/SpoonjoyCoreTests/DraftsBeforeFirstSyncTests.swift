@@ -289,6 +289,34 @@ struct DraftsBeforeFirstSyncTests {
         #expect(step.scaleFactor == 1)
     }
 
+    @Test("a guest's cook goes into the account whose earlier and unnamed cooks were joined", arguments: [true, false])
+    func pairWithGuests(guestCleared: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCookProgress(try Self.cook("soup", step: "step_2").clearingProgress(at: Self.stamp(0)))
+        try await phone.signOut()
+        let guest = GuestRecipeStore(directory: nil, server: phone.content.configuration.baseURL, now: { Self.now })
+        var cook = try Self.cook("soup", minutesIn: 5, done: "step_1")
+        if guestCleared { cook = cook.clearingProgress(at: Self.stamp(5)).settingScaleFactor(3, updatedAt: Self.stamp(5)) }
+        guest.record(cook)
+        guest.signingIn(from: "soup")
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        // Before the first sync there is no account to take it.
+        guest.handOver(to: phone.app)
+        phone.app.recordCookProgress(try Self.cook("soup", minutesIn: 3, step: "step_2").clearingProgress(at: Self.stamp(3)))
+        await phone.reconnect(as: "chef_ari")
+        guest.handOver(to: phone.app)
+        let soup = try #require(phone.content.cookProgressByRecipeID["soup"])
+        #expect(soup.completedStepIDs == (guestCleared ? [] : ["step_1"]))
+        #expect(soup.scaleFactor == (guestCleared ? 3 : 1))
+        #expect(soup.hasStarted == !guestCleared)
+        #expect(guest.progress(for: "soup") == nil)
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.cookProgressByRecipeID["soup"] == soup)
+    }
+
     @Test("two cook logs with a photo each both stay: the older one comes back once the newer is done with")
     func bothPhotosAreKept() async throws {
         let phone = try Phone()
@@ -353,6 +381,37 @@ struct DraftsBeforeFirstSyncTests {
         await phone.reconnect(as: "chef_ari")
         #expect(wrote)
         #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "less water and")
+    }
+
+    @Test("old and new work are shown and kept together when the first sync can't read the saved kitchen")
+    func unreadableKitchenDuringTheFirstSync() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("old"))
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt"), forRecipeID: "soup")
+        phone.app.recordCookProgress(try Self.cook("soup"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordCaptureDraft(Self.capture("new", minutesIn: 5))
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof"), forRecipeID: "bread")
+
+        let kitchen = phone.directory.appendingPathComponent("cache.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: kitchen)
+        await phone.reconnect(as: "chef_ari")
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(phone.content.captureDraft?.id == "new")
+        #expect(phone.content.waitingCaptureCount == 1)
+        #expect(Set(phone.content.cookProgressByRecipeID.keys) == ["soup"])
+        #expect(phone.content.spoonCookLogDraftsByRecipeID.mapValues(\.note) == ["soup": "more salt", "bread": "longer proof"])
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof, less water"), forRecipeID: "bread")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kitchen)
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.captureDraft?.id == "new")
+        #expect(phone.content.waitingCaptureCount == 1)
+        #expect(phone.content.spoonCookLogDraftsByRecipeID.mapValues(\.note) == ["soup": "more salt", "bread": "longer proof, less water"])
     }
 
     @Test("a cook log waiting behind another is kept when the person signs out before it comes back")
