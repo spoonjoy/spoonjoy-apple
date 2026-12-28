@@ -834,34 +834,32 @@ public final class ShoppingMutationCoordinator {
     private func persist(_ ready: [Entry]) async {
         let epoch = scopeEpoch
         let earlier = pendingRecoveries.filter { recovery in
-            guard recovery.plan.savedForLater != nil else { return false }
-            return recovery.requiresReplay || ready.contains { changesItem($0.plan, addedBy: recovery) }
+            recovery.requiresReplay || ready.contains { changesItem($0.plan, addedBy: recovery) }
         }
+        let batch = earlier.compactMap { Self.unsent($0.plan, $0.generation) } + ready.compactMap { Self.unsent($0.plan, $0.generation) }
         let result: Result<ShoppingSurfaceMutationOutcome, Error>
         do {
-            try await save(
-                earlier.compactMap { Self.unsent($0.plan, $0.generation) } + ready.compactMap { Self.unsent($0.plan, $0.generation) }
-            )
+            try await save(batch)
             result = .success(.queuedForSync)
         } catch {
             result = .failure(ShoppingMutationCoordinatorError.unsaved)
         }
         // Signing out has ended these already.
         guard epoch == scopeEpoch else { return }
-        let finished = Set(earlier.map(\.generation) + ready.map(\.generation))
-        baselineShoppingList = projectedState(
-            from: projectedState(from: baselineShoppingList, recovering: earlier),
-            applying: ready.map(\.plan)
-        )
-        pendingRecoveries.removeAll { finished.contains($0.generation) }
-        entries.removeAll { finished.contains($0.generation) }
+        // A retry may have settled or ended some of them meanwhile.
+        let generations = Set(batch.map(\.generation))
+        let recovered = pendingRecoveries.filter { generations.contains($0.generation) }
+        let finished = entries.filter { generations.contains($0.generation) }
+        pendingRecoveries.removeAll { generations.contains($0.generation) }
+        entries.removeAll { generations.contains($0.generation) }
+        baselineShoppingList = projectedState(from: projectedState(from: baselineShoppingList, recovering: recovered), applying: finished.map(\.plan))
         reprojectVisibleState()
         switch result {
-        case .success: ready.last.map(clearRefusal(madeSince:))
+        case .success: finished.last.map(clearRefusal(madeSince:))
         case .failure: pendingPersistenceIdentity = ready.last?.plan.identity
         }
         publishCurrentFeedback()
-        ready.forEach { $0.answer.give(result) }
+        finished.forEach { $0.answer.give(result) }
     }
 
     private func rejectDefinite(_ entry: Entry, error: Error) async {
