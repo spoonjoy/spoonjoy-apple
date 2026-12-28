@@ -104,6 +104,20 @@ struct ReminderQuantityParsingTests {
         #expect(parsed.quantities == [ReminderQuantity(value: 2, unit: "tbsp"), ReminderQuantity(value: 1, unit: "stick")])
     }
 
+    @Test("a bracket someone wrote themselves stays in the name, before several amounts from Spoonjoy")
+    func parseSeveralAfterOwnBracket() {
+        let parsed = ReminderIngredientText.parse("Butter (salted) (2 tbsp + 1 stick)")
+        #expect(parsed.name == "Butter (salted)")
+        #expect(parsed.quantities == [ReminderQuantity(value: 2, unit: "tbsp"), ReminderQuantity(value: 1, unit: "stick")])
+    }
+
+    @Test("a typed amount in a bracket is read with a capital or the unit spelled out", arguments: ["Flour (2 Cups)", "Flour (2 tablespoons)"])
+    func parseTypedBracket(title: String) {
+        let parsed = ReminderIngredientText.parse(title)
+        #expect(parsed.name == "Flour")
+        #expect(parsed.quantities == [ReminderQuantity(value: 2, unit: title.contains("Cups") ? "cup" : "tbsp")])
+    }
+
     @Test("an amount the cook judges is its words, with no number", arguments: [
         "to taste", " To Taste. ", "to-taste", "to tastes", "as needed", "for garnish", "for garnishes", "optional"
     ])
@@ -127,7 +141,7 @@ struct ReminderQuantityParsingTests {
         #expect(quantity.displayText == expected)
     }
 
-    @Test("a quantity without a value formats as nothing")
+    @Test("a quantity with no number and no words the cook judges formats as nothing")
     func emptyQuantity() {
         #expect(ReminderQuantity(value: nil, unit: nil).displayText == "")
         #expect(ReminderQuantity(value: nil, unit: "cup").displayText == "")
@@ -268,6 +282,13 @@ struct ReminderSyncPlannerTests {
         #expect(plan.operations == [.create(title: "Rice (1 cup)", notes: "1 cup · Carbonara [sj:recipe-1]")])
         let reopened = ReminderSyncPlanner.plan(incoming: [ingredient("", 1)], existing: list, source: recipe)
         #expect(reopened.operations.isEmpty)
+    }
+
+    @Test("a long number on another reminder in the list does not stop the send")
+    func longNumberOnAnotherReminder() {
+        let list = [existing("a", "Return parcel (9400111899223197428490)", done: true)]
+        let plan = ReminderSyncPlanner.plan(incoming: [ingredient("Rice", 1, "cup")], existing: list, source: recipe)
+        #expect(plan.operations == [.create(title: "Rice (1 cup)", notes: "1 cup · Carbonara [sj:recipe-1]")])
     }
 
     @Test("a typed quantity and the same recipe quantity add together")
