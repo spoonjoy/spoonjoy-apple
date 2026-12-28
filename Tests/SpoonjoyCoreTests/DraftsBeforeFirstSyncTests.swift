@@ -778,8 +778,13 @@ struct DraftsBeforeFirstSyncTests {
         #expect(finished.following(finished) == finished)
 
         // The recipe gained a step at the front since the older cook, which stays on the step it was at.
-        let longer = CookModeProgress(recipeID: "soup", stepIDs: ["step_0", "step_1", "step_2"], startedAt: Self.stamp(5))
+        let longer = try CookModeProgress(recipeID: "soup", stepIDs: ["step_0", "step_1", "step_2"], startedAt: Self.stamp(5))
+            .markingStepCompleted("step_0", updatedAt: Self.stamp(5))
         #expect(older.continued(by: longer).currentStepID == "step_2")
+        // The step it was at has left the recipe, so the joined cook is at the start.
+        let rewritten = try CookModeProgress(recipeID: "soup", stepIDs: ["step_a", "step_b"], startedAt: Self.stamp(5))
+            .markingStepCompleted("step_a", updatedAt: Self.stamp(5))
+        #expect(older.continued(by: rewritten).currentStepID == "step_a")
     }
 
     @Test("when an account is signed out everywhere, its work leaves this phone and nobody else's does")
