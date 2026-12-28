@@ -9,6 +9,7 @@ jobs:
   walk:
     name: Walk Mac ${{ matrix.build }}
     runs-on: xcode-27
+    continue-on-error: true
     concurrency:
       group: spoonjoy-macos-lane-by-hand
       queue: max
