@@ -524,6 +524,14 @@ final class JourneyApp {
         testCase.add(attachment)
     }
 
+    static let readsSpotlight = ["SPOONJOY_JOURNEY_SPOTLIGHT": "1"]
+
+    /// The titles of everything the app has in Spotlight, or "empty". Needs `readsSpotlight` at launch.
+    var spotlightEntries: String {
+        let entries = element("journey.spotlight")
+        return entries.exists ? entries.value as? String ?? "no value" : "no element"
+    }
+
     /// How many elements carry this identifier right now.
     func count(_ id: String) -> Int {
         query(id).count

@@ -130,12 +130,13 @@ final class SiriJourney: JourneyTestCase {
         )
     }
 
-    /// Signing out empties the system's real Spotlight of the account, and so does opening the app signed out when an
-    /// earlier Sign Out never got that far (issues #770 and #776). The journey reset removes the session and the cache
-    /// but not what Spotlight holds, which is how a device looks when the app quit right after Sign Out.
+    /// A signed-out phone holds none of the account's recipes or shopping in the system's real Spotlight: after Sign Out
+    /// (issue #770), and when the app opens signed out though an earlier Sign Out never cleared it (issue #776). For the
+    /// second, the journey reset removes the session and the cache but leaves Spotlight, as quitting right after Sign Out
+    /// can. A sync that finishes during Sign Out can't be timed against QA; NativeLiveStoreTests covers that.
     @available(iOS 27.0, *)
     func testSignedOutPhoneLeavesNothingInSpotlightJourney() async throws {
-        executionTimeAllowance = 1200
+        executionTimeAllowance = 900
         let account = try JourneyAccounts.account(1)
         let token = try JourneyAccounts.runToken()
         let title = "Journey \(token) Spotlight supper"
@@ -148,22 +149,26 @@ final class SiriJourney: JourneyTestCase {
         try await qa.addShoppingItem(name: item, quantity: 2, unit: "each")
         let siri = JourneyIntents()
 
-        let journey = JourneyApp.launchFresh()
+        let journey = JourneyApp.launchFresh(environment: JourneyApp.readsSpotlight)
         try await siri.waitUntilRegistered()
         signInToKitchen(journey, as: account)
-        try await assertSpotlight(siri, holds: true, title: title, item: item, "after signing in")
+        try await assertSpotlightHolds(title, item, "after signing in", journey, siri)
 
         journey.openSettings()
         journey.signOut()
-        try await assertSpotlight(siri, holds: false, title: title, item: item, "after signing out")
+        try await assertSpotlightEmpty(title, item, "after signing out", journey, siri)
+        verifyAfterRelaunch(journey) {
+            XCTAssertTrue(
+                journey.element(JourneyID.passwordSignIn).waitForExistence(timeout: JourneyApp.launchTimeout),
+                "The app was signed in again after a relaunch."
+            )
+        }
+        try await assertSpotlightEmpty(title, item, "after a relaunch", journey, siri)
 
-        let secondVisit = JourneyApp.launchFresh()
-        signInToKitchen(secondVisit, as: account)
-        try await assertSpotlight(siri, holds: true, title: title, item: item, "after signing in again")
-
-        let signedOutPhone = JourneyApp.launchFresh()
-        try await assertSpotlight(siri, holds: false, title: title, item: item, "after the app opened signed out with no cache")
-        signedOutPhone.attachScreenshot(named: "spotlight-signed-out", to: self)
+        signInToKitchen(journey, as: account)
+        try await assertSpotlightHolds(title, item, "after signing in again", journey, siri)
+        let signedOut = JourneyApp.launchFresh(environment: JourneyApp.readsSpotlight)
+        try await assertSpotlightEmpty(title, item, "after opening signed out with no cache", signedOut, siri)
     }
 
     private func signInToKitchen(_ journey: JourneyApp, as account: JourneyAccount) {
@@ -174,12 +179,56 @@ final class SiriJourney: JourneyTestCase {
         )
     }
 
+    /// What Spotlight holds: the app's own reading, which covers every kind of entry, and another process's.
+    private struct SpotlightReading {
+        let entries: String
+        let recipes: [String]
+        let items: [String]
+
+        var isEmpty: Bool { entries == "empty" && recipes.isEmpty && items.isEmpty }
+
+        func holds(_ title: String, _ item: String) -> Bool {
+            entries.localizedCaseInsensitiveContains(title) && entries.localizedCaseInsensitiveContains(item)
+                && !recipes.isEmpty && !items.isEmpty
+        }
+    }
+
     @available(iOS 27.0, *)
-    private func assertSpotlight(_ siri: JourneyIntents, holds expected: Bool, title: String, item: String, _ moment: String) async throws {
-        let recipes = try await siri.spotlight(.recipe, matching: title, until: { $0.isEmpty != expected })
-        XCTAssertEqual(!recipes.isEmpty, expected, "Spotlight's recipes \(moment): \(recipes)")
-        let items = try await siri.spotlight(.shoppingItem, matching: item, until: { $0.isEmpty != expected })
-        XCTAssertEqual(!items.isEmpty, expected, "Spotlight's shopping items \(moment): \(items)")
+    private func assertSpotlightHolds(_ title: String, _ item: String, _ moment: String, _ journey: JourneyApp, _ siri: JourneyIntents) async throws {
+        let reading = try await spotlight(title, item, journey, siri) { $0.holds(title, item) }
+        XCTAssertTrue(reading.holds(title, item), "Spotlight lacks the account's entries \(moment): \(reading)")
+    }
+
+    /// Entries can come back after a deletion, so an empty Spotlight must still be empty ten seconds later.
+    @available(iOS 27.0, *)
+    private func assertSpotlightEmpty(_ title: String, _ item: String, _ moment: String, _ journey: JourneyApp, _ siri: JourneyIntents) async throws {
+        let first = try await spotlight(title, item, journey, siri) { $0.isEmpty }
+        XCTAssertTrue(first.isEmpty, "Spotlight still holds entries \(moment): \(first)")
+        try await Task.sleep(for: .seconds(10))
+        let later = try await spotlight(title, item, journey, siri) { _ in true }
+        XCTAssertTrue(later.isEmpty, "Entries came back to Spotlight \(moment): \(later)")
+    }
+
+    /// Spotlight adds and removes entries on its own time, so this reads for about a minute, then returns the last reading.
+    @available(iOS 27.0, *)
+    private func spotlight(
+        _ title: String,
+        _ item: String,
+        _ journey: JourneyApp,
+        _ siri: JourneyIntents,
+        attempts: Int = 30,
+        until settled: (SpotlightReading) -> Bool
+    ) async throws -> SpotlightReading {
+        let reading = SpotlightReading(
+            entries: journey.spotlightEntries,
+            recipes: try await siri.spotlight(.recipe, matching: title),
+            items: try await siri.spotlight(.shoppingItem, matching: item)
+        )
+        guard !settled(reading), attempts > 1 else {
+            return reading
+        }
+        try await Task.sleep(for: .seconds(2))
+        return try await spotlight(title, item, journey, siri, attempts: attempts - 1, until: settled)
     }
 
     private func stepMeta(_ journey: JourneyApp, _ text: String) -> XCUIElement {

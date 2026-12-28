@@ -1,5 +1,6 @@
 import Foundation
 import SpoonjoyCore
+import SwiftUI
 
 #if canImport(CoreSpotlight)
 import CoreSpotlight
@@ -528,4 +529,43 @@ private struct AppEntityDeletionIdentifiers {
         return values.filter { seen.insert($0).inserted }
     }
 }
+#if DEBUG
+/// Reads back what this app has in Spotlight every two seconds, for a journey to check through a hidden element.
+struct JourneySpotlightEntries: View {
+    @State private var entries = "reading"
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityIdentifier("journey.spotlight")
+            .accessibilityValue(entries)
+            .allowsHitTesting(false)
+            .task {
+                while !Task.isCancelled {
+                    let latest = await Self.read()
+                    if latest != entries {
+                        entries = latest
+                    }
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
+    }
+
+    private nonisolated static func read() async -> String {
+        let context = CSSearchQueryContext()
+        context.fetchAttributes = ["title"]
+        let query = CSSearchQuery(queryString: "title == \"*\"", queryContext: context)
+        var titles: [String] = []
+        do {
+            for try await result in query.results {
+                titles.append(result.item.attributeSet.title ?? "untitled")
+            }
+        } catch {
+            return "could not read: \(error)"
+        }
+        return titles.isEmpty ? "empty" : titles.sorted().joined(separator: " | ")
+    }
+}
+#endif
 #endif
