@@ -248,9 +248,17 @@ struct SpoonjoyRootView: View {
                     SpoonjoyMacWindowActions.lastActiveWindowID = macWindowID
                 }
             }
+            .onDisappear {
+                if SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID {
+                    SpoonjoyMacWindowActions.lastActiveWindowID = nil
+                }
+            }
             // The app menu's Settings… item (⌘,) when no window has the focus, such as with About Spoonjoy in front:
-            // only the window last in front turns.
+            // only the window last in front turns or, once that has closed, the first window to hear this.
             .onReceive(NotificationCenter.default.publisher(for: .spoonjoyOpenSettings)) { _ in
+                if SpoonjoyMacWindowActions.lastActiveWindowID == nil {
+                    SpoonjoyMacWindowActions.lastActiveWindowID = macWindowID
+                }
                 guard SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID else { return }
                 navigation.navigate(to: .settings)
             }
