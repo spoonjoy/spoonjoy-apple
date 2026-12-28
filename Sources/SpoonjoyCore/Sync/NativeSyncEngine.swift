@@ -3558,7 +3558,7 @@ public extension NativeQueuedMutation {
             clientMutationID: clientMutationID,
             createdAt: createdAt,
             queueableKind: .cookbookAddRecipe,
-            values: ["cookbookId": .string(cookbookID), "recipeId": .string(recipeID)].merging(summaryValue(recipe)) { $1 }
+            values: values(["cookbookId": .string(cookbookID), "recipeId": .string(recipeID)], showing: recipe)
         )
     }
 
@@ -3567,7 +3567,7 @@ public extension NativeQueuedMutation {
             clientMutationID: clientMutationID,
             createdAt: createdAt,
             queueableKind: .savedRecipeKeep,
-            values: ["recipeId": .string(recipe.id)].merging(summaryValue(recipe)) { $1 }
+            values: values(["recipeId": .string(recipe.id)], showing: recipe)
         )
     }
 
@@ -3575,11 +3575,10 @@ public extension NativeQueuedMutation {
         NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .savedRecipeRemove, values: ["recipeId": .string(recipeID)])
     }
 
-    private static func summaryValue(_ recipe: RecipeSummary?) -> [String: JSONValue] {
-        guard let recipe, let summary = try? JSONValue.encoded(recipe) else {
-            return [:]
-        }
-        return [recipeSummaryKey: summary]
+    private static func values(_ values: [String: JSONValue], showing recipe: RecipeSummary?) -> [String: JSONValue] {
+        var values = values
+        values[recipeSummaryKey] = recipe.flatMap { try? JSONValue.encoded($0) }
+        return values
     }
 
     static func cookbookRemoveRecipe(cookbookID: String, recipeID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {

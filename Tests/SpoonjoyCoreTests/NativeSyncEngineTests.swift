@@ -1958,11 +1958,12 @@ struct NativeSyncEngineTests {
 
         let fallbackDependencies = try [
             JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "cookbook.update", fields: ["title": "Missing cookbook"])).dependencyKey,
+            JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "savedRecipe.remove", fields: [:])).dependencyKey,
             JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "apns.device.register", fields: ["token": "apns-token"])).dependencyKey,
             JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "apns.device.revoke", fields: [:])).dependencyKey,
             JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "capture.draft.discard", fields: [:])).dependencyKey
         ]
-        #expect(fallbackDependencies == ["cookbook:", "apns:apns-token", "apns:cm_decode", "capture:cm_decode"])
+        #expect(fallbackDependencies == ["cookbook:", "saved:", "apns:apns-token", "apns:cm_decode", "capture:cm_decode"])
         let intKey = try #require(DynamicCodingKey(intValue: 7))
         #expect(intKey.stringValue == "7")
         #expect(intKey.intValue == 7)
