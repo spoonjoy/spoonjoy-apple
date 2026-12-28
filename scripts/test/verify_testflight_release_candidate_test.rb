@@ -290,6 +290,10 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
           said, = capture_io { assert_equal "New in this build:\n• Fresh line.", notes_for("ios", *builds, live: unknown) }
           assert_match(/\A::warning::What to Test for ios leaves out/, said)
         end
+        commit("only the Mac's part of a live line changes", "both" => "Both line.|order: 10", "old" => "Old line.|platforms: [ios]")
+        last = commit("the Mac gets it too", "old" => "Old line.|order: 90")
+        commit("a quiet build", {})
+        assert_match(/yet:\n• Fresh line\.\n• Later line\.\n• New words\.\z/, notes_for("ios", ["ios", last, 13], *builds, live: 11), "the iPhone's live build tells these lines already")
         asked = nil
         notes_for("mac", *builds, live: ->(platform) { asked = platform; "10" })
         assert_equal "MAC_OS", asked

@@ -106,7 +106,7 @@ class LiveCandidateEvidence
     added = last ? changed_since(last) : :unknown
     subject = @runner.capture("git", "log", "-1", "--format=%s", "HEAD").stdout
     Changelog.testflight_notes(fragments, added_slugs: added, subject: subject, platform: platform,
-                                          not_live_slugs: not_live(platform))
+                                          not_live_slugs: not_live(platform, fragments))
   rescue Changelog::Error => error
     raise CandidateVerificationError, "the changelog has no notes for this build: #{error.message}"
   end
@@ -127,18 +127,32 @@ class LiveCandidateEvidence
     Changelog.added_slugs(@runner.capture("git", "diff", "--name-status", "--no-renames", sha, "HEAD", "--", "changes").stdout)
   end
 
-  # The tales whose words the platform's live build doesn't have; :all when nothing is live. When that can't be found
-  # out, none: the note then says less rather than something untrue, and never holds a release back (#807).
-  def not_live(platform)
+  # The tales whose TestFlight line the platform's live build doesn't have; :all when nothing is live. When that can't
+  # be found out, none: the note then says less rather than something untrue, and never holds a release back (#807).
+  def not_live(platform, fragments)
     build = @live_build.call(Changelog::STORE_PLATFORMS.key(platform))
     return :all unless build
 
     sha = commit_of(platform, build)
-    return changed_since(sha) if sha
+    if sha
+      changed = changed_since(sha)
+      return fragments.select { |tale| changed.include?(tale.slug) && !line_at?(sha, tale, platform) }.map(&:slug)
+    end
 
     without_waiting_list(platform, "build #{build}, which is live, has no record whose commit is here")
   rescue StandardError => error
     without_waiting_list(platform, "the live build could not be read: #{error.message}")
+  end
+
+  # Whether the commit tells the platform this same line. Only the line goes in the note, so an edit to the rest of the
+  # file, such as adding the Mac to a tale the iPhone already has, doesn't make it wait again.
+  def line_at?(sha, tale, platform)
+    path = "changes/#{tale.slug}.md"
+    copy = @runner.capture("git", "show", "#{sha}:#{path}", allowed_statuses: [0, 128])
+    return false unless copy.status.zero?
+
+    then_told = Changelog.parse(path, copy.stdout)
+    then_told.for?(platform) && then_told.testflight == tale.testflight
   end
 
   def commit_of(platform, build)
