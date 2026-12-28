@@ -114,5 +114,10 @@ struct UnsentChangesFileTests {
         let store = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
         try await store.markDamagedFilesSeen()
         #expect(await !store.hasUnseenDamagedFile())
+
+        // Before the first launch has made the app's folder.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("not-made-\(UUID().uuidString)")
+        let firstLaunch = FileBackedNativeSyncStore(openingOnUse: folder.appendingPathComponent("sync.json"))
+        #expect(await !firstLaunch.hasUnseenDamagedFile())
     }
 }
