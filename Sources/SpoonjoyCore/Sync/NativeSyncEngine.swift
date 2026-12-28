@@ -5236,8 +5236,10 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         var idReplacements: [String: String] = [:]
         if originalQueue.mutations.contains(where: \.changesThingMadeHere) {
             let snapshot = try await store.loadSnapshot()
-            idReplacements = (MealPlanSync.savedPlan(in: snapshot)?.serverIDs ?? [:])
-                .merging(HouseholdSync.saved(in: snapshot)?.serverIDs ?? [:]) { id, _ in id }
+            idReplacements = MealPlanSync.savedPlan(in: snapshot)?.serverIDs ?? [:]
+            for (localID, serverID) in HouseholdSync.saved(in: snapshot)?.serverIDs ?? [:] {
+                idReplacements[localID] = serverID
+            }
         }
 
         var index = 0
