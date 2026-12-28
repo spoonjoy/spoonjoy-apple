@@ -243,15 +243,17 @@ class OptionalChecksWaitTest < Minitest::Test
   def test_a_builds_phone_checks_cancel_themselves_when_there_is_no_new_build
     script = workflow("feel-each-build.yml").dig("jobs", "build", "steps", 0, "run")
     refute workflow("feel-each-build.yml").dig("jobs", "feel").key?("if"), "a skipped Feel job shows as a pass"
-    find = lambda do |conclusion, others = []|
+    find = lambda do |conclusion, others = [], earlier_jobs = []|
       steps = [{ "name" => "Publish exact candidate to Spoonjoy Internal", "conclusion" => conclusion }]
       Dir.mktmpdir do |dir|
         File.write(File.join(dir, "jobs.json"), JSON.generate("jobs" => [{ "name" => "Publish internal TestFlight", "steps" => steps }]))
+        File.write(File.join(dir, "earlier.json"), JSON.generate("jobs" => earlier_jobs.map { |name, result| { "name" => name, "conclusion" => result } }))
         runs = [{ "id" => 9, "conclusion" => nil }, *others].map { |run| { "display_title" => "Feel of TestFlight #{'a' * 40}", "html_url" => "u" }.merge(run) }
         File.write(File.join(dir, "runs.json"), JSON.generate("workflow_runs" => runs))
         File.write(File.join(dir, "gh"), <<~SH)
           #!/bin/bash
           [[ "$1" == api && "$2" == */feel-each-build.yml/runs* ]] && exec jq -r "$4" "#{dir}/runs.json"
+          [[ "$1" == api && "$2" == */runs/7/* ]] && exec jq -r "$4" "#{dir}/earlier.json"
           [[ "$1" == api ]] && exec jq -r "$4" "#{dir}/jobs.json"
           echo "$*" > "#{dir}/cancelled"
         SH
@@ -268,7 +270,12 @@ class OptionalChecksWaitTest < Minitest::Test
     untested = [false, "run cancel 9 --repo o/r", nil]
     assert_equal untested, find.("skipped")
     [nil, "success", "failure"].each { |earlier| assert_equal untested, find.("success", [{ "id" => 7, "conclusion" => earlier }]) }
-    assert find.("success", [{ "id" => 7, "conclusion" => "cancelled" }]).first, "that run tested nothing"
+    cancelled = [{ "id" => 7, "conclusion" => "cancelled" }]
+    build, phone, other, pages = "Feel / Build Spoonjoy for the phones", "Feel / Spoonjoy on iPhone 17 at a", "Feel / Spoonjoy on iPhone Air at a", "Pages / Spoonjoy pages from iPhone 17 at a"
+    assert find.("success", cancelled).first, "that run tested nothing"
+    assert find.("success", cancelled, [[build, "success"], [phone, "cancelled"], [pages, "success"]]).first, "no phone tested it"
+    assert find.("success", cancelled, [[build, "success"], [phone, "success"], [other, "cancelled"]]).first, "a phone is missing"
+    assert_equal untested, find.("success", cancelled, [[build, "success"], [phone, "success"], [other, "failure"], [pages, "cancelled"]]), "it lost only its pages"
     assert find.("success", [{ "id" => 7, "display_title" => "Feel of TestFlight #{'b' * 40}", "conclusion" => "success" }]).first, "another build"
   end
 
