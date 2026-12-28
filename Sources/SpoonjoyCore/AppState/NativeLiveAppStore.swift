@@ -1945,7 +1945,7 @@ public final class NativeLiveAppStore: ObservableObject {
             try await self.persistAlreadyAppliedShoppingBatch(mutations)
         },
         executeRemote: { [unowned self] request in
-            try await self.send(request)
+            _ = try await self.send(request, decode: JSONValue.self, isKeptByCaller: true)
         },
         fetchShoppingList: { [unowned self] in
             return try await self.fetchShoppingListForReconciliation()
@@ -2910,10 +2910,13 @@ public final class NativeLiveAppStore: ObservableObject {
     /// and it ends as `missingSession`, so nobody queues an offline copy in their name. `changes` is what the request
     /// makes, as the queue would hold it: unless the server took it or turned it down, it waits for its maker. So does
     /// `thenStillToSend`, what follows once the server took it. Before anybody is on screen, whoever is signed in counts.
+    /// The shopping list keeps its own changes (`isKeptByCaller`), so while their maker is on screen it hears that no
+    /// answer came, even as they sign out.
     private func send<Value: Decodable & Equatable & SendableMetatype>(
         _ request: APIRequestBuilder,
         decode valueType: Value.Type,
         making changes: [NativeQueuedMutation] = [],
+        isKeptByCaller: Bool = false,
         thenStillToSend: ((Value) -> [NativeQueuedMutation])? = nil,
         onceTaken: ((AuthSession) async throws -> Void)? = nil
     ) async throws -> Value {
@@ -2938,8 +2941,10 @@ public final class NativeLiveAppStore: ObservableObject {
             // them out, or signed someone else in.
             let isLeaving = isSigningOut || generation != authGeneration || error as? TokenRefreshError == .missingSession
             // Nothing is kept of a change the server turned down, so its maker hears why if they are still here, or back.
-            let isRefused = (error as? APITransportError)?.turnedTheChangeDown == true
-            guard !isOnScreen(maker) || (isLeaving && !isRefused) else {
+            let transportError = error as? APITransportError
+            let isRefused = transportError?.turnedTheChangeDown == true
+            let isUnanswered = transportError?.isOffline == true || transportError?.isIndeterminate == true
+            guard !isOnScreen(maker) || (isLeaving && !isRefused && !(isKeptByCaller && isUnanswered)) else {
                 throw error
             }
             await keep(isRefused ? [] : changes, for: maker)

@@ -709,6 +709,53 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
+    @Test("a change that finds no session is saved with the ones behind it, as the server never turned it down", arguments: [
+        TokenRefreshError.missingSession, TokenRefreshError.sessionExpired,
+        APITransportError(kind: .apiError, requestID: nil, statusCode: 401, apiError: nil, retryDecision: .refreshAuthentication)
+    ] as [any Error])
+    func missingSessionSavesTheChanges(error: any Error) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var saved: [String] = []
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { saved.append($0.clientMutationID) },
+            executeRemote: { _ in throw error },
+            fetchShoppingList: { throw error },
+            recordShoppingList: { _ in },
+            recordFeedback: { feedback = $0 }
+        )
+        let tasks = try ["mint", "sage"].map { name in
+            let plan = try addPlan(name, to: baseline)
+            return Task { try await coordinator.submit(plan) }
+        }
+        for task in tasks {
+            #expect(try await task.value == .queuedForSync)
+        }
+        #expect(saved == ["cm_mint", "cm_sage"])
+        #expect(feedback == nil)
+    }
+
+    @MainActor
+    @Test("a change to try again stays when its sign-in is refused, as the server never turned it down")
+    func refusedSignInKeepsTheRetry() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let signInRefused = APITransportError(kind: .apiError, requestID: nil, statusCode: 401, apiError: nil, retryDecision: .refreshAuthentication)
+        var writes = 0
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in
+                writes += 1
+                throw writes == 1 ? Self.cancelled : signInRefused
+            },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { _ in }
+        )
+        #expect(try await coordinator.submit(addPlan("mint", to: baseline)) == .recovering)
+        await #expect(throws: signInRefused) { try await coordinator.retryCurrentRecovery() }
+        #expect(coordinator.resetScope().map(\.clientMutationID) == ["cm_mint"])
+    }
+
+    @MainActor
     @Test("changes that couldn't be sent or saved leave in the order they were made")
     func resetKeepsTheOrder() async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
