@@ -2122,6 +2122,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 route: restoredRoute,
                 contentState: currentContentState
             )
+            restoredForRecovery = accountNamed(since: authStateAtStart) ?? restoredForRecovery
             let offlineContent = (try? await restoreFromCache(authSessionState: restoredForRecovery))
                 ?? currentContentState.copy(authSessionState: restoredForRecovery)
             apply(.offlineStale(offlineContent.copy(offlineIndicatorState: OfflineIndicatorState(display: .offline, dismissal: nil))))
@@ -2147,10 +2148,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 contentState: currentContentState
             )
             if !hasKitchenContent(currentContentState) {
-                // An account this sync has named keeps its name, so the next person to sign in is seen as someone else.
-                if currentContentState.trustedAccountID != nil, currentContentState.authSessionState != authStateAtStart {
-                    restoredForRecovery = currentContentState.authSessionState
-                }
+                restoredForRecovery = accountNamed(since: authStateAtStart) ?? restoredForRecovery
                 // With an unreadable cache the account is still signed in, and Settings must offer to sign it out.
                 currentContentState = (try? await restoreFromCache(authSessionState: restoredForRecovery))
                     ?? currentContentState.copy(authSessionState: restoredForRecovery)
@@ -2160,6 +2158,13 @@ public final class NativeLiveAppStore: ObservableObject {
                 message: NativeLiveAppStoreTelemetry.failureMessage(for: error)
             ))
         }
+    }
+
+    /// The session on screen, when a sync that then failed had named its account. It keeps that name, so its joined
+    /// drafts stay on screen and the next person to sign in is seen as someone else.
+    private func accountNamed(since authStateAtStart: NativeAuthSessionState) -> NativeAuthSessionState? {
+        let shown = currentContentState
+        return shown.trustedAccountID != nil && shown.authSessionState != authStateAtStart ? shown.authSessionState : nil
     }
 
     /// Empties every store that holds the account's data on disk: the sync queue, checkpoint and cached
