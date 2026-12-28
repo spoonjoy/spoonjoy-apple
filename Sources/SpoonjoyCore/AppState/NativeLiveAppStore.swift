@@ -1898,7 +1898,8 @@ public final class NativeLiveAppStore: ObservableObject {
     private var currentContentState: NativeShellContentState {
         didSet {
             // Shopping changes still waiting to be sent are the last person's, and go no further once they have left.
-            // Someone whose session ran out is still on screen, so theirs wait for them to sign in again.
+            // Someone whose session ran out is still on screen, so theirs wait for the same password or Apple sign-in. A
+            // browser sign-in has no account until its first sync, so it counts as someone else.
             if let last = oldValue.authSessionState.session, !isOnScreen(last) { shoppingMutationCoordinator.resetScope() }
         }
     }
