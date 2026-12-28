@@ -1860,7 +1860,11 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
                 )
             },
             serverBaseURL: baseURL,
-            refreshLock: .keychain
+            refreshLock: .keychain,
+            // Siri can answer before the refresh ends, and iOS may then suspend the app before the new token is stored.
+            keepRunning: { refresh in
+                Task { @MainActor in AppLeavingForegroundWork.finish(refresh, named: "Renew sign-in") }
+            }
         )
     }
 

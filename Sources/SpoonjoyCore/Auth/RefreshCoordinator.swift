@@ -62,8 +62,7 @@ public actor RefreshLock {
 public actor RefreshCoordinator {
     private let vault: any TokenVault
     private let refresh: OAuthRefreshOperation
-    private var inFlightRefresh: Task<RefreshedSession, Error>?
-    private var inFlightRefreshToken = ""
+    private var inFlightRefresh: Task<AuthSession, Error>?
     private var inFlightRefreshID = 0
     private var refreshGeneration = 0
     private var rejectedRefreshToken: String?
@@ -73,6 +72,7 @@ public actor RefreshCoordinator {
     private let refreshLock: RefreshLock?
     private let rotationSettleDelays: [UInt64]
     private let sleep: (@Sendable (UInt64) async throws -> Void)?
+    private let keepRunning: (@Sendable (Task<Void, Never>) -> Void)?
 
     /// `alternateClientID` names a second client id to try once, with the same refresh token, when the server
     /// refuses the stored one. It is for sessions stored before the app kept the server-issued id: those may
@@ -83,6 +83,9 @@ public actor RefreshCoordinator {
     /// same Keychain. After the server refuses a refresh token, the coordinator re-reads the vault once per
     /// `rotationSettleDelays` entry (nanoseconds) before it ends the session, because a writer outside this lock (a
     /// coordinator built without it, or another process on the Keychain) that won the rotation may still be writing.
+    ///
+    /// `keepRunning` gets work that ends once a refresh has been stored or has failed. Callers can stop waiting before
+    /// then, so an app the system may suspend asks for time to finish it.
     public init(
         vault: any TokenVault,
         refresh: @escaping OAuthRefreshOperation,
@@ -90,7 +93,8 @@ public actor RefreshCoordinator {
         serverBaseURL: URL? = nil,
         refreshLock: RefreshLock? = nil,
         rotationSettleDelays: [UInt64] = [150_000_000, 350_000_000],
-        sleep: (@Sendable (UInt64) async throws -> Void)? = nil
+        sleep: (@Sendable (UInt64) async throws -> Void)? = nil,
+        keepRunning: (@Sendable (Task<Void, Never>) -> Void)? = nil
     ) {
         self.vault = vault
         self.refresh = refresh
@@ -99,15 +103,12 @@ public actor RefreshCoordinator {
         self.refreshLock = refreshLock
         self.rotationSettleDelays = rotationSettleDelays
         self.sleep = sleep
+        self.keepRunning = keepRunning
     }
 
-    /// The stored session, unless another server issued it.
+    /// The stored session, unless another server issued it. Every read that may hand back or adopt a session goes
+    /// through here, so another server's session never counts.
     private func storedSession() async throws -> AuthSession? {
-        try await Self.storedSession(in: vault, for: serverBaseURL)
-    }
-
-    /// Every read that may hand back or adopt a session goes through here, so another server's session never counts.
-    private static func storedSession(in vault: any TokenVault, for serverBaseURL: URL?) async throws -> AuthSession? {
         guard let session = try await vault.loadSession() else {
             return nil
         }
@@ -125,6 +126,9 @@ public actor RefreshCoordinator {
         return session.state(at: date)
     }
 
+    /// The stored session, refreshed first when it has expired. A caller that is cancelled stops waiting at once with
+    /// `CancellationError`; the refresh still finishes and is stored, because the server retires a refresh token once it
+    /// is used.
     public func validSession(at date: Date) async throws -> AuthSession {
         try await validSession(at: date, rejectedAccessToken: nil, rotationRetriesLeft: 1)
     }
@@ -176,72 +180,100 @@ public actor RefreshCoordinator {
         rejectionWasRevocation = false
         inFlightRefresh?.cancel()
         inFlightRefresh = nil
-        inFlightRefreshToken = ""
         inFlightRefreshID += 1
         try await vault.clearSession()
         try await vault.clearClientID()
     }
 
     private func refreshedSession(from session: AuthSession, at date: Date) async throws -> AuthSession {
-        if let inFlightRefresh {
-            let generation = refreshGeneration
-            // The joined refresh sent its own token, which may differ from the one this caller loaded.
-            let sentToken = inFlightRefreshToken
-            let outcome = try await value(of: inFlightRefresh, id: inFlightRefreshID, sentToken: sentToken, generation: generation)
-            try ensureCurrentRefreshGeneration(generation)
-            return outcome.session
-        }
-
-        let refresh = self.refresh
-        let alternateClientID = self.alternateClientID(session)
         let generation = refreshGeneration
-        let vault = self.vault
-        let refreshLock = self.refreshLock
-        let serverBaseURL = self.serverBaseURL
-        let task = Task<RefreshedSession, Error> {
-            let send: @Sendable () async throws -> AuthSession = {
-                // Another coordinator on this Keychain may have rotated while this one waited for the lock.
-                if refreshLock != nil, let stored = try await Self.storedSession(in: vault, for: serverBaseURL),
-                   stored.refreshToken != session.refreshToken {
-                    throw RotatedElsewhere(session: stored)
-                }
-                do {
-                    let response = try await refresh(session.clientID, session.refreshToken)
-                    return try session.rotated(with: response, receivedAt: date)
-                } catch {
-                    // The stored client id may have been a guess. Try the other candidate once; only a success is kept.
-                    guard TokenRefreshError.isPermanent(error), let candidate = alternateClientID else {
-                        throw error
-                    }
-                    let response = try await refresh(candidate, session.refreshToken)
-                    return try session.replacingClientID(candidate).rotated(with: response, receivedAt: date)
-                }
-            }
+        let refreshed = try await Self.value(of: inFlightRefresh ?? startRefresh(from: session, at: date))
+        try ensureCurrentRefreshGeneration(generation)
+        return refreshed
+    }
+
+    /// Starts the one refresh every caller waits for. It stores its own answer and retires itself, so it needs no caller
+    /// to stay until the end.
+    private func startRefresh(from session: AuthSession, at date: Date) -> Task<AuthSession, Error> {
+        inFlightRefreshID += 1
+        let id = inFlightRefreshID
+        let generation = refreshGeneration
+        let task = Task<AuthSession, Error> {
+            // Retired before anyone hears the answer, so no later caller joins a refresh that already ended.
+            defer { retireRefresh(id) }
+            return try await finishRefresh(from: session, at: date, generation: generation)
+        }
+        inFlightRefresh = task
+        keepRunning?(Task { _ = await task.result })
+        return task
+    }
+
+    private func retireRefresh(_ id: Int) {
+        if inFlightRefreshID == id {
+            inFlightRefresh = nil
+        }
+    }
+
+    private func finishRefresh(from session: AuthSession, at date: Date, generation: Int) async throws -> AuthSession {
+        do {
             guard let refreshLock else {
-                return RefreshedSession(session: try await send(), isStored: false)
+                return try await sendAndStore(session, at: date, generation: generation)
             }
             // Store before releasing the lock, so the next coordinator to take it reads the rotated session.
             return try await refreshLock.withLock {
-                let refreshed = try await send()
-                try await self.store(refreshed, generation: generation)
-                return RefreshedSession(session: refreshed, isStored: true)
+                // Another coordinator on this Keychain may have rotated while this one waited for the lock. Its session
+                // is already stored, and writing it back could overwrite a newer one.
+                if let stored = try await self.storedSession(), stored.refreshToken != session.refreshToken {
+                    return stored
+                }
+                return try await self.sendAndStore(session, at: date, generation: generation)
             }
+        } catch {
+            guard TokenRefreshError.isPermanent(error), generation == refreshGeneration else {
+                throw error
+            }
+            // The server revokes a refresh token the moment it is used. A writer the lock doesn't cover (a
+            // coordinator built without it, or another process on this Keychain) may have rotated it first; if
+            // the vault holds, or shortly holds, a different token, that session is the live one.
+            if let stored = try await sessionRotatedElsewhere(than: session.refreshToken) {
+                return stored
+            }
+            try ensureCurrentRefreshGeneration(generation)
+            rejectedRefreshToken = session.refreshToken
+            rejectionWasRevocation = OAuthErrorResponse.isUserRevocation(error)
+            throw rejectionWasRevocation ? TokenRefreshError.sessionRevoked : TokenRefreshError.sessionExpired
         }
+    }
 
-        inFlightRefreshID += 1
-        let id = inFlightRefreshID
-        inFlightRefresh = task
-        inFlightRefreshToken = session.refreshToken
+    private func sendAndStore(_ session: AuthSession, at date: Date, generation: Int) async throws -> AuthSession {
+        let refreshed = try await send(session, at: date)
+        try await store(refreshed, generation: generation)
+        return refreshed
+    }
 
-        let outcome = try await value(of: task, id: id, sentToken: session.refreshToken, generation: generation)
-        try ensureCurrentRefreshGeneration(generation)
-        if outcome.adoptedFromVault {
-            // Already stored: by a writer outside the lock that rotated first (writing it back could overwrite a
-            // newer one), by a coordinator that held the lock before this one, or by this refresh under the lock.
-            return outcome.session
+    private func send(_ session: AuthSession, at date: Date) async throws -> AuthSession {
+        do {
+            let response = try await refresh(session.clientID, session.refreshToken)
+            return try session.rotated(with: response, receivedAt: date)
+        } catch {
+            // The stored client id may have been a guess. Try the other candidate once; only a success is kept.
+            guard TokenRefreshError.isPermanent(error), let candidate = alternateClientID(session) else {
+                throw error
+            }
+            let response = try await refresh(candidate, session.refreshToken)
+            return try session.replacingClientID(candidate).rotated(with: response, receivedAt: date)
         }
-        try await store(outcome.session, generation: generation)
-        return outcome.session
+    }
+
+    /// Waits for `task` only as long as the caller isn't cancelled. `task.value` alone would keep a cancelled caller
+    /// until the refresh ends.
+    private static func value(of task: Task<AuthSession, Error>) async throws -> AuthSession {
+        let (answers, answer) = AsyncThrowingStream.makeStream(of: AuthSession.self)
+        Task { answer.yield(with: await task.result) }
+        for try await session in answers {
+            return session
+        }
+        throw CancellationError()
     }
 
     private func store(_ session: AuthSession, generation: Int) async throws {
@@ -250,41 +282,6 @@ public actor RefreshCoordinator {
         try ensureCurrentRefreshGeneration(generation)
         try await vault.saveSession(session)
         try ensureCurrentRefreshGeneration(generation)
-    }
-
-    private func value(
-        of task: Task<RefreshedSession, Error>,
-        id: Int,
-        sentToken: String,
-        generation: Int
-    ) async throws -> (session: AuthSession, adoptedFromVault: Bool) {
-        // Whoever sees the refresh finish first retires it, so a caller that resumes next never joins a refresh
-        // that already ended and replays its answer.
-        defer {
-            if inFlightRefreshID == id {
-                inFlightRefresh = nil
-                inFlightRefreshToken = ""
-            }
-        }
-        do {
-            let refreshed = try await task.value
-            return (refreshed.session, refreshed.isStored)
-        } catch let rotated as RotatedElsewhere {
-            return (rotated.session, true)
-        } catch {
-            if TokenRefreshError.isPermanent(error), generation == refreshGeneration {
-                // The server revokes a refresh token the moment it is used. A writer the lock doesn't cover (a
-                // coordinator built without it, or another process on this Keychain) may have rotated it first; if
-                // the vault holds, or shortly holds, a different token, that session is the live one.
-                if let stored = try await sessionRotatedElsewhere(than: sentToken) {
-                    return (stored, true)
-                }
-                rejectedRefreshToken = sentToken
-                rejectionWasRevocation = OAuthErrorResponse.isUserRevocation(error)
-                throw rejectionWasRevocation ? TokenRefreshError.sessionRevoked : TokenRefreshError.sessionExpired
-            }
-            throw error
-        }
     }
 
     /// The session another writer stored in place of `sentToken`, waiting briefly for a write still in progress.
@@ -315,15 +312,4 @@ public actor RefreshCoordinator {
             throw CancellationError()
         }
     }
-}
-
-private struct RefreshedSession: Sendable {
-    let session: AuthSession
-    /// True when the refresh already wrote the session to the vault.
-    let isStored: Bool
-}
-
-/// A coordinator found, after taking the refresh lock, that another coordinator already rotated the session.
-private struct RotatedElsewhere: Error {
-    let session: AuthSession
 }

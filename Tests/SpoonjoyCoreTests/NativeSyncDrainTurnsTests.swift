@@ -135,6 +135,52 @@ struct NativeSyncDrainTurnsTests {
         #expect(try await store.loadQueue().mutations.isEmpty)
     }
 
+    @Test("Siri answers at its deadline while the sign-in token renews, its edit stays queued, and the new token is kept")
+    func siriAnswersWhileTheTokenRenews() async throws {
+        let milk = NativeQueuedMutation.shoppingCheckItem(itemID: "item_milk", checked: true, clientMutationID: "cm_siri_milk", createdAt: "2026-06-16T09:01:00.000Z")
+        let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .local, checkpoint: nil, queue: try NativeMutationQueue(mutations: [milk]))
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try AuthSession(
+            clientID: "cm_native",
+            accessToken: "sj_access_old",
+            refreshToken: "sj_refresh_old",
+            tokenType: "Bearer",
+            expiresAt: now.addingTimeInterval(-60),
+            scope: NativeAuthSession.defaultScope,
+            accountID: "chef_ari"
+        ))
+        let server = HeldRefreshServer()
+        let coordinator = RefreshCoordinator(vault: vault, refresh: { _, _ in await server.refresh() }, refreshLock: RefreshLock())
+        let transport = ScriptedGateTransport(script: [])
+        let engine = NativeSyncEngine(store: store, transport: transport, clock: { now })
+        let answers = PassLog()
+
+        // Siri's deadline passes once the server has the refresh and isn't answering.
+        let siri = Task { [now, scope] in
+            let outcome = await NativeIntentWriteSync.drain(
+                clientMutationIDs: ["cm_siri_milk"],
+                sleep: { _ in _ = await Self.eventually { await server.refreshCount == 1 } }
+            ) {
+                let session = try await coordinator.validSession(at: now)
+                return try await engine.bootstrapAndDrain(
+                    configuration: APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: session.accessToken),
+                    trigger: .foreground,
+                    scope: scope
+                )
+            }
+            await answers.record("Siri answered")
+            return outcome
+        }
+        #expect(await Self.eventually { await answers.entries == ["Siri answered"] })
+        #expect(try await vault.loadSession()?.refreshToken == "sj_refresh_old")
+
+        await server.answer()
+        #expect(await siri.value == .pending)
+        #expect(await transport.sent().isEmpty)
+        #expect(try await store.loadQueue().mutations.map(\.clientMutationID) == ["cm_siri_milk"])
+        #expect(await Self.eventually { (try? await vault.loadSession())?.refreshToken == "sj_refresh_new" })
+    }
+
     @Test("passes on one store run one at a time, in the order they asked, and passes on different stores do not wait")
     func passesTakeTurnsPerStore() async throws {
         let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .local, checkpoint: nil, queue: NativeMutationQueue())
@@ -256,4 +302,32 @@ actor ScriptedGateTransport: NativeSyncTransport {
     }
 
     func sent() -> [NativeQueuedMutation] { sentMutations }
+}
+
+/// Holds every refresh until `answer()`, and like a slow server doesn't notice that the caller stopped waiting.
+actor HeldRefreshServer {
+    private(set) var refreshCount = 0
+    private var answered = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func refresh() async -> OAuthTokenResponse {
+        refreshCount += 1
+        if !answered {
+            await withCheckedContinuation { waiting.append($0) }
+        }
+        return OAuthTokenResponse(
+            accessToken: "sj_access_new",
+            refreshToken: "sj_refresh_new",
+            tokenType: "Bearer",
+            expiresIn: 900,
+            scope: NativeAuthSession.defaultScope,
+            clientID: nil
+        )
+    }
+
+    func answer() {
+        answered = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
 }
