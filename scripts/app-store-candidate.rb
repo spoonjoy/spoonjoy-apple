@@ -45,15 +45,16 @@ class Store
   WITH_APP_REVIEW = %w[WAITING_FOR_REVIEW IN_REVIEW ACCEPTED WAITING_FOR_EXPORT_COMPLIANCE PENDING_CONTRACT PENDING_APPLE_RELEASE
                        PENDING_DEVELOPER_RELEASE PROCESSING_FOR_APP_STORE].freeze
 
-  # What the kit counts as a rejection.
-  REJECTED = %w[REJECTED METADATA_REJECTED INVALID_BINARY].freeze
-
-  def with_app_review?(platform) = version_in?(platform, WITH_APP_REVIEW)
-  def rejected?(platform) = version_in?(platform, REJECTED)
-
-  def version_in?(platform, states)
+  def with_app_review?(platform)
     @client.get("/v1/apps/#{app_id}/appStoreVersions", "filter[platform]" => platform,
-                                                       "filter[appStoreState]" => states.join(","), "limit" => 1)["data"].any?
+                                                       "filter[appStoreState]" => WITH_APP_REVIEW.join(","), "limit" => 1)["data"].any?
+  end
+
+  # The submission says so until it is sent again. The version stops saying it once a new build is attached, which the
+  # action does before it finds that something has to wait.
+  def rejected?(platform)
+    @client.get("/v1/reviewSubmissions", "filter[app]" => app_id, "filter[platform]" => platform,
+                                         "filter[state]" => "UNRESOLVED_ISSUES", "limit" => 1)["data"].any?
   end
 
   # A failed read is a warning, so it can't hold back the release that would fix the crash; the next hour asks again.

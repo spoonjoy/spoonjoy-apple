@@ -281,10 +281,14 @@ class AppStoreCandidateTest < Minitest::Test
             raise AppStoreListing::Error, "GET \#{path} answered HTTP 500" if #{crashes.nil?}
             return { "data" => [{ "dataPoints" => [{ "values" => { "crashCount" => #{crashes.to_i} } }] }] }
           end
+          # A version that was held after its new build was attached: only its submission still says it was rejected.
+          if path == "/v1/reviewSubmissions"
+            asked = _query.values_at("filter[platform]", "filter[state]")
+            return { "data" => #{ios_rejected} && asked == %w[IOS UNRESOLVED_ISSUES] ? [{ "id" => "s" }] : [] }
+          end
           return { "data" => [] } unless path.end_with?("/appStoreVersions")
-          asked = _query.fetch("filter[appStoreState]").split(",")
-          return { "data" => #{ios_rejected} ? [{ "id" => "i" }] : [] } if asked.include?("REJECTED")
           if _query["filter[platform]"] == "MAC_OS"
+            asked = _query.fetch("filter[appStoreState]").split(",")
             return { "data" => #{mac_review} && asked.include?("IN_REVIEW") ? [{ "id" => "m" }] : [] }
           end
           { "data" => [{ "attributes" => { "versionString" => "1.0" } }],

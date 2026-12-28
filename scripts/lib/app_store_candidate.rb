@@ -83,8 +83,8 @@ module AppStoreCandidate
       git.call("tag", "--delete", "testflight/#{short}/#{build}")
     end
     head = git.call("rev-parse", chosen ? "testflight/#{short}/#{chosen}^{commit}" : "origin/main")
-    # A rejected iPhone version still names them all, because they may be its fix. The action then holds it until the Mac
-    # review ends if they differ from Apple's, where leaving them out would send it back unfixed.
+    # A rejected iPhone version still names them all, because they may be its fix. If Apple won't take one yet, the action
+    # holds the version until the Mac review ends; leaving it out would send the version back unfixed.
     shared = platform == "IOS" && (!store.with_app_review?("MAC_OS") || store.rejected?("IOS"))
     listing = listing_at(git, head, platform, env, shared: shared)
     return Plan.new(build: nil, sha: head, whats_new: nil, listing: listing, warnings: warnings, live_sha: base) unless chosen
