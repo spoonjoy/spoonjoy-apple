@@ -210,6 +210,11 @@ struct ParityCapture {
     func recipe(_ kitchen: Kitchen) throws {
         journey.openLink(try link("recipes/\(kitchen.recipeID)"))
         wait(journey.element(JourneyID.recipeDetailTitle, labelContaining: Self.recipeTitle), "The recipe page did not open.")
+        // One page or two, the row for step 1's rice says what the web's says under it (spoonjoy-apple#818).
+        wait(
+            label(containing: "\(Self.riceOutputUse), Step output"),
+            "The recipe page does not list \(Self.riceOutputUse) as a step output, as the web's does."
+        )
         try shootBothSchemes("recipe")
     }
 
