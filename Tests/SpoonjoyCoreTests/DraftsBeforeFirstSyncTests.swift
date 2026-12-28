@@ -241,11 +241,34 @@ struct DraftsBeforeFirstSyncTests {
         }
     }
 
+    /// The phone's Keychain, which can refuse to forget who is signed in.
+    actor Keychain: TokenVault {
+        struct Refusal: Error {}
+
+        private let saved = InMemoryTokenVault()
+        private var forgets = true
+
+        func refuseToForget() { forgets = false }
+
+        func loadClientID() async throws -> String? { try await saved.loadClientID() }
+        func saveClientID(_ clientID: String) async throws { try await saved.saveClientID(clientID) }
+        func clearClientID() async throws { try await saved.clearClientID() }
+        func loadSession() async throws -> AuthSession? { try await saved.loadSession() }
+        func saveSession(_ session: AuthSession) async throws { try await saved.saveSession(session) }
+        func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+            try await saved.replaceSession(withRefreshToken: refreshToken, by: session)
+        }
+        func clearSession() async throws {
+            guard forgets else { throw Refusal() }
+            try await saved.clearSession()
+        }
+    }
+
     /// One phone: its files, its Keychain, and the app running on it.
     @MainActor
     final class Phone {
         let directory: URL
-        let vault = InMemoryTokenVault()
+        let vault = Keychain()
         let server = Server()
         /// The server's cook progress, for each account it takes any from.
         var cookServers: [String: FakeCookServer] = [:]
@@ -372,6 +395,8 @@ struct DraftsBeforeFirstSyncTests {
         }
 
         private(set) var signingOut: Task<Void, any Error>?
+        /// Whether a change its maker couldn't send is saved by now. The test says so.
+        var hasKeptAChange = false
 
         /// Taps Sign Out, while something else is still going on.
         func startSigningOut() {
