@@ -85,7 +85,7 @@ class OuroUIPinTest < Minitest::Test
         output, summary = %w[output summary].map { |file| File.join(dir, file).tap { |path| FileUtils.touch(path) } }
         env = { "PATH" => "#{dir}:#{ENV.fetch("PATH")}", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => today, "GITHUB_OUTPUT" => output,
                 "GITHUB_STEP_SUMMARY" => summary, "EVENT_NAME" => event, "RUN_HEAD_SHA" => released, "SOURCE_SHA" => released,
-                "ALLOW_ROLLBACK" => rollback, "ROLLBACK_REASON" => "a broken build", "ROLLBACK_NOTES" => "" }
+                "ALLOW_ROLLBACK" => rollback, "ROLLBACK_REASON" => "a broken build", "ROLLBACK_NOTES" => "Back to Tuesday's build." }
         said, status = Open3.capture2e(env, "bash", "-c", select.fetch("run"))
         assert status.success?, said
         outputs = File.readlines(output, chomp: true).to_h { |line| line.split("=", 2) }
