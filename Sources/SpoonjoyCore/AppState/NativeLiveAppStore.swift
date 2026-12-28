@@ -2950,7 +2950,7 @@ public final class NativeLiveAppStore: ObservableObject {
             }
             _ = try? await dependencies.syncStore.appendMutations(changes, accountID: maker.savedWorkOwner, environment: cacheEnvironment)
         }
-        // Signing out ends with a sync of its own. One started here would still be for the account that is leaving.
+        // Signing out, even when it fails, ends with a sync of its own. One started here would still be for the account that is leaving.
         guard !isSigningOut else {
             return
         }
@@ -3109,7 +3109,15 @@ public final class NativeLiveAppStore: ObservableObject {
         switch operation {
         case .logout, .revokeAndLogout, .signOutLocally:
             isSigningOut = true
-            defer { isSigningOut = false }
+            var hasSignedOut = false
+            defer {
+                isSigningOut = false
+                // The sync at the end isn't reached when this throws, and a change may have been kept for it meanwhile.
+                if !hasSignedOut {
+                    queueVersion += 1
+                    requestSync(trigger: .foreground)
+                }
+            }
             // This goes first, while the account is still signed in. One being turned on right now counts too. If the
             // server can't be told, it keeps sending, so signing back in still shows them as on, with a way to stop.
             if operation != .signOutLocally,
@@ -3146,6 +3154,7 @@ public final class NativeLiveAppStore: ObservableObject {
             if let failure {
                 throw failure
             }
+            hasSignedOut = true
         }
         await bootstrap()
     }

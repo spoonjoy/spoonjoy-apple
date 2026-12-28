@@ -6,6 +6,7 @@ import Testing
 @Suite("Changes made before the first sync", .timeLimit(.minutes(2)))
 @MainActor
 struct ChangesBeforeFirstSyncTests {
+    private typealias Keychain = DraftsBeforeFirstSyncTests.Keychain
     private typealias Phone = DraftsBeforeFirstSyncTests.Phone
     private typealias Waiting = DraftsBeforeFirstSyncTests
 
@@ -246,19 +247,19 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent == ["chef_ari: cm_milk"])
     }
 
-    @Test("a change that fails while its maker signs out is kept, and they are still signed out")
-    func changeThatFailsWhileSigningOut() async throws {
+    @Test("a change that fails while its maker signs out waits for them, or goes out if they can't be signed out", arguments: [true, false])
+    func changeThatFailsWhileSigningOut(signsOut: Bool) async throws {
         let phone = try Phone()
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
         await phone.server.fail(with: URLError(.badServerResponse))
         await phone.server.answer(for: "chef_ari")
-        // Signing out tells the server first. Meanwhile the request fails, and the kept change starts a sync.
+        if !signsOut { await phone.vault.refuseToForget() }
+        // Signing out tells the server first. Meanwhile the request fails, and the change is kept without a sync, which
+        // would still be for the account that is leaving.
         await phone.server.whileRevoking { [weak phone] in
-            try await Waiting.wait(for: "the kept change to start a sync") { await phone?.server.hasAnswered != false }
-        }
-        await phone.server.afterNextAnswer { [weak phone] in
-            try await Waiting.wait(for: "signing out to end the session") { try await phone?.vault.loadSession() == nil }
+            try await Waiting.wait(for: "the change to be kept") { await phone?.hasKeptAChange != false }
+            #expect(await phone?.server.hasAnswered == false)
         }
         await phone.server.answerNextDirect(with: nil) { [weak phone] in
             await phone?.startSigningOut()
@@ -266,11 +267,16 @@ struct ChangesBeforeFirstSyncTests {
             throw LeavingError.serverTrouble.error
         }
         await #expect(throws: TokenRefreshError.missingSession) { try await DirectSend.saveRecipe.send(from: phone.app) }
-        try await phone.signingOut?.value
-        #expect(phone.content.authSessionState.session == nil)
-        // If no sync ran, the wait above must not hold up the next sign-in.
-        await phone.server.afterNextAnswer {}
-        try await phone.signIn(as: "chef_ari")
+        phone.hasKeptAChange = true
+        if signsOut {
+            try await phone.signingOut?.value
+            #expect(phone.content.authSessionState.session == nil)
+            try await phone.signIn(as: "chef_ari")
+        } else {
+            await #expect(throws: Keychain.Refusal.self) { try await phone.signingOut?.value }
+            await phone.app.waitForSync()
+            #expect(phone.content.trustedAccountID == "chef_ari")
+        }
         #expect(await phone.server.sent == ["chef_ari: cm_milk"])
     }
 
