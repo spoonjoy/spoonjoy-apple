@@ -1934,10 +1934,14 @@ public final class NativeLiveAppStore: ObservableObject {
     private var cacheEnvironment: NativeCacheEnvironment
     private var currentContentState: NativeShellContentState {
         didSet {
-            // Shopping changes still waiting to be sent are the last person's, and go no further once they have left.
+            // Shopping changes still waiting to be sent are the last person's, and are kept for them once they have left.
             // Someone whose session ran out is still on screen, so theirs wait for the same password or Apple sign-in. A
-            // browser sign-in has no account until its first sync, so it counts as someone else.
-            if let last = oldValue.authSessionState.session, !isOnScreen(last) { shoppingMutationCoordinator.resetScope() }
+            // browser sign-in has no account until its first sync, so it counts as someone else until then.
+            guard let last = oldValue.authSessionState.session, !isOnScreen(last) else { return }
+            let waiting = shoppingMutationCoordinator.resetScope()
+            guard !waiting.isEmpty else { return }
+            let environment = cacheEnvironment
+            Task { await keep(waiting, for: last, in: environment) }
         }
     }
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
@@ -2439,10 +2443,12 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func switchEnvironment(_ environment: NativeCacheEnvironment) async {
-        shoppingMutationCoordinator.resetScope()
+        let waiting = shoppingMutationCoordinator.resetScope()
+        let environmentLeft = cacheEnvironment
         cacheEnvironment = environment
         let authSessionState = currentContentState.authSessionState
         apply(.restoringCache(emptyContent(authSessionState: authSessionState, display: .stale(domain: .accountBootstrap))))
+        await save(waiting, for: authSessionState.session, in: environmentLeft)
 
         do {
             guard case .authenticated(let session) = authSessionState else {
@@ -2611,6 +2617,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     private func persistAlreadyAppliedShoppingBatch(_ mutations: [NativeQueuedMutation]) async throws {
         let maker = currentContentState.authSessionState.session
+        let environment = cacheEnvironment
         let scope = currentQueueScope()
         for mutation in mutations {
             try mutation.saveStagedMedia(to: dependencies.stagedMediaDirectory)
@@ -2621,8 +2628,8 @@ public final class NativeLiveAppStore: ObservableObject {
             accountID: scope.accountID,
             environment: scope.environment
         )
-        // They are saved for their maker, and whoever is on screen by now must not see them.
-        guard isOnScreen(maker) else { throw CancellationError() }
+        // They are saved for their maker and the server they were made for, and don't belong on any other's screen.
+        guard isOnScreen(maker), environment == cacheEnvironment else { throw CancellationError() }
         let indicator = OfflineIndicatorState(
             display: .queuedWork(
                 count: nextQueue.mutations.count,
@@ -3020,19 +3027,35 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     /// Saves changes for the person who made them, who is no longer signed in here, and shows whoever is.
-    private func keep(_ changes: [NativeQueuedMutation], for maker: AuthSession?) async {
-        if let maker, !changes.isEmpty {
-            for change in changes {
-                try? change.saveStagedMedia(to: dependencies.stagedMediaDirectory)
-            }
-            _ = try? await dependencies.syncStore.appendMutations(changes, accountID: maker.savedWorkOwner, environment: cacheEnvironment)
-        }
+    private func keep(_ changes: [NativeQueuedMutation], for maker: AuthSession?, in environment: NativeCacheEnvironment? = nil) async {
+        await save(changes, for: maker, in: environment ?? cacheEnvironment)
         // Signing out, even when it fails, ends with a sync of its own. One started here would still be for the account that is leaving.
         guard !isSigningOut else {
             return
         }
         queueVersion += 1
         requestSync(trigger: .foreground)
+    }
+
+    /// Saves changes where their maker's next sync in `environment` finds them. One of them may be saved there already.
+    private func save(_ changes: [NativeQueuedMutation], for maker: AuthSession?, in environment: NativeCacheEnvironment) async {
+        guard let maker, !changes.isEmpty else {
+            return
+        }
+        for change in changes {
+            try? change.saveStagedMedia(to: dependencies.stagedMediaDirectory)
+        }
+        _ = try? await dependencies.syncStore.updateQueue(accountID: maker.savedWorkOwner, environment: environment) { snapshot in
+            let queued = Set(snapshot.queue.mutations.map(\.clientMutationID))
+            return NativeQueueUpdate(queue: try snapshot.queue.appending(contentsOf: changes.filter { !queued.contains($0.clientMutationID) }))
+        }
+    }
+
+    /// Saves the shopping changes still waiting to be sent for the person who made them. Call it before this store goes
+    /// away, as it does when the person moves to another server.
+    public func keepWaitingShoppingChanges() async {
+        let maker = currentContentState.authSessionState.session
+        await save(shoppingMutationCoordinator.resetScope(), for: maker, in: cacheEnvironment)
     }
 
     private func send(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
@@ -3093,7 +3116,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Removes the signed-in account's private data from the system search and entity indexes on this device.
     private func purgeLocalAccountData() async {
-        shoppingMutationCoordinator.resetScope()
+        await keepWaitingShoppingChanges()
         let currentAccountID = accountID
         let shoppingItemIDs = currentContentState.shoppingList?.activeItems.map(\.id) ?? []
         let makePurgePlan = ShoppingEntityIndexPurgePlan.accountScopePurge(accountID:environment:shoppingItemIDs:)
@@ -3206,8 +3229,8 @@ public final class NativeLiveAppStore: ObservableObject {
             // make it run one more pass, which finds no session and shows the signed-out screen.
             authGeneration += 1
             queueVersion += 1
-            shoppingMutationCoordinator.resetScope()
             let contentLeaving = currentContentState
+            await keepWaitingShoppingChanges()
             var failure: (any Error)?
             do {
                 if operation == .signOutLocally {
@@ -3484,6 +3507,10 @@ public final class NativeLiveAppStore: ObservableObject {
         let isSomeoneElse = { (other: AuthSession?) in other.map { !$0.person.isSame(as: session.person) } ?? false }
         let isStillOnScreen = !isSomeoneElse(currentContentState.authSessionState.session)
         let signedIn = try? await dependencies.authSessionRepository.restoreState().session
+        // Shopping changes still waiting go with the account. Kept later, they would come back after the wipe.
+        if isStillOnScreen {
+            shoppingMutationCoordinator.resetScope()
+        }
         await wipeLocalAccountStores(of: .authenticated(session))
         guard isStillOnScreen, !isSomeoneElse(signedIn) else {
             // Someone else is signed in by now, here or in another window. They stay signed in, and their kitchen is

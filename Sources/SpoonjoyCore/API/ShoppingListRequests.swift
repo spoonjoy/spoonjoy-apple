@@ -32,27 +32,19 @@ public enum ShoppingListRequests {
         iconKey: String?,
         clientMutationID: String
     ) throws -> APIRequestBuilder {
-        var body: [String: Any] = [
-            "clientMutationId": clientMutationID,
-            "name": name
-        ]
-        if let quantity {
-            body["quantity"] = quantity
-        }
-        if let unit {
-            body["unit"] = unit
-        }
-        if let categoryKey {
-            body["categoryKey"] = categoryKey
-        }
-        if let iconKey {
-            body["iconKey"] = iconKey
-        }
-
-        return try APIRequestSupport.privateJSON(
+        // The queue sends what is missing as null. Sent again from there, this must be the same request, or the server
+        // turns it down as another change with the same ID.
+        try APIRequestSupport.privateJSON(
             method: .post,
             pathComponents: ["api", "v1", "shopping-list", "items"],
-            body: body
+            body: [
+                "clientMutationId": clientMutationID,
+                "name": name,
+                "quantity": quantity ?? NSNull(),
+                "unit": unit ?? NSNull(),
+                "categoryKey": categoryKey ?? NSNull(),
+                "iconKey": iconKey ?? NSNull()
+            ]
         )
     }
 
