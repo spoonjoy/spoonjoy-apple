@@ -41,6 +41,15 @@ struct CookTimerCountsAsCookingJourneyTests {
         try await app.journey.do("goBack", until: { $0.focus == "kitchen" })
     }
 
+    /// Starts the beans' timer and sees it put them on the stove, so an empty kitchen later means they were taken off.
+    private func startTimedBeans(_ app: HeadlessApp) async throws {
+        try await startCooking(app, Self.beans)
+        try await startTimer(app)
+        try await closeCook(app)
+        #expect(cooking(app) == [Self.beans], "the running timer did not put the recipe on the stove")
+        try await startCooking(app, Self.beans)
+    }
+
     /// Every recipe the kitchen shows as cooking, the main card first.
     private func cooking(_ app: HeadlessApp) -> [String] {
         let state = app.screen.state
@@ -77,8 +86,7 @@ struct CookTimerCountsAsCookingJourneyTests {
         try await headless {
             let clock = SpoonjoyReinsClock()
             let app = try await launch(clock)
-            try await startCooking(app, Self.beans)
-            try await startTimer(app)
+            try await startTimedBeans(app)
             clock.advance(by: 30)
             try await app.journey.do("cancelTimer", until: { $0.state["ring"]?["running"] == false })
             try await closeCook(app)
@@ -117,8 +125,7 @@ struct CookTimerCountsAsCookingJourneyTests {
         try await headless {
             let clock = SpoonjoyReinsClock()
             let app = try await launch(clock)
-            try await startCooking(app, Self.beans)
-            try await startTimer(app)
+            try await startTimedBeans(app)
             clock.advance(by: 5)
             try await app.journey.do("nextStep", until: { $0.actionNames.contains("finishCooking") })
             try await app.journey.do("finishCooking", until: { $0.actionNames.contains("keepCooking") })
