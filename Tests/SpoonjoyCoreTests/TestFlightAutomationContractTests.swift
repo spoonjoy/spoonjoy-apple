@@ -72,7 +72,7 @@ struct TestFlightAutomationContractTests {
         )
     }
 
-    @Test("Every external workflow action and distribution toolkit revision is immutable")
+    @Test("Every external action but the phone checks, and the distribution toolkit, is pinned to a commit")
     func workflowDependenciesAreImmutable() throws {
         let workflowPaths = [
             ".github/workflows/native.yml",
@@ -82,9 +82,11 @@ struct TestFlightAutomationContractTests {
             ".github/workflows/journeys.yml"
         ]
         let actionPattern = /uses:\s+[^\s@]+@([^\s#]+)/
+        // The phone checks follow Ouro UI for Apple's main, with read access only (scripts/test/ouro_ui_pin_test.rb).
+        let phoneChecks = "uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main"
 
         for path in workflowPaths {
-            let workflow = try readTestFlightAutomationRepoFile(path)
+            let workflow = try readTestFlightAutomationRepoFile(path).replacing(phoneChecks, with: "")
             let revisions = workflow.matches(of: actionPattern).map { String($0.1) }
             #expect(!revisions.isEmpty, "\(path) must use at least one external action")
             #expect(

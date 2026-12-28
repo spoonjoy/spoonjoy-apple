@@ -405,7 +405,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       %w[gh sleep].each { |name| File.chmod(0o755, File.join(dir, name)) }
       out = File.join(dir, "out")
       _log, status = Open3.capture2e({ "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "EVENT_NAME" => "workflow_run", "RUN_HEAD_SHA" => SOURCE,
-                                       "SOURCE_SHA" => "", "ALLOW_ROLLBACK" => "", "ROLLBACK_REASON" => "", "ROLLBACK_NOTES" => "", "GITHUB_REPOSITORY" => "o/r",
+                                       "SOURCE_SHA" => "", "ALLOW_ROLLBACK" => "", "ROLLBACK_REASON" => "", "ROLLBACK_NOTES" => "", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => SOURCE,
                                        "GITHUB_OUTPUT" => out, "GITHUB_STEP_SUMMARY" => File.join(dir, "summary") }.merge(env), "bash", "-c", step.fetch("run"))
       [status.success?, File.exist?(out) ? File.read(out) : ""]
     end
@@ -419,7 +419,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   end
 
   def test_the_release_gate_waits_out_an_outage_and_never_guesses
-    published = "source_sha=#{SOURCE}\npublish=true\n"
+    published = "kit_from=#{SOURCE}\nsource_sha=#{SOURCE}\npublish=true\n"
     assert_equal [true, published], select_commit(0)
     assert_equal [true, published], select_commit(3)
     assert_equal [false, ""], select_commit(4)

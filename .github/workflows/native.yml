@@ -78,7 +78,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      # A stalled fetch once used the whole job (#769), so the first attempt gets a minute and the second what is left.
+      - name: Check out
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out (second attempt)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
@@ -120,6 +130,7 @@ jobs:
           ruby scripts/test/release_train_builds_test.rb
           ruby scripts/test/next_app_version_test.rb
           ruby scripts/test/testflight_builds_test.rb
+          ruby scripts/test/open_mac_app_before_upload_test.rb
           ruby scripts/test/app_store_candidate_test.rb
           ruby scripts/test/app_store_workflow_test.rb
           ruby scripts/test/verify_testflight_release_candidate_test.rb
@@ -128,6 +139,7 @@ jobs:
           ruby scripts/test/app_store_review_messages_test.rb
           ruby scripts/test/app_store_crash_diagnostics_test.rb
           ruby scripts/test/app_store_submission_diagnostics_test.rb
+          ruby scripts/test/demo_kitchen_capture_test.rb
           ruby scripts/test/layout_audit_gate_test.rb
           ruby scripts/test/xray_expectations_test.rb
           ruby scripts/test/ouro_ui_pin_test.rb
@@ -164,7 +176,16 @@ jobs:
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - name: Check out
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out (second attempt)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
@@ -194,7 +215,16 @@ jobs:
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - name: Check out
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out (second attempt)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/select-swift-toolchain
@@ -233,7 +263,16 @@ jobs:
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 15 # 9 minutes at the slowest; a hung Mac holds the queue until this ends (#558)
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - name: Check out
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out (second attempt)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
@@ -283,7 +322,20 @@ jobs:
     outputs:
       mac: ${{ steps.pick.outputs.mac }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - name: Check out
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/pick-mac-runner.rb
+            scripts/lib/green_commit.rb
+          sparse-checkout-cone-mode: false
+      - name: Check out (second attempt)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -311,7 +363,20 @@ jobs:
     outputs:
       mac: ${{ steps.pick.outputs.mac }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - name: Check out
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/pick-mac-runner.rb
+            scripts/lib/green_commit.rb
+          sparse-checkout-cone-mode: false
+      - name: Check out (second attempt)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -340,7 +405,16 @@ jobs:
     env:
       BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - name: Check out
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out (second attempt)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
       - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1

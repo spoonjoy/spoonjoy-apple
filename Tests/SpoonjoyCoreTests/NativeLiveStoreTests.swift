@@ -7556,10 +7556,12 @@ private struct SettingsActionAPIRequest: Equatable, Sendable {
 private actor DeviceNotificationsAPI {
     private(set) var requests: [String] = []
     private var isOffline = false
+    private var refusesNextRequest = false
     private var whileSending: (@Sendable () async -> Void)?
 
     func goOffline() { isOffline = true }
     func goOnline() { isOffline = false }
+    func refuseNextRequest() { refusesNextRequest = true }
 
     /// Runs `action` once, while the next request is on its way.
     func duringNextRequest(_ action: @escaping @Sendable () async -> Void) { whileSending = action }
@@ -7569,10 +7571,102 @@ private actor DeviceNotificationsAPI {
         let action = whileSending
         whileSending = nil
         await action?()
+        if refusesNextRequest {
+            refusesNextRequest = false
+            throw APITransportError(kind: .apiError, requestID: nil, statusCode: 500, apiError: nil, retryDecision: .doNotRetry)
+        }
         if isOffline {
             throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
         }
     }
+}
+
+/// A device as Apple sees it: whether it takes Spoonjoy's notifications, and what the app asked for.
+@MainActor
+private final class FakeAppleDevice {
+    private(set) var isAccepting = false
+    private(set) var timesAsked = 0
+    private(set) var timesStopped = 0
+    weak var store: NativeLiveAppStore?
+    private let platform: NativeAPNSPlatform
+    private var failsNextRequest = false
+    private var whileAsked: (@MainActor () async throws -> Void)?
+
+    init(platform: NativeAPNSPlatform = .ios) {
+        self.platform = platform
+    }
+
+    private(set) lazy var notifications = NativeDeviceNotifications(
+        register: { [unowned self] in try await askApple() },
+        stopAccepting: { [unowned self] in
+            isAccepting = false
+            timesStopped += 1
+        }
+    )
+
+    /// The app's vault: signing out of it is what tells the device to stop.
+    func vault(_ vault: any TokenVault) -> SignOutReportingTokenVault {
+        SignOutReportingTokenVault(vault) { [notifications] in await notifications.signedOut() }
+    }
+
+    /// Turn On for This Device in Settings.
+    func turnOn(in store: NativeLiveAppStore) async throws {
+        let registration = try await store.requestDeviceRegistration { try await self.askApple() }
+        try await store.changeDeviceNotifications(NotificationAPNsActionPlanner(connectivity: .online).plan(registration))
+    }
+
+    func failNextRequest() { failsNextRequest = true }
+
+    /// Runs `action` once, while Apple is making the next token.
+    func duringNextRequest(_ action: @escaping @MainActor () async throws -> Void) { whileAsked = action }
+
+    private func askApple() async throws -> NotificationAPNsAction {
+        timesAsked += 1
+        if failsNextRequest {
+            failsNextRequest = false
+            throw NotificationAPNsNativeBridgeError.deviceTokenRequestTimedOut
+        }
+        isAccepting = true
+        if let action = whileAsked {
+            whileAsked = nil
+            try await action()
+        }
+        return .registerDevice(
+            deviceID: "phone_1",
+            platform: platform,
+            environment: .production,
+            token: "token_\(timesAsked)",
+            deviceName: "Ari's device",
+            appVersion: "1.4.0",
+            clientMutationID: "cm_register_\(timesAsked)"
+        )
+    }
+}
+
+/// Runs `action` once, after a read has its answer and before the reader gets it.
+private actor SlowReadTokenVault: TokenVault {
+    private let vault: any TokenVault
+    private var afterNextRead: (@Sendable () async throws -> Void)?
+
+    init(_ vault: any TokenVault) {
+        self.vault = vault
+    }
+
+    func afterNextRead(_ action: @escaping @Sendable () async throws -> Void) { afterNextRead = action }
+
+    func loadSession() async throws -> AuthSession? {
+        let session = try await vault.loadSession()
+        let action = afterNextRead
+        afterNextRead = nil
+        try await action?()
+        return session
+    }
+
+    func loadClientID() async throws -> String? { try await vault.loadClientID() }
+    func saveClientID(_ clientID: String) async throws { try await vault.saveClientID(clientID) }
+    func clearClientID() async throws { try await vault.clearClientID() }
+    func saveSession(_ session: AuthSession) async throws { try await vault.saveSession(session) }
+    func clearSession() async throws { try await vault.clearSession() }
 }
 
 private struct DeviceNotificationsAPITransport: SpoonjoyAPITransport {
@@ -7707,7 +7801,7 @@ private extension NativeLiveStoreTests {
     @MainActor
     static func liveStore(
         directory: URL,
-        vault: InMemoryTokenVault,
+        vault: any TokenVault,
         cacheStore: NativeDurableCacheStore? = nil,
         syncStore: any NativeSyncStore,
         transport: any NativeSyncTransport,
@@ -7731,11 +7825,13 @@ private extension NativeLiveStoreTests {
         cookSessionClient: @escaping @Sendable (APIClientConfiguration) -> any CookSessionClient = { _ in OffCookSessionClient() },
         cookSessionPushDelay: Duration = .seconds(3_600),
         killSwitches: NativeKillSwitches = .allOn,
+        deviceNotifications: NativeDeviceNotifications? = nil,
+        serverBaseURL: URL? = nil,
         revoke: @escaping NativeRevokeOperation = { _, _ in }
     ) -> NativeLiveAppStore {
         let engine = NativeSyncEngine(store: syncStore, transport: transport, clock: { Self.now })
         return NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
-            authSessionRepository: authRepository(vault: vault, revoke: revoke),
+            authSessionRepository: authRepository(vault: vault, serverBaseURL: serverBaseURL, revoke: revoke),
             cacheStore: cacheStore ?? NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")),
             syncStore: syncStore,
             syncEngine: engine,
@@ -7758,6 +7854,7 @@ private extension NativeLiveStoreTests {
             cookSessionClient: cookSessionClient,
             cookSessionPushDelay: cookSessionPushDelay,
             killSwitches: { killSwitches },
+            deviceNotifications: deviceNotifications,
             now: { Self.now }
         ))
     }
@@ -7778,7 +7875,8 @@ private extension NativeLiveStoreTests {
     }
 
     static func authRepository(
-        vault: InMemoryTokenVault,
+        vault: any TokenVault,
+        serverBaseURL: URL? = nil,
         revoke: @escaping NativeRevokeOperation = { _, _ in }
     ) -> NativeAuthSessionRepository {
         NativeAuthSessionRepository(
@@ -7804,6 +7902,7 @@ private extension NativeLiveStoreTests {
                 )
             },
             revoke: revoke,
+            serverBaseURL: serverBaseURL,
             now: { Self.now }
         )
     }
@@ -9082,10 +9181,14 @@ extension NativeLiveStoreTests {
     @MainActor
     private static func phone(
         directory: URL,
-        vault: InMemoryTokenVault,
+        vault: any TokenVault,
         syncStore: InMemoryNativeSyncStore,
         api: DeviceNotificationsAPI,
-        syncSends: [NativeSyncMutationResult] = []
+        syncSends: [NativeSyncMutationResult] = [],
+        syncs: Int = 1,
+        kitchenIsEmpty: Bool = false,
+        deviceNotifications: NativeDeviceNotifications? = nil,
+        serverBaseURL: URL? = nil
     ) async throws -> NativeLiveAppStore {
         let syncData = try sampleSyncData(
             recipe: sampleRecipe(id: "recipe_saved", title: "Saved Lemon Pasta"),
@@ -9096,8 +9199,15 @@ extension NativeLiveStoreTests {
             directory: directory,
             vault: vault,
             syncStore: syncStore,
-            transport: ScriptedLiveStoreSyncTransport(bootstraps: [.result(.syncData(syncData))], sends: syncSends),
-            recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) }
+            transport: ScriptedLiveStoreSyncTransport(
+                bootstraps: Array(
+                    repeating: .result(kitchenIsEmpty ? .success(cursor: nil, tombstones: []) : .syncData(syncData)), count: syncs
+                ),
+                sends: syncSends
+            ),
+            recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) },
+            deviceNotifications: deviceNotifications,
+            serverBaseURL: serverBaseURL
         )
         await store.bootstrap()
         return store
@@ -9356,6 +9466,261 @@ extension NativeLiveStoreTests {
         }
     }
 
+    /// Signs in as the app does: the new session doesn't say whose it is until the first sync answers.
+    @MainActor
+    private static func signInAgain(_ store: NativeLiveAppStore, vault: any TokenVault) async throws {
+        let session = try #require(try await signedInVault(accountID: nil).loadSession())
+        try await vault.saveSession(session)
+        await store.bootstrap()
+        await store.deviceRenewal?.value
+    }
+
+    @MainActor
+    @Test("signing out with no connection makes the device turn notifications away, until the account signs back in", arguments: [NativeAPNSPlatform.ios, .macos])
+    func offlineSignOutStopsTheDevice(platform: NativeAPNSPlatform) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice(platform: platform)
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.phone(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                api: api,
+                syncs: 3,
+                deviceNotifications: device.notifications
+            )
+            try await device.turnOn(in: store)
+            #expect(device.isAccepting)
+
+            // A change waiting to sync replaces "offline", so Settings still offers Sign Out.
+            await api.goOffline()
+            try await store.queueMutation(.notificationPreferenceUpdate(
+                notifySpoonOnMyRecipe: true,
+                notifyForkOfMyRecipe: true,
+                notifyCookbookSaveOfMine: true,
+                notifyFellowChefOriginCook: true,
+                clientMutationID: "cm_waiting",
+                createdAt: Self.isoString(Self.now)
+            ))
+            #expect(!store.bootstrapState.contentState.settingsSurfaceViewModel.onlineOnlyActionsDisabled)
+            try await store.performSettingsSessionOperation(.revokeAndLogout)
+
+            #expect(!device.isAccepting)
+            #expect(!Self.notificationsAreOn(store))
+
+            await api.goOnline()
+            try await Self.signInAgain(store, vault: vault)
+
+            #expect(device.isAccepting)
+            #expect(Self.notificationsAreOn(store))
+            #expect(await api.requests == [Self.register, Self.revokeDevice, Self.register])
+        }
+    }
+
+    @MainActor
+    @Test("the sign-in screen's Disconnect stops the device too, and the same store registers it after signing in")
+    func disconnectStopsTheDevice() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.phone(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                api: api,
+                syncs: 2,
+                deviceNotifications: device.notifications
+            )
+            try await device.turnOn(in: store)
+
+            // Disconnect, and choosing another server, go to the repository; the store never hears of them.
+            try await store.authSessionRepository.revokeAndLogout()
+            #expect(!device.isAccepting)
+
+            try await Self.signInAgain(store, vault: vault)
+            #expect(device.isAccepting)
+            #expect(await api.requests == [Self.register, Self.register])
+        }
+    }
+
+    @MainActor
+    @Test("an account that only looks signed out during a sync or a server switch keeps its notifications")
+    func looksSignedOutKeepsDeviceNotifications() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.phone(
+                directory: directory, vault: vault, syncStore: syncStore, api: api, syncs: 2, deviceNotifications: device.notifications
+            )
+            try await device.turnOn(in: store)
+
+            await store.bootstrap()
+            await store.switchEnvironment(.local)
+            #expect(!Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+
+            // A new window, or the store made for another server, starts out signed out until it reads the session.
+            let window = try await Self.phone(
+                directory: directory, vault: vault, syncStore: syncStore, api: api, deviceNotifications: device.notifications
+            )
+            await window.deviceRenewal?.value
+            #expect(Self.notificationsAreOn(window))
+            #expect(device.isAccepting)
+            #expect(device.timesStopped == 0)
+        }
+    }
+
+    @MainActor
+    @Test("a session that expired keeps its notifications, because nobody signed out")
+    func expiredSessionKeepsDeviceNotifications() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: ScriptedLiveStoreSyncTransport(bootstraps: [
+                    .result(.syncData(try Self.sampleSyncData(
+                        recipe: Self.sampleRecipe(id: "recipe_saved", title: "Saved Lemon Pasta"),
+                        shoppingItem: nil,
+                        accountID: "chef_ari"
+                    ))),
+                    .failure(TokenRefreshError.sessionExpired)
+                ]),
+                recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) },
+                deviceNotifications: device.notifications
+            )
+            await store.bootstrap()
+            try await device.turnOn(in: store)
+
+            await store.bootstrap()
+
+            #expect(store.bootstrapState.contentState.isSessionExpired)
+            #expect(device.isAccepting)
+            #expect(device.timesStopped == 0)
+        }
+    }
+
+    @MainActor
+    @Test("an account that never had notifications on is never registered, before or after an offline sign-out")
+    func neverOnStaysUnregistered() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let api = DeviceNotificationsAPI()
+            let store = try await Self.phone(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                api: api,
+                syncs: 2,
+                deviceNotifications: device.notifications
+            )
+            await store.deviceRenewal?.value
+            await api.goOffline()
+            try await store.performSettingsSessionOperation(.logout)
+            await api.goOnline()
+            try await Self.signInAgain(store, vault: vault)
+
+            #expect(device.timesAsked == 0)
+            #expect(!device.isAccepting)
+            #expect(await api.requests.isEmpty)
+        }
+    }
+
+    @MainActor
+    @Test("a relaunch registers the device once, and a try that fails goes again with the next sync")
+    func deviceRegistersOncePerLaunch() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let api = DeviceNotificationsAPI()
+            try await FakeAppleDevice().turnOn(in: Self.phone(directory: directory, vault: vault, syncStore: syncStore, api: api))
+
+            let device = FakeAppleDevice()
+            device.failNextRequest()
+            let relaunch = try await Self.phone(
+                directory: directory, vault: vault, syncStore: syncStore, api: api, syncs: 3, deviceNotifications: device.notifications
+            )
+            await relaunch.deviceRenewal?.value
+            #expect(!device.isAccepting)
+
+            await relaunch.bootstrap()
+            await relaunch.deviceRenewal?.value
+            #expect(device.isAccepting)
+
+            await relaunch.bootstrap()
+            await relaunch.deviceRenewal?.value
+            #expect(device.timesAsked == 2)
+            #expect(await api.requests == [Self.register, Self.register])
+        }
+    }
+
+    @MainActor
+    @Test("signing out while Apple is asked for the token does not register the device, and signing back in does")
+    func signingOutDuringTheRenewalStopsTheDevice() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let api = DeviceNotificationsAPI()
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            try await FakeAppleDevice().turnOn(in: Self.phone(directory: directory, vault: vault, syncStore: syncStore, api: api))
+
+            // The whole of signing out and back in fits inside the wait for Apple.
+            let session = try #require(try await Self.signedInVault(accountID: nil).loadSession())
+            device.duringNextRequest {
+                while device.store == nil { await Task.yield() }
+                let store = try #require(device.store)
+                try await store.authSessionRepository.revokeAndLogout()
+                try await vault.saveSession(session)
+                await store.bootstrap()
+            }
+            let store = try await Self.phone(
+                directory: directory, vault: vault, syncStore: syncStore, api: api, syncs: 2, deviceNotifications: device.notifications
+            )
+            device.store = store
+            // The first is the one Apple held up; it starts the second.
+            await store.deviceRenewal?.value
+            await store.deviceRenewal?.value
+
+            #expect(device.timesStopped == 1)
+            #expect(device.timesAsked == 2)
+            #expect(device.isAccepting)
+            // The token asked for before the sign-out is never sent.
+            #expect(await api.requests == [Self.register, Self.register])
+        }
+    }
+
+    @MainActor
+    @Test("Siri signing out while a window registers the device leaves it stopped, though the window still looks signed in")
+    func signOutTheStoreNeverHearsOfStopsTheDevice() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let api = DeviceNotificationsAPI()
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            try await FakeAppleDevice().turnOn(in: Self.phone(directory: directory, vault: vault, syncStore: syncStore, api: api))
+
+            device.duringNextRequest { try await vault.clearSession() }
+            let window = try await Self.phone(
+                directory: directory, vault: vault, syncStore: syncStore, api: api, deviceNotifications: device.notifications
+            )
+            await window.deviceRenewal?.value
+            await window.deviceRenewal?.value
+
+            #expect(Self.notificationsAreOn(window))
+            #expect(device.timesAsked == 1)
+            #expect(!device.isAccepting)
+            #expect(await api.requests == [Self.register])
+        }
+    }
+
     @MainActor
     @Test("Sign Out in Settings after a failed sync tells the server to stop notifications before the session goes")
     func signingOutAfterAFailedSyncStopsDeviceNotifications() async throws {
@@ -9396,6 +9761,182 @@ extension NativeLiveStoreTests {
             #expect(try await vault.loadSession() == nil)
             #expect(store.bootstrapState.settingsSurfaceViewModel.accountStatus == .signedOut)
             #expect(!Self.notificationsAreOn(store))
+        }
+    }
+
+    @MainActor
+    @Test("signing out just as a window checks who is signed in does not register the device")
+    func signingOutDuringTheSessionCheckStopsTheDevice() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let api = DeviceNotificationsAPI()
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let device = FakeAppleDevice()
+            let signingOut = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let vault = SlowReadTokenVault(signingOut)
+            let window = try await Self.phone(
+                directory: directory, vault: vault, syncStore: syncStore, api: api, deviceNotifications: device.notifications
+            )
+            // Turned on by another window, so this one still has to register the device after its next sync.
+            try await window.changeDeviceNotifications(NotificationAPNsActionPlanner(connectivity: .online).plan(Self.turnOn))
+            device.notifications.signedOut()
+
+            await vault.afterNextRead { try await signingOut.clearSession() }
+            window.renewDeviceNotificationsIfNeeded()
+            await window.deviceRenewal?.value
+            await window.deviceRenewal?.value
+
+            #expect(device.timesAsked == 0)
+            #expect(!device.isAccepting)
+        }
+    }
+
+    @MainActor
+    @Test("a window still on the old server leaves the new server's session alone when it registers the device")
+    func renewalKeepsAnotherServersSession() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let api = DeviceNotificationsAPI()
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            try await FakeAppleDevice().turnOn(in: Self.phone(directory: directory, vault: vault, syncStore: syncStore, api: api))
+
+            let newServersSession = try AuthSession(
+                clientID: "client_new_server",
+                accessToken: "sj_access_new_server",
+                refreshToken: "sj_refresh_new_server",
+                tokenType: "Bearer",
+                expiresAt: Self.now.addingTimeInterval(600),
+                scope: NativeAuthSession.defaultScope,
+                accountID: "chef_ari",
+                serverOrigin: "https://new.example"
+            )
+            device.duringNextRequest {
+                try await vault.clearSession()
+                try await vault.saveSession(newServersSession)
+            }
+            let window = try await Self.phone(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                api: api,
+                deviceNotifications: device.notifications,
+                serverBaseURL: URL(string: "https://old.example")
+            )
+            await window.deviceRenewal?.value
+            await window.deviceRenewal?.value
+
+            #expect(try await vault.loadSession() == newServersSession)
+            #expect(device.timesStopped == 1)
+            #expect(device.timesAsked == 1)
+        }
+    }
+
+    @MainActor
+    @Test("signing out in another window while Turn On is sent still registers the device after signing back in")
+    func signingOutDuringTurnOnRegistersAgainLater() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let api = DeviceNotificationsAPI()
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let store = try await Self.phone(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                api: api,
+                syncs: 2,
+                deviceNotifications: device.notifications
+            )
+            await api.duringNextRequest { try? await vault.clearSession() }
+            try await device.turnOn(in: store)
+            #expect(!device.isAccepting)
+
+            try await Self.signInAgain(store, vault: vault)
+
+            #expect(Self.notificationsAreOn(store))
+            #expect(device.isAccepting)
+        }
+    }
+
+    @MainActor
+    @Test("allowing notifications after signing out does not register the device")
+    func turnOnAfterSigningOutDoesNothing() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let api = DeviceNotificationsAPI()
+            let device = FakeAppleDevice()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let store = try await Self.phone(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                api: api,
+                deviceNotifications: device.notifications
+            )
+            // The Mac asks for permission in a banner, so the person can sign out before answering it.
+            try await vault.clearSession()
+
+            await #expect(throws: NotificationAPNsNativeBridgeError.deviceTokenUnavailable) {
+                try await device.turnOn(in: store)
+            }
+
+            #expect(device.timesAsked == 0)
+            #expect(!device.isAccepting)
+            #expect(await api.requests.isEmpty)
+        }
+    }
+
+    @MainActor
+    @Test("Sign Out in Settings outside the kitchen tells the server first, then stops the device", arguments: [false, true])
+    func signOutOutsideTheKitchenStopsTheDevice(expired: Bool) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let device = FakeAppleDevice()
+            let api = DeviceNotificationsAPI()
+            let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            try await device.turnOn(in: Self.phone(
+                directory: directory, vault: vault, syncStore: syncStore, api: api, kitchenIsEmpty: true,
+                deviceNotifications: device.notifications
+            ))
+            let down = APITransportError(kind: .apiError, requestID: "req_503", statusCode: 503, apiError: nil, retryDecision: .doNotRetry)
+            let store = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: ScriptedLiveStoreSyncTransport(bootstraps: [.failure(expired ? TokenRefreshError.sessionExpired : down)]),
+                recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) },
+                deviceNotifications: device.notifications
+            )
+            await store.bootstrap()
+            await store.deviceRenewal?.value
+            switch store.bootstrapState {
+            case .signedOut where expired, .syncFailed where !expired: break
+            default: Issue.record("Expected a page outside the kitchen; got \(store.bootstrapState)")
+            }
+            #expect(device.isAccepting)
+            if expired { await api.refuseNextRequest() }
+            await api.duringNextRequest {
+                #expect(await device.isAccepting)
+                let session = try? await vault.loadSession()
+                #expect(session != nil)
+            }
+
+            let settings = store.bootstrapState.settingsSurfaceViewModel
+            _ = try await store.performSettingsAction(try settings.actionPlanner.plan(.logout)) { _ in }
+
+            #expect(await api.requests == [Self.register, Self.revokeDevice])
+            #expect(!device.isAccepting)
+            #expect(device.timesStopped == 1)
+            #expect(try await vault.loadSession() == nil)
+            // The server heard only in the first case, so only that one forgets the setting.
+            let returned = try await Self.phone(
+                directory: directory,
+                vault: device.vault(Self.signedInVault(accountID: "chef_ari")),
+                syncStore: syncStore,
+                api: api,
+                deviceNotifications: device.notifications
+            )
+            await returned.deviceRenewal?.value
+            #expect(Self.notificationsAreOn(returned) == expired)
+            #expect(device.isAccepting == expired)
         }
     }
 
