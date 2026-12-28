@@ -101,6 +101,20 @@ struct MealPlanSyncTests {
         #expect(await device.server.count(of: "GET", "/api/v1/plan/sync") == 2)
     }
 
+    @Test("two reads at once each take their first answer, while a change still waits to be sent")
+    func readsAtOnce() async throws {
+        let device = try Device()
+        try await device.refresh()
+        try await device.queue(Self.add("cm_add"))
+        await device.server.holdReads()
+        async let one: Void = device.refresh()
+        async let other: Void = device.refresh()
+        await device.server.waitForHeldRead(2)
+        await device.server.answerReads()
+        _ = try await (one, other)
+        #expect(await device.server.count(of: "GET", "/api/v1/plan/sync") == 2)
+    }
+
     @Test("a slow read is dropped when someone else signed in before it was answered")
     func signInDuringSlowRead() async throws {
         let device = try Device()

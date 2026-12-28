@@ -25,7 +25,8 @@ struct MealPlanSync {
     ///
     /// Only looking at the queue and saving take a turn with the queue's drains. The server can take its time to answer,
     /// and nobody's shopping list waits for that. When a drain ran meanwhile and may have changed the plan, the answer is
-    /// dropped and the plan read again, so this never saves over a change the server just accepted.
+    /// dropped and the plan read again, so this never saves over a change the server just accepted. Another read doesn't
+    /// count: two at once would each keep dropping the other's answer.
     ///
     /// While the server may have made a change whose answer never came, the cursor stays where it was. That answer can
     /// come up to a day late and say how the meal was then, so once it is in, the next sync must ask again from before
@@ -33,22 +34,22 @@ struct MealPlanSync {
     func refresh(today: MealPlanDay, showing shown: MealPlanDays? = nil) async throws {
         var isSettled = false
         while !isSettled {
-            let (turn, snapshot) = try await NativeSyncDrainTurns.run(on: store) {
-                (NativeSyncDrainTurns.givenCount(on: store), try await store.loadSnapshot())
+            let (drains, snapshot) = try await NativeSyncDrainTurns.run(on: store) {
+                (NativeSyncDrainTurns.drainCount(on: store), try await store.loadSnapshot())
             }
             guard isOurs(snapshot) else {
                 return
             }
             let plan = try await read(from: snapshot, today: today, showing: shown)
             isSettled = try await NativeSyncDrainTurns.run(on: store) {
-                let wasAlone = NativeSyncDrainTurns.givenCount(on: store) == turn.map { $0 + 1 }
-                return try await save(plan, readFrom: snapshot, wasAlone: wasAlone)
+                let hasDrained = NativeSyncDrainTurns.drainCount(on: store) != drains
+                return try await save(plan, readFrom: snapshot, hasDrained: hasDrained)
             }
         }
     }
 
     /// Saves what was read, or returns false when the plan must be read again.
-    private func save(_ plan: MealPlan, readFrom snapshot: NativeSyncSnapshot, wasAlone: Bool) async throws -> Bool {
+    private func save(_ plan: MealPlan, readFrom snapshot: NativeSyncSnapshot, hasDrained: Bool) async throws -> Bool {
         let latest = try await store.loadSnapshot()
         // Someone else may have signed in while the server answered.
         guard isOurs(latest) else {
@@ -56,7 +57,7 @@ struct MealPlanSync {
         }
         let saved = Self.savedPlan(in: latest)
         let hadChanges = (snapshot.queue.mutations + latest.queue.mutations).contains(where: \.mutatesMealPlan)
-        guard saved == Self.savedPlan(in: snapshot), wasAlone || !hadChanges else {
+        guard saved == Self.savedPlan(in: snapshot), !(hasDrained && hadChanges) else {
             return false
         }
         if plan != saved {
