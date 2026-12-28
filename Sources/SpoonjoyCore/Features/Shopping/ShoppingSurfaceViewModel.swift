@@ -1415,7 +1415,6 @@ public final class ShoppingMutationCoordinator {
         )
     }
 
-
     private static func isIndeterminate(_ error: APITransportError) -> Bool {
         if error.isCancelled { return true }
         if case .retrySameRequest = error.retryDecision { return true }
