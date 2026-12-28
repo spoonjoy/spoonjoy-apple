@@ -732,7 +732,7 @@ struct APITransportTests {
         ]))
     }
 
-    @Test("URLSession native sync transport extracts shopping add item id remaps")
+    @Test("URLSession native sync transport extracts shopping add item id remaps and the item, marked when the add is a repeat")
     func urlSessionNativeSyncTransportExtractsShoppingAddItemIDRemaps() async throws {
         let session = RecordingURLSession(
             responses: [
@@ -758,7 +758,7 @@ struct APITransportTests {
                             "sortIndex": 1,
                             "updatedAt": "2026-06-16T12:00:00.000Z"
                           },
-                          "mutation": { "clientMutationId": "cm_shopping_add_limes", "replayed": false }
+                          "mutation": { "clientMutationId": "cm_shopping_add_limes", "replayed": true }
                         }
                         """
                     )
@@ -778,7 +778,13 @@ struct APITransportTests {
 
         #expect(try await transport.send(addItem, configuration: Self.configuration(bearerToken: "sj_access_native")) == .success(serverRevision: nil, idRemaps: [
             NativeSyncIDRemap(localID: "item_local_cm_shopping_add_limes", serverID: "item_server_limes")
-        ]))
+        ], addedItem: NativeSyncAddedShoppingItem(
+            item: ShoppingListItem(
+                id: "item_server_limes", name: "limes", quantity: 4, unit: "each", checked: false, checkedAt: nil, deletedAt: nil,
+                categoryKey: "produce", iconKey: "lemon", sortIndex: 1, updatedAt: "2026-06-16T12:00:00.000Z"
+            ),
+            isRepeat: true
+        )))
     }
 
     @Test("URLSession native sync transport extracts shopping add-from-recipe item id remaps")
