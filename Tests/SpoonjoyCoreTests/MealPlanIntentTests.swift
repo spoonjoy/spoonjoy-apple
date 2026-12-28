@@ -92,6 +92,17 @@ struct MealPlanIntentTests {
         #expect(String(localized: MealPlanReadFailure.noPlanner.localizedStringResource) == "This server has no meal planner.")
     }
 
+    @Test("a shortcut stopped while the plan is read gets no plan to act on")
+    func stopped() async throws {
+        let store = try await Self.store()
+        let reading = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await Self.reader(store, FakePlanServer()).plan(of: Self.today, today: Self.today) { Self.configuration }
+        }
+        reading.cancel()
+        await #expect(throws: CancellationError.self) { try await reading.value }
+    }
+
     @Test("another account's plan is never read")
     func otherAccount() async throws {
         let store = try await Self.store()
@@ -109,8 +120,10 @@ struct MealPlanIntentTests {
         #expect(try said(Self.week(both)) == "Today: Porridge for breakfast and Tomato Toast for dinner.")
         let thursday = Self.today.adding(days: 2)
         #expect(try said(Self.week([Self.meal("a", "Salad", on: thursday, .side)]), thursday) == "On Thursday: Salad as a side.")
-        // This device holds the whole week, so an empty day is empty even with no connection.
-        #expect(try said(Self.week(both), thursday, failure: .offline) == "Nothing is planned on Thursday.")
+        // This device holds the whole week, so it can answer with no connection, but the plan may have changed since.
+        #expect(try said(Self.week(both), thursday) == "Nothing is planned on Thursday.")
+        #expect(try said(Self.week(both), thursday, failure: .offline) == "Nothing is planned on Thursday. Spoonjoy couldn't check for changes.")
+        #expect(try said(Self.week([both[0]]), failure: .failed) == "Today: Tomato Toast for dinner. Spoonjoy couldn't check for changes.")
         #expect(throws: MealPlanReadFailure.offline) { try said(Self.week([], isRead: false), failure: .offline) }
         #expect(try said(Self.week([both[0]], isRead: false), failure: .failed) == "Today: Tomato Toast for dinner. There may be more: Spoonjoy couldn't get the whole plan.")
     }
