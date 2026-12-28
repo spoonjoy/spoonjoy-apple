@@ -64,7 +64,9 @@ struct SearchView: View {
 
     var body: some View {
         FoldLayoutReader { layout in
-            if layout.isSpread {
+            // As a Duo opens, the fold can be reported while the Search tab is still up. A spread there takes the tab's
+            // field away in mid-search, and UIKit crashes.
+            if layout.isSpread, !usesCompactNavigation {
                 spread(layout)
             } else {
                 onePage
