@@ -386,17 +386,16 @@ struct HouseholdSyncTests {
         #expect(await device.server.items(in: "home") == ["milk"])
     }
 
-    @Test("a refused check goes once its list is gone, with nothing left to say about it")
-    func refusedCheckOfAGoneList() async throws {
+    @Test("a refused check goes at the next read, whose list says all there is to say; what was added stays to say why it isn't there")
+    func refusedCheck() async throws {
         let device = try await Device.reading(["eggs"])
         await device.server.setMyRole("viewer", in: "home")
         try await device.queue(Self.add("cm_milk"), Self.check("cm_eggs", "item_eggs"))
         try await device.drain()
-        try await device.sync.refresh()
         #expect(try await device.queued().map(\.clientMutationID) == ["cm_milk", "cm_eggs"])
-        await device.server.removeMe(from: "home")
         try await device.sync.refresh()
         #expect(try await device.queued().map(\.clientMutationID) == ["cm_milk"])
+        #expect(try await device.items() == ["eggs"])
     }
 
     @Test("leaving drops the household and everything waiting for it, without a word")
