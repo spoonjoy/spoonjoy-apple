@@ -5,7 +5,7 @@
 module GitHubOutage
   # Seconds to wait before each new try.
   WAITS = [5, 15, 30].freeze
-  ERROR = /HTTP 5\d\d|returned error: 5\d\d|timeout|timed out|connection re(set|fused)|\bEOF\b|TLS handshake|error connecting to|could not resolve host/i
+  ERROR = /HTTP 5\d\d|returned error: 5\d\d|timeout|timed out|operation too slow|connection re(set|fused)|\bEOF\b|TLS handshake|error connecting to|could not resolve host/i
 
   module_function
 

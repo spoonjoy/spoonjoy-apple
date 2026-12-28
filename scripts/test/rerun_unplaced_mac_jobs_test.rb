@@ -370,6 +370,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   end
 
   # Sweeps the given runs, each with an App bundle that has waited for the local Mac since 2000 and the other `jobs`.
+  # A Hash of `jobs` gives each run, by id, its own.
   # `entries` holds the queue entry's commit at each read of the pull request (nil: not in the queue), then keeps the last.
   def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false, labels: ["spoonjoy-local-mac"], since: "2000-01-01T00:00:00Z", started: since)
     calls = []
@@ -387,7 +388,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
                 elsif placed && (reads[id] += 1) > 1 then { "status" => "in_progress", "runner_name" => "spoonjoy-local-mac-m1pro" }
                 else {}
                 end
-        JSON.generate([{ "jobs" => [{ "id" => 5, "name" => "Mac runner", "status" => "completed", "conclusion" => "success" }, build.merge(state), *jobs] }])
+        JSON.generate([{ "jobs" => [{ "id" => 5, "name" => "Mac runner", "status" => "completed", "conclusion" => "success" }, build.merge(state), *(jobs.is_a?(Hash) ? jobs.fetch(id.to_i, []) : jobs)] }])
       when %r{runs/\d+\z} then JSON.generate("status" => "completed")
       when %r{repos/o/r/commits/main\z} then JSON.generate("sha" => calls.any? { |call| call.first(2) == %w[run cancel] } ? main_later : main)
       when %r{repos/o/r/pulls .*head=:g\z} then JSON.generate([{ "head" => { "sha" => "sha7" } }])
@@ -500,6 +501,24 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_empty cancels(calls), "GitHub has 20 minutes to place it"
     _, calls, = sweep_local([MAIN], env: idle, labels: ["xcode-27"])
     assert_empty cancels(calls), "main's run has no place in the queue to go back to"
+  end
+
+  # #791's run was stopped at 08:07Z on 2026-12-28, its third job 5 minutes in, because its fourth had waited its turn
+  # for 48 minutes: App bundle had taken 35 of them.
+  def test_the_sweep_leaves_a_job_whose_turn_has_not_come_on_a_working_local_mac
+    working = [{ "name" => "Reins journeys", "status" => "in_progress", "labels" => ["spoonjoy-local-mac"], "runner_name" => "spoonjoy-local-mac-m1pro" }]
+    _, calls, error = sweep_local([QUEUED], jobs: working)
+    assert_nil error
+    assert_empty cancels(calls)
+    _, calls, = sweep_local([PULL, QUEUED], jobs: { 11 => working })
+    assert_empty cancels(calls), "another run's job keeps that Mac busy too"
+    ended = ->(minutes) { working.first.merge("status" => "completed", "conclusion" => "success", "completed_at" => (Time.now - (minutes * 60)).utc.iso8601) }
+    _, calls, = sweep_local([PULL, QUEUED], jobs: { 11 => [ended[1]] })
+    assert_empty cancels(calls), "between two jobs it looks idle for a few seconds"
+    _, calls, = sweep_local([QUEUED], jobs: [ended[46]])
+    assert_equal ["11"], cancels(calls), "it has stopped taking jobs"
+    _, calls, = sweep_local([QUEUED], jobs: [working.first.merge("labels" => ["macos-26-intel"], "runner_name" => "GitHub Actions 1")])
+    assert_equal ["11"], cancels(calls), "a hosted Mac at work says nothing about Ari's"
   end
 
   def test_the_sweep_leaves_a_build_that_just_got_a_mac
@@ -699,7 +718,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     # Stopping a stuck queue run starts the next one, which must not end the sweep before the pull request is put back.
     refute job.dig("concurrency", "cancel-in-progress")
     wait = wf["jobs"].fetch("queue-wait")
-    assert_equal({ "group" => "rerun-unplaced-mac-jobs-queue-wait", "cancel-in-progress" => true }, wait["concurrency"], "only the newest queue run waits")
+    refute wait.key?("concurrency"), "the queue's second entry must not end the first one's wait"
     assert_operator wait["steps"].first["run"][/\Asleep (\d+)\z/, 1].to_i, :>, RerunUnplacedMacJobs::QUEUE_STUCK_MINUTES * 60
     assert_includes wait["steps"].last["run"], "gh workflow run rerun-unplaced-mac-jobs.yml"
     assert_equal "${{ vars.SPOONJOY_LOCAL_MAC }}", job["steps"].last.dig("env", "SPOONJOY_LOCAL_MAC"), "without it no Mac ever reads as idle"

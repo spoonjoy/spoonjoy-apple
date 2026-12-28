@@ -100,6 +100,35 @@ struct CookModeSessionCommandTests {
         #expect(stale.progress.checkedStepOutputUseIDs.isEmpty)
     }
 
+    /// "Check all" with the layout's step amounts off: the rows aren't on the screen, so nothing may be checked unseen.
+    @Test("check changes nothing and says why while the layout lists no step amounts")
+    func checkStepWithoutStepAmounts() throws {
+        let recipe = try fixtureRecipe(steps: [
+            RecipeStep(id: "s1", stepNum: 1, stepTitle: "Chop", description: "Chop.", duration: 5,
+                       ingredients: [RecipeIngredient(id: "i1", name: "Onion", quantity: 1, unit: nil)]),
+            RecipeStep(id: "s2", stepNum: 2, stepTitle: nil, description: "Plate it.", duration: nil, ingredients: []),
+        ])
+        let start = CookModeProgress.starting(recipe: recipe, startedAt: stamp)
+        let outcome = CookModeSessionResolver.resolve(
+            .checkStep, viewModel: CookModeViewModel(recipe: recipe, progress: start, showsStepAmounts: false), updatedAt: stamp
+        )
+        #expect(outcome.progress == start)
+        #expect(outcome.message == "Amounts in each step are off in Layout, so nothing was checked.")
+        #expect(outcome.timerToStart == nil)
+
+        let bare = try start.selectingStep(id: "s2", updatedAt: stamp)
+        let nothing = CookModeSessionResolver.resolve(
+            .checkStep, viewModel: CookModeViewModel(recipe: recipe, progress: bare, showsStepAmounts: false), updatedAt: stamp
+        )
+        #expect(nothing.message == "Step 2 has nothing to check.")
+
+        // The other commands don't change with the layout.
+        let timed = CookModeSessionResolver.resolve(
+            .startTimer, viewModel: CookModeViewModel(recipe: recipe, progress: start, showsStepAmounts: false), updatedAt: stamp
+        )
+        #expect(timed.timerToStart?.durationSeconds == 300)
+    }
+
     /// Cook mode shows these replies and VoiceOver reads them, as it does the mic's label. With the mic on, none of
     /// them may parse as a command, whatever the step's timer says once its numbers are dropped.
     @Test("no reply and no mic label parses as a voice command")
@@ -132,6 +161,8 @@ struct CookModeSessionCommandTests {
                     // Checking twice gives "already checked".
                     let again = CookModeSessionResolver.resolve(command, viewModel: CookModeViewModel(recipe: recipe, progress: outcome.progress), updatedAt: stamp)
                     lines.append(again.message)
+                    let withoutAmounts = CookModeViewModel(recipe: recipe, progress: progress, showsStepAmounts: false)
+                    lines.append(CookModeSessionResolver.resolve(command, viewModel: withoutAmounts, updatedAt: stamp).message)
                 }
             }
         }

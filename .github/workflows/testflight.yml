@@ -50,6 +50,11 @@ concurrency:
 # apple-distribution-kit asks who wanted each action that other people see, and logs the answer.
 env:
   KIT_WHY: "Ari asked for continuous delivery instead of hand-run TestFlight releases (2026-10-02: 'shouldnt CD do this?'). This run comes from spoonjoy-apple's release workflows."
+  # Once connected, git gives up on a server that says nothing for 30 seconds, and actions/checkout then tries again, up
+  # to three times. Without this it waits until the job's time limit (#801). A connection that is never made ends by
+  # itself after five minutes.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
 
 jobs:
   reject-untrusted-dispatch:
@@ -72,6 +77,7 @@ jobs:
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       source_sha: ${{ steps.select.outputs.source_sha }}
       publish: ${{ steps.select.outputs.publish }}
@@ -126,12 +132,12 @@ jobs:
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
+      # Whole checkouts: a sparse one downloads its files after the fetch, where checkout never tries again.
       - name: Check out the script that reads Ouro UI for Apple's version
         if: steps.select.outputs.publish == 'true'
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: scripts
           persist-credentials: false
 
       - name: Check out Package.swift at the release commit, or today's for a rollback
@@ -140,8 +146,6 @@ jobs:
         with:
           ref: ${{ steps.select.outputs.kit_from }}
           path: tested
-          sparse-checkout: /Package.swift
-          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Read the version of Ouro UI for Apple it pins

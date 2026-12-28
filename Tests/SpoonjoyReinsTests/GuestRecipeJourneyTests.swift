@@ -67,7 +67,7 @@ struct GuestRecipeJourneyTests {
             #expect(!app.screen.actionNames.contains("report"))
 
             try await cookHalfway(app)
-            #expect(app.screen.state["more"] == ["Scale", "Units"])
+            #expect(app.screen.state["more"] == ["Scale", "Units", "Layout"])
 
             // The app is killed mid-cook and opened again: the same step, the same check, the same timer.
             try await app.relaunch()

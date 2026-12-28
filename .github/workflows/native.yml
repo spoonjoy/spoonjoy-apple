@@ -24,7 +24,7 @@ concurrency:
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job picks it (it waits behind one run there, a merge-queue run behind two),
 # and on hosted xcode-27 otherwise, except that a pull request's skips instead and leaves the build to the merge queue: those
-# builds took the Macs TestFlight needs (#739). A merge-queue run that finds no run ahead of it there sends its Swift jobs too. This repository is public: the pick sends only the merge queue, main
+# builds took the Macs TestFlight needs (#739). A merge-queue run sends its Swift jobs there by the same rule. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
@@ -133,6 +133,7 @@ jobs:
           ruby scripts/test/open_mac_app_before_upload_test.rb
           ruby scripts/test/app_store_candidate_test.rb
           ruby scripts/test/app_store_workflow_test.rb
+          ruby scripts/test/app_store_preview_test.rb
           ruby scripts/test/verify_testflight_release_candidate_test.rb
           ruby scripts/test/green_commit_test.rb
           ruby scripts/test/app_store_release_test.rb
@@ -399,7 +400,9 @@ jobs:
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
     if: ${{ !cancelled() && !contains(fromJSON('["tested", "queue"]'), needs.mac-runner.outputs.mac) && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
-    timeout-minutes: 45 # 32 minutes once, on Ari's Mac at a load of 85 to 190
+    # On Ari's Mac, 13 queue runs on 2026-12-28 took 11 to 34 minutes, the last two the slowest. A build stopped here costs
+    # its pull request its place in the queue, and a hung Mac holds the queue until this ends.
+    timeout-minutes: ${{ needs.mac-runner.outputs.mac == 'local' && 75 || 45 }}
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
     # and the index store is only for editors. Warnings are errors in the project's own settings.
     env:
@@ -479,9 +482,12 @@ jobs:
             done
             echo "$scheme $resources: ${#fonts[@]} font and licence files"
           done
-      - name: Build the shipping Release configuration (unsigned)
-        # TestFlight ships Release, so Release-only code (#if !DEBUG paths, iOS 27 minimums) must compile before release day.
+      - name: Compile the Release configuration (unsigned, not optimised)
+        # TestFlight ships Release, so Release-only code (#if !DEBUG paths, iOS 27 minimums) must compile before it merges.
+        # Built as Debug is, file by file and not optimised, because this step was most of the job (#811). TestFlight's
+        # own builds are optimised, after the merge.
         run: |
+          BUILD_FLAGS="$BUILD_FLAGS SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=singlefile"
           set -euo pipefail
           ios_release_log="$RUNNER_TEMP/xcode-ios-release-build.log"
           macos_release_log="$RUNNER_TEMP/xcode-macos-release-build.log"
