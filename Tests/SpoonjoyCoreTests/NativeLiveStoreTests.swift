@@ -10954,6 +10954,28 @@ extension NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("someone else signing in while Saved is read doesn't change the list on screen or take over their kitchen")
+    func signInDuringTheRead() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let answers = SavedAnswers()
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let store = try await Self.savingStore(in: directory, syncStore: syncStore, answers: answers)
+            let list = try Self.saved("v1", "tart")
+            await answers.then { .list(list) }
+            await store.bootstrap()
+
+            let newer = try Self.saved("v2", "tart", "stew")
+            await answers.then {
+                try await syncStore.updateQueue(accountID: "chef_bo", environment: .production) { NativeQueueUpdate(queue: $0.queue) }
+                return .list(newer)
+            }
+            await store.bootstrap()
+            #expect(Self.savedTitles(store) == ["tart"])
+            #expect(await syncStore.loadSnapshot().savedRecipes == nil)
+        }
+    }
+
+    @MainActor
     @Test("only someone else's recipe can be kept in Saved, and only once the server has a Saved")
     func whichRecipesCanBeKept() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
