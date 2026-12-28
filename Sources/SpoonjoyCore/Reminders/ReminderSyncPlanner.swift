@@ -152,14 +152,17 @@ public enum ReminderSyncPlanner {
             }
 
             let notes = parseNotes(match.notes)
-            let name = ReminderIngredientText.parse(match.title).name
-            let displayName = name.isEmpty ? group.displayName : name
+            let noted = notes.shares.flatMap(\.quantities)
+            let written = ReminderIngredientText.parse(match.title, notedUnits: notes.shares.isEmpty ? nil : Set(noted.map(\.unit)))
+            let displayName = written.name.isEmpty ? group.displayName : written.name
+            // "Parsley (optional)" got its words from the recipe's name or a person, not from an amount in the notes.
+            let ownWords = written.quantities.filter { $0.isJudged && !noted.contains($0) }
 
             if match.isCompleted {
                 let share = Share(source: source, quantities: group.quantities)
                 operations.append(.update(
                     id: match.id,
-                    title: title(name: displayName, shares: [share]),
+                    title: title(name: displayName, shares: [share], ownWords: ownWords),
                     notes: notesText(userLines: notes.userLines, shares: [share]),
                     reopen: true
                 ))
@@ -168,11 +171,8 @@ public enum ReminderSyncPlanner {
             }
 
             var shares = notes.shares
-            if shares.isEmpty {
-                let typed = ReminderIngredientText.parse(match.title).quantity
-                if typed.value != nil {
-                    shares = [Share(source: .existingListEntry, quantities: [typed])]
-                }
+            if shares.isEmpty, !written.quantities.isEmpty {
+                shares = [Share(source: .existingListEntry, quantities: written.quantities)]
             }
             let newShare = Share(source: source, quantities: group.quantities)
             if let index = shares.firstIndex(where: { $0.source.id == source.id }) {
@@ -185,7 +185,7 @@ public enum ReminderSyncPlanner {
                 shares.append(newShare)
             }
 
-            let newTitle = title(name: displayName, shares: shares)
+            let newTitle = title(name: displayName, shares: shares, ownWords: ownWords)
             let newNotes = notesText(userLines: notes.userLines, shares: shares)
             let oldNotes = match.notes ?? ""
             if newTitle == match.title, newNotes == oldNotes {
@@ -218,18 +218,23 @@ public enum ReminderSyncPlanner {
             guard !key.isEmpty else {
                 continue
             }
-            let quantity = ReminderQuantity(value: ingredient.quantity, unit: ingredient.unit)
+            var name = ingredient.name
+            var quantity: ReminderQuantity? = ReminderQuantity(value: ingredient.quantity, unit: ingredient.unit)
+            if RecipeQuantityFormatter.judgedAmount(unit: ingredient.unit, name: name) == "" {
+                // "salt, to taste" is salt (to taste), and its number is only the recipe's placeholder.
+                let split = ReminderIngredientText.splitJudgedName(name)
+                name = split?.name ?? name
+                quantity = split?.amount
+            }
             let index: Int
             if let found = ordered.firstIndex(where: { $0.key == key }) {
                 index = found
             } else {
-                let display = ingredient.name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                let display = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 ordered.append(Group(key: key, displayName: display, quantities: []))
                 index = ordered.count - 1
             }
-            if quantity.value != nil {
-                ordered[index].quantities.append(quantity)
-            }
+            ordered[index].quantities += [quantity].compactMap { $0 }
         }
         return ordered.map { group in
             Group(key: group.key, displayName: group.displayName, quantities: combine(group.quantities))
@@ -279,7 +284,10 @@ public enum ReminderSyncPlanner {
     /// `max(shopping-list share, sum of the recipe shares)`, plus the hand-typed `existing` share, which
     /// never came from Spoonjoy. Over-counting is the failure to avoid; under-counting can only happen when
     /// recipes and the list hold different amounts of the same food, and the notes still show every source.
-    private static func title(name: String, shares: [Share]) -> String {
+    ///
+    /// `ownWords` are judged words already on the reminder that no share accounts for. Words the name ends with
+    /// ("Salt, to taste") aren't said twice.
+    private static func title(name: String, shares: [Share], ownWords: [ReminderQuantity] = []) -> String {
         let typed = shares.filter { $0.source.id == ReminderSource.existingListEntry.id }
         let list = shares.filter { $0.source.id == ReminderSource.shoppingList.id }
         let recipes = shares.filter { $0.source.id != ReminderSource.existingListEntry.id && $0.source.id != ReminderSource.shoppingList.id }
@@ -296,23 +304,31 @@ public enum ReminderSyncPlanner {
                 larger[quantity.unit] = max(larger[quantity.unit] ?? 0, value)
             }
         }
-        let aggregate = order.map { ReminderQuantity(value: larger[$0], unit: $0) }
-        let total = combine(typed.flatMap(\.quantities) + aggregate).map(\.displayText).joined(separator: " + ")
+        let aggregate = order.map { ReminderQuantity(value: larger[$0], unit: $0) } + (listTotal + recipeTotal).filter(\.isJudged)
+        let inName = ReminderIngredientText.splitJudgedName(name)?.amount
+        let total = combine(typed.flatMap(\.quantities) + aggregate + ownWords)
+            .filter { $0 != inName }
+            .map(\.displayText)
+            .joined(separator: " + ")
         return total.isEmpty ? name : "\(name) (\(total))"
     }
 
     /// Adds quantities that share a unit. Different units stay separate because Spoonjoy does not convert between them.
+    /// An amount the cook judges can't be added to anything, so it is said once, after the measured ones.
     private static func combine(_ quantities: [ReminderQuantity]) -> [ReminderQuantity] {
         var order: [String?] = []
         var totals: [String?: Double] = [:]
+        var judged: [ReminderQuantity] = []
         for quantity in quantities {
             if let value = quantity.value {
                 if totals[quantity.unit] == nil {
                     order.append(quantity.unit)
                 }
                 totals[quantity.unit, default: 0] += value
+            } else if quantity.isJudged, !judged.contains(quantity) {
+                judged.append(quantity)
             }
         }
-        return order.map { ReminderQuantity(value: totals[$0], unit: $0) }
+        return order.map { ReminderQuantity(value: totals[$0], unit: $0) } + judged
     }
 }

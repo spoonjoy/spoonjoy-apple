@@ -87,6 +87,40 @@ struct CookSessionSyncTests {
         #expect(merged.checkedIngredientIDs == ["b", "c"])
     }
 
+    /// spoonjoy-v2's mergeCookProgress keeps a cook finished or cleared on another device ended when this device only
+    /// turned a page (spoonjoy/spoonjoy-v2#1466): the server at the first step with nothing checked, after a cook that
+    /// had checks, means the cook ended there.
+    @Test("a cook finished on another device stays finished when only the step moved here")
+    func mergeKeepsACookEndedElsewhereEnded() {
+        let base = Self.progress(step: 2, ingredients: ["rice"], outputs: ["use-1"])
+        let finished = Self.progress()
+        let turned = Self.progress(step: 1, ingredients: ["rice"], outputs: ["use-1"])
+        #expect(CookSyncProgress.merge(base: base, local: turned, remote: finished) == finished)
+        #expect(CookSyncProgress.merge(
+            base: Self.progress(step: 2, outputs: ["use-1"]),
+            local: Self.progress(step: 1, outputs: ["use-1"]),
+            remote: finished
+        ) == finished)
+        // Unchecking here as well changes nothing: that check went with the cook.
+        #expect(CookSyncProgress.merge(base: base, local: Self.progress(step: 1), remote: finished) == finished)
+    }
+
+    @Test("this device's step stands when the cook goes on: a new check here, or progress still on the server")
+    func mergeKeepsTheStepWhileTheCookGoesOn() {
+        let base = Self.progress(step: 2, ingredients: ["rice"])
+        let turned = Self.progress(step: 1, ingredients: ["rice"])
+        #expect(CookSyncProgress.merge(base: base, local: Self.progress(step: 1, ingredients: ["rice", "lemon"]), remote: Self.progress())
+            == Self.progress(step: 1, ingredients: ["lemon"]))
+        // Checking alone starts the cook again on the step it was made at, not on the first (spoonjoy/spoonjoy-v2#1487).
+        #expect(CookSyncProgress.merge(base: base, local: Self.progress(step: 2, ingredients: ["rice", "lemon"]), remote: Self.progress())
+            == Self.progress(step: 2, ingredients: ["lemon"]))
+        #expect(CookSyncProgress.merge(base: base, local: turned, remote: Self.progress(step: 1)).activeStepIndex == 1)
+        #expect(CookSyncProgress.merge(base: base, local: turned, remote: Self.progress(ingredients: ["stock"])).activeStepIndex == 1)
+        #expect(CookSyncProgress.merge(base: base, local: turned, remote: Self.progress(outputs: ["use-1"])).activeStepIndex == 1)
+        // Nothing was checked, so nothing says whether the other device finished or only turned back.
+        #expect(CookSyncProgress.merge(base: Self.progress(step: 2), local: Self.progress(step: 1), remote: Self.progress()).activeStepIndex == 1)
+    }
+
     @Test("changes lists only the fields that differ")
     func changes() {
         let from = Self.progress(step: 0, scale: 1, ingredients: ["a"], outputs: ["o1"])

@@ -1,4 +1,5 @@
 import Foundation
+import OuroReins
 import SpoonjoyCore
 
 /// Every outside dependency a headless journey replaces, passed in through constructors. What isn't replaced stays the
@@ -28,6 +29,8 @@ public struct SpoonjoyReinsFixtures: Sendable {
     /// The token vault, shared by every launch made with these fixtures, as the keychain outlives a relaunch. Nil gives
     /// each launch a fresh signed-in vault.
     public var vault: FixtureTokenVault?
+    /// The session a sign-in on the sign-in screen ends with, saved in `vault`; nil offers no sign-in.
+    public var signInSession: AuthSession?
     /// The device's Reminders, shared by every launch made with these fixtures.
     public var reminders: SpoonjoyReinsReminders?
     /// Whether the shell saves the page it is on as the app's last page and reopens on it at launch, as the app does
@@ -71,6 +74,19 @@ public enum SpoonjoyReinsLaunch {
         let shell = SpoonjoyReinsShell(store: store, fixtures: fixtures, directory: directory)
         shell.applyRestoredRoute()
         return shell
+    }
+
+    /// The session `spoonjoy-reins` serves: the bundled fixture kitchen, on a clock that moves on a second after every
+    /// action, so the cook touched last is the one touched latest. It moves with the actions, not with real time, so
+    /// running the same commands again prints the same times.
+    @MainActor
+    public static func commandLineSession() async throws -> ReinsSession {
+        let clock = SpoonjoyReinsClock()
+        let shell = try await launch(in: try freshDirectory(), fixtures: SpoonjoyReinsFixtures(now: clock.now))
+        return ReinsSession(shell, settle: {
+            clock.advance(by: 1)
+            await Task.yield()
+        })
     }
 
     /// A fresh folder with `kitchen` written into it (or the bundled fixture kitchen when nil).

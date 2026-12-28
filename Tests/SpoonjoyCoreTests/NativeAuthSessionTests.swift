@@ -693,6 +693,52 @@ struct NativeAuthSessionTests {
         )
     }
 
+    @Test("a vault reports a sign-out once the session is gone, whoever cleared it, and nothing else")
+    func signOutReportingVault() async throws {
+        let stored = InMemoryTokenVault()
+        let reports = SignOutReports()
+        let vault = SignOutReportingTokenVault(stored) { await reports.add(sessionLeft: (try? await stored.loadSession()) != nil) }
+        let session = try AuthSession(
+            clientID: "client_a",
+            accessToken: "sj_access",
+            refreshToken: "sj_refresh",
+            tokenType: "Bearer",
+            expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
+            scope: NativeAuthSession.defaultScope,
+            serverOrigin: "https://old.example"
+        )
+
+        try await vault.saveClientID("client_a")
+        try await vault.saveSession(session)
+        #expect(try await vault.loadClientID() == "client_a")
+        #expect(try await vault.loadSession() == session)
+        #expect(try await stored.loadSession() == session)
+        #expect(await reports.sessionLeft.isEmpty)
+
+        // The app is pointed at another server now, so reading the session forgets it.
+        let repository = NativeAuthSessionRepository(
+            vault: vault,
+            clientName: "Spoonjoy Apple Tests",
+            registerClient: { _, _ in "client_a" },
+            exchangeCode: { _, _, _, _ in throw NativeAuthSessionError.missingClientID },
+            refresh: { _, _ in throw NativeAuthSessionError.missingClientID },
+            revoke: { _, _ in },
+            serverBaseURL: URL(string: "https://new.example")
+        )
+        #expect(try await repository.restoreState() == .signedOut)
+        #expect(try await vault.loadClientID() == nil)
+        #expect(await reports.sessionLeft == [false])
+    }
+
+    @Test("a vault that cannot clear the session reports no sign-out, because the account is still signed in")
+    func failedClearReportsNoSignOut() async throws {
+        let reports = SignOutReports()
+        let vault = SignOutReportingTokenVault(StuckTokenVault()) { await reports.add(sessionLeft: true) }
+
+        await #expect(throws: AuthSessionError.invalidClientID) { try await vault.clearSession() }
+        #expect(await reports.sessionLeft.isEmpty)
+    }
+
     @Test("Keychain token vault stores auth material outside general cache")
     func keychainTokenVaultStoresAuthMaterialOutsideGeneralCache() throws {
         let content = try readRepoFile("Sources/SpoonjoyCore/Auth/KeychainTokenVault.swift")
@@ -2444,3 +2490,17 @@ private func throwsOAuthRedirectValidationError(_ operation: () async throws -> 
     }
 }
 """##
+
+private actor SignOutReports {
+    private(set) var sessionLeft: [Bool] = []
+    func add(sessionLeft: Bool) { self.sessionLeft.append(sessionLeft) }
+}
+
+private struct StuckTokenVault: TokenVault {
+    func loadClientID() async throws -> String? { nil }
+    func saveClientID(_: String) async throws {}
+    func clearClientID() async throws {}
+    func loadSession() async throws -> AuthSession? { nil }
+    func saveSession(_: AuthSession) async throws {}
+    func clearSession() async throws { throw AuthSessionError.invalidClientID }
+}

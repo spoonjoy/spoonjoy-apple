@@ -111,10 +111,27 @@ struct NativeSessionExpiryStoreTests {
 
     private struct EmptyTransport: NativeSyncTransport {
         let failure: FailureSwitch
+        /// The account the server names in its reply, for a session that hasn't learned its own yet.
+        var namesAccount: String? = nil
 
         func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
             if let error = failure.current() {
                 throw error
+            }
+            if let namesAccount {
+                return .syncData(NativeSyncData(
+                    freshness: NativeSyncFreshness(
+                        accountID: namesAccount,
+                        environment: .production,
+                        schemaVersion: 1,
+                        sourceEndpoint: "/api/v1/me/sync",
+                        generatedAt: "2026-06-16T12:00:00.000Z",
+                        lastValidatedAt: "2026-06-16T12:00:00.000Z"
+                    ),
+                    entries: [],
+                    nextCursor: nil,
+                    hasMore: false
+                ))
             }
             return .success(cursor: nil, tombstones: [])
         }
@@ -182,7 +199,8 @@ struct NativeSessionExpiryStoreTests {
         queuedMutations: [NativeQueuedMutation] = [],
         fileBackedSync: Bool = false,
         unreadableCache: Bool = false,
-        unreadableSync: Bool = false
+        unreadableSync: Bool = false,
+        lockedSyncFile: Bool = false
     ) async throws -> Fixture {
         let directory = try directory()
         let vault = InMemoryTokenVault()
@@ -256,6 +274,14 @@ struct NativeSessionExpiryStoreTests {
         if unreadableSync {
             syncStore = UnreadableSnapshotSyncStore()
         }
+        if lockedSyncFile {
+            // The file is there, but this launch can't open it, so the app falls back as NativeProcessSyncStore does.
+            let fileURL = directory.appendingPathComponent("sync.json")
+            try await FileBackedNativeSyncStore(fileURL: fileURL).saveQueue(seededQueue, accountID: "chef_ari", environment: .production)
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: fileURL.path)
+            #expect(throws: (any Error).self) { _ = try FileBackedNativeSyncStore(fileURL: fileURL) }
+            syncStore = UnavailableNativeSyncStore(message: "sync store locked")
+        }
         let failure = FailureSwitch()
         let engine = NativeSyncEngine(store: syncStore, transport: EmptyTransport(failure: failure), clock: clock)
         let configuration = APIClientConfiguration.spoonjoyProduction
@@ -312,7 +338,7 @@ struct NativeSessionExpiryStoreTests {
         )
         let syncStore = try FileBackedNativeSyncStore(fileURL: fixture.directory.appendingPathComponent("sync.json"))
         let appStateStore = NativeAppStateStore(fileURL: fixture.directory.appendingPathComponent("native-app-state.json"))
-        let engine = NativeSyncEngine(store: syncStore, transport: EmptyTransport(failure: FailureSwitch()), clock: clock)
+        let engine = NativeSyncEngine(store: syncStore, transport: EmptyTransport(failure: FailureSwitch(), namesAccount: "chef_ari"), clock: clock)
         let configuration = APIClientConfiguration.spoonjoyProduction
         let store = NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
             authSessionRepository: repository,
@@ -383,6 +409,46 @@ struct NativeSessionExpiryStoreTests {
         }
         Self.assertKeepsAccountScope(content)
         #expect(content.recipes.isEmpty)
+        // Still the chef's: nothing cooked now may land with a guest, nor their timers with whoever comes next.
+        #expect(!fixture.store.bootstrapState.isGuest)
+        #expect(fixture.store.bootstrapState.timerOwner == content.trustedAccountID)
+    }
+
+    /// With the account's details saved, the sign-in screen's Settings used to list all of its actions, and none ran.
+    @Test("an ended session's Settings offers none of the account's own actions, even with the account's details saved")
+    @MainActor
+    func endedSessionSettingsOffersOnlySignOut() async throws {
+        let fixture = try await Self.fixture(outcomes: [.invalidGrant], cachedRecipeIDs: [])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        await fixture.store.bootstrap()
+        guard case .signedOut(let content) = fixture.store.bootstrapState else {
+            Issue.record("Expected the sign-in screen; got \(fixture.store.bootstrapState)")
+            return
+        }
+        let saved = SettingsSurfaceData(
+            account: SettingsAccountProfile(id: "chef_ari", email: "ari@example.com", username: "ari", photoURL: nil, hasPassword: true, linkedProviders: [], passkeys: []),
+            notifications: .disabled,
+            apiTokens: [],
+            oauthConnections: [],
+            environment: .production,
+            offline: .unavailable,
+            source: .cache(lastValidatedAt: Self.now)
+        )
+        let settings = NativeAppBootstrapState.signedOut(content.copy(settingsSurfaceData: .some(saved))).settingsSurfaceViewModel
+        #expect(settings.accountStatus == .sessionEnded)
+        #expect(settings.accountStatus.offersSignOut)
+        #expect(settings.accountStatus.needsSignIn)
+        #expect(settings.data.account == nil)
+        #expect(settings.profileDraft == nil)
+        #expect(settings.accountDeletionForm() == nil)
+
+        var opened: [URL] = []
+        _ = try await fixture.store.performSettingsAction(try settings.actionPlanner.plan(.logout)) { opened.append($0) }
+        #expect(opened.map(\.lastPathComponent) == ["logout"])
+        #expect(try await fixture.vault.loadSession() == nil)
+        let after = fixture.store.bootstrapState
+        #expect(after.settingsSurfaceViewModel.accountStatus == .signedOut)
+        #expect(!after.contentState.isSessionExpired)
     }
 
     @MainActor
@@ -401,6 +467,97 @@ struct NativeSessionExpiryStoreTests {
         }
         Self.assertKeepsAccountScope(content)
         #expect(content.recipes.isEmpty)
+    }
+
+    @MainActor
+    @Test("a refresh that fails with an unreadable cache leaves the account signed in, with Sign Out in Settings")
+    func failedRefreshWithUnreadableCacheOffersSignOut() async throws {
+        for outcome in [RefreshOutcome.serverError, .offline] {
+            let fixture = try await Self.fixture(outcomes: [outcome], cachedRecipeIDs: [], unreadableCache: true, unreadableSync: true)
+            defer { try? FileManager.default.removeItem(at: fixture.directory) }
+
+            await fixture.store.bootstrap()
+
+            let settings = fixture.store.bootstrapState.settingsSurfaceViewModel
+            #expect(settings.accountStatus == .notLoaded, "after \(outcome)")
+            #expect(!settings.accountStatus.needsSignIn)
+        }
+    }
+
+    /// A session as sign-in saves it: which account it is for is only known after the first sync.
+    @MainActor
+    private static func signInAgain(_ fixture: Fixture) async throws {
+        try await fixture.vault.saveSession(try AuthSession(
+            clientID: NativeAuthSession.nativeAppClientID,
+            accessToken: "sj_access_new_sign_in",
+            refreshToken: "sj_refresh_new_sign_in",
+            tokenType: "Bearer",
+            expiresAt: now.addingTimeInterval(3_600),
+            scope: NativeAuthSession.defaultScope,
+            accountID: nil
+        ))
+        await fixture.store.bootstrap()
+    }
+
+    @MainActor
+    @Test("signing out while the saved changes can't be opened shows sign-in, which works, and keeps those changes")
+    func signingOutWithUnreadableSyncStoreShowsSignIn() async throws {
+        let unsent = NativeQueuedMutation.shoppingAddItem(
+            name: "limes",
+            quantity: 1,
+            unit: "each",
+            categoryKey: nil,
+            iconKey: nil,
+            clientMutationID: "cm_unsent",
+            createdAt: "2026-06-16T11:00:00.000Z"
+        )
+        let fixture = try await Self.fixture(outcomes: [.serverError], cachedRecipeIDs: [], queuedMutations: [unsent], lockedSyncFile: true)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        await fixture.store.bootstrap()
+        let settings = fixture.store.bootstrapState.settingsSurfaceViewModel
+        #expect(settings.accountStatus.offersSignOut)
+
+        _ = try await fixture.store.performSettingsAction(try settings.actionPlanner.plan(.logout)) { _ in }
+
+        #expect(try await fixture.vault.loadSession() == nil)
+        let signedOut = fixture.store.bootstrapState
+        #expect(signedOut.settingsSurfaceViewModel.accountStatus == .signedOut)
+        #expect(signedOut.shellPresentation(isShowingSettings: false) == .signedOut, "Sign In in Settings closes onto this screen")
+
+        try await Self.signInAgain(fixture)
+        let signedIn = fixture.store.bootstrapState
+        #expect(signedIn.settingsSurfaceViewModel.accountStatus == .notLoaded, "signed in, with the saved kitchen still closed")
+
+        // The file opens again, and the next launch sends what was in it.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fixture.directory.appendingPathComponent("sync.json").path)
+        let relaunch = try await Self.relaunched(from: fixture)
+        #expect(try await relaunch.syncStore.loadQueue().mutations.map(\.clientMutationID) == ["cm_unsent"])
+        await relaunch.store.bootstrap()
+        #expect(relaunch.store.bootstrapState.shellPresentation(isShowingSettings: false) == .kitchen)
+        #expect(try await relaunch.syncStore.loadQueue().mutations.isEmpty, "the change was sent once the file could be read")
+    }
+
+    @MainActor
+    @Test("opening pages signed out, and signed in before a sync succeeds, leaves the account's draft for its return")
+    func openingPagesBeforeTheAccountIsKnownKeepsTheDraft() async throws {
+        let fixture = try await Self.fixture(outcomes: [.success], fileBackedSync: true)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        await fixture.store.bootstrap()
+        fixture.store.recordCaptureDraft(CaptureDraft(id: "draft_1", source: .text, rawText: "two eggs", imageAssetIdentifier: nil, createdAt: "2026-06-16T12:01:00.000Z"))
+
+        try await fixture.store.performSettingsSessionOperation(.logout)
+        #expect(fixture.store.bootstrapState.contentState.captureDraft == nil)
+        fixture.store.recordingOpenedRoute(.kitchen)
+
+        fixture.failure.set(URLError(.badServerResponse))
+        try await Self.signInAgain(fixture)
+        #expect(fixture.store.bootstrapState.contentState.trustedAccountID == nil)
+        fixture.store.recordingOpenedRoute(.kitchen)
+
+        let relaunch = try await Self.relaunched(from: fixture)
+        await relaunch.store.bootstrap()
+        #expect(relaunch.store.bootstrapState.contentState.trustedAccountID == "chef_ari")
+        #expect(relaunch.store.bootstrapState.contentState.captureDraft?.id == "draft_1")
     }
 
     @MainActor
@@ -830,6 +987,81 @@ struct NativeSessionExpiryStoreTests {
         defer { try? FileManager.default.removeItem(at: missing.directory) }
         await missing.store.bootstrap()
         #expect(missing.store.restoredRoute == nil)
+    }
+
+    /// A guest's cook goes only into the account they signed in to from that recipe, and never over a cook it has.
+    @MainActor
+    @Test("signing in from a recipe takes its unfinished cook into the account, unless the account has its own")
+    func guestCookGoesWithTheAccount() async throws {
+        let fixture = try await Self.fixture(outcomes: [.success])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let stamp = ISO8601DateFormatter().string(from: Self.now)
+        func cook(_ id: String, on step: String) throws -> CookModeProgress {
+            try CookModeProgress(recipeID: id, stepIDs: ["one", "two", "three"], startedAt: stamp).selectingStep(id: step, updatedAt: stamp)
+        }
+        let guest = GuestRecipeStore(directory: nil, server: URL(string: "https://spoonjoy.app")!)
+        let soup = try cook("soup", on: "two")
+        guest.record(soup)
+        guest.signingIn(from: "soup")
+        guest.handOver(to: fixture.store)
+        #expect(guest.progress(for: "soup") == soup, "it waits until the account is open")
+
+        await fixture.store.bootstrap()
+        func theirs(_ id: String) -> CookModeProgress? {
+            fixture.store.bootstrapState.contentState.cookProgress(for: id)
+        }
+        guest.handOver(to: fixture.store)
+        #expect(theirs("soup") == soup)
+        #expect(guest.progress(for: "soup") == nil)
+
+        // Signed in from the sign-in screen, nothing goes.
+        guest.record(try cook("bread", on: "two"))
+        guest.signingIn(from: nil)
+        guest.handOver(to: fixture.store)
+        #expect(theirs("bread") == nil)
+
+        // The account is already cooking the soup.
+        guest.record(try cook("soup", on: "three"))
+        guest.signingIn(from: "soup")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("soup") == soup)
+
+        // The account cleared its cook of the soup, so there is none to keep.
+        fixture.store.recordCookProgress(soup.clearingProgress(at: stamp))
+        let later = try cook("soup", on: "three")
+        guest.record(later)
+        guest.signingIn(from: "soup")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("soup") == later)
+
+        // A cook the guest cleared is none to go on with. Only its servings go: a step would be a cook under way to the
+        // server, and a cook replaced now would hide one the account has on another device.
+        let cleared = try cook("beans", on: "two").clearingProgress(at: stamp)
+        guest.record(cleared)
+        guest.signingIn(from: "beans")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("beans") == nil)
+        guest.record(cleared.settingScaleFactor(3, updatedAt: stamp))
+        guest.signingIn(from: "beans")
+        guest.handOver(to: fixture.store)
+        let beans = try #require(theirs("beans"))
+        #expect(beans.scaleFactor == 3)
+        #expect(!beans.syncProgress.holdsACook)
+        #expect(CookingNowBoard.endedCooks(progress: ["beans": beans]).isEmpty)
+
+        // The account's own step stays where its cook left it.
+        fixture.store.recordCookProgress(cleared)
+        guest.record(CookModeProgress(recipeID: "beans", stepIDs: ["one", "two", "three"], startedAt: stamp).settingScaleFactor(2, updatedAt: stamp))
+        guest.signingIn(from: "beans")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("beans")?.currentStepID == "two")
+        #expect(theirs("beans")?.scaleFactor == 2)
+
+        // A finished cook is over, so there is nothing to take.
+        guest.record(try cook("stock", on: "two").finishing(at: stamp))
+        guest.signingIn(from: "stock")
+        guest.handOver(to: fixture.store)
+        #expect(theirs("stock") == nil)
     }
 
     // A link that cold-launches the app (a Live Activity tap, a Siri result, a universal link) records its route

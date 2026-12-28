@@ -12,6 +12,12 @@ import Testing
 struct KitchenTypeRoleTests {
     static let extras = OuroTokens.cookbook.extras
 
+    /// Before every test, because other suites register the fonts while these run: a face looked up before that and
+    /// again after it is two different fonts (#748).
+    init() {
+        #expect(KitchenFontFiles.register(KitchenFontFilesTests.bundledURLs).isEmpty)
+    }
+
     @Test("every role is its cookbook type token")
     func testTypeRolesUseCookbookFaces() throws {
         let expected: [KitchenTypeRole: OuroExtraType] = [
@@ -52,7 +58,6 @@ struct KitchenTypeRoleTests {
 
     @Test("the real bundled fonts carry every weight the roles use")
     func bundledFacesCoverEveryRole() throws {
-        #expect(KitchenFontFiles.register(KitchenFontFilesTests.bundledURLs).isEmpty)
         let required = KitchenTypeRole.requiredFaces
         #expect(required == ["Fraunces": [400, 600], "Source Serif 4": [400], "IBM Plex Sans Condensed": [600, 700]])
         for (family, weights) in required {
@@ -70,7 +75,6 @@ struct KitchenTypeRoleTests {
     @MainActor
     @Test("600 and 700 render bolder than 400 in the variable families")
     func variableWeightsRenderBolder() throws {
-        #expect(KitchenFontFiles.register(KitchenFontFilesTests.bundledURLs).isEmpty)
         for family in [OuroExtraFont.sjDisplay, .sjBody] {
             let ink = try [400, 600, 700].map { weight in
                 let token = OuroTypeToken(family: family, weight: weight, size: 40, textStyle: .body, tracking: 0, lineHeight: 1)
@@ -85,7 +89,6 @@ struct KitchenTypeRoleTests {
     @MainActor
     @Test("a role at another style or a fixed size keeps its face and weight")
     func rolesAtOtherSizes() throws {
-        #expect(KitchenFontFiles.register(KitchenFontFilesTests.bundledURLs).isEmpty)
         let title = KitchenTypeRole.recipeTitle
         let token = title.token
         let scale = KitchenTypeRole.defaultSize(of: .subheadline) / KitchenTypeRole.defaultSize(of: token.textStyle)

@@ -23,6 +23,13 @@ struct SpoonjoyRootView: View {
     @State private var moderation: ModerationController
     /// What the chef is part-way through; one list for every window.
     @State private var cookingNow: CookingNowCenter
+    /// What someone with no account read and cooks on this device, and the pages they have open over the sign-in screen.
+    @State private var guest: GuestRecipeStore
+    @State private var guestPages = GuestPages()
+    /// This window has shown an account, so once nobody is signed in it opens on the sign-in screen, not on a page.
+    @State private var hasShownAccount = false
+    /// They signed in here and the first sync failed: the page they are on is saved once a later one finds the account.
+    @State private var pageAfterSignIn = PageAfterSignIn()
     /// Holds the page this window opened until the system names the window, as for the link that launched the app.
     @State private var pageRecorder = OpenedPageRecorder()
 #if os(iOS)
@@ -31,6 +38,8 @@ struct SpoonjoyRootView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
 #endif
+
+    @Environment(\.openURL) private var openURL
 
     private let router: DeepLinkRouter
     /// The page this window was opened for with "Open in New Window"; nil for a window the chef opened from Home.
@@ -46,6 +55,7 @@ struct SpoonjoyRootView: View {
         self.windowValue = windowValue
         _liveStore = StateObject(wrappedValue: liveStore)
         _cookingNow = State(initialValue: cookingNow)
+        _guest = State(initialValue: GuestRecipeStore.onThisDevice(server: liveStore.bootstrapState.contentState.configuration.baseURL))
         _moderation = State(initialValue: ModerationController(
             store: ChefModerationLedgerStore(directoryURL: NativeAppStateLocation.defaultFileURL().deletingLastPathComponent()),
             send: { [weak liveStore] request, responseHandling in
@@ -152,10 +162,24 @@ struct SpoonjoyRootView: View {
             .ouroTheme(.cookbook)
             // A solid primary button, the screen's main action, is charcoal by day and amber at night, as on web.
             .environment(\.ouroAction, KitchenTableTheme.ouroAction)
-            .onChange(of: liveStore.bootstrapState.contentState.trustedAccountID, initial: true) { _, accountID in
-                moderation.useAccount(accountID)
-                // Step timers are the signed-in account's: another account on this device neither sees nor stops them.
-                CookModeSessionCenter.shared.setOwner(accountID)
+            .onChange(of: liveStore.bootstrapState.whoIsHere, initial: true) { _, here in
+                moderation.useAccount(liveStore.bootstrapState.contentState.trustedAccountID)
+                // Step timers are the signed-in account's, or a guest's: another account on this device neither sees nor
+                // stops them.
+                CookModeSessionCenter.shared.setOwner(here.timerOwner)
+                guest.follow(
+                    liveStore.bootstrapState,
+                    timers: CookModeSessionCenter.shared.stepTimers,
+                    cancelAlarm: CookModeSessionCenter.alarms.cancel
+                )
+                followAccountOnGuestPages()
+            }
+            .onChange(of: guestPages) { old, pages in
+                guard liveStore.bootstrapState.isGuest, pages.route != old.route else {
+                    return
+                }
+                if let route = pages.route { guest.showing(route) } else { guest.closed(old.route) }
+                navigation.navigate(to: pages.shellRoute(replacing: old, on: navigation.route))
             }
             .task {
 #if DEBUG
@@ -177,11 +201,6 @@ struct SpoonjoyRootView: View {
                 // The shell is up, so this is off the launch path: crash and hang reports waiting from an earlier
                 // launch go out now, with the token the store just restored.
                 Task { await SpoonjoyDiagnosticsReporter.shared.attach(liveStore) }
-                Task {
-                    await liveStore.renewDeviceNotifications {
-                        try await NotificationAPNsDeviceBridge.shared.registrationAction(clientMutationID: "cm_apns_renew_\(UUID().uuidString)")
-                    }
-                }
                 await reportLaunchCompletedWhenSettled()
             }
             .task {
@@ -289,7 +308,15 @@ struct SpoonjoyRootView: View {
     @ViewBuilder private var rootContent: some View {
         bootstrapContent
             .safeAreaInset(edge: .top, spacing: 0) {
-                sessionExpiredBanner(contentState: liveStore.bootstrapState.contentState)
+                VStack(spacing: 0) {
+                    sessionExpiredBanner(contentState: liveStore.bootstrapState.contentState)
+                    // Each draws nothing unless a timer of its recipe's is running.
+                    if liveStore.bootstrapState.isFindingAccount {
+                        ForEach(guest.recipes, id: \.id) {
+                            RecipePageTimerTray(recipe: $0) { liveStore.bootstrapState.timerOwner }
+                        }
+                    }
+                }
             }
             .sheet(isPresented: $showsReauthSheet) {
                 reauthSheet
@@ -371,25 +398,111 @@ struct SpoonjoyRootView: View {
     @ViewBuilder private func signedOutContent(contentState: NativeShellContentState) -> some View {
         if navigation.route == .settings {
             settingsContent(contentState: contentState)
+        } else if liveStore.bootstrapState.isGuest {
+            GuestPagesView(pages: $guestPages, store: guest, server: contentState.configuration.baseURL) { isHome in
+                signedOutSetup(continueCooking: isHome ? guestCookToContinue : nil)
+            }
         } else {
-            SignedOutSetupView(
-                authRepository: liveStore.authSessionRepository,
-                pendingRoute: navigation.route,
-                openSettings: { navigation.navigate(to: .settings) },
-                appleSignInTelemetry: Self.defaultAppleSignInTelemetryClient(),
-                onSignedIn: {
-                    await liveStore.bootstrap()
-                    applyRestoredRouteIfNeeded()
-                }
-            )
+            signedOutSetup()
         }
+    }
+
+    private func signedOutSetup(continueCooking: SignedOutSetupView.ContinueCooking? = nil) -> some View {
+        SignedOutSetupView(
+            authRepository: liveStore.authSessionRepository,
+            pendingRoute: navigation.route,
+            openSettings: { navigation.navigate(to: .settings) },
+            appleSignInTelemetry: Self.defaultAppleSignInTelemetryClient(),
+            onSignedIn: { await signedIn() },
+            continueCooking: continueCooking
+        )
+    }
+
+    private var guestCookToContinue: SignedOutSetupView.ContinueCooking? {
+        guest.unfinishedCook.map { cook in
+            SignedOutSetupView.ContinueCooking(title: cook.recipe.title) {
+                guestPages.show(.recipeDetail(id: cook.recipe.id, presentation: .cook))
+            }
+        }
+    }
+
+    /// Signing in from a recipe a guest is reading or cooking brings their cook of it along; the sign-in screen brings nothing,
+    /// since whoever signs in there need not be whoever was cooking.
+    private func signedIn() async {
+        guest.signingIn(from: guestPages.recipeSigningInFrom)
+        await liveStore.bootstrap()
+        applyRestoredRouteIfNeeded()
+        guard !liveStore.bootstrapState.isGuest else {
+            return
+        }
+        guestPages = GuestPages()
+        pageAfterSignIn.signedIn()
+        rememberPageAfterSignIn()
+    }
+
+    /// Now, or once a later sync has found the account (`followAccountOnGuestPages`).
+    private func rememberPageAfterSignIn() {
+        guard pageAfterSignIn.isReady(for: liveStore.bootstrapState) else {
+            return
+        }
+        applyRestoredRouteIfNeeded()
+        rememberWindowPage(navigation.route)
+    }
+
+    private func followAccountOnGuestPages() {
+        if liveStore.bootstrapState.hasOpenedAccount {
+            hasShownAccount = true
+            guestPages = GuestPages()
+            // At once, so the recipe page opens in the account with the cook on it; after a first sync that failed, when a
+            // later one finds the account.
+            guest.handOver(to: liveStore)
+            rememberPageAfterSignIn()
+        } else if liveStore.bootstrapState.isGuest {
+            // A sign-in that came to nothing: whoever signs in next says for themselves where from.
+            guest.signingIn(from: nil)
+            rememberPageAfterSignIn()
+            if hasShownAccount {
+                hasShownAccount = false
+                guestPages = GuestPages()
+            } else {
+                openGuestPageAtLaunch()
+            }
+        }
+    }
+
+    /// Once the app knows nobody is signed in: the recipe a link asked for, or the one they had open when it closed.
+    private func openGuestPageAtLaunch() {
+        guard liveStore.bootstrapState.isGuest else {
+            return
+        }
+        if case .recipeDetail = navigation.route {
+            guestPages.show(navigation.route)
+        } else if navigation.route == .kitchen, reopensGuestPage, let page = guest.lastPage {
+            guestPages.show(page)
+        }
+    }
+
+    private var reopensGuestPage: Bool {
+        guard !SceneRestoration.isSkipped(environment: ProcessInfo.processInfo.environment) else {
+            return false
+        }
+#if os(iOS)
+        return SceneWindowCount.isOnlyWindow
+#else
+        return true
+#endif
     }
 
     private func settingsContent(contentState: NativeShellContentState, syncFailureMessage: String? = nil) -> some View {
         NavigationStack {
             SettingsView(
                 viewModel: contentState.settingsViewModel,
-                settingsSurfaceViewModel: contentState.settingsSurfaceViewModel,
+                settingsSurfaceViewModel: liveStore.bootstrapState.settingsSurfaceViewModel,
+                performSettingsAction: { plan in
+                    try await liveStore.performSettingsAction(plan) { openURL($0) }
+                },
+                notificationAPNsSettingsContent: nil,
+                openSignIn: { openSignInFromStandaloneSettings() },
                 shellOfflineIndicatorState: contentState.offlineIndicatorState,
                 syncFailureDiagnosticText: syncFailureMessage.flatMap(syncFailureDiagnosticText),
                 onRetrySync: {
@@ -409,18 +522,22 @@ struct SpoonjoyRootView: View {
                     Button {
                         openKitchenFromStandaloneSettings()
                     } label: {
-                        Label("Kitchen", systemImage: "chevron.left")
+                        // With nobody signed in, the page behind this one is the sign-in screen.
+                        Label(syncFailureMessage == nil ? "Back" : "Kitchen", systemImage: "chevron.left")
                     }
                     .accessibilityIdentifier("settings.close")
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task {
-                            await liveStore.bootstrap()
-                            applyRestoredRouteIfNeeded()
+                // On the sign-in screen there is no sync to retry.
+                if syncFailureMessage != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            Task {
+                                await liveStore.bootstrap()
+                                applyRestoredRouteIfNeeded()
+                            }
+                        } label: {
+                            Label("Retry", systemImage: "arrow.clockwise")
                         }
-                    } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
                     }
                 }
             }
@@ -520,7 +637,9 @@ struct SpoonjoyRootView: View {
                 try await NotificationAPNsDeviceBridge.shared.requestPermission()
             },
             requestDeviceRegistrationAction: { clientMutationID in
-                try await NotificationAPNsDeviceBridge.shared.registrationAction(clientMutationID: clientMutationID)
+                try await liveStore.requestDeviceRegistration {
+                    try await NotificationAPNsDeviceBridge.shared.registrationAction(clientMutationID: clientMutationID)
+                }
             },
             openNotificationSettings: {
                 NotificationAPNsDeviceBridge.shared.openNotificationSettings()
@@ -824,11 +943,28 @@ struct SpoonjoyRootView: View {
     /// when the window was already showing it.
     private func openedFromOutside(_ route: AppRoute) {
         hasAppliedRestoredRoute = true
+        if liveStore.bootstrapState.isGuest {
+            guestPages.show(route)
+            return
+        }
         liveStore.recordingOpenedRoute(route)
         saveWindowPage(pageRecorder.opened(route))
     }
 
+    /// Over a guest's recipe or cook, sign-in opens as the next page, as the recipe's own sign-in line opens it.
+    private func openSignInFromStandaloneSettings() {
+        if liveStore.bootstrapState.isGuest, guestPages.route != nil {
+            guestPages.open(.kitchen)
+        }
+        openKitchenFromStandaloneSettings()
+    }
+
     private func openKitchenFromStandaloneSettings() {
+        if liveStore.bootstrapState.isGuest, let route = guestPages.route {
+            // Settings opened from a recipe's sign-in page closes back onto it.
+            navigation.navigate(to: route)
+            return
+        }
         search.apply(route: .kitchen)
         navigation.navigate(to: .kitchen)
         liveStore.recordingOpenedRoute(.kitchen)
@@ -885,7 +1021,8 @@ struct SpoonjoyRootView: View {
 
     /// Saves each page worth reopening on as the chef moves: as the app's last page, and as this window's own.
     private func rememberWindowPage(_ route: AppRoute) {
-        guard SceneRestoration.remembers(route) else {
+        // A guest's pages are kept with their recipes (`GuestRecipeStore.lastPage`), apart from any account's.
+        guard SceneRestoration.remembers(route), !liveStore.bootstrapState.isGuest else {
             return
         }
         liveStore.recordingOpenedRoute(route)
@@ -1081,6 +1218,7 @@ struct SpoonjoyRootView: View {
             nativeTelemetryMetadata: Self.nativeTelemetryMetadata(),
             bootstrapMode: bootstrapMode,
             killSwitches: { killSwitches.current },
+            deviceNotifications: NotificationAPNsDeviceBridge.deviceNotifications,
             now: Date.init
         )
     }

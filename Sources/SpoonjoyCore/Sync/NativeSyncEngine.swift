@@ -75,6 +75,8 @@ public enum NativeSyncEntryKind: String, Codable, Equatable, Hashable, Sendable 
     case cookbook
     case spoon
     case shoppingItem
+    /// The meal plan, one record this device writes (`MealPlanSync`). The account sync never sends it.
+    case mealPlan
 }
 
 public enum NativeSyncEntryAction: String, Codable, Equatable, Sendable {
@@ -1265,6 +1267,10 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
     case shoppingAddFromRecipe = "shopping.addFromRecipe"
     case shoppingClearCompleted = "shopping.clearCompleted"
     case shoppingClearAll = "shopping.clearAll"
+    case planAddEntry = "plan.addEntry"
+    case planMoveEntry = "plan.moveEntry"
+    case planRemoveEntry = "plan.removeEntry"
+    case planShop = "plan.shop"
     case spoonCreate = "spoon.create"
     case spoonCreatePhoto = "spoon.createPhoto"
     case spoonUpdate = "spoon.update"
@@ -1311,6 +1317,10 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
         .shoppingAddFromRecipe,
         .shoppingClearCompleted,
         .shoppingClearAll,
+        .planAddEntry,
+        .planMoveEntry,
+        .planRemoveEntry,
+        .planShop,
         .spoonCreate,
         .spoonCreatePhoto,
         .spoonUpdate,
@@ -1342,6 +1352,12 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     public private(set) var retryCount: Int
     public private(set) var nextRetryAt: String?
     public private(set) var lastError: String?
+    /// Why the server will never take this change (a meal whose recipe is gone). It stays in the queue so its page can
+    /// say so, and is not sent again. Nil for every other change, and in queues saved before there were refusals.
+    public private(set) var refusal: String?
+    /// Whether the server may have made this change without its answer arriving. Saved before a change to the meal plan
+    /// is sent, so it holds even if the app quits meanwhile. False for every other change, and in queues saved before.
+    public private(set) var mayBeOnServer: Bool
     public let queueableKind: NativeQueuedMutationKind
     private let values: [String: JSONValue]
     private let media: [String: NativeStagedMediaUpload]
@@ -1742,6 +1758,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             stringValue("itemId").map(Self.shoppingItemDependencyKey(itemID:)) ?? Self.shoppingListDependencyKey
         case .shoppingClearCompleted, .shoppingClearAll:
             Self.shoppingListDependencyKey
+        case .planAddEntry, .planMoveEntry, .planRemoveEntry, .planShop:
+            planDependencyKey
         case .profileDisplayUpdate, .profilePhotoUpload, .profilePhotoRemove:
             "profile:me"
         case .notificationPreferenceUpdate:
@@ -1789,7 +1807,10 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             return true
         }
         if dependencyKey == Self.shoppingListDependencyKey {
-            return blockedDependencyKeys.contains { $0.hasPrefix("shopping:") }
+            return blockedDependencyKeys.contains { $0.hasPrefix("shopping:") || $0 == Self.planShopDependencyKey }
+        }
+        if mutatesMealPlan {
+            return isPlanChangeHeld(byBlockedDependencyKeys: blockedDependencyKeys)
         }
         return dependencyKey.hasPrefix("shopping:") && blockedDependencyKeys.contains(Self.shoppingListDependencyKey)
     }
@@ -1815,6 +1836,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         self.retryCount = 0
         self.nextRetryAt = nil
         self.lastError = nil
+        self.refusal = nil
+        self.mayBeOnServer = false
         self.queueableKind = queueableKind
         self.values = values
         self.media = media
@@ -1828,6 +1851,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         retryCount: Int,
         nextRetryAt: String?,
         lastError: String?,
+        refusal: String?,
+        mayBeOnServer: Bool,
         queueableKind: NativeQueuedMutationKind,
         values: [String: JSONValue],
         media: [String: NativeStagedMediaUpload]
@@ -1839,6 +1864,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         self.retryCount = retryCount
         self.nextRetryAt = nextRetryAt
         self.lastError = lastError
+        self.refusal = refusal
+        self.mayBeOnServer = mayBeOnServer
         self.queueableKind = queueableKind
         self.values = values
         self.media = media
@@ -1855,6 +1882,19 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     public func recordingError(_ message: String) -> NativeQueuedMutation {
         var copy = self
         copy.lastError = message
+        return copy
+    }
+
+    func recordingRefusal(_ message: String) -> NativeQueuedMutation {
+        var copy = recordingError(message)
+        copy.refusal = message
+        copy.mayBeOnServer = false
+        return copy
+    }
+
+    func recordingSend() -> NativeQueuedMutation {
+        var copy = self
+        copy.mayBeOnServer = true
         return copy
     }
 
@@ -1880,6 +1920,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             retryCount: retryCount,
             nextRetryAt: nextRetryAt,
             lastError: lastError,
+            refusal: refusal,
+            mayBeOnServer: mayBeOnServer,
             queueableKind: queueableKind,
             values: nextValues,
             media: media
@@ -1922,6 +1964,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             if !serverItemIDs.isEmpty {
                 nextValues["serverItemIds"] = .array(serverItemIDs)
             }
+        case .planAddEntry:
+            nextValues["serverEntryId"] = replacements[Self.localPlanEntryID(addedBy: clientMutationID)].map(JSONValue.string)
         case .cookbookCreate:
             nextValues["serverCookbookId"] = replacements["cookbook_local_\(clientMutationID)"].map(JSONValue.string)
         case .spoonCreate, .spoonCreatePhoto:
@@ -1938,6 +1982,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             retryCount: retryCount,
             nextRetryAt: nextRetryAt,
             lastError: lastError,
+            refusal: refusal,
+            mayBeOnServer: mayBeOnServer,
             queueableKind: queueableKind,
             values: nextValues,
             media: media
@@ -1990,6 +2036,14 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             return try json(.post, ["api", "v1", "shopping-list", "clear-completed"])
         case .shoppingClearAll:
             return try json(.post, ["api", "v1", "shopping-list", "clear-all"])
+        case .planAddEntry:
+            return try json(.post, ["api", "v1", "plan", "entries"])
+        case .planMoveEntry:
+            return try json(.patch, ["api", "v1", "plan", "entries", requiredString("entryId")], excluding: ["entryId"])
+        case .planRemoveEntry:
+            return try queryDeleteNoBody(["api", "v1", "plan", "entries", requiredString("entryId")])
+        case .planShop:
+            return try json(.post, ["api", "v1", "plan", "shopping-list"])
         case .spoonCreate:
             return try json(.post, ["api", "v1", "recipes", requiredString("recipeId"), "spoons"], excluding: ["recipeId"])
         case .spoonCreatePhoto:
@@ -2177,7 +2231,10 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         "serverItemIds",
         "serverCookbookId",
         "serverSpoonId",
-        "shoppingRecipeIngredients"
+        "shoppingRecipeIngredients",
+        "serverEntryId",
+        "plannedRecipeTitle",
+        "plannedRecipeCover"
     ]
 
     private static let resourceIdentifierValueKeys: Set<String> = [
@@ -2187,6 +2244,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         "ingredientId",
         "cookbookId",
         "itemId",
+        "entryId",
         "spoonId",
         "coverId",
         "replacementCoverId",
@@ -2728,6 +2786,16 @@ extension NativeQueuedMutation {
                 )
             }
             return remaps
+        case .planAddEntry:
+            // A meal that was planned and has since been removed is answered with its id and no entry. It isn't on the
+            // plan, so nothing gets that id.
+            var remaps = [NativeSyncIDRemap]()
+            appendRemap(
+                localID: Self.localPlanEntryID(addedBy: clientMutationID),
+                serverID: responseData.objectValue("entry")?.stringValue("id"),
+                to: &remaps
+            )
+            return remaps
         case .cookbookCreate:
             var remaps = [NativeSyncIDRemap]()
             appendRemap(
@@ -2980,7 +3048,7 @@ extension NativeQueuedMutation {
     }
 }
 
-private extension JSONValue {
+extension JSONValue {
     static func encoded<Value: Encodable>(_ value: Value) throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value))
     }
@@ -2988,7 +3056,9 @@ private extension JSONValue {
     func decoded<Value: Decodable>(_ type: Value.Type) throws -> Value {
         try JSONDecoder().decode(type, from: JSONEncoder().encode(self))
     }
+}
 
+private extension JSONValue {
     func objectValue(_ key: String) -> [String: JSONValue]? {
         guard case .object(let object) = self,
               case .object(let child)? = object[key] else {
@@ -3736,6 +3806,8 @@ extension NativeQueuedMutation {
         case retryCount
         case nextRetryAt
         case lastError
+        case refusal
+        case mayBeOnServer
         case kind
     }
 
@@ -3787,6 +3859,8 @@ extension NativeQueuedMutation {
             retryCount: try container.decodeIfPresent(Int.self, forKey: .retryCount) ?? 0,
             nextRetryAt: try container.decodeIfPresent(String.self, forKey: .nextRetryAt),
             lastError: try container.decodeIfPresent(String.self, forKey: .lastError),
+            refusal: try container.decodeIfPresent(String.self, forKey: .refusal),
+            mayBeOnServer: try container.decodeIfPresent(Bool.self, forKey: .mayBeOnServer) ?? false,
             queueableKind: queueableKind,
             values: values,
             media: media
@@ -3802,6 +3876,8 @@ extension NativeQueuedMutation {
         try container.encode(retryCount, forKey: .retryCount)
         try container.encodeIfPresent(nextRetryAt, forKey: .nextRetryAt)
         try container.encodeIfPresent(lastError, forKey: .lastError)
+        try container.encodeIfPresent(refusal, forKey: .refusal)
+        try container.encodeIfPresent(mayBeOnServer ? true : nil, forKey: .mayBeOnServer)
 
         var kindContainer = container.nestedContainer(keyedBy: DynamicCodingKey.self, forKey: .kind)
         try kindContainer.encode(queueableKind.rawValue, forKey: DynamicCodingKey("type"))
@@ -3837,6 +3913,8 @@ extension NativeQueuedMutation {
             retryCount: retryCount,
             nextRetryAt: nextRetryAt,
             lastError: lastError,
+            refusal: refusal,
+            mayBeOnServer: mayBeOnServer,
             queueableKind: queueableKind,
             values: values,
             media: resolvedMedia
@@ -3916,6 +3994,11 @@ public struct NativeMutationQueue: Codable, Equatable, Sendable {
 
     public func removing(clientMutationIDs drainedIDs: Set<String>) throws -> NativeMutationQueue {
         try NativeMutationQueue(mutations: mutations.filter { !drainedIDs.contains($0.clientMutationID) })
+    }
+
+    /// This queue with `mutation` in place of its earlier self, or unchanged when it isn't queued any more.
+    func replacing(_ mutation: NativeQueuedMutation) -> NativeMutationQueue {
+        NativeMutationQueue(validatedMutations: mutations.map { $0.clientMutationID == mutation.clientMutationID ? mutation : $0 })
     }
 
     public func resolvingStagedMedia(using resolver: any NativeStagedMediaResolving) throws -> NativeMutationQueue {
@@ -4463,6 +4546,8 @@ public enum NativeSyncMutationResult: Equatable, Sendable {
     case conflict(kind: NativeSyncConflictKind, serverRevision: NativeServerRevision?, message: String)
     case authFailure(message: String)
     case blocked(NativeSyncMutationBlocker, message: String)
+    /// The server will never take this change, however often it is sent.
+    case refused(message: String)
     case retry(afterSeconds: Int, message: String)
 }
 
@@ -4615,6 +4700,10 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
         // check, so the edit is done; holding it would stop every later change to the item.
         if error.statusCode == 404, mutation.queueableKind == .shoppingCheckItem || mutation.queueableKind == .shoppingDeleteItem {
             return .success(serverRevision: nil)
+        }
+
+        if let answer = mutation.planAnswer(to: error, message: message) {
+            return answer
         }
 
         if case .retrySameRequest(let afterSeconds) = error.retryDecision {
@@ -4833,7 +4922,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             }
         }
         // A queue stored for another account is left alone: the save below parks it when it moves the store.
-        let originalQueue: NativeMutationQueue
+        var originalQueue: NativeMutationQueue
         if canReplayStoredQueue {
             originalQueue = try await store.loadQueue()
         } else if queueAccountID != nil {
@@ -4854,7 +4943,10 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         var blockedDependencyKeys = Set<String>()
         var pausedReason: NativeSyncPauseReason?
         var retryAfterSeconds: Int?
-        var idReplacements: [String: String] = [:]
+        // A page may still name a meal by the id it had here before the server took it.
+        var idReplacements = originalQueue.mutations.contains(where: \.changesMealPlannedHere)
+            ? MealPlanSync.savedPlan(in: try await store.loadSnapshot())?.serverIDs ?? [:]
+            : [:]
 
         var index = 0
         // An accepted edit leaves the queue as soon as the server takes it. If the sync then fails, write the
@@ -4873,8 +4965,43 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     index += 1
                     continue
                 }
+                if let refusal = mutation.refusal {
+                    let later = originalQueue.mutations.dropFirst(index + 1).map { $0.replacingResourceIDs(idReplacements) }
+                    if mutation.isRefusalSettled(by: later) {
+                        index += 1
+                        continue
+                    }
+                    // Its page still shows why, and nothing waits for it but changes to a meal it never planned.
+                    remaining.append(mutation)
+                    conflicts.append(NativeSyncConflict(
+                        clientMutationID: mutation.clientMutationID,
+                        kind: .validation,
+                        serverRevision: nil,
+                        message: refusal
+                    ))
+                    index += 1
+                    continue
+                }
+                if mutation.changesMealPlannedHere {
+                    // The server doesn't know this meal by the id it has here, so this change is never sent under it.
+                    // It waits while the meal does. If the meal isn't waiting, it is off the plan: refused and then
+                    // removed, or removed on another device before the server said what it is called.
+                    guard let add = remaining.first(where: { $0.queueableKind == .planAddEntry && $0.dependencyKey == mutation.dependencyKey }) else {
+                        index += 1
+                        continue
+                    }
+                    if add.refusal != nil {
+                        remaining.append(mutation)
+                        index += 1
+                        continue
+                    }
+                }
                 guard !mutation.isHeld(byBlockedDependencyKeys: blockedDependencyKeys) else {
                     remaining.append(mutation)
+                    if mutation.mutatesMealPlan {
+                        // A held add holds the changes to its meal, and shopping for the week.
+                        blockedDependencyKeys.insert(mutation.dependencyKey)
+                    }
                     index += 1
                     continue
                 }
@@ -4891,6 +5018,16 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     retryAfterSeconds = Self.shortestRetryDelay(retryAfterSeconds, delay)
                     index += 1
                     continue
+                }
+
+                var sent = mutation
+                if mutation.mutatesMealPlan, !mutation.mayBeOnServer {
+                    // Saved first: if the answer never comes, `MealPlanSync` must know the server may have made the change.
+                    let marked = mutation.recordingSend()
+                    sent = marked
+                    try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
+                        NativeQueueUpdate(queue: snapshot.queue.replacing(marked))
+                    }
                 }
 
                 let result: NativeSyncMutationResult
@@ -4937,6 +5074,15 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     ))
                     blockedDependencyKeys.insert(mutation.dependencyKey)
                     blockedDependencyKeys.formUnion(mutation.dependentDependencyKeysBlockedWithThisMutation)
+                case .refused(let message):
+                    // Remember the refusal now, so a failure later in this sync cannot send the change again. The next
+                    // turn of the loop finds it, and keeps the change for its page or drops it.
+                    let refused = mutation.recordingRefusal(message)
+                    originalQueue = originalQueue.replacing(refused)
+                    try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
+                        NativeQueueUpdate(queue: snapshot.queue.replacing(refused))
+                    }
+                    continue
                 case .authFailure(let message):
                     pausedReason = .authRequired(message)
                     remaining.append(mutation)
@@ -4953,13 +5099,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                         // The request was cut short by cancellation (a screen change cancels the sync task that
                         // was running). Nothing failed, so do not back the edit off: keep it, unchanged, ready
                         // for the next drain, which may start right away.
-                        remaining.append(mutation)
+                        remaining.append(sent)
                         remaining.append(contentsOf: originalQueue.mutations.dropFirst(index + 1).map { $0.replacingResourceIDs(idReplacements) })
                         index = originalQueue.mutations.count
                         continue
                     }
                     retryAfterSeconds = Self.shortestRetryDelay(retryAfterSeconds, afterSeconds)
-                    remaining.append(mutation.recordingRetry(
+                    remaining.append(sent.recordingRetry(
                         message: message,
                         nextRetryAt: NativeSyncClockFormatting.isoString(clock().addingTimeInterval(TimeInterval(afterSeconds)))
                     ))
@@ -5446,7 +5592,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         drainedMutations.first.map { .optimistic($0.clientMutationID) }
     }
 
-    /// The cache changes for edits the server accepted: recipes, shopping items and cookbooks.
+    /// The cache changes for edits the server accepted: recipes, shopping items, cookbooks and the meal plan.
     static func drainedCachePatch(
         drainedMutations: [NativeQueuedMutation],
         snapshot: NativeSyncSnapshot,
@@ -5479,6 +5625,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             let cookbookPatch = try drainedCookbookCachePatch(drainedMutations: cookbookMutations, snapshot: snapshot, accountID: accountID)
             cachePatch.upserting.append(contentsOf: cookbookPatch.upserting)
             cachePatch.deletingCacheKeys.formUnion(cookbookPatch.deletingCacheKeys)
+        }
+        if let mealPlan = try MealPlanSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
+            cachePatch.upserting.append(mealPlan)
         }
         return cachePatch
     }
@@ -5825,6 +5974,8 @@ extension NativeQueuedMutation {
             retryCount: retryCount,
             nextRetryAt: nextRetryAt,
             lastError: lastError,
+            refusal: refusal,
+            mayBeOnServer: mayBeOnServer,
             queueableKind: queueableKind,
             values: Self.recipeEditValues(edit, into: kept),
             media: media
@@ -5845,5 +5996,209 @@ extension NativeQueuedMutation {
         }
         values[Self.recipeEditBaseKey] = .object(base)
         return values
+    }
+}
+
+// MARK: - Meal plan changes
+
+extension NativeQueuedMutation {
+    static let planShopDependencyKey = "plan:shop"
+    private static let localPlanEntryPrefix = "plan_local_"
+
+    /// Plans a recipe. Its title and picture are only for showing the meal until the server answers.
+    public static func planAddEntry(
+        cooking recipe: MealPlanRecipe,
+        id recipeID: String,
+        scaleFactor: Double,
+        on date: MealPlanDay,
+        _ mealType: MealType,
+        clientMutationID: String,
+        createdAt: String
+    ) -> NativeQueuedMutation {
+        NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .planAddEntry, values: [
+            "kind": .string(MealPlanEntry.Kind.recipe.rawValue),
+            "date": .string(date.text),
+            "mealType": .string(mealType.rawValue),
+            "recipeId": .string(recipeID),
+            "scaleFactor": .number(scaleFactor),
+            "plannedRecipeTitle": .string(recipe.title),
+            "plannedRecipeCover": stringOrNull(recipe.coverImageURL?.absoluteString)
+        ])
+    }
+
+    /// Plans a note, such as eating out. Space around its text is taken off just as the server does, so its copy there
+    /// reads the same.
+    public static func planAddEntry(
+        noting title: String,
+        note: String,
+        on date: MealPlanDay,
+        _ mealType: MealType,
+        clientMutationID: String,
+        createdAt: String
+    ) -> NativeQueuedMutation {
+        NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .planAddEntry, values: [
+            "kind": .string(MealPlanEntry.Kind.note.rawValue),
+            "date": .string(date.text),
+            "mealType": .string(mealType.rawValue),
+            "title": .string(title.trimmingCharacters(in: UnitConversion.javaScriptWhitespace)),
+            "note": .string(note.trimmingCharacters(in: UnitConversion.javaScriptWhitespace))
+        ])
+    }
+
+    /// Moves a meal to a day and type. It names no `baseVersion`: only the cook's own devices change this plan, so the
+    /// last move sent is the one they want.
+    public static func planMoveEntry(id: String, to date: MealPlanDay, _ mealType: MealType, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
+        NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .planMoveEntry, values: [
+            "entryId": .string(id),
+            "date": .string(date.text),
+            "mealType": .string(mealType.rawValue)
+        ])
+    }
+
+    public static func planRemoveEntry(id: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
+        NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .planRemoveEntry, values: ["entryId": .string(id)])
+    }
+
+    /// Puts the ingredients of the meals planned on `days` on the shopping list. The server takes a week at most, so
+    /// later days are left out.
+    public static func planShop(for days: MealPlanDays, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
+        let last = min(days.to, days.from.adding(days: MealPlanRequests.longestShop - 1))
+        return NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .planShop, values: [
+            "from": .string(days.from.text),
+            "to": .string(last.text)
+        ])
+    }
+
+    /// The id a planned meal has on this device until the server names it.
+    public static func localPlanEntryID(addedBy clientMutationID: String) -> String {
+        localPlanEntryPrefix + clientMutationID
+    }
+
+    /// The planned meal this change is about. Nil for shopping, and for anything that isn't about the plan.
+    public var plannedEntryID: String? {
+        queueableKind == .planAddEntry
+            ? stringValue("serverEntryId") ?? Self.localPlanEntryID(addedBy: clientMutationID)
+            : stringValue("entryId")
+    }
+
+    /// The days a queued `planShop` shops for.
+    public var plannedShoppingDays: MealPlanDays? {
+        guard let from = stringValue("from").flatMap({ MealPlanDay($0) }), let to = stringValue("to").flatMap({ MealPlanDay($0) }) else {
+            return nil
+        }
+        return MealPlanDays(from: from, to: to)
+    }
+
+    var mutatesMealPlan: Bool {
+        [.planAddEntry, .planMoveEntry, .planRemoveEntry, .planShop].contains(queueableKind)
+    }
+
+    /// Whether this moves or removes a meal the server hasn't named: one planned on this device.
+    var changesMealPlannedHere: Bool {
+        queueableKind != .planAddEntry && plannedEntryID?.hasPrefix(Self.localPlanEntryPrefix) == true
+    }
+
+    /// Whether one of the `later` changes leaves nothing to say about the server refusing this one: a refused meal
+    /// since removed, a refused move or removal of a meal since changed again, or refused shopping since asked for again.
+    func isRefusalSettled(by later: [NativeQueuedMutation]) -> Bool {
+        later.contains { change in
+            change.dependencyKey == dependencyKey && (queueableKind != .planAddEntry || change.queueableKind == .planRemoveEntry)
+        }
+    }
+
+    /// Each planned meal orders on its own. A meal planned on this device orders with the change that added it, and
+    /// waits for it.
+    private var planDependencyKey: String {
+        guard queueableKind != .planShop else {
+            return Self.planShopDependencyKey
+        }
+        let entryID = plannedEntryID ?? ""
+        return entryID.hasPrefix(Self.localPlanEntryPrefix)
+            ? "plan:new:\(entryID.dropFirst(Self.localPlanEntryPrefix.count))"
+            : "plan:entry:\(entryID)"
+    }
+
+    /// Shopping for the plan waits for every change to the plan queued before it, so it buys what the cook sees, and
+    /// for a held clearing of the list, which would wipe what it adds. Changes queued after it wait for it in turn. A
+    /// meal that cooks a recipe made on this device waits for that recipe.
+    private func isPlanChangeHeld(byBlockedDependencyKeys blockedDependencyKeys: Set<String>) -> Bool {
+        guard queueableKind != .planShop else {
+            return blockedDependencyKeys.contains { $0.hasPrefix("plan:") || $0 == Self.shoppingListDependencyKey }
+        }
+        if blockedDependencyKeys.contains(Self.planShopDependencyKey) {
+            return true
+        }
+        guard let recipeID, recipeID.hasPrefix("recipe_local_") else {
+            return false
+        }
+        return blockedDependencyKeys.contains("recipe:\(recipeID)")
+    }
+
+    /// What a failed answer means for a change to the plan, where the plan has its own rule. Nil otherwise.
+    func planAnswer(to error: APITransportError, message: String) -> NativeSyncMutationResult? {
+        guard mutatesMealPlan, let apiError = error.apiError else {
+            return nil
+        }
+        let changesEntry = queueableKind == .planMoveEntry || queueableKind == .planRemoveEntry
+        switch apiError.code {
+        case "recipe_unavailable", "validation_error":
+            return .refused(message: message)
+        case "not_found" where changesEntry && apiError.details["resource"] == .string("plan_entry"):
+            // The meal is gone, so there is nothing left to move or remove. A server without a meal plan also answers
+            // not_found, but doesn't say what it didn't find.
+            return .success(serverRevision: nil)
+        case NativeRecipeServerVersion.editConflictCode where changesEntry && apiError.details["entry"] == .null:
+            return .success(serverRevision: nil)
+        default:
+            return nil
+        }
+    }
+
+    /// The meal this change plans, first in its place. Nil for any other change.
+    var addedMeal: MealPlanEntry? {
+        guard queueableKind == .planAddEntry,
+              let id = plannedEntryID,
+              let date = stringValue("date").flatMap({ MealPlanDay($0) }),
+              let mealType = stringValue("mealType").flatMap(MealType.init(rawValue:)) else {
+            return nil
+        }
+        return MealPlanEntry(
+            id: id,
+            date: date,
+            mealType: mealType,
+            position: 0,
+            kind: recipeID == nil ? .note : .recipe,
+            recipe: recipeID.map { recipeID in
+                MealPlanRecipe(
+                    id: recipeID,
+                    title: stringValue("plannedRecipeTitle") ?? "",
+                    coverImageURL: stringValue("plannedRecipeCover").flatMap(URL.init(string:))
+                )
+            },
+            title: stringValue("title") ?? "",
+            note: stringValue("note") ?? "",
+            scaleFactor: doubleValue("scaleFactor") ?? 1
+        )
+    }
+
+    /// The plan with this change made. `isAnswered` says the server has taken it: only then are the meals of a
+    /// `planShop` on the shopping list.
+    func applying(to plan: MealPlan?, isAnswered: Bool = false) -> MealPlan? {
+        if let meal = addedMeal {
+            let plan = plan ?? .unread
+            return plan.adding(meal.moved(to: meal.date, meal.mealType, position: plan.nextPosition(on: meal.date, meal.mealType)))
+        }
+        let date = stringValue("date").flatMap { MealPlanDay($0) }
+        let mealType = stringValue("mealType").flatMap(MealType.init(rawValue:))
+        switch (queueableKind, plannedEntryID, date, mealType) {
+        case (.planMoveEntry, let id?, let date?, let mealType?):
+            return plan?.moving(id: id, to: date, mealType)
+        case (.planRemoveEntry, let id?, _, _):
+            return plan?.removing(id: id)
+        case (.planShop, _, _, _) where isAnswered:
+            return plannedShoppingDays.flatMap { plan?.listing($0) }
+        default:
+            return plan
+        }
     }
 }

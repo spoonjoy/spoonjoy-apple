@@ -1,6 +1,6 @@
 ---
-testflight: Buttons, menus and sheets now come from Ouro UI for Apple v1.21.1. Check they look as in the last build.
-platforms: [ios, mac]
+testflight: At the largest text sizes, the main buttons' corners stay clear of wrapped words. On a shut Duo, a tall sheet keeps its margins as it closes.
+platforms: [ios]
 order: 90
 ---
-Spoonjoy's buttons, menus and sheets are built from a shared kit of parts, and this update brings in its newest version. If a corner sits a little straighter or a label reads a little clearer, that is why.
+When large text left a button with too much to say for one line, its round corners could close in on the first words and the last. Now the corners hold back, and every word gets out of the kitchen in one piece.

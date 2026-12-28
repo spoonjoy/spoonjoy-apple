@@ -26,6 +26,15 @@ public final class SpoonjoyReinsShell {
     /// The folder the kitchen lives in, so what the app keeps outside the store (step timers, the recipe page's
     /// checks) survives a relaunch too.
     public var kitchenDirectory: URL? { directory }
+    /// What a signed-out person read and cooks on this device, and the pages they have open over the sign-in screen.
+    public let guest: GuestRecipeStore
+    public internal(set) var guestPages = GuestPages() {
+        didSet { guestPagesChanged(from: oldValue) }
+    }
+    /// The page they signed in to, until it can be saved (SpoonjoyRootView's `pageAfterSignIn`).
+    var pageAfterSignIn = PageAfterSignIn()
+    /// Why a guest's recipe isn't on show, by recipe, as the page last tried to load it (Nodes/GuestNode.swift).
+    var guestFailures: [String: GuestRecipeFailure] = [:]
     /// Cook mode's own state outside the store: the step timers, the mic and the lines it shows (`Nodes/CookNode.swift`).
     lazy var cook = SpoonjoyReinsCook(shell: self)
 
@@ -35,6 +44,7 @@ public final class SpoonjoyReinsShell {
         self.shell = SpoonjoyShell(route: route)
         self.timestamp = fixtures.timestamp
         self.directory = directory
+        guest = GuestRecipeStore(directory: directory, server: store.bootstrapState.contentState.configuration.baseURL, now: fixtures.now)
         self.moderation = ModerationController(
             store: ChefModerationLedgerStore(directoryURL: directory ?? FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-reins-moderation")),
             send: { [store] request, handling in try await store.executeSettingsActionRequest(request, responseHandling: handling) }
@@ -60,25 +70,33 @@ public final class SpoonjoyReinsShell {
 
     /// `startCooking(_:)`, then CookModeView's `.onAppear`, which tells the store cook mode opened.
     func startCooking(_ id: String) {
-        move { $0.startCooking(id) }
-        store.cookModeOpened(recipeID: id)
+        if isGuest {
+            guestPages.open(.recipeDetail(id: id, presentation: .cook))
+        } else {
+            move { $0.startCooking(id) }
+            store.cookModeOpened(recipeID: id)
+        }
         cook.opened(id)
         // `startOverWhenFinished()`.
-        if let recipe = content.recipes.first(where: { $0.id == id }) {
+        if let recipe = shownRecipe(id) {
             let progress = cookProgress(for: recipe)
             if progress.isFinished {
-                store.recordCookProgress(progress.startingOver(at: timestamp()))
+                recordCook(progress.startingOver(at: timestamp()))
             }
         }
     }
 
     func closeCook(_ id: String) {
         cook.closed(id)
-        move { $0.closeCook(id) }
+        if isGuest {
+            guestPages.goBack()
+        } else {
+            move { $0.closeCook(id) }
+        }
     }
 
     func cookProgress(for recipe: Recipe) -> CookModeProgress {
-        SpoonjoyShell.cookProgress(for: recipe, saved: content.cookProgress(for: recipe.id), startedAt: timestamp())
+        SpoonjoyShell.cookProgress(for: recipe, saved: savedCook(recipe.id), startedAt: timestamp())
     }
 }
 
@@ -145,27 +163,56 @@ extension SpoonjoyReinsShell: ReinsDrivable {
     public var reinsNode: ReinsNode {
         // The root view's `.onChange(of: trustedAccountID, initial: true) { moderation.useAccount($0) }`.
         moderation.useAccount(content.trustedAccountID)
+        // And its `.onChange(of: whoIsHere) { guest.follow(...) }`.
+        guest.follow(store.bootstrapState, timers: cook.registry, cancelAlarm: cook.alarms.cancel)
+        guest.handOver(to: store)
+        rememberPageAfterSignIn()
         var tabbed = ReinsNode.tabs(selected: compactTabs.selectedTab.rawValue, tabs: CompactTab.allCases.map(\.rawValue), select: { [unowned self] in
             if let tab = CompactTab(rawValue: $0) { self.select(tab) }
         }, child: tabStack)
         carryCookingNowSwitcher(on: &tabbed)
         // A sheet is modal: the page and tab bar under it aren't reachable until it closes.
         if let sheet {
-            return ReinsNode("spoonjoy", state: shellState, child: ReinsNode("sheet", state: ["sheet": .string(sheet.name)], child: sheetNode(sheet)))
+            return appNode(ReinsNode("sheet", state: ["sheet": .string(sheet.name)], child: sheetNode(sheet)))
         }
         // Signed out, every page but Settings is the sign-in screen (SpoonjoyRootView.signedOutContent).
-        if store.bootstrapState.shellPresentation(isShowingSettings: navigation.route == .settings) == .signedOut {
-            return ReinsNode("spoonjoy", state: shellState, child: navigation.route == .settings ? standaloneSettingsNode : signedOutNode)
+        switch store.bootstrapState.shellPresentation(isShowingSettings: navigation.route == .settings) {
+        case .signedOut:
+            return appNode(navigation.route == .settings ? standaloneSettingsNode : isGuest ? guestNode : signedOutNode)
+        case .settingsAfterSyncFailure:
+            return appNode(standaloneSettingsNode)
+        case .syncFailed(let message):
+            return appNode(syncFailedNode(message))
+        case .kitchen, .restoring:
+            break
         }
         guard let cover = compactTabs.fullScreenRoute, case .recipeDetail(let id, .cook) = cover, let recipe = content.recipe(id: id) else {
-            return ReinsNode("spoonjoy", state: shellState, child: tabbed)
+            return appNode(tabbed)
         }
         // Cook mode covers the tabs (CompactRoutePlacement.fullScreen): the tab bar isn't reachable, so it isn't in the
         // tree; the cover lends the way back.
         let cook = ReinsNode("cover", state: ["route": .string(cover.stateIdentifier)], lends: [
             ReinsAction("goBack", "Close cook mode") { [unowned self] in self.closeCook(id) },
         ], child: cookNode(recipe))
-        return ReinsNode("spoonjoy", state: shellState, child: cook)
+        return appNode(cook)
+    }
+
+    /// The root view, whose top edge carries a guest's running timers over any state while their account is being found
+    /// (`isFindingAccount`), each with its Cancel.
+    private func appNode(_ child: ReinsNode) -> ReinsNode {
+        let timers = store.bootstrapState.isFindingAccount ? guest.recipes.flatMap { recipe in
+            cook.timers(recipe: recipe).compactMap { timer in cook.step(of: timer, in: recipe).map { (recipe: recipe, step: $0) } }
+        } : []
+        guard !timers.isEmpty, case .object(var state) = shellState else {
+            return ReinsNode("spoonjoy", state: shellState, child: child)
+        }
+        state["timers"] = .array(timers.map { .string($0.step.id) })
+        return ReinsNode("spoonjoy", state: .object(state), lends: [
+            ReinsAction("cancelTimer", "Cancel a running timer", input: TimerStep.self) { [unowned self] input in
+                guard let timer = timers.first(where: { $0.step.id == input.step }) else { return }
+                try self.cook.cancelTimer(recipe: timer.recipe, step: timer.step)
+            },
+        ], child: child)
     }
 
     private var shellState: ReinsValue {
@@ -212,7 +259,7 @@ extension SpoonjoyReinsShell: ReinsDrivable {
         case .search(let query, let scope): searchNode(query: query, scope: scope)
         case .shoppingList: shoppingNode
         case .capture: captureNode
-        case .settings: settingsNode
+        case .settings: settingsNode(openSignIn: nil)
         case .chefs, .profile, .profileGraph: unmodelled("chefs")
         case .unknownLink: notFoundNode(route)
         }

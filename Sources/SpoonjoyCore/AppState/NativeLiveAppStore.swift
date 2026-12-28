@@ -170,8 +170,12 @@ public struct NativeLiveAppStoreDependencies {
     public let cookSessionPushDelay: Duration
     /// The app's pause: a tap on an ingredient, then another, then a step go together.
     public static let standardCookSessionPushDelay: Duration = .milliseconds(800)
+    /// Makes the transport that reads the meal plan, with a refresher for an expired session. Nil reads no plan.
+    public let mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
     /// The features the server has switched off (`NativeKillSwitchCenter.current`), read each time a feature starts.
     public let killSwitches: @Sendable () -> NativeKillSwitches
+    /// This device's registration with Apple, shared by every store in the app. Nil where there is no device to register.
+    public let deviceNotifications: NativeDeviceNotifications?
     public let now: @Sendable () -> Date
 
     public init(
@@ -201,7 +205,9 @@ public struct NativeLiveAppStoreDependencies {
             URLSessionCookSessionClient(configuration: configuration)
         },
         cookSessionPushDelay: Duration = NativeLiveAppStoreDependencies.standardCookSessionPushDelay,
+        mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
         killSwitches: @escaping @Sendable () -> NativeKillSwitches = { .allOn },
+        deviceNotifications: NativeDeviceNotifications? = nil,
         now: @escaping @Sendable () -> Date
     ) {
         self.authSessionRepository = authSessionRepository
@@ -226,7 +232,9 @@ public struct NativeLiveAppStoreDependencies {
         self.bootstrapMode = bootstrapMode
         self.cookSessionClient = cookSessionClient
         self.cookSessionPushDelay = cookSessionPushDelay
+        self.mealPlanTransport = mealPlanTransport
         self.killSwitches = killSwitches
+        self.deviceNotifications = deviceNotifications
         self.now = now
     }
 }
@@ -310,6 +318,15 @@ public enum NativeAppBootstrapState {
             .syncFailed(contentState, message: message)
         }
     }
+
+    /// Settings for the page outside the kitchen. On the sign-in screen a refused session can still be on this device:
+    /// no account request would be accepted, so that page offers signing out of it and nothing else of the account's.
+    public var settingsSurfaceViewModel: SettingsSurfaceViewModel {
+        if case .signedOut(let contentState) = self, contentState.authSessionState != .signedOut {
+            return contentState.settingsWithoutAccount(sessionEnded: true, now: Date.init)
+        }
+        return contentState.settingsSurfaceViewModel
+    }
 }
 
 public struct NativeCachedProfile: Equatable, Sendable {
@@ -328,6 +345,8 @@ public struct NativeShellContentState {
     public let cachedProfiles: [NativeCachedProfile]
     public let kitchen: KitchenFixtureState
     public let shoppingList: ShoppingListState?
+    /// The meal plan with the changes still queued made to it. Nil until it was read or something was planned here.
+    public let mealPlan: MealPlan?
     public let captureDraft: CaptureDraft?
     public let cookProgressByRecipeID: [String: CookModeProgress]
     public let spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]
@@ -431,7 +450,8 @@ public struct NativeShellContentState {
             )
         }
 
-        guard trustedAccountID != nil else {
+        // A new session has no account ID until its first sync ends, and is signed in all the same.
+        guard authSessionState != .signedOut else {
             return SettingsSurfaceViewModel.signedOut(
                 environment: environment,
                 offline: offlineState,
@@ -439,6 +459,10 @@ public struct NativeShellContentState {
             )
         }
 
+        return settingsWithoutAccount(sessionEnded: isSessionExpired, now: now)
+    }
+
+    fileprivate func settingsWithoutAccount(sessionEnded: Bool, now: @escaping @Sendable () -> Date) -> SettingsSurfaceViewModel {
         let data = SettingsSurfaceData(
             account: nil,
             notifications: nil,
@@ -455,7 +479,8 @@ public struct NativeShellContentState {
             connectivity: offlineIndicatorState.display == .offline ? .offline : .online,
             secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
             now: now,
-            showsPrimaryAuthActionWhenSignedOut: false
+            accountNotLoaded: true,
+            sessionEnded: sessionEnded
         )
     }
 
@@ -1074,6 +1099,7 @@ public struct NativeShellContentState {
         cookbooks: [Cookbook]? = nil,
         cachedProfiles: [NativeCachedProfile]? = nil,
         shoppingList: ShoppingListState? = nil,
+        mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?? = nil,
         cookProgressByRecipeID: [String: CookModeProgress]? = nil,
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]? = nil,
@@ -1095,6 +1121,7 @@ public struct NativeShellContentState {
             cachedProfiles: cachedProfiles ?? self.cachedProfiles,
             kitchen: kitchen,
             shoppingList: shoppingList ?? self.shoppingList,
+            mealPlan: mealPlan ?? self.mealPlan,
             captureDraft: captureDraft ?? self.captureDraft,
             cookProgressByRecipeID: cookProgressByRecipeID ?? self.cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID ?? self.spoonCookLogDraftsByRecipeID,
@@ -1223,6 +1250,7 @@ public struct NativeShellContentState {
                 shoppingList: shoppingList
             ),
             shoppingList: shoppingList,
+            mealPlan: MealPlanSync.shownPlan(in: syncSnapshot),
             captureDraft: captureDraft,
             cookProgressByRecipeID: cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID,
@@ -1719,6 +1747,7 @@ public struct NativeShellContentState {
         cachedProfiles: [NativeCachedProfile],
         kitchen: KitchenFixtureState,
         shoppingList: ShoppingListState?,
+        mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?,
         cookProgressByRecipeID: [String: CookModeProgress],
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState],
@@ -1741,6 +1770,7 @@ public struct NativeShellContentState {
         self.cachedProfiles = cachedProfiles
         self.kitchen = kitchen
         self.shoppingList = shoppingList
+        self.mealPlan = mealPlan
         self.captureDraft = captureDraft
         self.cookProgressByRecipeID = cookProgressByRecipeID
         self.spoonCookLogDraftsByRecipeID = spoonCookLogDraftsByRecipeID
@@ -1907,6 +1937,8 @@ public final class NativeLiveAppStore: ObservableObject {
     private var deviceTurningOn: String?
     /// How many times notifications were turned off for this device, so a renewal can tell that it was overtaken.
     private var deviceStopCount = 0
+    /// The device registration a sync started, while it runs. Nothing waits for it: Apple can take seconds to answer.
+    private(set) var deviceRenewal: Task<Void, Never>?
     /// Apple's token can arrive while signing out, and must not register the device again.
     private var isSigningOut = false
     @TaskLocal private static var syncPassAuthGeneration: Int?
@@ -1953,6 +1985,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 }
             } while queueVersion != versionAtStart
             activeSync = nil
+            renewDeviceNotificationsIfNeeded()
         }
         activeSync = task
         return task
@@ -2054,8 +2087,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
             let authState = try await authorizedAuthState(from: restoredAuthState)
             guard case .authenticated(let session) = authState else {
-                let restoringContent = try await restoreFromCache(authSessionState: authState)
-                apply(.signedOut(restoringContent))
+                apply(.signedOut(await signedOutContent()))
                 return
             }
 
@@ -2082,7 +2114,8 @@ public final class NativeLiveAppStore: ObservableObject {
                 route: restoredRoute,
                 contentState: currentContentState
             )
-            let offlineContent = (try? await restoreFromCache(authSessionState: restoredForRecovery)) ?? currentContentState
+            let offlineContent = (try? await restoreFromCache(authSessionState: restoredForRecovery))
+                ?? currentContentState.copy(authSessionState: restoredForRecovery)
             apply(.offlineStale(offlineContent.copy(offlineIndicatorState: OfflineIndicatorState(display: .offline, dismissal: nil))))
         } catch TokenRefreshError.sessionExpired {
             await applySessionExpired(restoredAuthState: restoredForRecovery)
@@ -2105,9 +2138,10 @@ public final class NativeLiveAppStore: ObservableObject {
                 route: restoredRoute,
                 contentState: currentContentState
             )
-            if !hasKitchenContent(currentContentState),
-               let cached = try? await restoreFromCache(authSessionState: restoredForRecovery) {
-                currentContentState = cached
+            if !hasKitchenContent(currentContentState) {
+                // With an unreadable cache the account is still signed in, and Settings must offer to sign it out.
+                currentContentState = (try? await restoreFromCache(authSessionState: restoredForRecovery))
+                    ?? currentContentState.copy(authSessionState: restoredForRecovery)
             }
             apply(.syncFailed(
                 currentContentState.copy(offlineIndicatorState: OfflineIndicatorState(display: .syncFailure(errorID: "bootstrap", retryAfter: nil), dismissal: nil)),
@@ -2173,8 +2207,19 @@ public final class NativeLiveAppStore: ObservableObject {
         await wipeLocalAccountStores()
         try? await dependencies.authSessionRepository.clearLocalSession()
         configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
-        let content = (try? await restoreFromCache(authSessionState: .signedOut)) ?? emptyContent(authSessionState: .signedOut, display: .synced)
-        apply(.signedOut(content))
+        apply(.signedOut(await signedOutContent()))
+    }
+
+    /// The sign-in screen needs nothing saved, so data that can't be read must not keep anyone from it. Changes an
+    /// account hasn't sent are left in their file for when it can be read again.
+    private func signedOutContent() async -> NativeShellContentState {
+        if let content = try? await restoreFromCache(authSessionState: .signedOut) {
+            return content
+        }
+        if !isStaleSyncPass {
+            restoredRoute = nil
+        }
+        return emptyContent(authSessionState: .signedOut, display: .synced)
     }
 
     /// Work the chef made on this device that no server has seen yet. It must stay on screen, under the chef's
@@ -2493,6 +2538,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 recipes: optimisticRecipes,
                 cookbooks: optimisticCookbooks,
                 shoppingList: optimisticShoppingList,
+                mealPlan: mutations.reduce(currentContentState.mealPlan) { plan, mutation in mutation.applying(to: plan) },
                 queuedMutations: nextQueue.mutations,
                 offlineIndicatorState: indicator
             )))
@@ -2568,6 +2614,66 @@ public final class NativeLiveAppStore: ObservableObject {
         } else {
             apply(.offlineStale(content))
         }
+    }
+
+    /// Reads the meal plan's changes, and the days of `shown` when the device doesn't have them yet, then shows them.
+    /// Throws what kept them from being read.
+    public func refreshMealPlan(showing shown: MealPlanDays? = nil) async throws {
+        guard let mealPlanTransport = dependencies.mealPlanTransport,
+              let accountID = trustedAccountID(for: currentContentState.authSessionState) else {
+            return
+        }
+        let session = try await dependencies.authSessionRepository.validSession()
+        try await MealPlanSync(
+            store: dependencies.syncStore,
+            transport: mealPlanTransport(NativeAuthSessionAPIRefresher(
+                authSessionRepository: dependencies.authSessionRepository,
+                baseURL: dependencies.configuration.baseURL
+            )),
+            configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken),
+            accountID: accountID,
+            environment: cacheEnvironment
+        ).refresh(today: MealPlanDay(dependencies.now(), in: .current), showing: shown)
+        var snapshot: NativeSyncSnapshot
+        var queuedBefore: [NativeQueuedMutation]
+        repeat {
+            // Load again if the cook changed something meanwhile, or the change would leave the screen.
+            queuedBefore = currentContentState.queuedMutations
+            snapshot = try await dependencies.syncStore.loadSnapshot()
+        } while queuedBefore != currentContentState.queuedMutations
+        // Someone may have signed out while the server answered.
+        if snapshot.accountID == trustedAccountID(for: currentContentState.authSessionState) {
+            apply(stateMatchingCurrentSeverity(with: currentContentState.copy(mealPlan: MealPlanSync.shownPlan(in: snapshot))))
+        }
+    }
+
+    /// A meal planned before the plan was ever read is sent only after trying to read it. If the answer is then lost,
+    /// the server's copy can be told from meals that were already there.
+    private func readMealPlanBeforeFirstAdd() async {
+        guard dependencies.mealPlanTransport != nil,
+              let snapshot = try? await dependencies.syncStore.loadSnapshot(),
+              snapshot.queue.mutations.contains(where: { $0.queueableKind == .planAddEntry }),
+              MealPlanSync.savedPlan(in: snapshot)?.cursor == nil else {
+            return
+        }
+        try? await refreshMealPlan()
+    }
+
+    /// Takes a meal off the plan. One the server refused was never on it, so its add is dropped instead, with every
+    /// change that waits for it.
+    public func removeFromMealPlan(entryID: String, clientMutationID: String) async throws {
+        let refusedAdd = currentContentState.queuedMutations.first { mutation in
+            mutation.queueableKind == .planAddEntry && mutation.refusal != nil && mutation.plannedEntryID == entryID
+        }
+        if let refusedAdd {
+            try await discardQueuedMutation(clientMutationID: refusedAdd.clientMutationID)
+            return
+        }
+        try await queueMutations([.planRemoveEntry(
+            id: entryID,
+            clientMutationID: clientMutationID,
+            createdAt: NativeLiveAppStoreClock.isoString(dependencies.now())
+        )])
     }
 
     /// Sends held changes to the server again. A change the server turned down stays in the queue with its
@@ -2909,6 +3015,26 @@ public final class NativeLiveAppStore: ObservableObject {
         await bootstrap()
     }
 
+    /// Asks for this device's token when someone turns notifications on. Fails if they signed out before they answered
+    /// the system's question, which on the Mac doesn't block the app.
+    public func requestDeviceRegistration(
+        _ request: @MainActor () async throws -> NotificationAPNsAction
+    ) async throws -> NotificationAPNsAction {
+        let signOutCount = dependencies.deviceNotifications?.signOutCount
+        guard await isStillSignedIn(), signOutCount == dependencies.deviceNotifications?.signOutCount else {
+            throw NotificationAPNsNativeBridgeError.deviceTokenUnavailable
+        }
+        return try await request()
+    }
+
+    /// Whether this store's account is the one signed in on this device. Siri or another window may have signed it out,
+    /// and this store only finds out at its next sync.
+    private func isStillSignedIn() async -> Bool {
+        let accountID = trustedAccountID(for: currentContentState.authSessionState)
+        let stored = try? await dependencies.authSessionRepository.storedSession()
+        return accountID != nil && stored?.accountID == accountID
+    }
+
     /// Turns notifications on or off for this device: sends the change, or queues it when there is no connection. Then it
     /// remembers the answer, because the server never tells the app which devices it sends to.
     public func changeDeviceNotifications(_ plan: NotificationAPNsActionPlan) async throws {
@@ -2916,13 +3042,19 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
         let generation = authGeneration
+        let signOutCount = dependencies.deviceNotifications?.signOutCount
         deviceTurningOn = change.isOn ? change.deviceID : nil
         defer { deviceTurningOn = nil }
         // When someone signs out while it is sent, the answer belongs to the account that left.
         guard try await submitDeviceNotifications(plan), generation == authGeneration else {
             return
         }
-        deviceStopCount += change.isOn ? 0 : 1
+        if !change.isOn {
+            deviceStopCount += 1
+        } else if signOutCount == dependencies.deviceNotifications?.signOutCount {
+            // Otherwise Siri or another window signed out meanwhile, so signing back in has to register again.
+            dependencies.deviceNotifications?.markUpToDate()
+        }
         // The change is made, so a failed cache write must not report it as failed.
         try? rememberDeviceNotifications(change)
     }
@@ -2942,22 +3074,47 @@ public final class NativeLiveAppStore: ObservableObject {
         return true
     }
 
-    /// Registers this device again if notifications are on for it. Call it once per launch: Apple can change a device's
-    /// token at any time, and an old token gets nothing.
-    public func renewDeviceNotifications(_ registration: @MainActor () async throws -> NotificationAPNsAction) async {
-        guard deviceNotifications?.connectivity == .online, let action = try? await registration(),
+    /// Runs after every sync, and registers this device again once per launch, because Apple can change its token at any
+    /// time, and once after each sign-in, because signing out made it turn notifications away. A try that fails goes
+    /// again after the next sync.
+    func renewDeviceNotificationsIfNeeded() {
+        guard let device = dependencies.deviceNotifications, !device.isUpToDate, deviceRenewal == nil,
+              deviceNotifications != nil else {
+            return
+        }
+        deviceRenewal = Task { @MainActor [self] in
+            let signOutCount = device.signOutCount
+            var isDone = false
+            // The count is checked after the session is read, because someone can sign out during the read.
+            if await isStillSignedIn(), signOutCount == device.signOutCount {
+                isDone = await renewDeviceNotifications(device.register)
+            }
+            deviceRenewal = nil
+            if signOutCount != device.signOutCount {
+                // Someone signed out meanwhile, and may have signed back in while this was in the way.
+                renewDeviceNotificationsIfNeeded()
+            } else if isDone {
+                device.markUpToDate()
+            }
+        }
+    }
+
+    /// Registers this device again if notifications are on for it. False when it should be tried again.
+    @discardableResult
+    func renewDeviceNotifications(_ registration: @MainActor () async throws -> NotificationAPNsAction) async -> Bool {
+        guard !isSigningOut, !sessionExpired, deviceNotifications?.connectivity == .online, let action = try? await registration(),
               // Asking Apple for the token takes a moment, and they may have been turned off meanwhile.
               !isSigningOut, let viewModel = deviceNotifications, let device = viewModel.apnsRegistration,
               let plan = try? viewModel.actionPlanner.plan(action) else {
-            return
+            return false
         }
         let stopCount = deviceStopCount
-        // If it fails, the next launch tries again.
-        _ = try? await submitDeviceNotifications(plan)
+        let answer = try? await submitDeviceNotifications(plan)
         // Turned off while this was sent: the server may have handled this one last, so tell it to stop again.
         if deviceStopCount != stopCount {
             await stopDeviceNotifications(deviceID: device.deviceID)
         }
+        return answer != nil
     }
 
     /// Nil when notifications are off for this device.
@@ -3211,6 +3368,11 @@ public final class NativeLiveAppStore: ObservableObject {
             guard isScoped || hasFinishedLaunchRestore else {
                 routeAwaitingLaunchRestore = route
                 persistPendingLaunchRecords(appStateStore) { $0.routeStateIdentifier = route.stateIdentifier }
+                return
+            }
+            // Until a sync names the account, the chef may be the one whose drafts these are: opening a page, such as
+            // closing Settings over the sign-in screen, must not replace them.
+            guard isScoped || trustedAccountID(for: currentContentState.authSessionState) != nil else {
                 return
             }
             let baseSnapshot = isScoped ? record.value : fallback
@@ -3924,6 +4086,7 @@ public final class NativeLiveAppStore: ObservableObject {
         trigger: NativeSyncTriggerEvent
     ) async throws {
         do {
+        await readMealPlanBeforeFirstAdd()
         let report = try await syncTriggerCoordinator.handle(trigger)
         for request in report.shoppingEntityPurgeRequests {
             await purgeShoppingEntityIdentifiers(
@@ -3972,7 +4135,7 @@ public final class NativeLiveAppStore: ObservableObject {
             authSessionState: boundAuthState
         )
         let drainedOverlayMutations = report.drainedMutations.filter {
-            !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache
+            !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesMealPlan
         }
         let restoredContent = try await restoreFromCache(
             authSessionState: boundAuthState,
@@ -4031,8 +4194,17 @@ public final class NativeLiveAppStore: ObservableObject {
         let cookExchange = Task { @MainActor [self] in
             await runCookExchange(session: session)
         }
+        let mealPlanRefresh = Task { @MainActor [self] in
+            // A failed read leaves the saved plan on screen; the next sync asks again from the same place.
+            try? await refreshMealPlan()
+        }
         await refreshSettingsAfterSync(authSessionState: boundAuthState, canReportFailure: settingsRefreshCanReportFailure)
         await cookExchange.value
+        await mealPlanRefresh.value
+        if report.drainedMutations.contains(where: { $0.queueableKind == .planShop }) {
+            // The server put the planned meals' ingredients on the shopping list after this sync had read the list.
+            try await bootstrapFromLiveAPI(session: session, trigger: trigger)
+        }
         } catch {
             NativeLiveAppStoreTelemetry.bootstrapFailed(
                 stage: "liveAPI:\(String(describing: trigger))",
@@ -4383,6 +4555,8 @@ public final class NativeLiveAppStore: ObservableObject {
     private func authorizedAuthState(from restoredAuthState: NativeAuthSessionState) async throws -> NativeAuthSessionState {
         switch restoredAuthState {
         case .signedOut:
+            // Signing out of an expired session leaves no session to call expired.
+            sessionExpired = false
             configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
             return .signedOut
         case .authenticated, .refreshRequired:

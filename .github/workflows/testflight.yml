@@ -26,7 +26,7 @@ on:
         required: false
         type: string
       rollback_notes:
-        description: Fresh TestFlight notes for a rollback whose evidence predates note artifacts
+        description: What to Test for a rollback to an older commit, which needs one. Say what the build goes back to
         required: false
         type: string
       build_number:
@@ -38,9 +38,13 @@ permissions:
   actions: read
   checks: read
   contents: read
+  # The last build of each platform, which What to Test counts from.
+  deployments: read
 
 concurrency:
-  group: spoonjoy-testflight-internal
+  # GitHub keeps one run waiting and cancels it for a newer one. A Native run that didn't pass also starts a run here, which
+  # publishes nothing, so it stays out of the line: on 2026-12-27 two of them cancelled main's newest waiting build (#739).
+  group: spoonjoy-testflight-internal${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && format('-nothing-to-publish-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 # apple-distribution-kit asks who wanted each action that other people see, and logs the answer.
@@ -71,6 +75,7 @@ jobs:
     outputs:
       source_sha: ${{ steps.select.outputs.source_sha }}
       publish: ${{ steps.select.outputs.publish }}
+      kit: ${{ steps.kit.outputs.ref }}
     env:
       GH_TOKEN: ${{ github.token }}
       EVENT_NAME: ${{ github.event_name }}
@@ -108,8 +113,44 @@ jobs:
             echo "rollback_reason is required when allow_rollback is true." >&2
             exit 1
           fi
+          # Said here, before Feel and a wait for a Mac.
+          if [[ "$ALLOW_ROLLBACK" == "true" && -z "${ROLLBACK_NOTES//[[:space:]]/}" ]]; then
+            echo "rollback_notes is required when allow_rollback is true: tell testers what the build goes back to." >&2
+            exit 1
+          fi
+          # An explicit rollback, and nothing else, is checked with today's version of Ouro UI for Apple. The old build's own can
+          # lack scripts main's workflow runs, and a rollback has to work when things are already bad.
+          kit_from="$SOURCE_SHA"
+          if [[ "$ALLOW_ROLLBACK" == "true" ]]; then kit_from="$GITHUB_SHA"; fi
+          echo "kit_from=$kit_from" >> "$GITHUB_OUTPUT"
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the script that reads Ouro UI for Apple's version
+        if: steps.select.outputs.publish == 'true'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Check out Package.swift at the release commit, or today's for a rollback
+        if: steps.select.outputs.publish == 'true'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ steps.select.outputs.kit_from }}
+          path: tested
+          sparse-checkout: /Package.swift
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Read the version of Ouro UI for Apple it pins
+        id: kit
+        if: steps.select.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          ref="$(ruby scripts/ouro-ui-ref.rb tested/Package.swift)"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   # On the very commit that goes out, on a Duo folded shut. The kit sends no iPhone build without it.
   # Like the publish jobs, it waits in no lane: lane c's optional runs take hours.
@@ -117,9 +158,12 @@ jobs:
     name: Ouro Feel
     needs: release-gate
     if: needs.release-gate.outputs.publish == 'true'
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+    # The workflow comes from Ouro UI for Apple's main, as in our other apps, because Ouro Current can't edit a workflow. The
+    # scripts it runs come from the version Package.swift pins at the release commit, or on main for a rollback. It gets read access only.
+    permissions: { contents: read }
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
-      tooling-ref: 9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+      tooling-ref: ${{ needs.release-gate.outputs.kit }}
       app-ref: ${{ needs.release-gate.outputs.source_sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj
@@ -178,6 +222,7 @@ jobs:
           ../scripts/verify-testflight-release-candidate.rb \
             --source-sha "$SOURCE_SHA" \
             --repository "$GITHUB_REPOSITORY" \
+            --platform ios \
             --allow-rollback "$ALLOW_ROLLBACK" \
             --superseded-ok "$SUPERSEDED_OK" \
             --rollback-reason "$ROLLBACK_REASON" \
@@ -444,6 +489,7 @@ jobs:
           ../scripts/verify-testflight-release-candidate.rb \
             --source-sha "$SOURCE_SHA" \
             --repository "$GITHUB_REPOSITORY" \
+            --platform mac \
             --allow-rollback "$ALLOW_ROLLBACK" \
             --superseded-ok "$SUPERSEDED_OK" \
             --rollback-reason "$ROLLBACK_REASON" \

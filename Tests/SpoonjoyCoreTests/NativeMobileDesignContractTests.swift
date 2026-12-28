@@ -116,7 +116,7 @@ struct NativeMobileDesignContractTests {
             contains: [
                 "NavigationSplitView(columnVisibility: $splitColumnVisibility)",
                 "BookSpreadLayout.hidesLibrarySidebar(route: navigation.route, windowLayout: windowLayout)",
-                "splitColumnVisibility = hides ? .detailOnly : .automatic",
+                "splitColumnVisibility = .detailOnly",
                 "LibrarySidebar.cookbookEntries(cookbooks: contentState.cookbooks, currentChefID: contentState.currentChefID)",
                 "DisclosureGroup(isExpanded: $isSidebarCookbookContentsExpanded)",
                 "ShoppingWithRecipeSources(",

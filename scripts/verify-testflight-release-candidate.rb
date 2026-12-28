@@ -6,7 +6,13 @@ require "json"
 require "open3"
 require "optparse"
 require "time"
+require_relative "lib/changelog"
+require_relative "lib/github_outage"
 require_relative "lib/green_commit"
+require_relative "lib/testflight_builds"
+
+# The changelog, git and GitHub all write UTF-8, whatever the runner's locale is.
+Encoding.default_external = Encoding::UTF_8
 
 class CandidateVerificationError < StandardError; end
 
@@ -26,10 +32,6 @@ class CommandRunner
 end
 
 class LiveCandidateEvidence
-  # Seconds to wait before each new try of a read that GitHub answered with its own outage (#471).
-  RETRY_WAITS = [5, 15, 30].freeze
-  OUTAGE = /HTTP 5\d\d|returned error: 5\d\d|timeout|timed out|connection re(set|fused)|\bEOF\b|TLS handshake|error connecting to|could not resolve host/i
-
   def initialize(repository:, output_dir:, runner: CommandRunner.new, sleeper: ->(seconds) { sleep(seconds) })
     @sleeper = sleeper
     @repository = repository
@@ -47,10 +49,7 @@ class LiveCandidateEvidence
 
   def main_ancestor?(source_sha, main_sha)
     # main can move between checkout and this check, so the checkout may not have the commit yet.
-    commit_present = @runner.capture(
-      "git", "cat-file", "-e", "#{main_sha}^{commit}", allowed_statuses: [0, 1, 128]
-    ).status.zero?
-    retrying { @runner.capture("git", "fetch", "--no-tags", "--quiet", "origin", main_sha) } unless commit_present
+    retrying { @runner.capture("git", "fetch", "--no-tags", "--quiet", "origin", main_sha) } unless commit_present?(main_sha)
     result = @runner.capture(
       "git", "merge-base", "--is-ancestor", source_sha, main_sha,
       allowed_statuses: [0, 1]
@@ -91,26 +90,33 @@ class LiveCandidateEvidence
     end
   end
 
-  def artifacts(run_id)
-    gh_json("repos/#{@repository}/actions/runs/#{run_id}/artifacts", "-f", "per_page=100")
-  end
-
-  def release_notes_path(run_id, artifact_name)
-    destination = File.join(@output_dir, artifact_name)
-    retrying do
-      FileUtils.rm_rf(destination)
-      FileUtils.mkdir_p(destination)
-      @runner.capture(
-        "gh", "run", "download", run_id.to_s,
-        "--repo", @repository,
-        "--name", artifact_name,
-        "--dir", destination
-      )
-    end
-    File.join(destination, "testflight-release-notes.json")
+  # What to Test for the platform's testers: what changed since its last recorded build (scripts/lib/testflight_builds.rb).
+  # The merge queue lands one pull request as several commits, and not every commit becomes a build, so the last commit
+  # alone says too little (#689). With no recorded build, every waiting line is new, and with none waiting the note
+  # says it can't tell what changed.
+  def changelog_notes(platform)
+    records = gh_json("repos/#{@repository}/deployments", "-f", "environment=#{TestflightBuilds::ENVIRONMENT}",
+                      "-f", "task=#{TestflightBuilds::TASK}", "-f", "per_page=100")
+    # By build number: rerunning an older run records its build a second time.
+    newest_first = TestflightBuilds.builds(records).select { |built_for, _, _| built_for == platform }.sort_by { |_, build, _| -build }
+    _, _, last = newest_first.find { |_, _, sha| commit_present?(sha) }
+    fragments = Changelog.load!("changes")
+    added = if last
+              Changelog.added_slugs(@runner.capture("git", "diff", "--name-status", "--no-renames", last, "HEAD", "--", "changes").stdout)
+            else
+              :unknown
+            end
+    subject = @runner.capture("git", "log", "-1", "--format=%s", "HEAD").stdout
+    Changelog.testflight_notes(fragments, added_slugs: added, subject: subject, platform: platform)
+  rescue Changelog::Error => error
+    raise CandidateVerificationError, "the changelog has no notes for this build: #{error.message}"
   end
 
   private
+
+  def commit_present?(sha)
+    @runner.capture("git", "cat-file", "-e", "#{sha}^{commit}", allowed_statuses: [0, 1, 128]).status.zero?
+  end
 
   def gh_json(endpoint, *fields)
     result = retrying { @runner.capture("gh", "api", "--method", "GET", endpoint, *fields) }
@@ -119,18 +125,8 @@ class LiveCandidateEvidence
     raise CandidateVerificationError, "GitHub returned invalid JSON for #{endpoint}: #{error.message}"
   end
 
-  # Only an outage is tried again; any other refusal is an answer.
-  def retrying
-    waits = RETRY_WAITS.dup
-    begin
-      yield
-    rescue CandidateVerificationError => error
-      raise if waits.empty? || !error.message.match?(OUTAGE)
-
-      warn "GitHub did not answer; trying again. #{error.message}"
-      @sleeper.call(waits.shift)
-      retry
-    end
+  def retrying(&read)
+    GitHubOutage.retrying(CandidateVerificationError, sleeper: @sleeper, &read)
   end
 end
 
@@ -163,12 +159,8 @@ class FixtureCandidateEvidence
     File.exist?(File.join(@fixture_dir, "overtaken"))
   end
 
-  def artifacts(_run_id)
-    read_json("artifacts.json")
-  end
-
-  def release_notes_path(_run_id, _artifact_name)
-    File.join(@fixture_dir, "testflight-release-notes.json")
+  def changelog_notes(_platform)
+    read("changelog-notes.txt")
   end
 
   private
@@ -191,16 +183,15 @@ class TestFlightReleaseCandidateVerifier
   REPOSITORY_PATTERN = %r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z}
   # Every required check on main (scripts/lib/green_commit.rb).
   REQUIRED_NATIVE_JOBS = GreenCommit::REQUIRED_CHECKS
-  RELEASE_NOTE_JOB = "TestFlight release note"
   NATIVE_WORKFLOW_PATH = ".github/workflows/native.yml"
   RELEASE_NOTES_FILENAME = "testflight-release-notes.json"
   RELEASE_NOTES_SCHEMA_VERSION = 1
   MAX_RELEASE_NOTES_LENGTH = 4_000
-  TIMESTAMP_TOLERANCE_SECONDS = 300
 
   def initialize(
     source_sha:,
     repository:,
+    platform:,
     allow_rollback:,
     rollback_reason:,
     rollback_notes:,
@@ -211,6 +202,7 @@ class TestFlightReleaseCandidateVerifier
   )
     @source_sha = source_sha
     @repository = repository
+    @platform = platform
     @allow_rollback = allow_rollback
     @rollback_reason = rollback_reason.strip
     @rollback_notes = rollback_notes.strip
@@ -227,32 +219,26 @@ class TestFlightReleaseCandidateVerifier
     return record_superseded(main_sha) if superseded?(main_sha)
 
     rollback = validate_release_mode(main_sha)
-    explicit_rollback_notes = rollback && !@rollback_notes.empty?
     run = select_native_run
-    validate_required_jobs(run.fetch("id"), require_release_note: !explicit_rollback_notes, rollback: rollback)
-    artifact, release_notes_path, release_notes = if explicit_rollback_notes
-                                                     create_explicit_rollback_notes(run)
-                                                   else
-                                                     load_native_release_notes(run)
-                                                   end
+    validate_required_jobs(run.fetch("id"), rollback: rollback)
+    release_notes = rollback ? @rollback_notes : @evidence.changelog_notes(@platform).strip
+    release_notes_path = write_release_notes(run, release_notes, origin: rollback ? "explicitRollback" : "changelog")
 
     write_attestation(
       { "mainSha" => main_sha, "rollback" => rollback, "rollbackReason" => rollback ? @rollback_reason : nil },
-      run: run, artifact: artifact, release_notes_path: release_notes_path, release_notes: release_notes
+      run: run, release_notes_path: release_notes_path, release_notes: release_notes
     )
   end
 
   private
 
-  def write_attestation(fields, run:, artifact:, release_notes_path:, release_notes:)
+  def write_attestation(fields, run:, release_notes_path:, release_notes:)
     attestation = {
       "schemaVersion" => 1,
       "sourceSha" => @source_sha
     }.merge(fields).merge(
       "nativeRunId" => run.fetch("id"),
       "nativeRunAttempt" => run.fetch("run_attempt"),
-      "releaseNotesArtifactId" => artifact.fetch("id"),
-      "releaseNotesArtifact" => artifact.fetch("name"),
       "releaseNotesPath" => release_notes_path,
       "releaseNotes" => release_notes
     )
@@ -287,6 +273,7 @@ class TestFlightReleaseCandidateVerifier
   def validate_inputs
     fail_with("source SHA must be exactly 40 lowercase hexadecimal characters") unless @source_sha.match?(SHA_PATTERN)
     fail_with("repository must be an owner/name slug") unless @repository.match?(REPOSITORY_PATTERN)
+    fail_with("platform must be ios or mac") unless TestflightBuilds::PLATFORMS.include?(@platform)
   end
 
   def validate_checkout
@@ -305,12 +292,15 @@ class TestFlightReleaseCandidateVerifier
     automatic = @superseded_ok && !@allow_rollback
     rollback = @source_sha != main_sha && !automatic
     unless rollback
-      fail_with("rollback notes are only valid for an explicit rollback") unless @rollback_notes.empty?
+      # allow_rollback with main's own newest commit goes back to nothing, so it's an ordinary release.
+      fail_with("rollback notes are only valid for an explicit rollback") unless @rollback_notes.empty? || @allow_rollback
       return false
     end
 
     fail_with("selected SHA is not current main; set allow_rollback for an explicit rollback") unless @allow_rollback
     fail_with("rollback reason is required for an older main commit") if @rollback_reason.empty?
+    # The changelog says what is new, and a rollback takes things away, so only whoever asks for it can say what changed.
+    fail_with("rollback notes are required: tell testers what this build goes back to") if @rollback_notes.empty?
     true
   end
 
@@ -333,12 +323,10 @@ class TestFlightReleaseCandidateVerifier
     latest
   end
 
-  def validate_required_jobs(run_id, require_release_note:, rollback: false)
+  def validate_required_jobs(run_id, rollback: false)
     jobs = GreenCommit.with_queue_checks(@evidence.jobs(run_id)["jobs"], @evidence.workflow_runs(@source_sha)["workflow_runs"],
                                          sha: @source_sha) { |id| @evidence.jobs(id)["jobs"] }
-    required_jobs = GreenCommit.required_for(jobs, rollback: rollback).dup
-    required_jobs << RELEASE_NOTE_JOB if require_release_note
-    required_jobs.each do |required_name|
+    GreenCommit.required_for(jobs, rollback: rollback).each do |required_name|
       matching = jobs.select { |job| job["name"] == required_name }
       fail_with("missing required Native job #{required_name}") if matching.empty?
       fail_with("required Native job #{required_name} is ambiguous") unless matching.length == 1
@@ -350,81 +338,27 @@ class TestFlightReleaseCandidateVerifier
     end
   end
 
-  def load_native_release_notes(run)
-    artifact = select_release_note_artifact(run.fetch("id"))
-    release_notes_path = @evidence.release_notes_path(run.fetch("id"), artifact.fetch("name"))
-    release_notes = validate_release_notes(release_notes_path, run)
-    [artifact, release_notes_path, release_notes]
-  end
-
-  def create_explicit_rollback_notes(run)
-    validate_notes_text(@rollback_notes)
-    artifact_name = "testflight-release-notes-#{@source_sha}"
-    directory = File.join(@output_dir, artifact_name)
-    FileUtils.mkdir_p(directory)
-    release_notes_path = File.join(directory, RELEASE_NOTES_FILENAME)
+  def write_release_notes(run, notes, origin:)
+    validate_notes_text(notes)
+    FileUtils.mkdir_p(@output_dir)
+    path = File.join(@output_dir, RELEASE_NOTES_FILENAME)
     payload = {
       "schemaVersion" => RELEASE_NOTES_SCHEMA_VERSION,
       "sourceSha" => @source_sha,
       "nativeRunId" => run.fetch("id"),
       "nativeRunAttempt" => run.fetch("run_attempt"),
       "generatedAt" => Time.now.utc.iso8601,
-      "notes" => @rollback_notes,
-      "origin" => "explicitRollback"
+      "notes" => notes,
+      "origin" => origin
     }
-    File.write(release_notes_path, JSON.pretty_generate(payload) + "\n")
-    [{ "id" => nil, "name" => artifact_name }, release_notes_path, @rollback_notes]
-  end
-
-  def select_release_note_artifact(run_id)
-    expected_name = "testflight-release-notes-#{@source_sha}"
-    artifacts = Array(@evidence.artifacts(run_id)["artifacts"])
-    matching = artifacts.select { |artifact| artifact["name"] == expected_name }
-    fail_with("missing release note artifact #{expected_name}") if matching.empty?
-    fail_with("release note artifact #{expected_name} is ambiguous") unless matching.length == 1
-
-    artifact = matching.first
-    fail_with("release note artifact is expired") if artifact["expired"] == true
-    integer_value(artifact, "id")
-    artifact
-  end
-
-  def validate_release_notes(path, run)
-    fail_with("missing release note artifact payload #{RELEASE_NOTES_FILENAME}") unless File.file?(path)
-    payload = JSON.parse(File.read(path))
-    fail_with("release note schema version is unsupported") unless payload["schemaVersion"] == RELEASE_NOTES_SCHEMA_VERSION
-    fail_with("release note source SHA does not match selected source SHA") unless payload["sourceSha"] == @source_sha
-    fail_with("release note Native run ID does not match selected run") unless payload["nativeRunId"] == run["id"]
-    # A rerun of failed jobs keeps the note an earlier attempt wrote.
-    unless (1..integer_value(run, "run_attempt")).include?(payload["nativeRunAttempt"])
-      fail_with("release note Native run attempt is not one of the selected run's")
-    end
-
-    generated_at = parse_time(payload["generatedAt"], "release note generatedAt")
-    run_created_at = parse_time(run["created_at"], "Native run created_at")
-    run_updated_at = parse_time(run["updated_at"], "Native run updated_at")
-    earliest = run_created_at - TIMESTAMP_TOLERANCE_SECONDS
-    latest = run_updated_at + TIMESTAMP_TOLERANCE_SECONDS
-    fail_with("release note timestamp is outside the selected Native run") unless generated_at.between?(earliest, latest)
-
-    notes = payload["notes"]
-    validate_notes_text(notes)
-    notes.strip
-  rescue JSON::ParserError => error
-    raise CandidateVerificationError, "release note artifact payload is invalid JSON: #{error.message}"
+    File.write(path, JSON.pretty_generate(payload) + "\n")
+    path
   end
 
   def validate_notes_text(notes)
     fail_with("release notes must be a non-empty string") unless notes.is_a?(String) && !notes.strip.empty?
     fail_with("release notes exceed #{MAX_RELEASE_NOTES_LENGTH} characters") if notes.length > MAX_RELEASE_NOTES_LENGTH
     fail_with("release notes contain a null byte") if notes.include?("\0")
-  end
-
-  def parse_time(value, label)
-    fail_with("#{label} is missing") unless value.is_a?(String)
-    Time.iso8601(value)
-  rescue ArgumentError
-    raise CandidateVerificationError, "#{label} is not ISO 8601"
   end
 
   def integer_value(object, key)
@@ -463,6 +397,7 @@ if $PROGRAM_NAME == __FILE__
       parser.banner = "Usage: verify-testflight-release-candidate.rb [options]"
       parser.on("--source-sha SHA") { |value| options[:source_sha] = value }
       parser.on("--repository OWNER/NAME") { |value| options[:repository] = value }
+      parser.on("--platform PLATFORM", "ios or mac") { |value| options[:platform] = value }
       parser.on("--allow-rollback BOOLEAN") do |value|
         unless %w[true false].include?(value)
           raise OptionParser::InvalidArgument, "allow-rollback must be true or false"
@@ -479,9 +414,9 @@ if $PROGRAM_NAME == __FILE__
       parser.on("--output-dir PATH") { |value| options[:output_dir] = value }
       parser.on("--github-output PATH") { |value| options[:github_output] = value }
       parser.on("--fixture-dir PATH") { |value| options[:fixture_dir] = value }
-    end.parse!
+    end.parse!(ARGV.map { |argument| argument.dup.force_encoding(Encoding::UTF_8) })
 
-    %i[source_sha repository].each do |key|
+    %i[source_sha repository platform].each do |key|
       raise CandidateVerificationError, "missing --#{key.to_s.tr("_", "-")}" if options[key].nil? || options[key].empty?
     end
 
@@ -493,6 +428,7 @@ if $PROGRAM_NAME == __FILE__
     verifier = TestFlightReleaseCandidateVerifier.new(
       source_sha: options[:source_sha],
       repository: options[:repository],
+      platform: options[:platform],
       allow_rollback: options[:allow_rollback],
       rollback_reason: options[:rollback_reason],
       rollback_notes: options[:rollback_notes],
@@ -503,7 +439,8 @@ if $PROGRAM_NAME == __FILE__
     )
     attestation = verifier.verify
     if attestation["superseded"]
-      puts "Skipping #{attestation.fetch("sourceSha")}: a newer TestFlight run has already uploaded its build."
+      # The title is what the org's list of waits goes by: ourostack/.github tools/waiting/waiting.mjs.
+      puts "::notice title=Already answered::Skipping #{attestation.fetch("sourceSha")}: a newer TestFlight run has already uploaded its build."
       exit 0
     end
     puts "Verified TestFlight release candidate #{attestation.fetch("sourceSha")} from Native run #{attestation.fetch("nativeRunId")}."

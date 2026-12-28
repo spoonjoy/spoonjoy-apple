@@ -11,19 +11,42 @@
 
 require "json"
 require "open3"
+require_relative "lib/github_outage"
 require_relative "lib/testflight_builds"
+
+class GitHubRefusal < StandardError; end
 
 def gh(*args, body: nil)
   out, err, status = Open3.capture3("gh", "api", *args, *(body ? ["--input", "-"] : []), stdin_data: body ? JSON.generate(body) : "")
-  abort "::error::gh api #{args.first} failed: #{err.strip}" unless status.success?
+  raise GitHubRefusal, "gh api #{args.first} failed: #{err.strip}" unless status.success?
 
   out
 end
 
+def deployments(repository)
+  gh("--paginate", "repos/#{repository}/deployments?environment=#{TestflightBuilds::ENVIRONMENT}&task=#{TestflightBuilds::TASK}&per_page=100",
+     "--jq", ".[]|tojson").lines.map { |line| JSON.parse(line) }
+end
+
 def recorded(repository)
-  lines = gh("--paginate", "repos/#{repository}/deployments?environment=#{TestflightBuilds::ENVIRONMENT}&task=#{TestflightBuilds::TASK}&per_page=100",
-             "--jq", ".[]|tojson").lines
-  TestflightBuilds.builds(lines.map { |line| JSON.parse(line) })
+  TestflightBuilds.builds(deployments(repository))
+rescue GitHubRefusal => e
+  abort "::error::#{e.message}"
+end
+
+# Writes only what isn't there yet, so it can be run again after an outage that hid whether a write was saved. A build
+# number already recorded at another commit is never recorded over. Returns the deployment's id.
+def record(repository, platform, build, sha, body)
+  same_build = deployments(repository).select { |found| TestflightBuilds.builds([found]).any? { |known| known.first(2) == [platform, build.to_i] } }
+  other = same_build.find { |found| found["sha"] != sha }
+  abort "::error::#{platform} build #{build} is already recorded at #{other['sha']}, so it was not recorded at #{sha}" if other
+
+  id = same_build.first&.fetch("id")
+  return id if id && JSON.parse(gh("repos/#{repository}/deployments/#{id}/statuses?per_page=100")).any? { |status| status["state"] == "success" }
+
+  id ||= JSON.parse(gh("repos/#{repository}/deployments", body: body)).fetch("id")
+  gh("repos/#{repository}/deployments/#{id}/statuses", "-f", "state=success", "-f", "description=On TestFlight as #{platform} build #{build}")
+  id
 end
 
 def git(*args)
@@ -36,11 +59,10 @@ case repository.empty? ? [] : ARGV
 in ["record", platform, build, sha]
   begin
     body = TestflightBuilds.deployment_body(platform, build, sha)
-  rescue ArgumentError => e
+    id = GitHubOutage.retrying(GitHubRefusal) { record(repository, platform, build, sha, body) }
+  rescue ArgumentError, GitHubRefusal => e
     abort "::error::Cannot record this build: #{e.message}"
   end
-  id = JSON.parse(gh("repos/#{repository}/deployments", body: body)).fetch("id")
-  gh("repos/#{repository}/deployments/#{id}/statuses", "-f", "state=success", "-f", "description=On TestFlight as #{platform} build #{build}")
   puts "Recorded #{sha[0, 7]} as #{platform} build #{build} (deployment #{id}, environment #{TestflightBuilds::ENVIRONMENT})"
 in ["tags"]
   out, err, ok = git("for-each-ref", "--format=%(refname:strip=2) %(objectname)", "refs/tags/testflight/")

@@ -24,8 +24,10 @@ jobs:
     permissions:
       # Write: cancels this run when it has no build to test, so that a run that tests nothing doesn't show as a pass.
       actions: write
+      contents: read
     outputs:
       sha: ${{ steps.published.outputs.sha }}
+      kit: ${{ steps.kit.outputs.ref }}
     steps:
       # A TestFlight run also finishes without publishing: main had moved on, or the publish failed. And it finishes again
       # after each retry of its other jobs, with the publish job shown as if it had just run.
@@ -44,12 +46,30 @@ jobs:
           tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/feel-each-build.yml/runs?per_page=100" \
             --jq "[.workflow_runs[] | select(.display_title == \"Feel of TestFlight $sha\" and .id != $GITHUB_RUN_ID and .conclusion != \"cancelled\") | .html_url][0] // empty")"
           if [[ "$published" == 0 || -n "$tested" ]]; then
-            echo "::notice::Not tested: ${tested:-that TestFlight run published no iPhone build.}${tested:+ has this build.}"
+            # The title is what the org's list of waits goes by (ourostack/.github tools/waiting/waiting.mjs). Not "Already
+            # answered", even for a build that has a run: a newer build may be waiting for its own.
+            echo "::notice title=Nothing to do::Not tested: ${tested:-that TestFlight run published no iPhone build.}${tested:+ has this build.}"
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 240
             exit 1
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # The version main pins today, never the tested commit's: after a rollback that one can lack scripts main's workflow
+      # runs, and this check would fail with nothing wrong in the app. A sparse checkout has the top folder's files too.
+      - name: Check out today's Package.swift and the script that reads it
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Read the version of Ouro UI for Apple it pins
+        id: kit
+        run: |
+          set -euo pipefail
+          ref="$(ruby scripts/ouro-ui-ref.rb Package.swift)"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   feel:
     name: Feel
@@ -58,10 +78,12 @@ jobs:
     # older one that is waiting, and leaves one that has started. In lane c it would join behind every optional job.
     concurrency:
       group: spoonjoy-phones-each-build
-    # Package.swift's commit of the kit, for the workflow and the scripts it runs.
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+    # The workflow comes from Ouro UI for Apple's main, as in our other apps, because Ouro Current can't edit a workflow. The
+    # scripts it runs come from the version main's Package.swift pins today. It gets read access only.
+    permissions: { contents: read }
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
     with:
-      tooling-ref: 9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+      tooling-ref: ${{ needs.build.outputs.kit }}
       app-ref: ${{ needs.build.outputs.sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj
