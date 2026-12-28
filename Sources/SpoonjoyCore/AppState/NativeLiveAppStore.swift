@@ -2843,11 +2843,13 @@ public final class NativeLiveAppStore: ObservableObject {
 
     private func householdSync() async throws -> HouseholdSync? {
         guard let householdTransport = dependencies.householdTransport,
-              let accountID = trustedAccountID(for: currentContentState.authSessionState) else {
+              let reader = currentContentState.authSessionState.session,
+              let accountID = reader.accountID else {
             return nil
         }
         let session = try await dependencies.authSessionRepository.validSession()
-        guard session.accountID == accountID else {
+        // Someone else may have signed in from another window. Their households must not be saved as this person's.
+        guard reader.person.isSame(as: session.person) else {
             return nil
         }
         return HouseholdSync(
@@ -2856,11 +2858,11 @@ public final class NativeLiveAppStore: ObservableObject {
                 authSessionRepository: dependencies.authSessionRepository,
                 baseURL: dependencies.configuration.baseURL
             )),
-            configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken),
+            configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session),
             accountID: accountID,
             environment: cacheEnvironment,
             isSignedIn: { @MainActor [self] in
-                (try? await dependencies.authSessionRepository.restoreState()).flatMap(trustedAccountID(for:)) == accountID
+                (try? await dependencies.authSessionRepository.restoreState())?.session?.person.isSame(as: reader.person) == true
             }
         )
     }
