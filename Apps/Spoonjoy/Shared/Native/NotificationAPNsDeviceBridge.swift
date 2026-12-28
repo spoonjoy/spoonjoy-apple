@@ -11,6 +11,11 @@ import AppKit
 @MainActor
 final class NotificationAPNsDeviceBridge {
     static let shared = NotificationAPNsDeviceBridge()
+    /// The app's one record of whether this device takes notifications, for every window's store and for Siri.
+    static let deviceNotifications = NativeDeviceNotifications(
+        register: { try await shared.registrationAction(clientMutationID: "cm_apns_renew_\(UUID().uuidString)") },
+        stopAccepting: { shared.stopAccepting() }
+    )
 
     private static let deviceTokenTimeoutNanoseconds: UInt64 = 15_000_000_000
     private let deviceIDKey = "app.spoonjoy.apns.deviceID"
@@ -68,6 +73,17 @@ final class NotificationAPNsDeviceBridge {
 
     func didFailToRegisterForRemoteNotifications(error: Error) {
         completePendingDeviceToken(.failure(error))
+    }
+
+    /// From now on this device turns Spoonjoy's notifications away, even across launches, until it registers again.
+    private func stopAccepting() {
+        // Apple may never answer a request that this cancels, and signing back in has to be able to ask again.
+        completePendingDeviceToken(.failure(NotificationAPNsNativeBridgeError.deviceTokenUnavailable))
+#if os(iOS)
+        UIApplication.shared.unregisterForRemoteNotifications()
+#elseif os(macOS)
+        NSApplication.shared.unregisterForRemoteNotifications()
+#endif
     }
 
     private func deviceToken() async throws -> String {

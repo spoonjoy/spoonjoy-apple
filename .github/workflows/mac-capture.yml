@@ -16,6 +16,12 @@ on:
         description: Window size in points (1440x900 gives the 2880x1800 Mac App Store size)
         required: false
         default: '1440x900'
+      kitchen:
+        description: demo (the App Review kitchen, with photos, as in the store pictures) or fixture (the tests' small one)
+        required: false
+        default: demo
+        type: choice
+        options: [demo, fixture]
 
 permissions:
   contents: read
@@ -46,19 +52,49 @@ jobs:
       # be smaller than the window, so the displays are logged here for when a shot comes out the wrong size.
       - name: Show the displays
         run: system_profiler SPDisplaysDataType || true
+      # A hosted Mac draws at 1x, and the store pictures are 2x: the frames refuse a 1x photograph, so the demo kitchen's
+      # stop here. The fixture kitchen's are only compared, and carry on softer.
+      - name: Give the Mac a Retina display
+        env:
+          KITCHEN: ${{ inputs.kitchen }}
+        run: |
+          set -euo pipefail
+          clang -fobjc-arc -undefined dynamic_lookup -framework Foundation -framework CoreGraphics \
+            .github/scripts/retina-display.m -o "$RUNNER_TEMP/retina-display"
+          log="$RUNNER_TEMP/retina-display.log"
+          nohup "$RUNNER_TEMP/retina-display" 1920 1200 > "$log" 2>&1 &
+          for _ in $(seq 1 30); do
+            if grep -q '^ready$' "$log"; then break; fi
+            sleep 1
+          done
+          cat "$log"
+          if ! grep -q '^ready$' "$log"; then
+            if [[ "$KITCHEN" == demo ]]; then
+              echo "::error::No Retina display on this Mac, and the store pictures need one. Run this again."
+              exit 1
+            fi
+            echo "::warning::No Retina display on this Mac, so these photographs are at 1x."
+          fi
+      # A Mac with no trackpad, like a hosted one, always shows a thick scroll bar; most people's hide it until they scroll.
+      - name: Hide the scroll bars until something scrolls
+        run: defaults write -g AppleShowScrollBars -string WhenScrolling
       - name: Photograph each screen, light and dark
         env:
           WINDOW: ${{ inputs.window }}
           # Captures run from the saved kitchen with no server; hide the "Saved copy" line a chef online never sees.
           SPOONJOY_SCREENSHOT_HIDE_OFFLINE_STATUS: '1'
+          SPOONJOY_CAPTURE_KITCHEN: ${{ inputs.kitchen }}
         run: |
           set -euo pipefail
           export SPOONJOY_SCREENSHOT_MACOS_APP_PATH="$RUNNER_TEMP/DerivedData-macOS/Build/Products/BootstrapDebug/Spoonjoy.app"
           out="$RUNNER_TEMP/mac-capture"
           mkdir -p "$out/shots" "$out/runs"
           failed=0
+          routes=(kitchen recipes recipe-detail cook-mode cookbooks cookbook-detail shopping-list chefs)
+          # With the demo kitchen Search reports a picture that failed to load, so its proof is refused. No store picture shows it.
+          if [[ "$SPOONJOY_CAPTURE_KITCHEN" != demo ]]; then routes+=(search); fi
           for appearance in light dark; do
-            for route in kitchen recipes recipe-detail cook-mode cookbooks cookbook-detail shopping-list chefs search; do
+            for route in "${routes[@]}"; do
               root="$out/runs/$appearance-$route"
               if bash scripts/capture-native-screenshots.sh --capture-platform macos --route "$route" \
                 --appearance "$appearance" --macos-window "$WINDOW" --artifact-root "$root" > "$root.log" 2>&1 \

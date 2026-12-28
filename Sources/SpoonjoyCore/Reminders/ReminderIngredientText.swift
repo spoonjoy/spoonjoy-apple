@@ -1,19 +1,25 @@
 import Foundation
 
-/// A quantity with a normalized unit, such as 2 cups or 12 (no unit).
+/// A quantity with a normalized unit, such as 2 cups or 12 (no unit), or the words of one the cook judges ("to taste").
 public struct ReminderQuantity: Equatable, Sendable {
     public let value: Double?
     public let unit: String?
+    /// The cook judges it, so it has no number, whatever was given: a recipe stores salt to taste as 1 "to taste".
+    var isJudged: Bool { judgedWords != nil }
+    private let judgedWords: String?
 
     public init(value: Double?, unit: String?) {
-        self.value = value
-        self.unit = ReminderIngredientText.normalizedUnit(unit)
+        let unit = ReminderIngredientText.normalizedUnit(unit)
+        judgedWords = unit.flatMap(RecipeQuantityFormatter.judgedWords)
+        self.value = judgedWords == nil ? value : nil
+        self.unit = judgedWords ?? unit
     }
 
-    /// The text shown in a reminder title and in notes, for example "1 1/2 cups". Empty when there is no number.
+    /// The text shown in a reminder title and in notes, for example "1 1/2 cups" or "to taste". Empty when there is
+    /// neither a number nor such words.
     public var displayText: String {
         guard let value else {
-            return ""
+            return judgedWords ?? ""
         }
         let number = ReminderIngredientText.formatNumber(value)
         guard let unit else {
@@ -22,13 +28,14 @@ public struct ReminderQuantity: Equatable, Sendable {
         return "\(number) \(ReminderIngredientText.displayUnit(unit, value: value))"
     }
 
-    /// Reads text such as "2 cups", "1/2 tsp" or "12". Any words after the number are kept as the unit.
+    /// Reads text such as "2 cups", "1/2 tsp", "12" or "to taste". Any words after a number are kept as the unit.
     static func parse(_ text: String) -> ReminderQuantity? {
         guard let match = ReminderIngredientText.firstMatch(
             #"^\s*(\#(ReminderIngredientText.numberPattern))\s*(.*?)\s*$"#,
             in: text
         ) else {
-            return nil
+            let judged = ReminderQuantity(value: nil, unit: text)
+            return judged.isJudged ? judged : nil
         }
         return ReminderQuantity(
             value: ReminderIngredientText.number(from: match[1]),
@@ -37,9 +44,10 @@ public struct ReminderQuantity: Equatable, Sendable {
     }
 }
 
-/// Name and quantity extracted from free text such as "2 cups flour" or "Eggs (12)".
+/// Name and quantities extracted from free text such as "2 cups flour", "Eggs (12)" or "Salt (2 tsp + to taste)".
 public struct ReminderParsedText: Equatable, Sendable {
-    public let quantity: ReminderQuantity
+    /// Every amount the text gives; empty when it gives none.
+    public let quantities: [ReminderQuantity]
     public let name: String
 }
 
@@ -56,6 +64,7 @@ public enum ReminderIngredientText {
         }
         text = text.replacingOccurrences(of: "&", with: " and ")
         text = replacing(#"[^a-z0-9]+"#, in: text, with: " ")
+        text = replacing("(?<=[a-z0-9])(?: (?:\(RecipeQuantityFormatter.wordsNamesCarry)))+ ?$", in: text, with: "")
         var words = text.split(separator: " ").map(String.init)
         while words.count > 1, let first = words.first, leadingDescriptors.contains(first) {
             words.removeFirst()
@@ -164,7 +173,11 @@ public enum ReminderIngredientText {
         guard !unit.isEmpty else {
             return nil
         }
-        return unitTable[unit] ?? singularized(unit)
+        if let known = unitTable[unit] {
+            return known
+        }
+        // `singularized` leaves short words like "gas" alone, but a short unit takes a plain s: "2 dls".
+        return (2...3).contains(unit.count) && unit.hasSuffix("s") ? String(unit.dropLast()) : singularized(unit)
     }
 
     static func displayUnit(_ unit: String, value: Double) -> String {
@@ -213,6 +226,10 @@ public enum ReminderIngredientText {
     ]
 
     static func formatNumber(_ value: Double) -> String {
+        // Any reminder's bracket can hold a number, such as a parcel's, too long for an Int.
+        guard abs(value) < 1e15 else {
+            return String(format: "%.0f", value)
+        }
         let whole = value.rounded(.down)
         let remainder = value - whole
         if remainder < 0.01 {
@@ -227,8 +244,41 @@ public enum ReminderIngredientText {
 
     // MARK: Parsing
 
-    /// Splits "2 cups flour", "Flour (2 cups)", "Eggs x2" or "Flour - 2 cups" into a quantity and a name.
-    public static func parse(_ text: String) -> ReminderParsedText {
+    /// Splits a name that carries an amount the cook judges: "salt, to taste" is salt, and "to taste". Nil when the
+    /// name says no such words, is nothing else, or holds them inside a longer bracket.
+    static func splitJudgedName(_ name: String) -> (name: String, amount: ReminderQuantity)? {
+        guard let match = firstMatch("(?i)^(.*?)[\\s,(]+(\(RecipeQuantityFormatter.wordsNamesCarry))[\\s.)]*$", in: name),
+              !match[1].isEmpty, !match[1].contains("(") || match[1].hasSuffix(")") else {
+            return nil
+        }
+        return (match[1], ReminderQuantity(value: nil, unit: match[2]))
+    }
+
+    private static let trailingBracket = #"^(.*?)\s*(\(([^()]*)\))$"#
+
+    /// The amounts in a title's bracket when they are Spoonjoy's, and nil for anything else a person put there: "2 for
+    /// tonight + 1 for Freezer" is theirs, and stays as it is. On a reminder with Spoonjoy's notes, its amounts are in
+    /// units those notes give. Without notes, they are written just as Spoonjoy writes them.
+    private static func writtenAmounts(_ text: String, notedUnits: Set<String?>?) -> [ReminderQuantity]? {
+        let texts = text.components(separatedBy: " + ")
+        let quantities = texts.compactMap(ReminderQuantity.parse)
+        guard quantities.count == texts.count, zip(quantities, texts).allSatisfy({ quantity, text in
+            quantity.isJudged || notedUnits?.contains(quantity.unit) ?? (quantity.displayText == text && !text.contains(","))
+        }) else {
+            return nil
+        }
+        return quantities
+    }
+
+    /// Whether an earlier bracket is several of Spoonjoy's amounts. Its units may have left the notes since.
+    private static func isSeveralAmounts(_ text: String, notedUnits: Set<String?>?) -> Bool {
+        [notedUnits, nil].contains { (writtenAmounts(text, notedUnits: $0) ?? []).count > 1 }
+    }
+
+    /// Splits "2 cups flour", "Flour (2 cups)", "Eggs x2", "Flour - 2 cups", "Salt (to taste)" or
+    /// "Butter (2 tbsp + 1 stick)" into its quantities and a name. `notedUnits` are the units in the reminder's notes from
+    /// Spoonjoy, when it has them.
+    static func parse(_ text: String, notedUnits: Set<String?>? = nil) -> ReminderParsedText {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let leading = firstMatch(
             #"^(\#(numberPattern))(?:\s*(?:-|–|to)\s*(\#(numberPattern)))?\s*(?:x\b)?\s*(.*)$"#,
@@ -244,7 +294,21 @@ public enum ReminderIngredientText {
             if let ofMatch = firstMatch(#"^of\s+(.*)$"#, in: rest) {
                 rest = ofMatch[1]
             }
-            return ReminderParsedText(quantity: ReminderQuantity(value: value, unit: unit), name: rest)
+            return ReminderParsedText(quantities: [ReminderQuantity(value: value, unit: unit)], name: rest)
+        }
+        if let trailing = firstMatch(trailingBracket, in: trimmed), let quantities = writtenAmounts(trailing[3], notedUnits: notedUnits) {
+            var name = trailing[1]
+            // Spoonjoy once wrote the amounts again after the old ones on each send. Only the last are current.
+            while let earlier = firstMatch(trailingBracket, in: name),
+                  earlier[2] == trailing[2] || (quantities.count > 1 && isSeveralAmounts(earlier[3], notedUnits: notedUnits)) {
+                name = earlier[1]
+            }
+            guard quantities.allSatisfy(\.isJudged) else {
+                return ReminderParsedText(quantities: quantities, name: name)
+            }
+            // "Eggs (2) (optional)" gives a number too.
+            let rest = parse(name, notedUnits: notedUnits)
+            return ReminderParsedText(quantities: rest.quantities + quantities, name: rest.name)
         }
         let trailingPatterns = [
             #"^(.*?)\s*\(\s*(\#(numberPattern))\s*([A-Za-z. ]*?)\s*\)$"#,
@@ -254,12 +318,12 @@ public enum ReminderIngredientText {
         for pattern in trailingPatterns {
             if let trailing = firstMatch(pattern, in: trimmed) {
                 return ReminderParsedText(
-                    quantity: ReminderQuantity(value: number(from: trailing[2]), unit: trailing[3]),
+                    quantities: [ReminderQuantity(value: number(from: trailing[2]), unit: trailing[3])],
                     name: trailing[1]
                 )
             }
         }
-        return ReminderParsedText(quantity: ReminderQuantity(value: nil, unit: nil), name: trimmed)
+        return ReminderParsedText(quantities: [], name: trimmed)
     }
 
     // MARK: Regex helpers

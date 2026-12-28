@@ -67,11 +67,11 @@ class PickMacRunnerTest < Minitest::Test
   end
 
   # A skipped job skips every job downstream whose if has no status function, and TestFlight needs the
-  # release note behind App bundle.
+  # required checks behind these two.
   def test_the_jobs_that_pick_never_skip
     { "mac-runner" => "", "swift-runner" => " swift" }.each do |id, argument|
       job = native.fetch("jobs").fetch(id)
-      refute job.key?("if"), "#{id} must not skip, or the release note TestFlight needs skips with it"
+      refute job.key?("if"), "#{id} must not skip, or the required checks TestFlight needs skip with it"
       assert_equal "ubuntu-24.04", job.fetch("runs-on")
       assert_equal true, job.fetch("steps").last.fetch("continue-on-error"), "a failed pick falls back to hosted"
       assert_equal "ruby scripts/pick-mac-runner.rb#{argument}", job.fetch("steps").last.fetch("run")
@@ -251,13 +251,6 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal ["mac=hosted\n"], picks_after("push", "success", sha: "b" * 40), "another commit"
     assert_equal ["mac=hosted\n"], picks_after("push", "success", fail: true), "GitHub didn't say"
     assert_equal ["mac=hosted\n"], picks_after("merge_group", "success"), "a queue run always tests"
-  end
-
-  # The note is what TestFlight publishes from, so it goes on past skipped Mac jobs, but never past a failed or unplaced one.
-  def test_the_release_note_stops_at_a_failed_or_cancelled_check
-    condition = native.fetch("jobs").fetch("testflight-release-note").fetch("if")
-    ["!cancelled()", "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "!contains(needs.*.result, 'failure')",
-     "!contains(needs.*.result, 'cancelled')"].each { |part| assert_includes condition, part }
   end
 
   # On 2026-12-25 three picks met a run seconds old, and one sent a merge-queue run to the hosted Macs past the idle Mac.

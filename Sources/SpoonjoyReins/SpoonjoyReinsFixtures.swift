@@ -29,6 +29,8 @@ public struct SpoonjoyReinsFixtures: Sendable {
     /// The token vault, shared by every launch made with these fixtures, as the keychain outlives a relaunch. Nil gives
     /// each launch a fresh signed-in vault.
     public var vault: FixtureTokenVault?
+    /// The session a sign-in on the sign-in screen ends with, saved in `vault`; nil offers no sign-in.
+    public var signInSession: AuthSession?
     /// The device's Reminders, shared by every launch made with these fixtures.
     public var reminders: SpoonjoyReinsReminders?
     /// Whether the shell saves the page it is on as the app's last page and reopens on it at launch, as the app does

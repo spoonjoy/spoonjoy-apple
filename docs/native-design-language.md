@@ -228,7 +228,7 @@ Later static app-surface checks should inspect SwiftUI sources directly for `Kit
 The web UI audit's product backlog becomes native product work, not porting leftovers:
 
 - Persist cook-mode progress across reloads, screen locks, and app relaunches.
-- Treat recipe step `duration` as Spoonjoy API minutes everywhere, add duration/rest cues where recipe data supports them, and hand actual countdowns to the native system timer instead of running a Spoonjoy-owned stopwatch.
+- Treat recipe step `duration` as Spoonjoy API minutes everywhere, add duration/rest cues where recipe data supports them, and hand actual countdowns to the native system timer on iPhone and iPad. The Mac has none, so there Spoonjoy counts the step down itself while the app is open.
 - Add a hands-free cook-mode text setting after kitchen use.
 - Group shopping-list items by recipe/source when multiple meal plans are active.
 - Add smarter duplicate review for near-matches before merging quantities.

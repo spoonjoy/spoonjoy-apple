@@ -52,6 +52,40 @@ public enum RecipeQuantityFormatter {
         return [quantityText, unitText].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    /// Where an amount goes, words for one the cook judges rather than measures. The recipe parser stores "salt, to
+    /// taste" as 1 "to taste" of salt, so the number is a placeholder a cook should never read.
+    private static let judgedAmounts: Set<String> = [
+        "to taste", "as needed", "as desired", "as required", "if needed", "if desired", "optional",
+        "for garnish", "to garnish", "for serving", "to serve", "for dusting", "for frying", "for greasing", "to finish"
+    ]
+
+    /// The words a name may carry itself ("salt, to taste") when nothing measured goes with it.
+    static let wordsNamesCarry = "to taste|as needed|as desired|as required|if needed|if desired"
+    private static let judgedInName = "(?:^|[\\s,(])(\(wordsNamesCarry))[\\s.)]*$"
+
+    /// The words of a unit the cook judges, in one spelling ("to taste" for " To-Taste. "), and nil for any other unit.
+    static func judgedWords(_ unit: String) -> String? {
+        let words = unit.lowercased()
+            .replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return judgedAmounts.contains(words) ? words : nil
+    }
+
+    /// What a cook reads for an amount they judge rather than measure, never a number, at any scale: "to taste" for salt
+    /// stored as 1 "to taste", "" when the name already says it ("salt, to taste" with no unit), and nil for a measured
+    /// amount. Web's `judgedAmount`.
+    public static func judgedAmount(unit: String?, name: String) -> String? {
+        let trimmed = unit?.trimmingCharacters(in: UnitConversion.javaScriptWhitespace) ?? ""
+        if judgedWords(trimmed) != nil {
+            return trimmed
+        }
+        guard trimmed.isEmpty || trimmed.lowercased() == "whole",
+              name.range(of: judgedInName, options: [.regularExpression, .caseInsensitive]) != nil else {
+            return nil
+        }
+        return ""
+    }
+
     /// The recipe page's and cook mode's amount: `amountText` for a quantity the recipe always has.
     public static func quantityText(quantity: Double, unit: String?) -> String {
         amountText(quantity: quantity, unit: unit)

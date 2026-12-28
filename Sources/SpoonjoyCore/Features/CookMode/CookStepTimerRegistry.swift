@@ -128,6 +128,29 @@ public final class CookStepTimerRegistry: ObservableObject {
         }
     }
 
+    /// Gives every timer of `from`'s to `to`, whatever recipe it is for, so whoever is at the device can see it and stop it.
+    /// A step `to` already times keeps that timer, the one set first, and the other alarm is cancelled: a step shows one
+    /// timer, so a second would ring with nothing to stop it. An alarm the system won't cancel stays `from`'s, for the
+    /// next call to try again.
+    public func takeOver(from: String, to: String, cancelAlarm: (UUID) throws -> Void) {
+        let theirs = "\(Self.ownedPrefix)\(Self.encoded(from))/"
+        let taken = "\(Self.ownedPrefix)\(Self.encoded(to))/"
+        guard theirs != taken else {
+            return
+        }
+        update { map in
+            for (key, alarmID) in map where key.hasPrefix(theirs) {
+                let next = taken + key.dropFirst(theirs.count)
+                if map[next] == nil {
+                    map[next] = alarmID
+                } else if (try? cancelAlarm(alarmID)) == nil {
+                    continue
+                }
+                map[key] = nil
+            }
+        }
+    }
+
     /// Keeps only the alarms the system still has, so a finished or dismissed timer frees its step.
     public func reconcile(activeAlarmIDs: Set<UUID>) {
         update { map in

@@ -177,16 +177,26 @@ whose head is that exact SHA. All protected jobs must be present and successful,
 skips, in the merge queue's run of the same SHA: `Swift
 tests`, `Native scenario verifier`, `App bundle`, `Contracts` and `Reins journeys`
 (`scripts/lib/green_commit.rb` holds the list; an explicit rollback to a commit from before `Reins
-journeys` existed may lack that one job, but never fail it). A fifth job,
-`TestFlight release note`, runs only after those checks and uploads
-`testflight-release-notes-<source_sha>`. The note JSON embeds its source SHA,
-Native run ID and attempt, generation time, and What to Test from the changelog
-fragments (`ruby scripts/changelog.rb testflight-notes`: the lines this commit
-added, then the others still waiting; see `changes/README.md`). The
-release fails closed when the run, a required job, the artifact, or any embedded
-provenance is missing, unsuccessful, expired, stale, or mismatched.
+journeys` existed may lack that one job, but never fail it).
 
-The workflow pins every external action to a full commit SHA. Its checkout of
+What to Test is worked out at publish time, for each platform on its own: the changelog lines added or
+changed since that platform's last recorded build, then the others still waiting (`changes/README.md`).
+The builds are the deployments of the `testflight-builds` environment
+(`scripts/lib/testflight_builds.rb`). With none recorded, every waiting line counts as new. An iPhone
+build is recorded only once it passes Launch smoke, and one that wasn't is not counted from. The
+iPhone's note goes to its testers and is kept with the run as
+`testflight-release-candidate-note-<source_sha>-<run id>`. The Mac's is only kept, in the Mac job's
+artifacts: the Mac upload doesn't send one yet.
+The release fails closed when the Native run or a required job is missing, unsuccessful or mismatched,
+or when the builds can't be read.
+
+The workflow pins every external action to a full commit SHA, except Ouro UI for
+Apple's `feel-phones.yml`: that follows its repository's `main` with read access
+only, and runs the scripts of the version `Package.swift` pins at the commit being
+released. An explicit rollback (`allow_rollback`) runs the version `main` pins
+today instead, because an old build's version can lack scripts that workflow
+needs. The check after each release (`feel-each-build.yml`) always runs today's
+version, for the same reason. The TestFlight workflow's checkout of
 `ourostack/apple-distribution-kit` is also pinned to an audited full commit SHA,
 then built with pinned Node `22.17.1` from its lockfile under
 `.ci/apple-distribution-kit`. The complete generated `dist/` tree must match the
@@ -208,7 +218,7 @@ without reverting the verifier or publish-control logic that authorizes it.
 
 The GitHub-hosted runner trust boundary still includes the runner image, Xcode,
 and the runner-provided `gh` client. The workflow uses `gh` only for read-only
-GitHub evidence queries and exact-run artifact download; source-changing actions,
+GitHub evidence queries; source-changing actions,
 the Node setup action, toolkit source, dependency lockfile, and generated toolkit
 output are independently pinned or checksum-verified.
 
@@ -230,17 +240,14 @@ requires a specific recovery number.
 TestFlight builds are immutable, so rollback means republishing a last known-good main commit
 as a new TestFlight build number. Select the exact older
 main ancestor in `source_sha`, set `allow_rollback=true`, and provide a concrete
-`rollback_reason`. The same successful Native run, required-job, and SHA-keyed
-release-note checks still apply; unrelated commits and unreasoned rollbacks are
-rejected.
+`rollback_reason`. Also give
+`rollback_notes`: the changelog says what is new and a rollback takes things away, so What to Test is
+what you write there. The same successful Native run and required-job checks still apply; unrelated
+commits, and rollbacks without a reason or notes, are rejected.
 
-For a last known-good commit whose Native run predates SHA-keyed note artifacts,
-also provide non-empty `rollback_notes`. The trusted verifier still requires every
-protected job to have passed, as above, then materializes and uploads a fresh
-`testflight-release-notes-<source_sha>` artifact before Apple credentials are
-prepared. A rollback to a commit from before `Reins journeys` existed (#212,
-2026-11-06) passes without that job, but never with it failed, or skipped without the merge queue's pass. `rollback_notes` is rejected for ordinary current-main releases and
-cannot bypass a missing, failed, or superseded Native run.
+A rollback to a commit from before `Reins journeys` existed (#212, 2026-11-06) passes without that job,
+but never with it failed, or skipped without the merge queue's pass. `rollback_notes` is rejected without `allow_rollback`, and
+not used when `source_sha` is main's newest commit, which is an ordinary release. It cannot bypass a missing, failed, or superseded Native run.
 
 ```bash
 gh workflow run testflight.yml \
@@ -328,7 +335,9 @@ The `publish-mac-app-store` job in `.github/workflows/testflight.yml` runs besid
 
 1. `signing import` imports the same Apple Distribution identity. A separate step imports the Mac Installer Distribution identity, which signs the `.pkg`, from the repository secrets `MAC_INSTALLER_CERTIFICATE_P12_BASE64` and `MAC_INSTALLER_CERTIFICATE_PASSWORD` into its own temporary keychain. That certificate (`VW477JD8WC`) expires on 2027-10-25.
 2. `signing profiles --profile-type MAC_APP_STORE` installs the `ADK CI Mac app.spoonjoy <certificate id>` profile and writes export options on top of `distribution/ExportOptions.mac-app-store.plist`, with the installer identity added.
-3. `scripts/ci-publish-mac-app-store.sh` numbers the build after the newest `MAC_OS` build, runs `scripts/package-mac-app-store.sh` (which refuses an archive that is not sandboxed or not `app.spoonjoy`), uploads with `altool --type macos` and waits until App Store Connect marks the build `VALID`.
+3. `scripts/ci-publish-mac-app-store.sh` numbers the build after the newest `MAC_OS` build, runs `scripts/package-mac-app-store.sh` (which refuses an archive that is not sandboxed or not `app.spoonjoy`), opens the app with `scripts/open-mac-app.sh`, uploads with `altool --type macos` and waits until App Store Connect marks the build `VALID`.
+
+`open-mac-app.sh` passes when the app shows a window, stays open for 20 seconds and quits when asked. A build that doesn't is never uploaded, so it is never recorded for the App Store. The app it opens is a copy signed for that Mac alone, because macOS won't open an App Store build that didn't come from the App Store, so push, associated domains and Sign in with Apple are off in it. What a failed app was doing, or its crash report, is in the run's `mac-app-store-publish-artifacts` under `open-mac-app`. The script opens and ends apps, so try changes to it on a hosted Mac.
 
 The job never submits for review. Attach the build to the macOS App Store version and submit it from App Store Connect.
 
@@ -344,7 +353,7 @@ No agent takes App Store screenshots; CI makes them from the commit being releas
 
 1. **Scenes:** dispatch "Store scenes" (`.github/workflows/store-scenes.yml`) from `main`; it photographs main's head. `StoreScenesUITests` signs the App Store build in as the review demo account, whose kitchen is seeded from `distribution/app-store/review-demo-kitchen.json`, and photographs each set's scenes. The status bar reads 9:41 with full bars and battery, the locale is en_US, and the scene name sets the appearance (`-dark`). It runs on iPhone 6.9", iPhone 6.1" and iPad 13", one device at a time. The scenes are kept for 90 days as an artifact named by their scene key (`scripts/store-frames/scene-key.mjs`), which hashes the app's screens, the project's build settings, the scene test, the demo kitchen, how scenes are taken (this workflow and its simulator scripts) and the scene lists. A commit whose key already has scenes needs no Mac, so screens are photographed only when something on them changed.
 2. **Frames:** `scripts/store-frames/render.mjs` puts each scene in its device frame with the caption from `distribution/app-store/frames/spec.json`, at the App Store's exact size and without alpha. It uses the app's own fonts and the Chromium pinned in `package-lock.json`, and loads nothing from the network. It also makes the iOS 27 product page header (3840x1646, no caption, because the App Store sets the app's name over it) and the search results art (3840x2560) from the iPhone 6.9" scenes, into `creative/`, where `listing.json`'s `creativeAssets` can name them. `--check` renders everything twice and fails unless every byte matches. The "Store frames" workflow tests it whenever the renderer or the spec changes.
-3. **Upload:** "Stage App Store listing" finds the scenes for its commit's key, frames them twice, compares them, and uploads the frames. A set no scene makes yet keeps its checked-in screenshots in `distribution/app-store/screenshots/`: the Mac, and the iPhone Duo spread (a set's `keep` list). Without scenes for the key, staging uses the checked-in screenshots and warns, so a red Store scenes run never holds a release back. The key leaves out the version and build numbers, so a version bump alone reuses the last photographs.
+3. **Upload:** "Stage App Store listing" finds the scenes for its commit's key, frames them twice, compares them, and uploads the frames. The iPhone Duo and the Mac are framed from scenes checked in under `distribution/app-store/frames/scenes/` (a set's `scenes_from`). For the Mac, dispatch "Mac capture" (`.github/workflows/mac-capture.yml`), which photographs the app's window on the same demo kitchen with no sign-in, copy the `light-` shots you need from its `mac-capture` artifact into `scenes/mac/`, and put the framed set in `screenshots/mac/` too. Without scenes for the key, staging uses the checked-in screenshots and warns, so a red Store scenes run never holds a release back. The key leaves out the version and build numbers, so a version bump alone reuses the last photographs.
 
 Every caption must stay true of the build it ships with (Guideline 2.3). The first three shots of a set are the ones search results show, so they lead with cook mode, a recipe and the kitchen. One shot is in Dark Mode.
 
@@ -383,7 +392,7 @@ Ari asked that fixes reach the App Store without being sent ("keep the fixes flo
 TestFlight writes down each build that may go on to the App Store, and nothing else is sent from.
 
 - **Launch smoke runs in the TestFlight run**, for the commit being published, beside the two publish jobs (`launch-smoke` in `testflight.yml`). After TestFlight used to run it, hours later and only when the commit was still main's head, so most published builds never had a result.
-- **The record** (`record-builds` in `testflight.yml`, `scripts/testflight-builds.rb`): the iPhone and iPad build is recorded when it is on TestFlight and Launch smoke passed for its commit. The Mac build is recorded when Apple has called its upload valid; Launch smoke launches only the iOS app.
+- **The record** (`record-builds` in `testflight.yml`, `scripts/testflight-builds.rb`): the iPhone and iPad build is recorded when it is on TestFlight and Launch smoke passed for its commit. The Mac build is recorded when Apple has called its upload valid, and it is uploaded only after the app has opened (`scripts/open-mac-app.sh`); Launch smoke launches only the iOS app.
 - **A record is a GitHub deployment** of the build's commit in the `testflight-builds` environment, with the platform and build number in its payload. It is not a tag, because GitHub refuses `GITHUB_TOKEN` a new ref at a commit whose workflow files differ from the ones it compares them with. `ruby scripts/testflight-builds.rb tags` turns the records into `testflight/ios/<build>` and `testflight/mac/<build>` tags in a clone, and `list` prints them. iPhone and Mac count builds separately, so each has its own tags.
 
 ## App Review

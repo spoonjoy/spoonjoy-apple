@@ -20,11 +20,13 @@ let package = Package(
     // and spoonjoy-reins); and, for tests only, the X-ray's claim set and checker (OuroAXTesting, ouro-ax-xray). Bump the
     // pin and config/xray-expected.json together. The pin is a release (`exact:`) or, until the release that carries a
     // change is tagged, the merge commit on ouro-ui-apple's main (`revision:`); both are exact.
+    // Ouro Current (ourostack/ouro-ui, scripts/current) moves it to each new release by pull request, and moves a commit once
+    // a release has it. No workflow writes the version down: the Ouro Feel checks read it here (scripts/ouro-ui-ref.rb).
     dependencies: [
         // 0.4.0: the cookbook theme's own tokens (every sj-* colour, radius, shadow and text role) and the font helper;
         // Ouro Reins; and Ouro Feel for the UI tests' feel checks, with its recorder loaded into the app by the UI tests
         // (no build of the app links it).
-        .package(url: "https://github.com/ourostack/ouro-ui-apple.git", revision: "8652d1c41e0d7f4c648b95fb42396132f8afa054")
+        .package(url: "https://github.com/ourostack/ouro-ui-apple.git", exact: "1.24.0")
     ],
     targets: [
         .target(
@@ -61,6 +63,10 @@ let package = Package(
             sources: ["OuroActions.swift"]
         ),
         .testTarget(name: "SpoonjoyActionsTests", dependencies: ["SpoonjoyActions"]),
+        // How the check before a Mac upload judges the app it opened. A target here so its tests can use a pretend app;
+        // scripts/open-mac-app.sh compiles the same file.
+        .target(name: "SpoonjoyMacOpenCheck", path: "scripts/open-mac-app", exclude: ["main.swift"]),
+        .testTarget(name: "SpoonjoyMacOpenCheckTests", dependencies: ["SpoonjoyMacOpenCheck"]),
         .testTarget(
             name: "SpoonjoyCoreTests",
             dependencies: [
@@ -74,7 +80,7 @@ let package = Package(
 
 // The iOS simulator job (browser-sign-in-simulator.yml) builds the package's tests for iOS, where
 // only SpoonjoyBrowserSignInTests compiles (the other test targets use AppKit and Process), so it sets
-// SPOONJOY_IOS_SIMULATOR_TESTS=1 to leave them out.
+// SPOONJOY_IOS_SIMULATOR_TESTS=1 to leave them out, and the Mac check, whose folder that job doesn't copy.
 if Context.environment["SPOONJOY_IOS_SIMULATOR_TESTS"] == "1" {
-    package.targets.removeAll { $0.type == .test && $0.name != "SpoonjoyBrowserSignInTests" }
+    package.targets.removeAll { ($0.type == .test && $0.name != "SpoonjoyBrowserSignInTests") || $0.name == "SpoonjoyMacOpenCheck" }
 }

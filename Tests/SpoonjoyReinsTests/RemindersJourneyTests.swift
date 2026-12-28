@@ -1,6 +1,6 @@
 import Foundation
 import OuroReins
-import SpoonjoyCore
+@testable import SpoonjoyCore
 @testable import SpoonjoyReins
 import Testing
 
@@ -53,6 +53,32 @@ struct RemindersJourney {
                 screen.focus == "recipe" && screen.state["status"]?.stringValue?.contains("Everything was already in") == true
             })
             #expect(reminders.reminders(in: list.id).count == 2)
+        }
+    }
+
+    /// A phone that sent the recipe before "to taste" lost its number: sending it again corrects the one reminder.
+    @Test("testSaltToTasteIsOneReminderWithNoNumberJourney")
+    func testSaltToTasteIsOneReminderWithNoNumberJourney() async throws {
+        let reminders = SpoonjoyReinsReminders()
+        let list = try reminders.createList(title: "Groceries")
+        let recipe = "recipe_salted_rice"
+        try reminders.apply(ReminderSyncPlan(
+            operations: [.create(title: "salt (2 to tastes)", notes: "2 to tastes · Journey Salted Rice [sj:\(recipe)]")],
+            summary: ReminderSyncSummary(added: 1, updated: 0, reopened: 0, unchanged: 0)
+        ), listID: list.id)
+        let kitchen = SpoonjoyJourneyKitchen(recipes: [
+            .init(recipe, "Journey Salted Rice", steps: [
+                .init("step_salted_boil", "Boil it.", ingredients: [.init("ing_salted_one", "salt", 1, "to taste")]),
+                .init("step_salted_serve", "Serve it.", ingredients: [.init("ing_salted_two", "salt", 1, "to taste")]),
+            ]),
+        ])
+        try await headless {
+            let app = try await HeadlessApp.launch(kitchen, fixtures: SpoonjoyReinsFixtures(reminders: reminders))
+            try await app.journey.do("openRecipe", ["id": .string(recipe)], until: { $0.focus == "recipe" && $0.actionNames.contains("sendToReminders") })
+            try await app.journey.do("sendToReminders", until: { $0.state["status"]?.stringValue?.contains("updated 1") == true })
+            #expect(reminders.reminders(in: list.id).map(\.title) == ["salt (to taste)"])
+            try await app.journey.do("sendToReminders", until: { $0.state["status"]?.stringValue?.contains("Everything was already in") == true })
+            #expect(reminders.reminders(in: list.id).map(\.title) == ["salt (to taste)"])
         }
     }
 }
