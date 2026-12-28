@@ -7556,10 +7556,12 @@ private struct SettingsActionAPIRequest: Equatable, Sendable {
 private actor DeviceNotificationsAPI {
     private(set) var requests: [String] = []
     private var isOffline = false
+    private var refusesNextRequest = false
     private var whileSending: (@Sendable () async -> Void)?
 
     func goOffline() { isOffline = true }
     func goOnline() { isOffline = false }
+    func refuseNextRequest() { refusesNextRequest = true }
 
     /// Runs `action` once, while the next request is on its way.
     func duringNextRequest(_ action: @escaping @Sendable () async -> Void) { whileSending = action }
@@ -7569,6 +7571,10 @@ private actor DeviceNotificationsAPI {
         let action = whileSending
         whileSending = nil
         await action?()
+        if refusesNextRequest {
+            refusesNextRequest = false
+            throw APITransportError(kind: .apiError, requestID: nil, statusCode: 500, apiError: nil, retryDecision: .doNotRetry)
+        }
         if isOffline {
             throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
         }
