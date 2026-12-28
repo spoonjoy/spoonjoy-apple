@@ -3328,6 +3328,45 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("opening the app signed out clears Spotlight when no cache says whose entries are left")
+    func signedOutLaunchWithoutCacheClearsSpotlight() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let spotlight = FakeSpotlight()
+            let window = SignOutWindow()
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let transport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(try Self.spotlightSyncData()))
+            let signedIn = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: transport,
+                spotlight: spotlight
+            )
+            window.store = signedIn
+            await signedIn.bootstrap()
+            await window.syncAndIndex(into: spotlight)
+            #expect(await spotlight.titles().isEmpty == false)
+            // The app quit after Sign Out emptied the account's files and before its entries were removed.
+            try await vault.clearSession()
+            let cacheURL = directory.appendingPathComponent("cache.json")
+            if FileManager.default.fileExists(atPath: cacheURL.path) {
+                try FileManager.default.removeItem(at: cacheURL)
+            }
+
+            let reopened = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: transport,
+                spotlight: spotlight
+            )
+            await reopened.bootstrap()
+
+            #expect(await spotlight.titles() == [])
+        }
+    }
+
+    @MainActor
     @Test("live store purges capture draft entity indexes on logout")
     func liveStorePurgesCaptureDraftEntityIndexesOnLogout() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
