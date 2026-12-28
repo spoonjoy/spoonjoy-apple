@@ -348,6 +348,9 @@ struct DraftsBeforeFirstSyncTests {
         private(set) var app: NativeLiveAppStore!
         /// What the person does while the first sync is still finishing, as Spotlight drops the drafts it knew before it.
         var duringFirstSync: (@MainActor () async -> Void)?
+        /// The sync file as it was each time the app cleared an account's drafts out of Spotlight, which it does while it
+        /// forgets the account. Nil when it couldn't be read.
+        var syncFilesWhileForgetting: [String?] = []
 
         var appStateFile: URL { directory.appendingPathComponent("native-app-state.json") }
         var syncFile: URL { directory.appendingPathComponent(NativeProcessSyncStore.syncStoreFileName) }
@@ -381,11 +384,17 @@ struct DraftsBeforeFirstSyncTests {
                 recipeEditorAPITransport: { _ in DirectTransport(server: server) },
                 captureDraftEntityIndexPurge: { [weak self] request in
                     // One draft leaving Spotlight names no domain. A sync that learns the account clears the whole one.
-                    if !request.domainIdentifiers.isEmpty { await self?.actDuringFirstSync() }
+                    guard !request.domainIdentifiers.isEmpty else { return }
+                    await self?.noteSyncFile()
+                    await self?.actDuringFirstSync()
                 },
                 cookSessionClient: { cookServers[Server.account(of: $0.bearerToken)]?.client(token: $0.bearerToken) ?? OffCookSessionClient() },
                 now: clock
             ))
+        }
+
+        private func noteSyncFile() {
+            syncFilesWhileForgetting.append(try? String(contentsOf: syncFile, encoding: .utf8))
         }
 
         private func actDuringFirstSync() async {

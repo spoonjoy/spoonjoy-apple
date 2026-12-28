@@ -2308,6 +2308,10 @@ public final class NativeLiveAppStore: ObservableObject {
         if let cached = try? await restoreFromCache(authSessionState: scope) {
             currentContentState = cached
         }
+        // Their shopping changes still waiting go with the account, so they are never saved here, even until the wipe.
+        if isOnScreen(scope.session) {
+            shoppingMutationCoordinator.resetScope()
+        }
         await purgeLocalAccountData()
         await wipeLocalAccountStores(of: scope)
         try? await dependencies.authSessionRepository.clearLocalSession()
