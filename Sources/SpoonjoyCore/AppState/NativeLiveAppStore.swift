@@ -2064,6 +2064,8 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Counts the times the households were asked for; the read goes again only when this changed while it was running.
     private var householdReadVersion = 0
     private var sharedShoppingRetry = SharedShoppingRetry()
+    /// A sync lost its connection, or a shared list couldn't be read, and no shared list has been read since.
+    private var sharedShoppingLostConnection = false
 
     /// Asks the store to sync and drain the queue. If a sync is already running, this request joins it. The run
     /// goes once more if an edit was queued while it ran, so that edit is still sent. Views call this
@@ -2213,6 +2215,7 @@ public final class NativeLiveAppStore: ObservableObject {
             }
             try await bootstrapFromLiveAPI(session: session, trigger: trigger)
         } catch let error as APITransportError where error.isOffline {
+            sharedShoppingLostConnection = true
             NativeLiveAppStoreTelemetry.bootstrapOffline(
                 stage: "launch",
                 error: error,
@@ -2859,7 +2862,18 @@ public final class NativeLiveAppStore: ObservableObject {
         if sharedShoppingRetry.isDue(queue, at: dependencies.now()) {
             await requestSync().value
         }
-        try await refreshHouseholds()
+        do {
+            try await refreshHouseholds()
+        } catch {
+            sharedShoppingLostConnection = true
+            throw error
+        }
+        // The connection is back, so the waits that grew without it end. They stay when only the sync fails with an answer
+        // from the server, which would otherwise be asked again every few seconds.
+        if sharedShoppingLostConnection {
+            sharedShoppingLostConnection = false
+            sharedShoppingRetry = SharedShoppingRetry()
+        }
     }
 
     /// Makes a change that needs a connection, and shows the household as it is afterwards. Throws the server's reason

@@ -213,12 +213,15 @@ actor FakePlanServer: URLSessionPerforming {
     }
 }
 
-/// Sends queued changes to a server in memory through the app's own transport. The account sync before them is empty.
+/// Sends queued changes to a server in memory through the app's own transport. The account sync before them is empty, or
+/// fails as `download` does.
 struct FakePlanSyncTransport: NativeSyncTransport {
     let server: any URLSessionPerforming
+    var download: @Sendable () throws -> Void = {}
 
     func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
-        .success(cursor: nil, tombstones: [])
+        try download()
+        return .success(cursor: nil, tombstones: [])
     }
 
     func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
