@@ -7,6 +7,10 @@ public actor KeychainTokenVault: TokenVault {
         case session = "spoonjoy.auth.session"
     }
 
+    /// The app, each window and Siri make vaults of their own on the one Keychain, so an actor alone doesn't keep another
+    /// vault's change out of the middle of `replaceSession`.
+    private static let sessionLock = NSLock()
+
     private let accessGroup: String?
     private let keychain: KeychainTokenVaultClient
     private let allowsUnsignedLocalFallback: Bool
@@ -52,6 +56,10 @@ public actor KeychainTokenVault: TokenVault {
     }
 
     public func loadSession() async throws -> AuthSession? {
+        try storedSession()
+    }
+
+    private func storedSession() throws -> AuthSession? {
         guard let data = try readData(for: .session) else {
             return nil
         }
@@ -60,11 +68,31 @@ public actor KeychainTokenVault: TokenVault {
     }
 
     public func saveSession(_ session: AuthSession) async throws {
-        try writeData(try encoder.encode(session), for: .session)
+        let data = try encoder.encode(session)
+        try Self.sessionLock.withLock {
+            try writeData(data, for: .session)
+        }
+    }
+
+    public func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        let data = try encoder.encode(session)
+        return try Self.sessionLock.withLock {
+            guard try storedSession()?.refreshToken == refreshToken else {
+                return false
+            }
+            // Updates and never adds, so a session another process cleared since the check stays cleared.
+            let status = keychain.update(baseQuery(for: .session), [kSecValueData as String: data])
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw KeychainTokenVaultError.unhandledStatus(status)
+            }
+            return status == errSecSuccess
+        }
     }
 
     public func clearSession() async throws {
-        try deleteData(for: .session)
+        try Self.sessionLock.withLock {
+            try deleteData(for: .session)
+        }
     }
 
     private func readData(for item: Item) throws -> Data? {

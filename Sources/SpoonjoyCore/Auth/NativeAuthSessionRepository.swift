@@ -384,10 +384,13 @@ public actor NativeAuthSessionRepository {
         try await refreshCoordinator.sessionAfterRejecting(accessToken: rejectedAccessToken, at: now())
     }
 
+    /// Fails if the session was signed out or replaced meanwhile, so naming the account never brings it back.
     public func bindAccountID(_ accountID: String) async throws -> AuthSession {
         let session = try await validSession()
         let boundSession = try session.bindingAccountID(accountID)
-        try await vault.saveSession(boundSession)
+        guard try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
+            throw TokenRefreshError.missingSession
+        }
         return boundSession
     }
 
