@@ -78,8 +78,8 @@ struct GuestTimerOwnerTests {
         clock.start(alarmID: rang, duration: 1, now: now, startedIn: start(GuestRecipeStore.timerOwner, "rice"))
         clock.end(alarmID: rang, now: now)
 
-        let guest = GuestRecipeStore(directory: nil, server: URL(string: "https://spoonjoy.app")!)
-        guest.follow(.offlineStale(try content(session: "chef")), timers: timers, clock: clock, now: { now }, updateClock: { $0(&clock) }) { _ in }
+        let guest = GuestRecipeStore(directory: nil, server: URL(string: "https://spoonjoy.app")!, now: { now })
+        guest.follow(.offlineStale(try content(session: "chef")), timers: timers, clock: clock, updateClock: { $0(&clock) }) { _ in }
         #expect(clock.cookStarts == [
             theirs.uuidString: start("chef", "soup"),
             taken.uuidString: start("chef", "beans"),

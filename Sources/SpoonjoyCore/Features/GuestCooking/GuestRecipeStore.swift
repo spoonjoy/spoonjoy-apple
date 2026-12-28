@@ -142,7 +142,6 @@ public final class GuestRecipeStore {
         _ state: NativeAppBootstrapState,
         timers: CookStepTimerRegistry,
         clock: CookTimerClock,
-        now: () -> Date = Date.init,
         updateClock: (_ change: (inout CookTimerClock) -> Void) -> Void,
         cancelAlarm: (UUID) throws -> Void
     ) {
