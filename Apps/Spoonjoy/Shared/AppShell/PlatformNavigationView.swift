@@ -79,6 +79,12 @@ struct PlatformNavigationView: View {
 #endif
     /// Whether this is an iPhone that folds, however it is held. Read outside the shells, so a page knows it from the start.
     @State private var isFoldable = false
+    /// Closes the Search tab's search; nil while none is open.
+    @State private var closeTabSearch: DismissSearchAction?
+    /// The window grew too wide for the tabs in mid-search, and that search is being closed. The tab bar then clears its
+    /// words and goes back to the tab before, so what the tabs report is ignored.
+    @State private var isClosingTabSearch = false
+    @State private var closedTabSearchHadCaret = false
     @State private var searchFieldSync = SearchFieldSync()
     @State private var searchFocusRequest = SearchFocusRequest()
 
@@ -237,6 +243,22 @@ struct PlatformNavigationView: View {
         }
         .ouroKeepsState()
         .noticingHinge($isFoldable)
+#if os(iOS)
+        .onChange(of: horizontalSizeClass) { _, width in
+            guard width != .compact, !isClosingTabSearch, let closeTabSearch else { return }
+            closedTabSearchHadCaret = isSearchTabFieldFocused
+            isClosingTabSearch = true
+            // A search that selecting the tab opened goes back to the tab before when it closes; one opened by hand stays.
+            searchTabSelectedHoldingQuery = true
+            Task { await finishTabSearch(closeTabSearch) }
+        }
+        .onChange(of: isClosingTabSearch) { _, isClosing in
+            // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back.
+            if !isClosing, horizontalSizeClass == .compact, closedTabSearchHadCaret {
+                isSearchTabFieldFocused = true
+            }
+        }
+#endif
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
         }
@@ -323,8 +345,7 @@ struct PlatformNavigationView: View {
             try? await Task.sleep(for: .milliseconds(50))
             waitsSinceClosed = closeTabSearch == nil ? waitsSinceClosed + 1 : 0
         }
-        // The tab's page takes its request with it, so the wide page has to ask again.
-        liveSearchRequestMarker = nil
+        closeTabSearch = nil
         isClosingTabSearch = false
     }
 
@@ -1802,6 +1823,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { search.text },
             set: { value in
+                guard !isClosingTabSearch else { return }
                 if value != search.text {
                     searchFocusRequest.end()
                 }
