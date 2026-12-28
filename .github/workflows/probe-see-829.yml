@@ -1,0 +1,48 @@
+name: See a broken Mac app stopped before its upload (throwaway probe)
+
+# spoonjoy-apple#829, for #757. Mac 188 is the last release without the check and Mac 189 the first with it. A person
+# reads the results: nothing here gates anything, and nothing is uploaded to Apple.
+on:
+  push:
+    branches: ['probe/see-829']
+
+permissions:
+  contents: read
+
+jobs:
+  see:
+    name: Mac builds 188 and 189
+    runs-on: xcode-27
+    # A red probe run emails Ari and says nothing: the verdict is in the summary and the artifact.
+    continue-on-error: true
+    # The lane for runs started by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out Mac build 188's commit
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 157c81726b42f453c797e986f9004adb8fe2bf22
+          path: old
+          persist-credentials: false
+      - name: Check out Mac build 189's commit
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 4f3858ff2204851a3e151e06ba171e41873d8947
+          path: new
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Try a working app and broken ones
+        run: bash probe/see/see.sh
+      - name: Keep what was seen
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: see-829-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/see-out
+          retention-days: 30
