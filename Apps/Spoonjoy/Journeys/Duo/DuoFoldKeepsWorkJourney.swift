@@ -318,11 +318,11 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         journey.tap(JourneyID.recipeDetailCook)
         journey.tap(JourneyID.cookCoverGlanceShowStep)
         XCTAssertTrue(shut("Fold").text.waitForExistence(timeout: JourneyApp.networkTimeout), "Cook mode did not open the step. Screen: \(journey.screen)")
-        shut("Fold").page.swipeUp(velocity: .slow)
+        shut("Fold").readOn(past: 0.15)
         try capture("fold-cookwords-1-closed")
         let read = shut("Fold").read
-        XCTAssertGreaterThan(read, 0.1, "The instructions did not scroll. Screen: \(journey.screen)")
-        XCTAssertLessThan(read, 0.7, "The instructions scrolled too far for the open Duo to reach. Screen: \(journey.screen)")
+        XCTAssertGreaterThan(read, 0.15, "The instructions did not scroll. Screen: \(journey.screen)")
+        XCTAssertLessThan(read, 0.5, "The instructions scrolled too far for the open Duo to reach. Screen: \(journey.screen)")
 
         try DuoHinge.set(.open)
         opened("Fold").assertComes(to: read, "After opening the Duo")
@@ -337,9 +337,9 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         // UI: read on with the Duo open, and the shut one follows.
         try DuoHinge.set(.open)
         opened("Fold").assertComes(to: read, "Opened a second time")
-        opened("Fold").page.swipeUp(velocity: .slow)
+        opened("Fold").readOn(past: read + 0.1)
         let readOn = opened("Fold").read
-        XCTAssertGreaterThan(readOn, read + 0.05, "The open Duo's instructions did not scroll. Screen: \(journey.screen)")
+        XCTAssertGreaterThan(readOn, read + 0.1, "The open Duo's instructions did not scroll. Screen: \(journey.screen)")
         try DuoHinge.set(.closed)
         journey.tap(JourneyID.cookCoverGlanceShowStep)
         shut("Fold").assertComes(to: readOn, "Shut after reading on")
@@ -470,9 +470,16 @@ private struct StepWords {
         return max(0, (page.frame.minY - text.frame.minY) / text.frame.height)
     }
 
-    /// Within two lines or so: the text wraps anew.
+    /// Scrolls until more than this much is read. The shut Duo's text is some twenty screens long.
+    func readOn(past place: CGFloat, swipesLeft: Int = 14) {
+        guard read <= place, swipesLeft > 0 else { return }
+        page.swipeUp(velocity: .slow)
+        readOn(past: place, swipesLeft: swipesLeft - 1)
+    }
+
+    /// Within two of the forty sentences: the text wraps anew, and a bar can cover the top of its page.
     func assertComes(to place: CGFloat, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
-        let comes = NSPredicate { _, _ in MainActor.assumeIsolated { abs(read - place) < 0.03 } }
+        let comes = NSPredicate { _, _ in MainActor.assumeIsolated { abs(read - place) < 0.05 } }
         XCTAssertEqual(
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: comes, object: nil)], timeout: JourneyApp.networkTimeout),
             .completed,
