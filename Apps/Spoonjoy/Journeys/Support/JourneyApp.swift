@@ -353,6 +353,27 @@ final class JourneyApp {
         scope.tap()
     }
 
+    /// Picks Public, Household or Only me in the editor or in Settings.
+    func chooseVisibility(_ title: String, in id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let level = visibilityLevel(title, in: id)
+        XCTAssertTrue(level.waitForExistence(timeout: Self.networkTimeout), "\(id) has no \(title). Screen: \(screen)", file: file, line: line)
+        swipeUpUntilHittable(level)
+        level.tap()
+        assertVisibility(id, is: title, file: file, line: line)
+    }
+
+    /// Asserts which of Public, Household and Only me is chosen, and brings it on screen.
+    func assertVisibility(_ id: String, is title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let level = visibilityLevel(title, in: id)
+        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND isSelected == true"), object: level)
+        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: Self.networkTimeout), .completed, "\(id) does not show \(title) as chosen. Screen: \(screen)", file: file, line: line)
+        swipeUpUntilHittable(level)
+    }
+
+    private func visibilityLevel(_ title: String, in id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).buttons[title].firstMatch
+    }
+
     /// Taps the navigation bar's back button and waits for the page above to go away.
     func goBack(file: StaticString = #filePath, line: UInt = #line) {
         let back = app.navigationBars.buttons.element(boundBy: 0)

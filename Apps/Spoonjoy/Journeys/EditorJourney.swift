@@ -51,6 +51,73 @@ final class EditorJourney: JourneyTestCase {
         }
     }
 
+    /// Live journey: the cook makes a public recipe Only me in its editor, then makes new recipes Household in Settings.
+    /// QA keeps both: a relaunched app reads them back.
+    func testRecipeVisibilityJourney() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let qa = try await JourneyQAClient.signIn(account)
+        let recipeID = try await qa.createRecipe(
+            title: "Journey \(token) Birthday Cake J4c",
+            steps: [
+                RecipeStepDraft(
+                    stepNum: 1,
+                    stepTitle: "Bake",
+                    description: "Bake the cake.",
+                    duration: nil,
+                    ingredients: [RecipeIngredientDraft(quantity: 2, unit: "cup", name: "flour")],
+                    outputStepNums: []
+                )
+            ]
+        )
+        let recipeLink = try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)"))
+        let journey = JourneyApp.launchFresh()
+
+        journey.signIn(as: account.username, password: account.password)
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Signing in did not open the kitchen."
+        )
+        openEditor(of: recipeLink, in: journey)
+        journey.assertVisibility(JourneyID.editorVisibility, is: "Public")
+        journey.attachScreenshot(named: "14-editor-who-can-see-public", to: self)
+        journey.chooseVisibility("Only me", in: JourneyID.editorVisibility)
+        journey.attachScreenshot(named: "15-editor-who-can-see-only-me", to: self)
+        journey.saveOpenRecipeEditor()
+
+        verifyAfterRelaunch(journey) {
+            openEditor(of: recipeLink, in: journey)
+            journey.assertVisibility(JourneyID.editorVisibility, is: "Only me")
+        }
+
+        journey.relaunch()
+        journey.openSettings()
+        journey.assertVisibility(JourneyID.settingsNewRecipeVisibility, is: "Public")
+        journey.chooseVisibility("Household", in: JourneyID.settingsNewRecipeVisibility)
+        journey.attachScreenshot(named: "16-settings-new-recipes-household", to: self)
+        journey.tap(JourneyID.settingsNewRecipeVisibilitySave)
+        XCTAssertTrue(
+            journey.element(JourneyID.settingsNewRecipeVisibilityStatus, labelContaining: "Saved").waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Settings does not say the setting for new recipes was saved. Screen: \(journey.screen)"
+        )
+        journey.attachScreenshot(named: "17-settings-new-recipes-saved", to: self)
+
+        verifyAfterRelaunch(journey) {
+            journey.openSettings()
+            journey.assertVisibility(JourneyID.settingsNewRecipeVisibility, is: "Household")
+        }
+    }
+
+    private func openEditor(of recipeLink: URL, in journey: JourneyApp) {
+        journey.openLink(recipeLink)
+        XCTAssertTrue(
+            journey.element(JourneyID.recipeDetailTitle).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "\(recipeLink) did not open the recipe. Screen: \(journey.screen)"
+        )
+        journey.tap(JourneyID.recipeDetailActions)
+        journey.tap(JourneyID.recipeDetailEdit)
+    }
+
     /// Live journey: the recipe is renamed somewhere else while the cook has it open in the editor, and the cook saves
     /// a different title. QA keeps the other version while the held-change banner is up, and holds the cook's title
     /// after Keep mine.

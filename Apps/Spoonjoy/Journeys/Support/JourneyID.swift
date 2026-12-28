@@ -16,6 +16,9 @@ enum JourneyID {
 
     static let settingsEnvironmentValue = "settings.environment.value"
     static let settingsClose = "settings.close"
+    static let settingsNewRecipeVisibility = "settings.newRecipeVisibility"
+    static let settingsNewRecipeVisibilitySave = "settings.newRecipeVisibility.save"
+    static let settingsNewRecipeVisibilityStatus = "settings.newRecipeVisibility.status"
     static let settingsSignOut = "settings.signout"
     static let settingsSignIn = "settings.signin"
     static let settingsDownloadData = "settings.downloadData"
@@ -59,6 +62,7 @@ enum JourneyID {
 
     static let editorTitle = "editor.title"
     static let editorServings = "editor.servings"
+    static let editorVisibility = "editor.visibility"
     static let editorAddStep = "editor.addStep"
     static let editorSave = "editor.save"
     static let editorCancel = "editor.cancel"
