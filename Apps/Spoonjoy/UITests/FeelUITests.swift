@@ -239,7 +239,14 @@ final class FeelUITests: XCTestCase {
             let toEnd: ((OuroFeel) -> Void)? = screen.name == "Account and settings" ? { Self.toTheEndOfAccount($0) } : nil
             XCTContext.runActivity(named: screen.name) { _ in
                 // Cook mode's page turns sideways to the next step, and a long step scrolls up and down in it.
-                feel.expect(feel.viewportHolds(scrolling: ["cook.page": .both], poses: [.current]))
+                let held = feel.viewportHolds(scrolling: ["cook.page": .both], poses: [.current])
+                feel.expect(held)
+                if screen.name == "Cook mode" {
+                    // It scrolls both ways, so Feel has no direction to drag it in and would pass having tried nothing.
+                    cookModeHoldsItsBar()
+                } else if held.passed, held.measures["drags", default: 0] < 1 {
+                    XCTFail("\(screen.name): nothing was dragged, so whether it slides was not checked")
+                }
                 if let tabBar {
                     feel.expect(feel.chromeFloats([tabBar], toEnd: toEnd))
                 }
@@ -250,10 +257,42 @@ final class FeelUITests: XCTestCase {
 
     private static let coversTheTabBar: Set<String> = ["Cook mode", "Add a recipe", "Add from recipe", "Font licences"]
 
+    /// Cook mode's bar stays where it is while its page scrolls up, turns to the next step and turns back, and each page
+    /// comes to rest where the last one was, not part way between two. scripts/check-feel.sh gives the recipe two steps.
+    private func cookModeHoldsItsBar() {
+        let find = { (identifier: String) in self.app.descendants(matching: .any)[identifier].firstMatch }
+        let bar = ["cook.close", "cook.segments", "cook.more"]
+        for identifier in bar + ["cook.page"] where !find(identifier).exists {
+            XCTFail("Cook mode: \(identifier) was not on screen, so whether it holds still was not checked")
+            return
+        }
+        let before = bar.map { find($0).frame }, pageLeft = find("cook.page").frame.minX
+        for (way, from, to, step) in [("up", CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.4), "Step 1 of 2"),
+                                      ("to the next step", CGVector(dx: 0.8, dy: 0.5), CGVector(dx: 0.2, dy: 0.5), "Step 2 of 2"),
+                                      ("back a step", CGVector(dx: 0.2, dy: 0.5), CGVector(dx: 0.8, dy: 0.5), "Step 1 of 2")] {
+            app.coordinate(withNormalizedOffset: from)
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to))
+            Thread.sleep(forTimeInterval: 1.5)
+            guard find("cook.segments").exists, find("cook.segments").label == step, find("cook.page").exists else {
+                Self.keepScreenshot(app, named: "Cook mode after a drag \(way)")
+                XCTFail("Cook mode: after a drag \(way) it was not on \(step), so whether it holds still was not checked")
+                return
+            }
+            for (identifier, was) in zip(bar, before) {
+                let now = find(identifier).frame
+                XCTAssertEqual(now.minX, was.minX, accuracy: 1, "Cook mode: a drag \(way) moved \(identifier) sideways")
+                XCTAssertEqual(now.minY, was.minY, accuracy: 1, "Cook mode: a drag \(way) moved \(identifier) up or down")
+            }
+            XCTAssertEqual(find("cook.page").frame.minX, pageLeft, accuracy: 1,
+                           "Cook mode: after a drag \(way) its page rests to one side")
+        }
+        Self.keepScreenshot(app, named: "Cook mode after its drags")
+    }
+
     /// Account and settings is longer than the 15 swipes Ouro Feel gives a page, so this swipes until a swipe no
-    /// longer moves it. It watches Delete account, near the end: the page moves as one, so once that row stops, the rest has.
+    /// longer moves it. It watches Font licences, near the end: the page moves as one, so once that row stops, the rest has.
     private static func toTheEndOfAccount(_ feel: OuroFeel) {
-        let row = feel.app.descendants(matching: .any)["settings.deleteAccount"].firstMatch
+        let row = feel.app.descendants(matching: .any)["settings.about.fontLicences"].firstMatch
         var before: CGRect?
         for _ in 0..<40 {
             feel.app.swipeUp()
@@ -402,10 +441,10 @@ final class FeelUITests: XCTestCase {
             }), door: firstNumberedRecipe, opened: shows("recipeDetail.title"), arrival: .zooms,
                     anchors: ["recipeDetail.title"]),
             Landing(name: "Chefs", parent: kitchen, door: chefs, opened: shows("chefs.chef.row")),
-            // Its own page has nothing that shows for every chef, with or without the network, so the rows it opened from
-            // must have gone.
+            // The fixture chef's one fellow chef is @ari, whose page comes from the live site. Someone else's loaded page has
+            // this menu; the loading page and the one that says it couldn't load don't.
             Landing(name: "Chef", parent: { open(chefs, in: $0) }, door: button("chefs.chef.row"),
-                    opened: { !shows("chefs.chef.row")($0) }, arrival: .loads),
+                    opened: shows("profile.moderationMenu"), arrival: .loads),
             Landing(name: "Search result", parent: then(tapTab("Search"), searchToast), door: button("search.result"),
                     opened: shows("recipeDetail.title"), arrival: .zooms, anchors: ["recipeDetail.title"]),
             Landing(name: "Cook mode", parent: kitchen, door: button("kitchen.recipe.cook"), opened: shows("cook.close")),

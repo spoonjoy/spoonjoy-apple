@@ -57,6 +57,17 @@ ruby -rjson -e '
 
 [[ "$only" != --seed-only ]] || exit 0
 
+# The canvas check turns Cook mode's page, so its recipe gets a second step. The other checks keep the one-step recipe.
+if [[ -z "$only" || "$only" == testEveryScreenHoldsItsCanvas ]]; then
+  ruby -rjson -e '
+    store = JSON.parse(File.read(ARGV[0]))
+    steps = store["cachedRecords"].find { |record| record["resourceID"] == "recipe_tomato_toast" }["payload"]["steps"]
+    steps.push(steps[0].merge("id" => "step_serve_toast", "stepNum" => 2, "stepTitle" => "Serve", "duration" => 1,
+                              "description" => "Serve while the toast is hot.", "ingredients" => []))
+    File.write(ARGV[0], JSON.pretty_generate(store))
+  ' "$state/native-sync-store.json"
+fi
+
 target="SpoonjoyShoppingUITests/FeelUITests${only:+/$only}"
 TEST_RUNNER_SPOONJOY_FEEL_CHECK=1 \
 TEST_RUNNER_OURO_FEEL_REPORT_DIR="$reports" \
