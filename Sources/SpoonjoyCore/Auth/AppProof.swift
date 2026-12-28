@@ -241,7 +241,7 @@ public actor AppProof {
         return (answer.challenge, sent.addingTimeInterval(answer.expiresInSeconds - 60))
     }
 
-    private func post<Answer: Decodable & Equatable>(_ name: String, _ key: Key?) async throws -> Answer {
+    private func post<Answer: Decodable & Equatable & Sendable>(_ name: String, _ key: Key?) async throws -> Answer {
         let request = APIRequestBuilder(
             method: .post,
             pathComponents: ["api", "v1", "native", name],
