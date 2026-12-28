@@ -71,6 +71,21 @@ struct KitchenContrastTests {
         #expect(KitchenContrast.ratio(foreground: try #require(tokens["onPhotoNight"]), background: try #require(tokens["photoCharcoalNight"])) >= 4.5)
     }
 
+    /// iOS draws the clock black by day and white at night, whatever is behind it, so the hardest photo is all black by
+    /// day and all white at night. The recipe photo's fade is 0.5 opaque behind the clock. 3:1 is Ouro Feel's bar.
+    @Test("the clock reads over any recipe photo in both appearances")
+    func clockReadsOverAnyRecipePhoto() throws {
+        let tokens = try themeTokens()
+        let day = Self.composite(try #require(tokens["bone"]), opacity: 0.5, over: 0x000000)
+        let night = Self.composite(try #require(tokens["photoCharcoalNight"]), opacity: 0.5, over: 0xFFFFFF)
+        #expect(KitchenContrast.ratio(foreground: 0x000000, background: day) >= 3)
+        #expect(KitchenContrast.ratio(foreground: 0xFFFFFF, background: night) >= 3)
+        let theme = try KitchenPaletteOuroTests.themeSource()
+        #expect(theme.contains("static let photoTopFade = dynamic(Day.bone, Night.photoCharcoalNight)"))
+        let page = try String(contentsOf: Self.recipePage, encoding: .utf8)
+        #expect(page.contains("photoTopFade.opacity(0.5), location: 0.14)"))
+    }
+
     /// A recipe cover without a photo sets its letter in brass mixed 40% toward the text colour, as web's Ouro UI Cover
     /// does (`color-mix(in oklab, var(--primary) 60%, var(--foreground))`, spoonjoy-v2#806). The letter is small on a
     /// row's thumbnail, so it needs 4.5:1 on both ends of the wash: vellum, and brass at 32% over the page or panel.
@@ -104,6 +119,9 @@ struct KitchenContrastTests {
         let tile = try String(contentsOf: root.appendingPathComponent("Apps/Spoonjoy/Shared/Components/RecipeIndexRow.swift"), encoding: .utf8)
         #expect(tile.contains(".foregroundStyle(KitchenTableTheme.coverInk)"))
     }
+
+    private static let recipePage = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Apps/Spoonjoy/Shared/Views/RecipeDetailView.swift")
 
     /// `color` at `opacity` over `background`, as sRGB bytes blend on screen.
     private static func composite(_ color: UInt32, opacity: Double, over background: UInt32) -> UInt32 {
