@@ -105,11 +105,9 @@ public enum HouseholdChange: Equatable, Sendable {
     }
 
     private func write(_ method: APIRequestMethod, _ pathComponents: [String], _ fields: [String: String], _ clientMutationID: String) throws -> APIRequestBuilder {
-        try APIRequestSupport.privateJSON(
-            method: method,
-            pathComponents: pathComponents,
-            body: fields.merging(["clientMutationId": clientMutationID]) { field, _ in field }
-        )
+        var body = fields
+        body["clientMutationId"] = clientMutationID
+        return try APIRequestSupport.privateJSON(method: method, pathComponents: pathComponents, body: body)
     }
 }
 
