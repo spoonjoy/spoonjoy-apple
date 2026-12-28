@@ -72,6 +72,63 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         }
     }
 
+    /// Search has its caret when the Duo opens and shuts: once with nothing typed, once with words and their results.
+    func testFoldInSearchKeepsTheAppRunningJourney() async throws {
+        continueAfterFailure = true
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let title = "Journey \(token) Fold Search"
+        let qa = try await JourneyQAClient.signIn(account)
+        _ = try await qa.createRecipe(
+            title: title,
+            steps: [
+                RecipeStepDraft(
+                    stepNum: 1,
+                    stepTitle: "Toast",
+                    description: "Toast the bread.",
+                    duration: nil,
+                    ingredients: [RecipeIngredientDraft(quantity: 1, unit: "slice", name: "bread")],
+                    outputStepNums: []
+                )
+            ]
+        )
+
+        for words in ["", token] {
+            let state = words.isEmpty ? "empty" : "typed"
+            let journey = try await signedInOnTheClosedDuo(account)
+            journey.openSearch()
+            if words.isEmpty {
+                journey.app.searchFields.firstMatch.tap()
+            } else {
+                journey.search(for: words)
+                XCTAssertTrue(
+                    journey.element(JourneyID.searchResult, labelContaining: title).waitForExistence(timeout: JourneyApp.networkTimeout),
+                    "Searching for \(words) does not list \(title). Screen: \(journey.screen)"
+                )
+            }
+            let focused = journey.app.searchFields.matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+            XCTAssertTrue(
+                focused.waitForExistence(timeout: JourneyApp.interactionTimeout),
+                "The closed Duo's search field (\(state)) has no caret. Screen: \(journey.screen)"
+            )
+            try capture("fold-from-search-\(state)-1-closed")
+
+            for posture in [DuoHinge.Posture.open, .closed] {
+                try DuoHinge.set(posture)
+                try capture("fold-from-search-\(state)-2-\(posture)")
+                let quit = journey.app.wait(for: .notRunning, timeout: 5)
+                XCTAssertFalse(quit, "Spoonjoy quit when the Duo went \(posture) from Search (\(state)).")
+                if quit { break }
+                if !words.isEmpty {
+                    XCTAssertTrue(
+                        journey.element(JourneyID.searchResult, labelContaining: title).waitForExistence(timeout: JourneyApp.networkTimeout),
+                        "With the Duo \(posture), the search's results are gone. Screen: \(journey.screen)"
+                    )
+                }
+            }
+        }
+    }
+
     /// The Cooks sheet holds a note that has not been logged, with the caret in it.
     func testFoldKeepsTheCookLogSheetJourney() async throws {
         let account = try JourneyAccounts.account(3)
