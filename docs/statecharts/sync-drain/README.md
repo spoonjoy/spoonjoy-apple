@@ -62,7 +62,7 @@ stateDiagram-v2
 
 The model takes "the same sign-in" as given. A password or Apple sign-in is the same for the same person each time. A browser sign-in is new each time, so for the model it is another person.
 
-The model follows changes in the queue. It leaves out what the app sends right away with a connection, such as a recipe edit, and the ways that can end when Bo signs in before the answer. The tests in `ChangesBeforeFirstSyncTests` cover those.
+The model follows changes in the queue. It leaves out what the app sends right away with a connection, such as a recipe edit, and the ways that can end when Bo signs in before the answer. The tests in `ChangesBeforeFirstSyncTests` cover those. A shopping change sent right away, or waiting behind one, enters this model when its maker leaves: it is filed under their sign-in, for the server it was made for.
 
 ```mermaid
 ---

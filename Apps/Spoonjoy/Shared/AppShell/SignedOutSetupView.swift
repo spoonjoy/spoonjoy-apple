@@ -18,6 +18,8 @@ struct SignedOutSetupView: View {
     let pendingRoute: AppRoute
     let openSettings: () -> Void
     let onSignedIn: @MainActor () async -> Void
+    /// Runs before the app moves to another server, whose store takes the place of this one.
+    let beforeServerChange: @MainActor () async -> Void
     /// A cook left part-way through while signed out, and the way back to it.
     let continueCooking: ContinueCooking?
     let appleSignInTelemetry: NativeAppleSignInTelemetry.Client
@@ -55,8 +57,10 @@ struct SignedOutSetupView: View {
         openSettings: @escaping () -> Void,
         appleSignInTelemetry: NativeAppleSignInTelemetry.Client = .disabled,
         onSignedIn: @escaping @MainActor () async -> Void = {},
+        beforeServerChange: @escaping @MainActor () async -> Void = {},
         continueCooking: ContinueCooking? = nil
     ) {
+        self.beforeServerChange = beforeServerChange
         self.continueCooking = continueCooking
         self.authRepository = authRepository
         self.pendingRoute = pendingRoute
@@ -543,6 +547,7 @@ struct SignedOutSetupView: View {
                 return
             }
         }
+        await beforeServerChange()
         SpoonjoyAppServer.choose(address)
         server = SpoonjoyAppServer.current()
         chosenServer = SpoonjoyAppServer.chosen()
