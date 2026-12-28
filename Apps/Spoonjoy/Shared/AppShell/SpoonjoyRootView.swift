@@ -1074,6 +1074,7 @@ struct SpoonjoyRootView: View {
 #endif
         let vault: any TokenVault = SpoonjoyAppTokenVault.current(environment: environment)
         let appleSignInTelemetry = Self.defaultAppleSignInTelemetryClient()
+        let appProof = SpoonjoyAppProof.forServer(configuration.baseURL)
         let authRepository = NativeAuthSessionRepository(
             vault: vault,
             clientName: "Spoonjoy Apple",
@@ -1093,14 +1094,16 @@ struct SpoonjoyRootView: View {
                         code: code,
                         codeVerifier: verifier
                     ),
-                    configuration: configuration
+                    configuration: configuration,
+                    provingWith: appProof
                 )
             },
             // The exchange that can carry a pending Apple link, so Google, GitHub or a passkey can connect Apple.
             exchangeAuthorizationCode: { grant in
                 try await OAuthURLSessionSupport.sendDecoded(
                     try OAuthRequests.exchangeCode(grant),
-                    configuration: configuration
+                    configuration: configuration,
+                    provingWith: appProof
                 )
             },
             exchangeAppleCredential: { credential in
@@ -1115,7 +1118,8 @@ struct SpoonjoyRootView: View {
                 do {
                     let response: OAuthTokenResponse = try await OAuthURLSessionSupport.sendDecoded(
                         try NativeAppleSignInRequests.exchangeCredential(credential, client: Self.nativeTelemetryMetadata()),
-                        configuration: configuration
+                        configuration: configuration,
+                        provingWith: appProof
                     )
                     NativeAppleSignInTelemetry.logPhase("backend_request_succeeded")
                     await appleSignInTelemetry.recordPhase("backend_request_succeeded",
@@ -1144,7 +1148,8 @@ struct SpoonjoyRootView: View {
             exchangePasswordCredential: { credential in
                 try await OAuthURLSessionSupport.sendDecoded(
                     try NativePasswordSignInRequests.exchangeCredential(credential, client: Self.nativeTelemetryMetadata()),
-                    configuration: configuration
+                    configuration: configuration,
+                    provingWith: appProof
                 )
             },
             refresh: { clientID, refreshToken in
@@ -1479,11 +1484,23 @@ private struct HermeticShoppingUITestSyncRunner: NativeSyncTriggerRunning {
 #endif
 
 private enum OAuthURLSessionSupport {
+    /// A sign-in passes `appProof`, so the server can tell the request comes from the real app.
     static func sendDecoded<Value: Decodable & Equatable>(
         _ builder: APIRequestBuilder,
-        configuration: APIClientConfiguration
+        configuration: APIClientConfiguration,
+        provingWith appProof: AppProof? = nil
     ) async throws -> Value {
-        let data = try await send(builder, configuration: configuration)
+        guard let appProof else {
+            return try decoded(await send(builder, configuration: configuration))
+        }
+        let data = try await send(try await appProof.proving(builder), configuration: configuration) { response in
+            await appProof.heard(response.value(forHTTPHeaderField: AppProof.header))
+        }
+        await appProof.signedIn()
+        return try decoded(data)
+    }
+
+    private static func decoded<Value: Decodable & Equatable>(_ data: Data) throws -> Value {
         if let envelope = try? APIEnvelope<Value>.decode(data) {
             return envelope.data
         }
@@ -1491,7 +1508,11 @@ private enum OAuthURLSessionSupport {
         return try JSONDecoder().decode(Value.self, from: data)
     }
 
-    static func send(_ builder: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> Data {
+    static func send(
+        _ builder: APIRequestBuilder,
+        configuration: APIClientConfiguration,
+        onResponse: (HTTPURLResponse) async -> Void = { _ in }
+    ) async throws -> Data {
         let request = try builder.urlRequest(configuration: configuration)
         guard let url = url(from: request.url, queryItems: request.queryItems) else {
             throw URLError(.badURL)
@@ -1520,6 +1541,8 @@ private enum OAuthURLSessionSupport {
                 retryDecision: .doNotRetry
             )
         }
+
+        await onResponse(httpResponse)
 
         guard 200...299 ~= httpResponse.statusCode else {
             throw httpError(data: data, response: httpResponse)
