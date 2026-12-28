@@ -71,7 +71,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     steps.select { |step| step["run"].to_s.include?("verify-testflight-release-candidate.rb") }
   end
 
-  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, checks: GreenCommit::REQUIRED_CHECKS, queue: nil)
+  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, queue: nil)
     time = "2026-12-24T00:00:00Z"
     { "checked-out-sha.txt" => SOURCE, "is-main-ancestor.txt" => "true",
       "main-ref.json" => { "object" => { "sha" => main } },
@@ -79,7 +79,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
                                               "head_branch" => "main", "event" => "push",
                                               "path" => ".github/workflows/native.yml", "status" => "completed",
                                               "conclusion" => conclusion, "created_at" => time, "updated_at" => time }] },
-      "jobs.json" => { "jobs" => checks.map do |name|
+      "jobs.json" => { "jobs" => GreenCommit::REQUIRED_CHECKS.map do |name|
         { "name" => name, "status" => "completed", "conclusion" => "success" }
       end },
       "changelog-notes.txt" => "A tale." }
@@ -187,19 +187,6 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
         refute status.success?
         assert_match(/only valid for an explicit rollback/, out)
       end
-    end
-  end
-
-  # A main commit from before Reins journeys (#212) has no such job.
-  def test_only_a_rollback_may_lack_reins_journeys
-    old = GreenCommit::REQUIRED_CHECKS - ["Reins journeys"]
-    run = verify_steps.first["run"]
-    rollback = { "ALLOW_ROLLBACK" => "true", "SUPERSEDED_OK" => "false", "ROLLBACK_REASON" => "a bad build", "ROLLBACK_NOTES" => "Back to Tuesday's build." }
-    Dir.mktmpdir { |dir| assert run_step(dir, run, main: MAIN, checks: old, env: rollback).last.success? }
-    Dir.mktmpdir do |dir|
-      out, status = run_step(dir, run, checks: old)
-      refute status.success?
-      assert_match(/missing required Native job Reins journeys/, out)
     end
   end
 

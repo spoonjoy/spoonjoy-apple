@@ -24,14 +24,12 @@ class PickMacRunnerTest < Minitest::Test
                          run_started: run_started, merge_queue: merge_queue).first
   end
 
-  SWIFT_JOBS = %w[swift-tests reins-journeys native-scenario-verifier].freeze
-
   def test_only_the_required_mac_jobs_can_reach_the_local_mac
     Dir[File.join(WORKFLOWS, "*.{yml,yaml}")].each do |path|
       YAML.safe_load(File.read(path), aliases: true).fetch("jobs").each do |id, job|
         runs_on = job["runs-on"].to_s
         refute_match(/self-hosted/, runs_on, "#{File.basename(path)} job #{id}: no job asks for any self-hosted runner")
-        next if File.basename(path) == "native.yml" && ["app-bundle", *SWIFT_JOBS].include?(id)
+        next if File.basename(path) == "native.yml" && %w[app-bundle swift-tests].include?(id)
 
         refute_includes runs_on, "spoonjoy-local-mac", "#{File.basename(path)} job #{id} must not run on the local Mac"
       end
@@ -45,15 +43,13 @@ class PickMacRunnerTest < Minitest::Test
     assert job.fetch("if").start_with?("${{ !cancelled()"), "App bundle runs even when Mac runner fails"
   end
 
-  def test_the_swift_jobs_use_the_local_mac_only_when_picked
-    SWIFT_JOBS.each do |id|
-      job = native.fetch("jobs").fetch(id)
-      assert_equal "${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}", job.fetch("runs-on"), id
-      assert_equal "swift-runner", job.fetch("needs"), id
-      assert_equal "${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}", job.fetch("if"), "#{id} runs even when Swift runner fails"
-      ruby = job.fetch("steps").find { |step| step["uses"].to_s.start_with?("ruby/setup-ruby@") }
-      assert_equal "runner.environment == 'github-hosted'", ruby["if"], id if ruby
-    end
+  def test_swift_tests_use_the_local_mac_only_when_picked
+    job = native.fetch("jobs").fetch("swift-tests")
+    assert_equal "${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}", job.fetch("runs-on")
+    assert_equal "swift-runner", job.fetch("needs")
+    assert_equal "${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}", job.fetch("if"), "it runs even when Swift runner fails"
+    ruby = job.fetch("steps").find { |step| step["uses"].to_s.start_with?("ruby/setup-ruby@") }
+    assert_equal "runner.environment == 'github-hosted'", ruby["if"]
   end
 
   # setup-ruby's prebuilt Rubies only run from the hosted toolcache path, so on the local Mac App bundle uses its

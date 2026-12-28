@@ -72,7 +72,7 @@ The app must feel native and still unmistakably Spoonjoy.
 
 - Work on agent-scoped branches like `slugger/native-apple-bootstrap`.
 - Keep commits atomic and push after each commit.
-- Required checks on `main` are `Swift tests`, `Native scenario verifier`, `App bundle`, `Contracts`, and `Reins journeys` from Native, `Changelog fragment` from `changelog.yml`, `Actions drift` from `actions.yml`, and `private-details / guard` from `private-details.yml`.
+- Required checks on `main` are `Swift tests` (the unit tests, the headless Reins journeys and the native scenario verifier, from one build), `App bundle` and `Contracts` from Native, `Changelog fragment` from `changelog.yml`, `Actions drift` from `actions.yml`, and `private-details / guard` from `private-details.yml`.
 - A pull request that changes what someone using the app could notice adds a changelog fragment in `changes/`: a short harrowing tale for What's New and one plain line for TestFlight ([changes/README.md](changes/README.md), voice in [docs/whats-new-voice.md](docs/whats-new-voice.md)). Every sentence must be true of the change. The `Changelog fragment` check (`changelog.yml`) fails an app change without one; label the pull request `no-user-facing-change` when nobody could notice it.
 - A pull request runs only the required macOS checks; the optional ones run on `main` after TestFlight (enforced: `scripts/test/optional_checks_wait_test.rb`). To check a branch, start the one you need, such as `gh workflow run journeys.yml --ref <branch> -f only=duo`.
 
@@ -86,4 +86,4 @@ Spoonjoy is built for agentic developers end to end, and so is its validation.
 - **Every bug becomes a failing journey step first**, then a fix. Read failures from the CI artifacts (`.xcresult` bundles and screenshots).
 - **A pull request that changes how the sync queue moves between states** (drain, parking, retry, id swaps) attaches a [`/statechart`](https://github.com/cursor/plugins/tree/main/pstack/skills/statechart) model of the changed flow as a review artifact, starting from [docs/statecharts/sync-drain](docs/statecharts/sync-drain/README.md), and turns each path that breaks a rule into a test.
 - **Coverage is not validation.** Coverage reporting stays, but green coverage says nothing about whether a user can use the app.
-- Native journeys run in CI: the required headless `Reins journeys` check (`SpoonjoyReinsTests`, in `native.yml`) and the live XCUITest layer in `journeys.yml`. New work adds behaviour coverage there rather than more source-text contract scripts.
+- Native journeys run in CI: the headless `Reins journeys` (`SpoonjoyReinsTests`, a step of the required `Swift tests` check in `native.yml`) and the live XCUITest layer in `journeys.yml`. New work adds behaviour coverage there rather than more source-text contract scripts.
