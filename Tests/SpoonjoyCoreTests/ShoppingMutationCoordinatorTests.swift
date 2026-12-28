@@ -2429,10 +2429,9 @@ struct ShoppingMutationCoordinatorTests {
         var visible = baseline
         var savedIDs: [String] = []
         let deadline = ShoppingAddTestDeadline()
-        let lost = APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
         let coordinator = ShoppingMutationCoordinator(
             persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
-            executeRemote: { _ in throw lost },
+            executeRemote: { _ in throw Self.lostAnswer },
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 },
             sleep: deadline.sleep
@@ -2457,23 +2456,26 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
-    @Test("an add that failed answers at its deadline while the list is still being read", arguments: [true, false])
+    @Test("an add that failed answers at its deadline while the list is still being read, and is saved unless it was refused", arguments: [true, false])
     func failedAddAnswersWhileListIsRead(refused: Bool) async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
         var visible = baseline
+        var savedIDs: [String] = []
+        var syncRequests = 0
         let sends = ShoppingMutationTestGate(firstResult: .failure(refused
             ? ShoppingMutationCoordinatorTestError.rejected
-            : APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)))
+            : Self.lostAnswer))
         let reads = ShoppingMutationTestGate()
         let deadline = ShoppingAddTestDeadline()
         let coordinator = ShoppingMutationCoordinator(
-            persistAlreadyApplied: { _ in },
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
             executeRemote: { _ in try await sends.wait() },
             fetchShoppingList: {
                 try await reads.wait()
                 return baseline
             },
             recordShoppingList: { visible = $0 },
+            requestSync: { syncRequests += 1 },
             sleep: deadline.sleep
         )
         let add = Task { [plan = try addMint(to: visible, id: "cm_failed_add")] in try await coordinator.submit(plan) }
@@ -2487,12 +2489,100 @@ struct ShoppingMutationCoordinatorTests {
 
         if refused {
             await #expect(throws: ShoppingMutationCoordinatorTestError.rejected) { try await add.value }
+            coordinator.resetScope()
+            await #expect(throws: CancellationError.self) { try await check.value }
+            #expect(savedIDs.isEmpty)
         } else {
-            #expect(try await add.value == .recovering)
+            #expect(try await add.value == .queuedForSync)
+            #expect(try await check.value == .queuedForSync)
+            #expect(savedIDs == ["cm_failed_add", "cm_later_check"])
+            #expect(syncRequests == 1)
+            #expect(visible.item(id: "item_local_cm_failed_add")?.name == "mint")
+        }
+        await reads.resumeNext()
+    }
+
+    @MainActor
+    @Test("an add whose time runs out just as its send ends doesn't wait for the list", arguments: ["taken", "refused", "lost"])
+    func addOutOfTimeAsItsSendEnds(ending: String) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var savedIDs: [String] = []
+        let reads = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
+            executeRemote: { _ in
+                await deadline.pass()
+                switch ending {
+                case "refused": throw ShoppingMutationCoordinatorTestError.rejected
+                case "lost": throw Self.lostAnswer
+                default: break
+                }
+            },
+            fetchShoppingList: {
+                try await reads.wait()
+                return baseline
+            },
+            recordShoppingList: { visible = $0 },
+            sleep: deadline.sleep
+        )
+        let add = Task { [plan = try addMint(to: visible, id: "cm_edge_add")] in try await coordinator.submit(plan) }
+        let check = Task { [plan = try checkLemons(in: visible, id: "cm_edge_check")] in try await coordinator.submit(plan) }
+
+        // Which comes first is up to the scheduler: the add is saved, or it gets its send's own answer. It never waits.
+        switch await add.result {
+        case .success(.queuedForSync): #expect(savedIDs.contains("cm_edge_add"))
+        case .success(let outcome): #expect(ending == "taken" && outcome == .synced)
+        case .failure(let error): #expect(ending == "refused" && error is ShoppingMutationCoordinatorTestError)
         }
         coordinator.resetScope()
+        _ = await check.result
+        await reads.resumeNext()
+    }
+
+    @MainActor
+    @Test("signing out while the list is read after a change shows nothing of it in the next account", arguments: ["taken", "refused", "lost"])
+    func scopeResetWhileReading(ending: String) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var messages: [ShoppingMutationFeedback?] = []
+        let sendResult: Result<Void, Error> = switch ending {
+        case "refused": .failure(ShoppingMutationCoordinatorTestError.rejected)
+        case "lost": .failure(Self.lostAnswer)
+        default: .success(())
+        }
+        let sends = ShoppingMutationTestGate(firstResult: sendResult)
+        let reads = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in try await sends.wait() },
+            fetchShoppingList: {
+                try await reads.wait()
+                return baseline
+            },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { messages.append($0) },
+            sleep: deadline.sleep
+        )
+        let add = Task { [plan = try addMint(to: visible, id: "cm_signed_out_add")] in try await coordinator.submit(plan) }
+        await sends.waitUntilEntered(count: 1)
+        let check = Task { [plan = try checkLemons(in: visible, id: "cm_signed_out_check")] in try await coordinator.submit(plan) }
+        await Task.yield()
+        await sends.resumeNext()
+        await reads.waitUntilEntered(count: 1)
+
+        coordinator.resetScope()
+        visible = baseline
+        messages = []
+        _ = await add.result
         await #expect(throws: CancellationError.self) { try await check.value }
         await reads.resumeNext()
+        for _ in 0..<20 { await Task.yield() }
+
+        #expect(visible == baseline)
+        #expect(messages.isEmpty)
     }
 
     @MainActor
@@ -2544,6 +2634,8 @@ struct ShoppingMutationCoordinatorTests {
             #expect(try JSONDecoder().decode(JSONValue.self, from: #require(live.body)) == JSONDecoder().decode(JSONValue.self, from: #require(queued.body)))
         }
     }
+
+    private static let lostAnswer = APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
 
     @MainActor
     private func addItem(_ name: String, to list: ShoppingListState, id: String) throws -> ShoppingSurfaceMutationPlan {
