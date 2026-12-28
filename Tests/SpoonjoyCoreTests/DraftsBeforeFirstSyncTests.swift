@@ -352,6 +352,9 @@ struct DraftsBeforeFirstSyncTests {
         var appStateFile: URL { directory.appendingPathComponent("native-app-state.json") }
         var syncFile: URL { directory.appendingPathComponent(NativeProcessSyncStore.syncStoreFileName) }
         var content: NativeShellContentState { app.bootstrapState.contentState }
+        var showsSignedOut: Bool {
+            if case .signedOut = app.bootstrapState { true } else { false }
+        }
 
         init() throws {
             directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-first-sync-\(UUID().uuidString)", isDirectory: true)
@@ -429,7 +432,7 @@ struct DraftsBeforeFirstSyncTests {
         /// What happens when the app next reads who is signed in with the signed-out screen up, once that read has its answer.
         func duringTheCheckAfterSignedOutIsShown(_ action: @escaping @Sendable () async throws -> Void) async {
             await vault.afterNextRead { [weak self] in
-                guard case .signedOut = await self?.app.bootstrapState else {
+                guard await self?.showsSignedOut == true else {
                     await self?.duringTheCheckAfterSignedOutIsShown(action)
                     return
                 }
