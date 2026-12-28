@@ -52,10 +52,12 @@ import Testing
         #expect(app.asked == 1 && app.ended == 0)
     }
 
-    @Test(arguments: [-1, 0] as [pid_t])
-    func anAppGoneBeforeItsNumberIsReadHasStoppedAndNothingIsEnded(number: pid_t) {
+    /// An app that has gone reads as -1, or still gives its old number, which another process may have by now.
+    @Test(arguments: [(-1, false), (-1, true), (0, false), (4242, true)] as [(pid_t, Bool)])
+    func anAppGoneBeforeTheCheckLooksHasStoppedAndNothingIsEnded(number: pid_t, isTerminated: Bool) {
         let app = PretendApp()
         app.processIdentifier = number
+        app.isTerminated = isTerminated
         let (result, sampled) = watch(app, window: nil)
         #expect(result == .stopped("as soon as it opened"))
         #expect(app.asked == 0 && app.ended == 0 && sampled.isEmpty)
