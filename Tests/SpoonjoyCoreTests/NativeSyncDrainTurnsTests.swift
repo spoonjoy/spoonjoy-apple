@@ -113,12 +113,11 @@ struct NativeSyncDrainTurnsTests {
 
         let milk = NativeQueuedMutation.shoppingCheckItem(itemID: "item_milk", checked: true, clientMutationID: "cm_siri_milk", createdAt: "2026-06-16T09:01:00.000Z")
         try await store.appendMutations([milk], accountID: "chef_ari", environment: .local)
-        // Siri's deadline passes once its sync is waiting for the app's.
-        let outcome = await NativeIntentWriteSync.drain(
-            clientMutationIDs: ["cm_siri_milk"],
-            sleep: { _ in _ = await Self.eventually { NativeSyncDrainTurns.waitingCount(on: store) == 1 } }
-        ) { [configuration, scope] in
-            try await siri.bootstrapAndDrain(configuration: configuration, trigger: .foreground, scope: scope)
+        // Siri's deadline passes at once, but reaches its sync only when that is waiting for the app's.
+        let outcome = await NativeIntentWriteSync.drain(clientMutationIDs: ["cm_siri_milk"], timeout: .milliseconds(1)) { [configuration, scope] in
+            let pass = Task { try await siri.bootstrapAndDrain(configuration: configuration, trigger: .foreground, scope: scope) }
+            #expect(await Task { await Self.eventually { NativeSyncDrainTurns.waitingCount(on: store) == 1 } }.value)
+            return try await withTaskCancellationHandler { try await pass.value } onCancel: { pass.cancel() }
         }
 
         #expect(outcome == .pending)

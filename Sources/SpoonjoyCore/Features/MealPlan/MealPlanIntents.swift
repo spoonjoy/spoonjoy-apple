@@ -58,12 +58,11 @@ public struct MealPlanIntentReader: Sendable {
         today: MealPlanDay,
         locale: Locale = .current,
         patience: Duration = Self.patience,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         configuration: @escaping @Sendable () async throws -> APIClientConfiguration
     ) async throws -> MealPlanIntentPlan {
         // Which day the cook's weeks start on may not be known yet, so these are the days of any week with `day` in it.
         let days = MealPlanDays(from: day.adding(days: -6), to: day.adding(days: 6))
-        let answer: Result<Void, MealPlanReadFailure>? = await NativeIntentWriteSync.finishing(within: patience, sleep: sleep) {
+        let answer: Result<Void, MealPlanReadFailure>? = await NativeIntentWriteSync.finishing(within: patience) {
             do {
                 try await MealPlanSync(
                     store: store, transport: transport, configuration: try await configuration(), accountID: accountID, environment: environment

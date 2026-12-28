@@ -157,10 +157,7 @@ struct NativeIntentOutcomeTests {
 
     @Test("a failed sync leaves the edit queued")
     func drainFailureLeavesEditQueued() async {
-        let outcome = await NativeIntentWriteSync.drain(
-            clientMutationIDs: ["cm_eggs"],
-            sleep: { _ in try await Task.sleep(for: .seconds(60)) }
-        ) {
+        let outcome = await NativeIntentWriteSync.drain(clientMutationIDs: ["cm_eggs"]) {
             throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
         }
         #expect(outcome == .pending)
@@ -168,11 +165,7 @@ struct NativeIntentOutcomeTests {
 
     @Test("a slow sync stops waiting at the timeout and leaves the edit queued")
     func drainTimesOut() async {
-        let outcome = await NativeIntentWriteSync.drain(
-            clientMutationIDs: ["cm_eggs"],
-            timeout: .milliseconds(1),
-            sleep: { _ in }
-        ) {
+        let outcome = await NativeIntentWriteSync.drain(clientMutationIDs: ["cm_eggs"], timeout: .milliseconds(1)) {
             try await Task.sleep(for: .seconds(60))
             return Self.report(drained: ["cm_eggs"], conflicts: [])
         }
