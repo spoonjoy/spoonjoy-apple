@@ -101,7 +101,7 @@ struct PlatformNavigationView: View {
     private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling, NativeQueuedMutation?) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
     private let performShoppingMutationHandler: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
-    private let refreshHouseholds: @MainActor @Sendable () async throws -> Void
+    private let refreshSharedLists: @MainActor @Sendable () async throws -> Void
     private let shoppingMutationFeedback: ShoppingMutationFeedback?
     private let retryShoppingMutationRecovery: @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome
     private let performSettingsSessionOperation: @MainActor @Sendable (SettingsSessionOperation) async throws -> Void
@@ -155,7 +155,7 @@ struct PlatformNavigationView: View {
         executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling, NativeQueuedMutation?) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
         performShoppingMutation: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
-        refreshHouseholds: @escaping @MainActor @Sendable () async throws -> Void = {},
+        refreshSharedLists: @escaping @MainActor @Sendable () async throws -> Void = {},
         shoppingMutationFeedback: ShoppingMutationFeedback?,
         retryShoppingMutationRecovery: @escaping @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome,
         performSettingsSessionOperation: @escaping @MainActor @Sendable (SettingsSessionOperation) async throws -> Void,
@@ -208,7 +208,7 @@ struct PlatformNavigationView: View {
         self.executeSettingsActionRequest = executeSettingsActionRequest
         self.executeCaptureImportRequest = executeCaptureImportRequest
         self.performShoppingMutationHandler = performShoppingMutation
-        self.refreshHouseholds = refreshHouseholds
+        self.refreshSharedLists = refreshSharedLists
         self.shoppingMutationFeedback = shoppingMutationFeedback
         self.retryShoppingMutationRecovery = retryShoppingMutationRecovery
         self.performSettingsSessionOperation = performSettingsSessionOperation
@@ -2246,7 +2246,7 @@ struct PlatformNavigationView: View {
                 pickedRecipe: $pickedShoppingRecipe,
                 actions: SharedShoppingListActions(
                     queue: { _ = try await queueMutations($0, true) },
-                    refresh: refreshHouseholds,
+                    refresh: refreshSharedLists,
                     pickRecipe: { isPickingShoppingRecipe = true }
                 )
             )
