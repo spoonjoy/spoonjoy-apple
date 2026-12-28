@@ -63,6 +63,10 @@ let package = Package(
             sources: ["OuroActions.swift"]
         ),
         .testTarget(name: "SpoonjoyActionsTests", dependencies: ["SpoonjoyActions"]),
+        // How the check before a Mac upload judges the app it opened. A target here so its tests can use a pretend app;
+        // scripts/open-mac-app.sh compiles the same file.
+        .target(name: "SpoonjoyMacOpenCheck", path: "scripts/open-mac-app", exclude: ["main.swift"]),
+        .testTarget(name: "SpoonjoyMacOpenCheckTests", dependencies: ["SpoonjoyMacOpenCheck"]),
         .testTarget(
             name: "SpoonjoyCoreTests",
             dependencies: [
@@ -76,7 +80,7 @@ let package = Package(
 
 // The iOS simulator job (browser-sign-in-simulator.yml) builds the package's tests for iOS, where
 // only SpoonjoyBrowserSignInTests compiles (the other test targets use AppKit and Process), so it sets
-// SPOONJOY_IOS_SIMULATOR_TESTS=1 to leave them out.
+// SPOONJOY_IOS_SIMULATOR_TESTS=1 to leave them out, and the Mac check, whose folder that job doesn't copy.
 if Context.environment["SPOONJOY_IOS_SIMULATOR_TESTS"] == "1" {
-    package.targets.removeAll { $0.type == .test && $0.name != "SpoonjoyBrowserSignInTests" }
+    package.targets.removeAll { ($0.type == .test && $0.name != "SpoonjoyBrowserSignInTests") || $0.name == "SpoonjoyMacOpenCheck" }
 }

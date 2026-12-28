@@ -15,7 +15,7 @@ SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 copy="$OUT/$(basename "$APP")"
-trap 'rm -rf "$copy"' EXIT
+trap 'rm -rf "$copy" "$OUT/open-mac-app"' EXIT
 ditto "$APP" "$copy"
 rm -f "$copy/Contents/embedded.provisionprofile"
 codesign -d --entitlements - --xml "$APP" 2>/dev/null | python3 -c '
@@ -25,4 +25,5 @@ plistlib.dump(kept, sys.stdout.buffer)
 ' > "$OUT/entitlements.plist"
 codesign --force --sign - --options runtime --entitlements "$OUT/entitlements.plist" "$copy"
 
-swift "$SCRIPTS/open-mac-app.swift" "$copy" "$OUT"
+swiftc -o "$OUT/open-mac-app" "$SCRIPTS"/open-mac-app/*.swift
+"$OUT/open-mac-app" "$copy" "$OUT"
