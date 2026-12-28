@@ -14,38 +14,8 @@ env:
   SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
 
 jobs:
-  quiet:
-    # These Macs are the ones required checks and TestFlight wait for, so this asks for one only when nothing else is
-    # waiting: two looks in a row, five minutes apart, with no Mac job queued and no TestFlight run still to start.
-    name: Wait until no required check or build needs a Mac
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set +e -uo pipefail
-          quiet=0
-          while :; do
-            if runs="$(for s in queued in_progress pending; do gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$s&per_page=100" --jq '.workflow_runs[] | "\(.id) \(.status) \(.name)"' || exit 1; done)"; then
-              builds="$(grep -cE '^[0-9]+ (pending|queued) TestFlight' <<<"$runs")"
-              waiting=0 bad=0
-              for id in $(awk '{print $1}' <<<"$runs" | sort -u); do
-                n="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.status == "queued" and ((.labels | join(",")) | test("xcode|macos")))] | length')" || { bad=1; break; }
-                waiting=$((waiting + n))
-              done
-              echo "$(date -u +%H:%M) Mac jobs queued: $waiting, TestFlight runs still to start: $builds, unreadable: $bad"
-              if [[ "$waiting" == 0 && "$builds" == 0 && "$bad" == 0 ]]; then quiet=$((quiet + 1)); else quiet=0; fi
-              [[ "$quiet" -ge 2 ]] && exit 0
-            else
-              echo "$(date -u +%H:%M) couldn't read GitHub"; quiet=0
-            fi
-            sleep 300
-          done
-
   iphone:
     name: "iPhone, #629 and #665"
-    needs: [quiet]
     runs-on: xcode-27
     timeout-minutes: 120
     steps:
