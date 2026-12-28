@@ -136,6 +136,8 @@ public struct NativeRecipeCookbookEntityIndexPurgeRequest: Equatable, Sendable {
 }
 
 public typealias NativeRecipeCookbookEntityIndexPurgeOperation = @Sendable (_ request: NativeRecipeCookbookEntityIndexPurgeRequest) async -> Void
+/// Removes everything this app has in Spotlight, whoever it belonged to.
+public typealias NativeSpotlightClearOperation = @Sendable () async -> Void
 public typealias NativeTelemetryReportOperation = @Sendable (_ event: NativeTelemetryEvent, _ configuration: APIClientConfiguration) async -> Void
 
 public enum NativeLiveAppBootstrapMode: Equatable, Sendable {
@@ -161,6 +163,7 @@ public struct NativeLiveAppStoreDependencies {
     public let captureDraftEntityIndexPurge: NativeCaptureDraftEntityIndexPurgeOperation
     public let chefProfileEntityIndexPurge: NativeChefProfileEntityIndexPurgeOperation
     public let recipeCookbookEntityIndexPurge: NativeRecipeCookbookEntityIndexPurgeOperation
+    public let spotlightClear: NativeSpotlightClearOperation
     public let nativeTelemetryReport: NativeTelemetryReportOperation
     public let nativeTelemetryMetadata: NativeTelemetryAppMetadata
     public let bootstrapMode: NativeLiveAppBootstrapMode
@@ -198,6 +201,7 @@ public struct NativeLiveAppStoreDependencies {
         captureDraftEntityIndexPurge: @escaping NativeCaptureDraftEntityIndexPurgeOperation = { _ in },
         chefProfileEntityIndexPurge: @escaping NativeChefProfileEntityIndexPurgeOperation = { _ in },
         recipeCookbookEntityIndexPurge: @escaping NativeRecipeCookbookEntityIndexPurgeOperation = { _ in },
+        spotlightClear: @escaping NativeSpotlightClearOperation = {},
         nativeTelemetryReport: @escaping NativeTelemetryReportOperation = { _, _ in },
         nativeTelemetryMetadata: NativeTelemetryAppMetadata = .unknown,
         bootstrapMode: NativeLiveAppBootstrapMode = .liveFirst,
@@ -227,6 +231,7 @@ public struct NativeLiveAppStoreDependencies {
         self.captureDraftEntityIndexPurge = captureDraftEntityIndexPurge
         self.chefProfileEntityIndexPurge = chefProfileEntityIndexPurge
         self.recipeCookbookEntityIndexPurge = recipeCookbookEntityIndexPurge
+        self.spotlightClear = spotlightClear
         self.nativeTelemetryReport = nativeTelemetryReport
         self.nativeTelemetryMetadata = nativeTelemetryMetadata
         self.bootstrapMode = bootstrapMode
@@ -2068,6 +2073,11 @@ public final class NativeLiveAppStore: ObservableObject {
 
             let restoredAuthState = try await dependencies.authSessionRepository.restoreState()
             restoredForRecovery = restoredAuthState
+            if restoredAuthState == .signedOut, !isStaleSyncPass {
+                // An app that quit during Sign Out can leave entries that nothing saved here names any more. This is
+                // asked for before a sign-in can sync, so the new account's entries always go in after it.
+                await dependencies.spotlightClear()
+            }
             if dependencies.bootstrapMode == .restoreCacheOnly {
                 configureForRestoredAuthState(restoredAuthState)
                 let restoredContent = try await restoreFromCache(authSessionState: restoredAuthState)

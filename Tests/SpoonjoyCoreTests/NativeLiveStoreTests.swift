@@ -3367,6 +3367,26 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("only a launch known to be signed out clears all of Spotlight", arguments: [true, false])
+    func launchNotKnownToBeSignedOutNeverClearsSpotlight(keychainReadable: Bool) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let signedInVault = try await Self.signedInVault(accountID: "chef_ari")
+            let clears = SpotlightClearCounter()
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: keychainReadable ? signedInVault : LockedVault(),
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(try Self.spotlightSyncData())),
+                spotlightClear: { await clears.add() }
+            )
+
+            await liveStore.bootstrap()
+
+            #expect(await clears.count == 0)
+        }
+    }
+
+    @MainActor
     @Test("live store purges capture draft entity indexes on logout")
     func liveStorePurgesCaptureDraftEntityIndexesOnLogout() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
@@ -7469,6 +7489,11 @@ private actor FakeSpotlight {
         }
     }
 
+    /// Spotlight removes a domain with everything beneath it.
+    func clear() {
+        documents.removeAll { $0.domainIdentifier.hasPrefix(SpotlightIndexPlan.rootDomainIdentifier + ".") }
+    }
+
     func titles() -> [String] {
         Set(documents.map(\.title)).sorted()
     }
@@ -7484,6 +7509,24 @@ private struct ClientIDStuckVault: TokenVault {
     func loadSession() async throws -> AuthSession? { try await wrapped.loadSession() }
     func saveSession(_ session: AuthSession) async throws { try await wrapped.saveSession(session) }
     func clearSession() async throws { try await wrapped.clearSession() }
+}
+
+private actor SpotlightClearCounter {
+    private(set) var count = 0
+
+    func add() {
+        count += 1
+    }
+}
+
+/// A Keychain that can't be read yet, as before the first unlock.
+private struct LockedVault: TokenVault {
+    func loadClientID() async throws -> String? { throw CocoaError(.fileReadNoPermission) }
+    func saveClientID(_ clientID: String) async throws { throw CocoaError(.fileWriteNoPermission) }
+    func clearClientID() async throws { throw CocoaError(.fileWriteNoPermission) }
+    func loadSession() async throws -> AuthSession? { throw CocoaError(.fileReadNoPermission) }
+    func saveSession(_ session: AuthSession) async throws { throw CocoaError(.fileWriteNoPermission) }
+    func clearSession() async throws { throw CocoaError(.fileWriteNoPermission) }
 }
 
 /// The app's window: it syncs, then sends the kitchen it shows to Spotlight.
@@ -8033,6 +8076,7 @@ private extension NativeLiveStoreTests {
         captureDraftEntityIndexPurge: @escaping NativeCaptureDraftEntityIndexPurgeOperation = { _ in },
         chefProfileEntityIndexPurge: @escaping NativeChefProfileEntityIndexPurgeOperation = { _ in },
         recipeCookbookEntityIndexPurge: @escaping NativeRecipeCookbookEntityIndexPurgeOperation = { _ in },
+        spotlightClear: @escaping NativeSpotlightClearOperation = {},
         nativeTelemetryReport: @escaping NativeTelemetryReportOperation = { _, _ in },
         nativeTelemetryMetadata: NativeTelemetryAppMetadata = .unknown,
         bootstrapMode: NativeLiveAppBootstrapMode = .liveFirst,
@@ -8062,6 +8106,7 @@ private extension NativeLiveStoreTests {
             captureDraftEntityIndexPurge: captureDraftEntityIndexPurge,
             chefProfileEntityIndexPurge: chefProfileEntityIndexPurge,
             recipeCookbookEntityIndexPurge: recipeCookbookEntityIndexPurge,
+            spotlightClear: spotlightClear,
             nativeTelemetryReport: nativeTelemetryReport,
             nativeTelemetryMetadata: nativeTelemetryMetadata,
             bootstrapMode: bootstrapMode,
@@ -8093,6 +8138,7 @@ private extension NativeLiveStoreTests {
             captureDraftEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
             chefProfileEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
             recipeCookbookEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
+            spotlightClear: { await spotlight.clear() },
             revoke: revoke
         )
     }
