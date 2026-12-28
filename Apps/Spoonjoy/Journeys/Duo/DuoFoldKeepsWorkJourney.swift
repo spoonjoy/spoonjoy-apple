@@ -284,7 +284,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         XCTAssertTrue(journey.comesIntoView(kept), "After shutting the Duo, \(kept.label) is not in view. Screen: \(journey.screen)")
         XCTAssertLessThan(spice(1).frame.maxY, 0, "After shutting the Duo, the ingredients are back at the first. Screen: \(journey.screen)")
 
-        // UI: open again, still scrolled, the next step starts at its first ingredient, and stays there when shut.
+        // UI: open again, still scrolled, the next step starts at its first ingredient, and stays there when shut and opened.
         try DuoHinge.set(.open)
         XCTAssertTrue(journey.comesIntoView(kept), "Opened a second time, \(kept.label) is not in view. Screen: \(journey.screen)")
         journey.tap(JourneyID.cookSpreadNext)
@@ -345,7 +345,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         shut("Fold").assertComes(to: readOn, "Shut after reading on")
         try capture("fold-cookwords-4-read-on")
 
-        // UI: open again, still partway, the next step starts at its first words, and stays there when shut.
+        // UI: open again, still partway, the next step starts at its first words, and stays there when shut and opened.
         try DuoHinge.set(.open)
         opened("Fold").assertComes(to: readOn, "Opened a third time")
         journey.tap(JourneyID.cookSpreadNext)
@@ -353,6 +353,8 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         try DuoHinge.set(.closed)
         journey.tap(JourneyID.cookCoverGlanceShowStep)
         shut("Shape").assertComes(to: 0, "After shutting the Duo on the next step")
+        try DuoHinge.set(.open)
+        opened("Shape").assertComes(to: 0, "Opened again on the next step")
 
         // A cold start is a new visit: cook mode is back, at the step's top.
         verifyAfterRelaunch(journey) {
