@@ -73,11 +73,13 @@ public struct APIRequestBuilder: Equatable, Sendable {
 
     /// The same request with one more header.
     func adding(header name: String, value: String) -> APIRequestBuilder {
-        APIRequestBuilder(
+        var headers = headers
+        headers[name] = value
+        return APIRequestBuilder(
             method: method,
             pathComponents: pathComponents,
             queryItems: queryItems,
-            headers: headers.merging([name: value]) { _, new in new },
+            headers: headers,
             body: body,
             defaultAuthorization: defaultAuthorization,
             responseCachePolicy: responseCachePolicy
