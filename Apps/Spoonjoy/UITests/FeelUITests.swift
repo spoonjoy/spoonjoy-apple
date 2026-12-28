@@ -181,10 +181,7 @@ final class FeelUITests: XCTestCase {
     /// whole, off the sides and meant for people, and the clock can be read over it. feel-phones.yml runs it on every
     /// current iPhone.
     func testEveryScreenIsClearAndWhole() {
-        // A full-height sheet with its Done in the top corner: on a Duo folded shut, that corner is the clock's.
-        let sheet = Landing(name: "Font licences", parent: { Self.open(Self.account, in: $0) }, door: Self.button("settings.about.fontLicences"))
-        let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding + [sheet]
-        for screen in landings {
+        for screen in Self.everyScreen {
             openApp()
             screen.parent(app)
             if screen.name != "Kitchen" {
@@ -209,12 +206,11 @@ final class FeelUITests: XCTestCase {
     /// No screen a cook lands on slides under a finger in a direction it doesn't scroll, or holds anything wider than
     /// itself; and where the tab bar shows, the page runs underneath it and its last line still comes clear of it.
     func testEveryScreenHoldsItsCanvas() {
-        let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding
         // FEEL_LANDING_ONLY narrows this one too.
         let only = Set((ProcessInfo.processInfo.environment["FEEL_LANDING_ONLY"] ?? "").split(separator: ",").map(String.init))
-        let unknown = only.subtracting(landings.map(\.name))
+        let unknown = only.subtracting(Self.everyScreen.map(\.name))
         XCTAssertTrue(unknown.isEmpty, "FEEL_LANDING_ONLY names no such screen: \(unknown.sorted())")
-        for screen in landings where only.isEmpty || only.contains(screen.name) {
+        for screen in Self.everyScreen where only.isEmpty || only.contains(screen.name) {
             openApp()
             screen.parent(app)
             if screen.name != "Kitchen" {
@@ -224,12 +220,22 @@ final class FeelUITests: XCTestCase {
                 }
                 door.tap()
             }
+            guard ShellNavigationDriver(app: app).waitUntil(20, { screen.opened(app) }) else {
+                Self.keepScreenshot(app, named: "\(screen.name) did not open")
+                XCTFail("\(screen.name): it did not open, so it was not checked")
+                app.terminate()
+                continue
+            }
             Thread.sleep(forTimeInterval: 2.5)
             let feel = OuroFeel(app)
             // The bar and not its tabs, because a page's title can read the same as a tab. Cook mode and a sheet cover it,
             // though accessibility still lists it, so there is nothing to float there.
             let bar = app.tabBars.firstMatch
-            let tabBar = bar.exists && !Self.coversTheTabBar.contains(screen.name) ? [bar.identifier, bar.label].first { !$0.isEmpty } ?? "Tab Bar" : nil
+            let showsTheTabBar = !Self.coversTheTabBar.contains(screen.name)
+            if showsTheTabBar, !bar.exists {
+                XCTFail("\(screen.name): no tab bar was found, so whether the page runs under it was not checked")
+            }
+            let tabBar = showsTheTabBar && bar.exists ? [bar.identifier, bar.label].first { !$0.isEmpty } ?? "Tab Bar" : nil
             let toEnd: ((OuroFeel) -> Void)? = screen.name == "Account and settings" ? { Self.toTheEndOfAccount($0) } : nil
             XCTContext.runActivity(named: screen.name) { _ in
                 // Cook mode's page turns sideways to the next step, and a long step scrolls up and down in it.
@@ -242,20 +248,21 @@ final class FeelUITests: XCTestCase {
         }
     }
 
-    private static let coversTheTabBar: Set<String> = ["Cook mode", "Add a recipe", "Add from recipe"]
+    private static let coversTheTabBar: Set<String> = ["Cook mode", "Add a recipe", "Add from recipe", "Font licences"]
 
-    /// Account and settings is longer than the 15 swipes Ouro Feel gives a page, so this swipes until its last row,
-    /// Delete account, has stopped moving.
+    /// Account and settings is longer than the 15 swipes Ouro Feel gives a page, so this swipes until a swipe no
+    /// longer moves it. It watches Delete account, near the end: the page moves as one, so once that row stops, the rest has.
     private static func toTheEndOfAccount(_ feel: OuroFeel) {
-        let last = feel.app.descendants(matching: .any)["settings.deleteAccount"].firstMatch
+        let row = feel.app.descendants(matching: .any)["settings.deleteAccount"].firstMatch
         var before: CGRect?
         for _ in 0..<40 {
             feel.app.swipeUp()
             Thread.sleep(forTimeInterval: 0.6)
-            let now = last.exists ? last.frame : nil
+            let now = row.exists ? row.frame : nil
             if let now, now == before { return }
             before = now
         }
+        XCTFail("Account and settings: 40 swipes did not reach its end, so its last line was not checked against the tab bar")
     }
 
     /// A recipe's ingredients are the same distance apart all the way down: a name that wraps takes the room it needs
@@ -302,11 +309,24 @@ final class FeelUITests: XCTestCase {
         let name: String
         let parent: (XCUIApplication) -> Void
         let door: (XCUIApplication) -> XCUIElement?
+        /// Whether it is on screen, told by something that differs from the screen it opens from.
+        let opened: (XCUIApplication) -> Bool
         var arrival = Arrival.travels
         var anchors: [String] = []
     }
 
     static func button(_ key: String) -> (XCUIApplication) -> XCUIElement? { { $0.buttons[key].firstMatch } }
+
+    static func shows(_ identifier: String) -> (XCUIApplication) -> Bool {
+        { $0.descendants(matching: .any)[identifier].firstMatch.exists }
+    }
+
+    static func onTab(_ title: String) -> (XCUIApplication) -> Bool {
+        { app in
+            let button = ShellNavigationDriver(app: app).tab(title)
+            return button.exists && button.isSelected
+        }
+    }
 
     static let chefs = inBar("kitchen.chefs", "Chefs")
     static let account = inBar("kitchen.account", "Account and settings", "Settings")
@@ -335,6 +355,14 @@ final class FeelUITests: XCTestCase {
         { app in steps.forEach { $0(app) } }
     }
 
+    /// The kitchen, every screen a cook lands on from it, and Font licences: a full-height sheet with its Done in the top
+    /// corner, which on a Duo folded shut is the clock's.
+    static var everyScreen: [Landing] {
+        [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil }, opened: shows("kitchen.root"))] + everyLanding
+            + [Landing(name: "Font licences", parent: { open(account, in: $0) }, door: button("settings.about.fontLicences"),
+                       opened: shows("settings.fontLicences"))]
+    }
+
     /// Every screen a cook lands on from the kitchen, each tab, Chefs and Account: 17.
     static var everyLanding: [Landing] {
         let kitchen: (XCUIApplication) -> Void = { _ in }
@@ -351,34 +379,40 @@ final class FeelUITests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label MATCHES '^[0-9]+\\. .*'")).firstMatch
         }
         return [
-            Landing(name: "Recipes tab", parent: kitchen, door: tab("Recipes"), arrival: .appears),
-            Landing(name: "Cookbooks tab", parent: kitchen, door: tab("Cookbooks"), arrival: .appears),
-            Landing(name: "Shopping List tab", parent: kitchen, door: tab("Shopping"), arrival: .appears),
-            Landing(name: "Search tab", parent: kitchen, door: tab("Search"), arrival: .appears),
-            Landing(name: "Kitchen tab", parent: tapTab("Recipes"), door: tab("Kitchen"), arrival: .appears),
-            Landing(name: "Recipe", parent: kitchen, door: button("kitchen.recipe.open"), arrival: .zooms,
+            Landing(name: "Recipes tab", parent: kitchen, door: tab("Recipes"), opened: onTab("Recipes"), arrival: .appears),
+            Landing(name: "Cookbooks tab", parent: kitchen, door: tab("Cookbooks"), opened: onTab("Cookbooks"), arrival: .appears),
+            Landing(name: "Shopping List tab", parent: kitchen, door: tab("Shopping"), opened: onTab("Shopping"), arrival: .appears),
+            Landing(name: "Search tab", parent: kitchen, door: tab("Search"), opened: { $0.searchFields.firstMatch.exists }, arrival: .appears),
+            Landing(name: "Kitchen tab", parent: tapTab("Recipes"), door: tab("Kitchen"), opened: shows("kitchen.root"), arrival: .appears),
+            Landing(name: "Recipe", parent: kitchen, door: button("kitchen.recipe.open"), opened: shows("recipeDetail.title"), arrival: .zooms,
                     anchors: ["recipeDetail.title"]),
             // See all switches to the Recipes tab, so it appears as a tab does rather than travelling in.
-            Landing(name: "All recipes", parent: kitchen, door: button("kitchen.recipes.seeAll"), arrival: .appears),
+            Landing(name: "All recipes", parent: kitchen, door: button("kitchen.recipes.seeAll"), opened: onTab("Recipes"),
+                    arrival: .appears),
             // Everyone's recipes: the fixture kitchen's recipes are another chef's, so Mine and Saved are empty there.
             // The fixture chef owns the fixture recipes in these checks (check-feel.sh), so the Recipes tab lists them
             // without the network.
             Landing(name: "Recipe from Recipes", parent: tapTab("Recipes"),
-                    door: { $0.descendants(matching: .any)["recipes.row"].firstMatch }, arrival: .zooms,
-                    anchors: ["recipeDetail.title"]),
-            Landing(name: "Cookbook", parent: tapTab("Cookbooks"), door: firstCookbook),
+                    door: { $0.descendants(matching: .any)["recipes.row"].firstMatch }, opened: shows("recipeDetail.title"),
+                    arrival: .zooms, anchors: ["recipeDetail.title"]),
+            Landing(name: "Cookbook", parent: tapTab("Cookbooks"), door: firstCookbook, opened: shows("cookbookContentsIndex")),
             Landing(name: "Recipe in a cookbook", parent: then(tapTab("Cookbooks"), { app in
                 if let book = firstCookbook(app), book.waitForExistence(timeout: 30) { book.tap() }
                 Thread.sleep(forTimeInterval: 1)
-            }), door: firstNumberedRecipe, arrival: .zooms, anchors: ["recipeDetail.title"]),
-            Landing(name: "Chefs", parent: kitchen, door: chefs),
-            Landing(name: "Chef", parent: { open(chefs, in: $0) }, door: button("chefs.chef.row"), arrival: .loads),
+            }), door: firstNumberedRecipe, opened: shows("recipeDetail.title"), arrival: .zooms,
+                    anchors: ["recipeDetail.title"]),
+            Landing(name: "Chefs", parent: kitchen, door: chefs, opened: shows("chefs.chef.row")),
+            // Its own page has nothing that shows for every chef, with or without the network, so the rows it opened from
+            // must have gone.
+            Landing(name: "Chef", parent: { open(chefs, in: $0) }, door: button("chefs.chef.row"),
+                    opened: { !shows("chefs.chef.row")($0) }, arrival: .loads),
             Landing(name: "Search result", parent: then(tapTab("Search"), searchToast), door: button("search.result"),
-                    arrival: .zooms, anchors: ["recipeDetail.title"]),
-            Landing(name: "Cook mode", parent: kitchen, door: button("kitchen.recipe.cook")),
-            Landing(name: "Account and settings", parent: kitchen, door: account),
-            Landing(name: "Add a recipe", parent: kitchen, door: button("kitchen.addRecipe")),
-            Landing(name: "Add from recipe", parent: tapTab("Shopping"), door: button("Add from recipe")),
+                    opened: shows("recipeDetail.title"), arrival: .zooms, anchors: ["recipeDetail.title"]),
+            Landing(name: "Cook mode", parent: kitchen, door: button("kitchen.recipe.cook"), opened: shows("cook.close")),
+            Landing(name: "Account and settings", parent: kitchen, door: account, opened: shows("settings.about.fontLicences")),
+            Landing(name: "Add a recipe", parent: kitchen, door: button("kitchen.addRecipe"), opened: shows("addRecipe.close")),
+            Landing(name: "Add from recipe", parent: tapTab("Shopping"), door: button("Add from recipe"),
+                    opened: { $0.navigationBars["Add from recipe"].exists }),
         ]
     }
 
