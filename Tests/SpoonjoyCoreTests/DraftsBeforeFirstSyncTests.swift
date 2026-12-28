@@ -12,10 +12,13 @@ struct DraftsBeforeFirstSyncTests {
     private actor Server {
         var account = "chef_ari"
         var failure: (any Error)?
+        /// How many more syncs work before the connection goes. Nil keeps it.
+        var syncsLeft: Int?
 
-        func answer(for account: String) {
+        func answer(for account: String, syncs: Int? = nil) {
             self.account = account
             failure = nil
+            syncsLeft = syncs
         }
 
         func fail(with error: any Error) {
@@ -25,6 +28,12 @@ struct DraftsBeforeFirstSyncTests {
         func sync() throws -> NativeSyncBootstrapResult {
             if let failure {
                 throw failure
+            }
+            if let left = syncsLeft {
+                guard left > 0 else {
+                    throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+                }
+                syncsLeft = left - 1
             }
             return .syncData(NativeSyncData(
                 freshness: NativeSyncFreshness(
@@ -89,7 +98,10 @@ struct DraftsBeforeFirstSyncTests {
                 appStateStoreProvider: { appStateStore },
                 configuration: configuration,
                 cacheEnvironment: .production,
-                captureDraftEntityIndexPurge: { [weak self] _ in await self?.actDuringFirstSync() },
+                captureDraftEntityIndexPurge: { [weak self] request in
+                    // One draft leaving Spotlight names no domain. A sync that learns the account clears the whole one.
+                    if !request.domainIdentifiers.isEmpty { await self?.actDuringFirstSync() }
+                },
                 cookSessionClient: { _ in OffCookSessionClient() },
                 now: clock
             ))
@@ -97,7 +109,6 @@ struct DraftsBeforeFirstSyncTests {
 
         private func actDuringFirstSync() {
             duringFirstSync?()
-            duringFirstSync = nil
         }
 
         private func repository() -> NativeAuthSessionRepository {
@@ -125,9 +136,9 @@ struct DraftsBeforeFirstSyncTests {
             await app.bootstrap()
         }
 
-        /// The connection returns, and the next sync succeeds.
-        func reconnect(as account: String) async {
-            await server.answer(for: account)
+        /// The connection returns, and the next sync succeeds, unless the connection goes again after `syncs` of them.
+        func reconnect(as account: String, syncs: Int? = nil) async {
+            await server.answer(for: account, syncs: syncs)
             await app.bootstrap()
         }
 
@@ -373,14 +384,38 @@ struct DraftsBeforeFirstSyncTests {
         try await phone.signIn(as: "chef_ari", thenOffline: true)
         phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "less water"), forRecipeID: "soup")
         phone.app.recordCaptureDraft(Self.capture("new"))
-        var wrote = false
+        // The sync may stop to clear Spotlight more than once; each time, the person has typed one more letter.
+        var note = "less water"
         phone.duringFirstSync = {
-            wrote = true
-            phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "less water and"), forRecipeID: "soup")
+            note += "!"
+            phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: note), forRecipeID: "soup")
         }
         await phone.reconnect(as: "chef_ari")
-        #expect(wrote)
-        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "less water and")
+        #expect(note != "less water")
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == note)
+    }
+
+    @Test("old and new work stay on screen when the connection goes again during the first sync")
+    func offlineAgainDuringTheFirstSync() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt"), forRecipeID: "soup")
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof"), forRecipeID: "bread")
+        // Once the planned week is on the shopping list, the same sync asks for the list again.
+        let day = MealPlanDay(number: 20_606)
+        try await phone.app.queueMutation(.planShop(for: MealPlanDays(from: day, to: day), clientMutationID: "cm_shop", createdAt: Self.stamp(0)))
+        await phone.reconnect(as: "chef_ari", syncs: 1)
+
+        guard case .offlineStale = phone.app.bootstrapState else {
+            Issue.record("The second read should have found no connection, not \(phone.app.bootstrapState).")
+            return
+        }
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID.mapValues(\.note) == ["soup": "more salt", "bread": "longer proof"])
     }
 
     @Test("old and new work are shown and kept together when the first sync can't read the saved kitchen")
