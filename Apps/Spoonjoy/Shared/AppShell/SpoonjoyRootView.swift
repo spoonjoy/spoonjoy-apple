@@ -170,6 +170,8 @@ struct SpoonjoyRootView: View {
                 guest.follow(
                     liveStore.bootstrapState,
                     timers: CookModeSessionCenter.shared.stepTimers,
+                    clock: CookModeSessionCenter.shared.timerClock,
+                    updateClock: CookModeSessionCenter.shared.updateTimerClock,
                     cancelAlarm: CookModeSessionCenter.alarms.cancel
                 )
                 followAccountOnGuestPages()
@@ -463,7 +465,7 @@ struct SpoonjoyRootView: View {
             guestPages = GuestPages()
             // At once, so the recipe page opens in the account with the cook on it; after a first sync that failed, when a
             // later one finds the account.
-            guest.handOver(to: liveStore)
+            guest.handOver(to: liveStore, clock: CookModeSessionCenter.shared.timerClock)
             rememberPageAfterSignIn()
         } else if liveStore.bootstrapState.isGuest {
             // A sign-in that came to nothing: whoever signs in next says for themselves where from.

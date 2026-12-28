@@ -204,13 +204,13 @@ final class SpoonjoyReinsCook {
             updateClock: updateClock
         )
         // The timer may be the cook's first touch, so the cook it was started in is saved with it.
-        if case .started = outcome, self.owner == owner, shell.content.cookProgress(for: recipe.id) == nil {
-            shell.store.recordCookProgress(cook)
+        if case .started = outcome, self.owner == owner, shell.savedCook(recipe.id) == nil {
+            shell.recordCook(cook)
         }
         return outcome
     }
 
-    private func updateClock(_ change: (inout CookTimerClock) -> Void) {
+    func updateClock(_ change: (inout CookTimerClock) -> Void) {
         change(&clock)
         save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
     }
