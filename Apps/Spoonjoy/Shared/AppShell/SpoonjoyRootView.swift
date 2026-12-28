@@ -281,6 +281,12 @@ struct SpoonjoyRootView: View {
                 .allowsHitTesting(false)
 #endif
         }
+#if canImport(CoreSpotlight)
+        // The Spotlight journey only: every entry the app still has in the system's Spotlight.
+        if ProcessInfo.processInfo.environment["SPOONJOY_JOURNEY_SPOTLIGHT"] == "1" {
+            JourneySpotlightEntries()
+        }
+#endif
         // The self-hosted server journey only: counts and yes-or-no answers about the kitchen sync's reads.
         if NativeSyncReadDiagnostics.isRequested(environment: ProcessInfo.processInfo.environment) {
             let _ = NativeSyncReadDiagnostics.shared.enable()

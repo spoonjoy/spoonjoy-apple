@@ -86,16 +86,9 @@ struct JourneyIntents {
         try await definitions.intents["AddShoppingListItemIntent"].makeIntent(name: name, quantity: quantity).run()
     }
 
-    /// The ids the system's Spotlight gives for `text` among one kind of the app's entries, read until `settled` accepts
-    /// them. Spotlight adds and removes entries on its own time, so this allows about two minutes, then returns the last
-    /// answer for the journey to judge.
-    func spotlight(_ kind: SpotlightKind, matching text: String, until settled: @Sendable ([String]) -> Bool, attempts: Int = 60) async throws -> [String] {
-        let found = try await definitions.entities[kind.rawValue].spotlightQuery(text).map(\.identifier.instanceIdentifier)
-        guard !settled(found), attempts > 1 else {
-            return found
-        }
-        try await Task.sleep(for: .seconds(2))
-        return try await spotlight(kind, matching: text, until: settled, attempts: attempts - 1)
+    /// The ids Spotlight gives another process for `text` among one kind of the app's entries.
+    func spotlight(_ kind: SpotlightKind, matching text: String) async throws -> [String] {
+        try await definitions.entities[kind.rawValue].spotlightQuery(text).map(\.identifier.instanceIdentifier)
     }
 
     enum SpotlightKind: String {
