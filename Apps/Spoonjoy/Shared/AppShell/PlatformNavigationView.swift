@@ -260,11 +260,11 @@ struct PlatformNavigationView: View {
                 // to close that search for the next opening.
                 closeTabSearch = nil
             }
-            guard closedTabSearchHadCaret else { return }
+            guard closedTabSearchHadCaret, routeKeepsSearchFocus(navigation.route) else { return }
             if horizontalSizeClass == .compact {
                 // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back.
                 isSearchTabFieldFocused = true
-            } else if isFoldable, routeKeepsSearchFocus(navigation.route) {
+            } else if isFoldable {
                 // The search was closed before the wide page is drawn, so that page's field has to ask. An iPad window made
                 // wide leaves the caret away, as in `SearchView.systemFieldName`.
                 searchFocusRequest.handOver()
