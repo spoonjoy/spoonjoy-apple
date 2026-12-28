@@ -106,6 +106,11 @@ struct NativeLaunchSyncUnauthorizedTests {
         )
     }
 
+    private static let organizersUnchanged = (
+        status: 200,
+        body: #"{"ok":true,"requestId":"req_organizers","data":{"changed":false}}"#
+    )
+
     private static let editAccepted = (
         status: 200,
         body: #"{"ok":true,"requestId":"req_edit","data":{}}"#
@@ -190,13 +195,15 @@ struct NativeLaunchSyncUnauthorizedTests {
         #expect(await endpoint.refreshTokens == ["sj_refresh_unknown"])
     }
 
-    @Test("a 401 whose refresh succeeds replays the page, and later pages go out with the new token")
+    @Test("a 401 whose refresh succeeds replays the page, later pages go out with the new token, and nothing refreshes twice")
     @MainActor
     func successfulRefreshReplaysTheSync() async throws {
         let session = ScriptedURLSession([
             Self.invalidToken,
             Self.syncPage(nextCursor: "cursor_page_2"),
-            Self.syncPage(nextCursor: nil)
+            Self.syncPage(nextCursor: nil),
+            Self.invalidToken,
+            Self.organizersUnchanged
         ])
         let endpoint = RefreshEndpoint(.tokens)
         let fixture = try await Self.fixture(session: session, endpoint: endpoint)
@@ -211,6 +218,9 @@ struct NativeLaunchSyncUnauthorizedTests {
         #expect(await session.authorizations == [
             "Bearer sj_access_unknown",
             "Bearer sj_access_refreshed",
+            "Bearer sj_access_refreshed",
+            // The tags are read as the session on screen, which still has the old token, and that read recovers too.
+            "Bearer sj_access_unknown",
             "Bearer sj_access_refreshed"
         ])
         #expect(await endpoint.refreshTokens == ["sj_refresh_unknown"])
