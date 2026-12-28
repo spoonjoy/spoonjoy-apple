@@ -573,6 +573,8 @@ struct ChangesBeforeFirstSyncTests {
     @MainActor
     private final class SecondChange {
         var task: Task<ShoppingSurfaceMutationOutcome, any Error>?
+        /// What its maker does meanwhile.
+        var leaving: Task<Void, any Error>?
     }
 
     private static func shoppingAdd(_ name: String) throws -> ShoppingSurfaceMutationPlan {
@@ -608,6 +610,7 @@ struct ChangesBeforeFirstSyncTests {
     }
 
     /// Ari adds milk, then soap, which waits behind it. `leaving` happens while the server has the milk, before its answer.
+    /// Both changes end partway through it, so this waits for the rest of it too.
     private static func leave(_ phone: Phone, by leaving: @escaping @MainActor (Phone) async throws -> Void) async throws {
         let (first, second) = (try shoppingAdd("milk"), try shoppingAdd("soap"))
         let waiting = SecondChange()
@@ -615,10 +618,12 @@ struct ChangesBeforeFirstSyncTests {
             guard let phone else { return }
             waiting.task = Task { try await phone.app.performShoppingMutation(second) }
             try await Waiting.wait(for: "the second change to be in line") { phone.content.shoppingList?.items.contains { $0.name == "soap" } == true }
-            try await leaving(phone)
+            waiting.leaving = Task { try await leaving(phone) }
+            try await waiting.leaving?.value
         }
         await #expect(throws: CancellationError.self) { try await phone.app.performShoppingMutation(first) }
         await #expect(throws: CancellationError.self) { try await waiting.task?.value }
+        try await waiting.leaving?.value
         #expect(await phone.server.made == ["chef_ari: cm_milk"])
     }
 
@@ -823,6 +828,7 @@ struct ChangesBeforeFirstSyncTests {
         let phone = try Phone()
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
+        phone.syncFilesWhileForgetting = []
         try await Self.leave(phone) { phone in
             if isDeleted {
                 await phone.server.answerNextDirect(with: Self.taken) {}
@@ -832,8 +838,13 @@ struct ChangesBeforeFirstSyncTests {
                 await phone.app.bootstrap()
             }
         }
-        let saved = try String(contentsOf: phone.syncFile, encoding: .utf8)
-        #expect(!saved.contains("cm_milk") && !saved.contains("cm_soap"))
+        // The app may quit at any moment, so they mustn't be saved for a while either.
+        #expect(!phone.syncFilesWhileForgetting.isEmpty)
+        let savedInTheEnd = try String(contentsOf: phone.syncFile, encoding: .utf8)
+        for file in phone.syncFilesWhileForgetting + [savedInTheEnd] {
+            let saved = try #require(file)
+            #expect(!saved.contains("cm_milk") && !saved.contains("cm_soap"))
+        }
         try await phone.signIn(as: "chef_ari")
         #expect(await phone.server.sent.isEmpty)
     }
