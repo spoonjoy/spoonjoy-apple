@@ -338,6 +338,19 @@ struct ChangesBeforeFirstSyncTests {
         #expect(phone.content.trustedAccountID == "chef_ari")
     }
 
+    @Test("someone who signs in as a sync makes its last check for them is signed in when it ends")
+    func signingInDuringTheLastCheck() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        await phone.server.answer(for: "chef_ari")
+        await phone.duringTheCheckAfterSignedOutIsShown { [weak phone] in
+            try await phone?.enterPassword(of: "chef_ari")
+            await phone?.app.requestSync()
+        }
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_ari")
+    }
+
     @Test("a new recipe's photo is never sent as someone who signed in before it, and goes to that recipe", arguments: [true, false], [true, false])
     func photoStaysWithItsMaker(someoneElseSignsIn: Bool, beforeTheAnswer: Bool) async throws {
         let phone = try Phone()

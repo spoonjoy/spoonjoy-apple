@@ -2007,6 +2007,10 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Counts edits added to the queue. A run goes again only when this changed while it was running, so a
     /// screen that asks for a sync each time it appears cannot keep the store syncing in a loop.
     private var queueVersion = 0
+    /// Counts requests that joined a sync already running.
+    private var joinedSyncRequests = 0
+    /// True when the latest sync pass read that nobody was signed in.
+    private var foundNobodySignedIn = false
     /// Goes up on every sign-out. Each sync pass runs under the generation it started with, and a pass that
     /// started before a sign-out cannot put anything on screen, so the old account's kitchen never comes back.
     private var authGeneration = 0
@@ -2051,14 +2055,27 @@ public final class NativeLiveAppStore: ObservableObject {
     @discardableResult
     public func requestSync(trigger: NativeSyncTriggerEvent = .foreground) -> Task<Void, Never> {
         if let activeSync {
+            joinedSyncRequests += 1
             return activeSync
         }
         let task = Task { @MainActor [self] in
             var versionAtStart: Int
             repeat {
                 versionAtStart = queueVersion
+                foundNobodySignedIn = false
                 await Self.$syncPassAuthGeneration.withValue(authGeneration) {
                     await performSync(trigger: trigger)
+                }
+                // Someone who signed in while this ran joined this sync, so it goes once more for them. They can also
+                // sign in during this read, after it had its answer, so it reads again if anyone joined meanwhile.
+                var joinedAtRead = joinedSyncRequests
+                while foundNobodySignedIn {
+                    if let state = try? await dependencies.authSessionRepository.restoreState(), state != .signedOut {
+                        queueVersion += 1
+                        break
+                    }
+                    if joinedSyncRequests == joinedAtRead { break }
+                    joinedAtRead = joinedSyncRequests
                 }
             } while queueVersion != versionAtStart
             activeSync = nil
@@ -2166,10 +2183,7 @@ public final class NativeLiveAppStore: ObservableObject {
             let authState = try await authorizedAuthState(from: restoredAuthState)
             guard case .authenticated(let session) = authState else {
                 apply(.signedOut(await signedOutContent()))
-                // Someone who signed in while this ran joined this sync, which read that nobody was. It goes once more for them.
-                if case .signedOut = restoredAuthState, let state = try? await dependencies.authSessionRepository.restoreState(), state != .signedOut {
-                    queueVersion += 1
-                }
+                foundNobodySignedIn = restoredAuthState == .signedOut
                 return
             }
 

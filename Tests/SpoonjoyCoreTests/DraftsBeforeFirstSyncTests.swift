@@ -403,6 +403,17 @@ struct DraftsBeforeFirstSyncTests {
             await app.bootstrap()
         }
 
+        /// What happens when the app next reads who is signed in with the signed-out screen up, once that read has its answer.
+        func duringTheCheckAfterSignedOutIsShown(_ action: @escaping @Sendable () async throws -> Void) async {
+            await vault.afterNextRead { [weak self] in
+                guard case .signedOut = await self?.app.bootstrapState else {
+                    await self?.duringTheCheckAfterSignedOutIsShown(action)
+                    return
+                }
+                try await action()
+            }
+        }
+
         func enterPassword(of account: String) async throws {
             _ = try await repository().handlePasswordSignInCredential(NativePasswordSignInCredential(emailOrUsername: account, password: "pw"))
         }
