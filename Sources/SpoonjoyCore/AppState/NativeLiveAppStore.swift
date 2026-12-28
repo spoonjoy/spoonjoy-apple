@@ -2050,7 +2050,8 @@ public final class NativeLiveAppStore: ObservableObject {
                 // sign in during this read, after it had its answer, so it reads again if anyone joined meanwhile.
                 var joinedAtRead = joinedSyncRequests
                 while foundNobodySignedIn {
-                    if let state = try? await dependencies.authSessionRepository.restoreState(), state != .signedOut {
+                    // A read that fails goes again too: the next pass shows what went wrong.
+                    if (try? await dependencies.authSessionRepository.restoreState()) != .signedOut {
                         queueVersion += 1
                         break
                     }
