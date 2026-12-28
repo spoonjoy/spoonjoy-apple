@@ -344,6 +344,11 @@ public final class ShoppingMutationCoordinator {
         let generation: UInt64
         var requiresReplay: Bool
         var feedback: ShoppingMutationFeedback
+
+        /// The change to send again, if the server may not have it.
+        var unsent: Unsent? {
+            requiresReplay ? ShoppingMutationCoordinator.unsent(plan, generation) : nil
+        }
     }
 
     /// A change as the queue would hold it, and when it was made.
@@ -503,7 +508,7 @@ public final class ShoppingMutationCoordinator {
     /// item it added: sent again, it says which item that is.
     private func unsentChanges() -> [NativeQueuedMutation] {
         var waiting = entries
-        var unsent = pendingPersistenceBatch + pendingRecoveries.filter(\.requiresReplay).compactMap { Self.unsent($0.plan, $0.generation) }
+        var unsent = pendingPersistenceBatch + pendingRecoveries.compactMap(\.unsent)
         var made = pendingRecoveries.filter { !$0.requiresReplay }.compactMap { Self.unsent($0.plan, $0.generation) }
         if let (entry, outcome) = finishing {
             switch outcome {
@@ -520,7 +525,7 @@ public final class ShoppingMutationCoordinator {
         return (unsent + needed).sorted { $0.generation < $1.generation }.map(\.change)
     }
 
-    private static func unsent(_ plan: ShoppingSurfaceMutationPlan, _ generation: UInt64) -> Unsent? {
+    private nonisolated static func unsent(_ plan: ShoppingSurfaceMutationPlan, _ generation: UInt64) -> Unsent? {
         plan.savedForLater.map { Unsent(change: $0, generation: generation) }
     }
 
@@ -587,7 +592,7 @@ public final class ShoppingMutationCoordinator {
         for index in entries.indices {
             entries[index].isOutOfTime = false
         }
-        await persist(entries.filter { $0.plan.savedForLater != nil && !dependsOnPendingRecovery($0.plan) })
+        await persist(entries.filter { $0.plan.savedForLater != nil && !dependsOnRecovery($0.plan, among: recoveriesNotSaved) })
         requestSync?()
     }
 
@@ -597,7 +602,7 @@ public final class ShoppingMutationCoordinator {
                 await saveForLater()
                 continue
             }
-            if dependsOnPendingRecovery(entries[0].plan) {
+            if dependsOnRecovery(entries[0].plan, among: pendingRecoveries) {
                 await withCheckedContinuation { recoveryWaiters.append($0) }
                 continue
             }
@@ -782,7 +787,7 @@ public final class ShoppingMutationCoordinator {
     }
 
     private func persistQueuedPrefix() async {
-        await persist(Array(entries.prefix { $0.plan.queuedMutation != nil && !dependsOnPendingRecovery($0.plan) }))
+        await persist(Array(entries.prefix { $0.plan.queuedMutation != nil && !dependsOnRecovery($0.plan, among: recoveriesNotSaved) }))
     }
 
     private func persistOfflineRemainder(error: Error) async {
@@ -794,16 +799,23 @@ public final class ShoppingMutationCoordinator {
         await persist(ready)
     }
 
-    /// Every change but the ones waiting on a recovery, whose item may never be made, and those that would come out
-    /// differently if they were sent before them: a clear or an add of the same product, and all that follows it, since
-    /// a later change can be for something it adds.
+    /// The recoveries `persist` leaves alone. The others may not have been made, so they are saved with the changes made
+    /// after them.
+    private var recoveriesNotSaved: [PendingRecovery] {
+        pendingRecoveries.filter { $0.unsent == nil }
+    }
+
+    /// Every change but the ones waiting on a recovery that isn't saved with them, as only the list can say which item it
+    /// added, and those that would come out differently if they were sent before them: a clear or an add of the same
+    /// product, and all that follows it, since a later change can be for something it adds.
     private func entriesReadyToSave() -> [Entry] {
-        let unsettled = pendingRecoveries.reduce(into: Set<ProductKey>()) { $0.formUnion(affectedProductKeys(for: $1.plan)) }
+        let recoveries = recoveriesNotSaved
+        let unsettled = recoveries.reduce(into: Set<ProductKey>()) { $0.formUnion(affectedProductKeys(for: $1.plan)) }
         var isHolding = false
         var holdsTheRest = false
         return entries.filter { entry in
             if holdsTheRest { return false }
-            if dependsOnPendingRecovery(entry.plan) {
+            if dependsOnRecovery(entry.plan, among: recoveries) {
                 isHolding = true
                 return false
             }
@@ -816,27 +828,34 @@ public final class ShoppingMutationCoordinator {
         }
     }
 
+    /// Saves `ready` after the recoveries to send again, which were all made before it: a clear sent ahead of an add would
+    /// leave the added item on the list.
     private func persist(_ ready: [Entry]) async {
         let epoch = scopeEpoch
+        let batch = pendingRecoveries.compactMap(\.unsent) + ready.compactMap { Self.unsent($0.plan, $0.generation) }
         let result: Result<ShoppingSurfaceMutationOutcome, Error>
         do {
-            try await save(ready.compactMap { Self.unsent($0.plan, $0.generation) })
+            try await save(batch)
             result = .success(.queuedForSync)
         } catch {
             result = .failure(ShoppingMutationCoordinatorError.unsaved)
         }
         // Signing out has ended these already.
         guard epoch == scopeEpoch else { return }
-        let finished = Set(ready.map(\.generation))
-        entries.removeAll { finished.contains($0.generation) }
-        baselineShoppingList = projectedState(from: baselineShoppingList, applying: ready.map(\.plan))
+        // A retry may have settled or ended some of them meanwhile.
+        let generations = Set(batch.map(\.generation))
+        let recovered = pendingRecoveries.filter { generations.contains($0.generation) }
+        let finished = entries.filter { generations.contains($0.generation) }
+        pendingRecoveries.removeAll { generations.contains($0.generation) }
+        entries.removeAll { generations.contains($0.generation) }
+        baselineShoppingList = projectedState(from: projectedState(from: baselineShoppingList, recovering: recovered), applying: finished.map(\.plan))
         reprojectVisibleState()
         switch result {
-        case .success: ready.last.map(clearRefusal(madeSince:))
+        case .success: finished.last.map(clearRefusal(madeSince:))
         case .failure: pendingPersistenceIdentity = ready.last?.plan.identity
         }
         publishCurrentFeedback()
-        ready.forEach { $0.answer.give(result) }
+        finished.forEach { $0.answer.give(result) }
     }
 
     private func rejectDefinite(_ entry: Entry, error: Error) async {
@@ -1066,8 +1085,8 @@ public final class ShoppingMutationCoordinator {
         }
     }
 
-    private func dependsOnPendingRecovery(_ plan: ShoppingSurfaceMutationPlan) -> Bool {
-        pendingRecoveries.contains { recovery in
+    private func dependsOnRecovery(_ plan: ShoppingSurfaceMutationPlan, among recoveries: [PendingRecovery]) -> Bool {
+        recoveries.contains { recovery in
             dependsOnRejectedItem(plan, rejectedLocalItemIDs: additiveTargetItemIDs(for: recovery.plan))
         }
     }
@@ -1321,18 +1340,23 @@ public final class ShoppingMutationCoordinator {
     }
 
     private func reprojectVisibleState() {
-        var visible = baselineShoppingList
-        let fetchedBaseline = baselineShoppingList
-        for (index, recovery) in pendingRecoveries.enumerated() {
+        let recovering = projectedState(from: baselineShoppingList, recovering: pendingRecoveries)
+        guard let visible = projectedState(from: recovering, applying: entries.map(\.plan)) else { return }
+        recordShoppingList(visible)
+    }
+
+    private func projectedState(from baseline: ShoppingListState?, recovering recoveries: [PendingRecovery]) -> ShoppingListState? {
+        var visible = baseline
+        for (index, recovery) in recoveries.enumerated() {
             let keys = affectedProductKeys(for: recovery.plan)
             if !keys.isEmpty, let expected = recovery.plan.updatedShoppingList {
-                let laterKeys = pendingRecoveries.dropFirst(index + 1).reduce(into: Set<ProductKey>()) { result, later in
+                let laterKeys = recoveries.dropFirst(index + 1).reduce(into: Set<ProductKey>()) { result, later in
                     result.formUnion(affectedProductKeys(for: later.plan))
                 }
                 var projectionKeys = keys.subtracting(laterKeys)
-                if let fetchedBaseline {
+                if let baseline {
                     projectionKeys = projectionKeys.filter { key in
-                        !productEvidenceMatches(expected, in: fetchedBaseline, keys: [key])
+                        !productEvidenceMatches(expected, in: baseline, keys: [key])
                     }
                 }
                 if let current = visible,
@@ -1343,9 +1367,7 @@ public final class ShoppingMutationCoordinator {
             }
             visible = optimisticShoppingList(for: recovery.plan, baseline: visible) ?? visible
         }
-        visible = projectedState(from: visible, applying: entries.map(\.plan))
-        guard let visible else { return }
-        recordShoppingList(visible)
+        return visible
     }
 
     private func signalRecoveryChange() {
