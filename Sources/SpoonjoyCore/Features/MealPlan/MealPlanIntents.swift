@@ -64,6 +64,8 @@ public struct MealPlanIntentReader: Sendable {
                 return MealPlanReadFailure(error).map { .failure($0) }
             }
         }
+        // A shortcut stopped while it waited changes nothing.
+        try Task.checkCancellation()
         let snapshot = try await store.loadSnapshot()
         guard snapshot.accountID == accountID, snapshot.environment == environment else {
             throw NativeIntentActionError.authRequired
@@ -149,20 +151,21 @@ extension NativeIntentActionResolver {
 
 extension NativeIntentDialog {
     /// "Today: Porridge for breakfast and Tomato Toast for dinner." Throws when the day couldn't be read and no meal is
-    /// known, so a shortcut never takes the reason for the plan.
+    /// known, so a shortcut never takes the reason for the plan. A copy that couldn't be checked with the server says so.
     public static func plannedMeals(on day: MealPlanDay, in plan: MealPlanIntentPlan, locale: Locale = .current) throws -> String {
         let week = plan.week
         let when = MealPlanDates(today: week.today, locale: locale).when(day)
         let meals = week.schedule.filter { $0.day == day }.flatMap(\.meals).filter { !$0.isRefused }
             .map { "\($0.title) \($0.entry.mealType.purpose)" }
+        let unchecked = plan.failure == nil ? "" : " Spoonjoy couldn't check for changes."
         if meals.isEmpty {
             if let failure = plan.failure, !week.isRead {
                 throw failure
             }
-            return "Nothing is planned \(when)."
+            return "Nothing is planned \(when).\(unchecked)"
         }
         let said = "\(when.prefix(1).uppercased())\(when.dropFirst()): \(meals.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))))."
-        return week.isRead ? said : "\(said) There may be more: Spoonjoy couldn't get the whole plan."
+        return week.isRead ? said + unchecked : "\(said) There may be more: Spoonjoy couldn't get the whole plan."
     }
 
     /// What came of planning a recipe. `wasWaiting` when an earlier request for it was still queued and was sent again.
