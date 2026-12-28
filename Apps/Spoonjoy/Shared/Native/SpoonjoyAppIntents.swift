@@ -2522,7 +2522,7 @@ private struct SpoonjoyIntentStateWriter {
             throw NativeIntentActionError.authRequired
         }
         await stopDeviceNotifications()
-        try await purgePrivateEntityIndexesForCurrentScope()
+        let scope = try await trustedIntentScope(from: syncStore.loadSnapshot())
         switch operation {
         case .logout, .signOutLocally:
             try await authVault.clearSession()
@@ -2535,6 +2535,8 @@ private struct SpoonjoyIntentStateWriter {
             try await authVault.clearSession()
             try await authVault.clearClientID()
         }
+        // Last: until the session is gone, a sync in the open app can index this account again.
+        try await purgePrivateEntityIndexes(scope: scope)
     }
 
     /// The server keeps sending to a device after it signs out, so stop it first, as signing out in Settings does.
@@ -2560,9 +2562,8 @@ private struct SpoonjoyIntentStateWriter {
         }
     }
 
-    private func purgePrivateEntityIndexesForCurrentScope() async throws {
+    private func purgePrivateEntityIndexes(scope: (accountID: String, environment: NativeCacheEnvironment)) async throws {
         let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
         let appSnapshot = loadScopedAppSnapshot(scope: scope)
         let cacheSnapshot = loadScopedCacheSnapshot(scope: scope)
         let accountID = scope.accountID
@@ -2669,12 +2670,14 @@ private struct SpoonjoyIntentStateWriter {
             return
         }
 #if canImport(CoreSpotlight)
-        try await SpoonjoySpotlightIndexer().delete(
-            identifiers: identifiers,
-            domainIdentifiers: domainIdentifiers,
-            accountID: accountID,
-            environment: environment
-        )
+        try await SpotlightMaintenanceQueue.shared.run {
+            try await SpoonjoySpotlightIndexer().delete(
+                identifiers: identifiers,
+                domainIdentifiers: domainIdentifiers,
+                accountID: accountID,
+                environment: environment
+            )
+        }
 #else
         _ = identifiers
         _ = domainIdentifiers
