@@ -41,6 +41,15 @@ class Store
     Array(live(platform)["included"]).find { |item| item["type"] == "builds" }&.dig("attributes", "version")
   end
 
+  # The states in which Apple keeps what both platforms share closed: sent, being reviewed, or approved but not live yet.
+  WITH_APP_REVIEW = %w[WAITING_FOR_REVIEW IN_REVIEW ACCEPTED WAITING_FOR_EXPORT_COMPLIANCE PENDING_CONTRACT PENDING_APPLE_RELEASE
+                       PENDING_DEVELOPER_RELEASE PROCESSING_FOR_APP_STORE].freeze
+
+  def with_app_review?(platform)
+    @client.get("/v1/apps/#{app_id}/appStoreVersions", "filter[platform]" => platform,
+                                                       "filter[appStoreState]" => WITH_APP_REVIEW.join(","), "limit" => 1)["data"].any?
+  end
+
   # A failed read is a warning, so it can't hold back the release that would fix the crash; the next hour asks again.
   def live_crashed(platform)
     build = live_build(platform)

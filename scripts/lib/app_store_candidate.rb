@@ -29,7 +29,8 @@ module AppStoreCandidate
   LISTING = "distribution/app-store/listing.json"
 
   # What the iPhone and the Mac share on the App Store. Only the iPhone's listing sends it: an older Mac build would
-  # otherwise put back what a newer iPhone build changed.
+  # otherwise put back what a newer iPhone build changed. While a Mac version is with App Review Apple can't take it, and
+  # the action would hold the iPhone's version, so it is left to a later one.
   SHARED = %w[categories contentRightsDeclaration ageRating].freeze
   SHARED_WORDS = %w[name subtitle privacyPolicyUrl].freeze
   # App Review details that are secrets, so they are not in the listing file.
@@ -55,7 +56,8 @@ module AppStoreCandidate
     reasons
   end
 
-  # store answers live_build(platform) with the live build's number or nil, and crash_reasons(platform, build).
+  # store answers live_build(platform) with the live build's number or nil, crash_reasons(platform, build), and
+  # with_app_review?(platform).
   # root is a whole clone that holds the testflight/ tags.
   # env holds the App Review secrets of SECRETS.
   def self.plan(platform:, store:, root:, env: ENV)
@@ -81,7 +83,8 @@ module AppStoreCandidate
       git.call("tag", "--delete", "testflight/#{short}/#{build}")
     end
     head = git.call("rev-parse", chosen ? "testflight/#{short}/#{chosen}^{commit}" : "origin/main")
-    listing = listing_at(git, head, platform, env)
+    shared = platform == "IOS" && !store.with_app_review?("MAC_OS")
+    listing = listing_at(git, head, platform, env, shared: shared)
     return Plan.new(build: nil, sha: head, whats_new: nil, listing: listing, warnings: warnings, live_sha: base) unless chosen
 
     warnings << "#{platform} build #{live}, which is live, has no record, so What's New tells every waiting tale." if live && base.nil?
@@ -90,13 +93,13 @@ module AppStoreCandidate
     Plan.new(build: chosen, sha: head, whats_new: text, warnings: warnings, live_sha: base, listing: listing)
   end
 
-  # One platform's listing at a commit, without What's New.
-  def self.listing_at(git, sha, platform, env)
+  # One platform's listing at a commit, without What's New, and with what both platforms share only if asked.
+  def self.listing_at(git, sha, platform, env, shared:)
     listing = AppStoreListing.for_platform(JSON.parse(git.call("show", "#{sha}:#{LISTING}")), platform)
-    listing = listing.except("mac", *(platform == "IOS" ? [] : SHARED))
+    listing = listing.except("mac", *(shared ? [] : SHARED))
     # The build says its own version. The action would drop What's New for a listing that names another one.
     listing["version"]&.delete("versionString")
-    listing["localizations"].each_value { |words| ["whatsNew", *(platform == "IOS" ? [] : SHARED_WORDS)].each { |name| words.delete(name) } }
+    listing["localizations"].each_value { |words| ["whatsNew", *(shared ? [] : SHARED_WORDS)].each { |name| words.delete(name) } }
     SECRETS.each { |name, key| listing["review"][name] = env[key].strip unless env[key].to_s.strip.empty? }
     listing
   end
