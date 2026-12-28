@@ -4,7 +4,7 @@ import Testing
 
 /// Households as the app's store holds them, against a `FakeHouseholdServer`.
 @MainActor
-@Suite("Households in the app's store")
+@Suite("Households in the app's store", .serialized)
 struct HouseholdStoreTests {
     nonisolated private static let now = Date(timeIntervalSince1970: 1_798_000_000)
     private static let createdAt = "2026-12-27T09:00:00.000Z"
@@ -13,13 +13,15 @@ struct HouseholdStoreTests {
         .householdAddItem(text, to: "list_home", in: "home", clientMutationID: id, createdAt: createdAt)
     }
 
-    private struct App {
+    fileprivate struct App {
         /// The app opened again on the same device.
         let reopen: @MainActor @Sendable () -> NativeLiveAppStore
         let store: NativeLiveAppStore
         let server: FakeHouseholdServer
         let vault: InMemoryTokenVault
         let syncStore: InMemoryNativeSyncStore
+        /// Where the kitchen is saved.
+        let kitchen: URL
 
         @MainActor var households: Households? { store.bootstrapState.contentState.households }
         @MainActor var items: [String]? { households?.household(id: "home")?.lists.flatMap(\.items).map(\.text) }
@@ -62,7 +64,7 @@ struct HouseholdStoreTests {
             householdTransport: readsHouseholds ? transport : nil,
             now: { now }
         )) }
-        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore)
+        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore, kitchen: directory.appendingPathComponent("cache.json"))
         try await app.signIn("chef_ari")
         await server.start("home", role: "owner", items: ["eggs"])
         try await body(app)
@@ -218,9 +220,46 @@ struct HouseholdStoreTests {
         }
     }
 
-    /// Adds milk, and changes to another server, with no connection, while the device is still saving it. Says what the
-    /// screen shows as the add ends.
-    private static func addMilkWhileChangingServer(_ app: App) async -> (added: Result<Void, any Error>, queued: Int, showsFailure: Bool) {
+    /// How the maker of a change can leave the screen while the device is still saving it.
+    enum Departure: CaseIterable, Sendable {
+        case changeOfServer, signedOut, anotherCook
+
+        @MainActor
+        fileprivate func leave(_ app: App) async throws {
+            switch self {
+            case .changeOfServer:
+                await app.store.switchEnvironment(.preview)
+            case .signedOut:
+                // Signed out from another window. The sign-in screen waits for whatever is being saved unless the saved
+                // kitchen can't be read, which shows it at once.
+                try Data("unreadable".utf8).write(to: app.kitchen)
+                try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: app.kitchen.path)
+                try await app.vault.clearSession()
+                await app.store.bootstrap()
+            case .anotherCook:
+                try await app.signIn("chef_sam")
+                await app.store.bootstrap()
+            }
+        }
+
+        @MainActor
+        fileprivate func comeBack(_ app: App) async throws {
+            switch self {
+            case .changeOfServer:
+                await app.store.switchEnvironment(.production)
+            case .signedOut, .anotherCook:
+                if self == .signedOut {
+                    try FileManager.default.removeItem(at: app.kitchen)
+                }
+                try await app.signIn("chef_ari")
+                await app.store.bootstrap()
+            }
+        }
+    }
+
+    /// Adds milk with no connection, and lets its maker leave the screen while the device is still saving it. Says what
+    /// the screen shows as the add ends.
+    private static func addMilk(_ app: App, asMakerLeavesBy departure: Departure) async throws -> (added: Result<Void, any Error>, queued: Int, showsFailure: Bool) {
         let (syncStore, store) = (app.syncStore, app.store)
         let saves = DispatchSemaphore(value: 0)
         await withCheckedContinuation { (isBusy: CheckedContinuation<Void, Never>) in
@@ -244,20 +283,24 @@ struct HouseholdStoreTests {
             guard case .syncFailed = shown else { return (added, shown.contentState.queuedMutations.count, false) }
             return (added, shown.contentState.queuedMutations.count, true)
         }
-        let leaving = Task.immediate { @MainActor in await store.switchEnvironment(.preview) }
-        saves.signal()
+        let leaving = Task.immediate { @MainActor in try await departure.leave(app) }
+        do {
+            // Whether or not they left, the save must end, or the test never would.
+            defer { saves.signal() }
+            try await DraftsBeforeFirstSyncTests.wait(for: "the maker to leave the screen") { app.households == nil }
+        }
         let result = await adding.value
-        await leaving.value
+        try await leaving.value
         return result
     }
 
-    @Test("a change to a shared list still being saved when the server changes is kept for the server it was made for")
-    func changeOfServer() async throws {
+    @Test("a change to a shared list still being saved when its maker leaves the screen is kept for them", arguments: Departure.allCases)
+    func leftWhileSaving(by departure: Departure) async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
             await app.store.waitForSync()
             await app.server.setOnline(false)
-            let ended = await Self.addMilkWhileChangingServer(app)
+            let ended = try await Self.addMilk(app, asMakerLeavesBy: departure)
             try ended.added.get()
             #expect(ended.queued == 0)
             await app.store.waitForSync()
@@ -265,22 +308,22 @@ struct HouseholdStoreTests {
             #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
 
             await app.server.setOnline(true)
-            await app.store.switchEnvironment(.production)
+            try await departure.comeBack(app)
             await app.store.waitForSync()
             #expect(await app.server.items(in: "home") == ["eggs", "milk"])
             #expect(app.items == ["eggs", "milk"])
         }
     }
 
-    @Test("a change that couldn't be saved says nothing on the next server's screen")
-    func failedSaveDuringChangeOfServer() async throws {
+    @Test("a change that couldn't be saved says nothing on the screen that follows its maker's", arguments: Departure.allCases)
+    func failedSaveWhileLeaving(by departure: Departure) async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
             await app.store.waitForSync()
             await app.server.setOnline(false)
             try await app.store.queueMutation(Self.add("cm_milk"))
             // The queue takes no second change with the same id.
-            let ended = await Self.addMilkWhileChangingServer(app)
+            let ended = try await Self.addMilk(app, asMakerLeavesBy: departure)
             #expect(throws: (any Error).self) { try ended.added.get() }
             #expect(!ended.showsFailure)
         }
