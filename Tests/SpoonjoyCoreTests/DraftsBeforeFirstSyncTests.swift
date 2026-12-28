@@ -351,6 +351,8 @@ struct DraftsBeforeFirstSyncTests {
         /// The sync file as it was each time the app cleared an account's drafts out of Spotlight, which it does while it
         /// forgets the account. Nil when it couldn't be read.
         var syncFilesWhileForgetting: [String?] = []
+        /// What the person does the next time that happens, while they are still on screen.
+        var whileForgetting: (@MainActor () async throws -> Void)?
 
         var appStateFile: URL { directory.appendingPathComponent("native-app-state.json") }
         var syncFile: URL { directory.appendingPathComponent(NativeProcessSyncStore.syncStoreFileName) }
@@ -386,6 +388,7 @@ struct DraftsBeforeFirstSyncTests {
                     // One draft leaving Spotlight names no domain. A sync that learns the account clears the whole one.
                     guard !request.domainIdentifiers.isEmpty else { return }
                     await self?.noteSyncFile()
+                    await self?.actWhileForgetting()
                     await self?.actDuringFirstSync()
                 },
                 cookSessionClient: { cookServers[Server.account(of: $0.bearerToken)]?.client(token: $0.bearerToken) ?? OffCookSessionClient() },
@@ -395,6 +398,16 @@ struct DraftsBeforeFirstSyncTests {
 
         private func noteSyncFile() {
             syncFilesWhileForgetting.append(try? String(contentsOf: syncFile, encoding: .utf8))
+        }
+
+        private func actWhileForgetting() async {
+            let action = whileForgetting
+            whileForgetting = nil
+            do {
+                try await action?()
+            } catch {
+                Issue.record(error)
+            }
         }
 
         private func actDuringFirstSync() async {

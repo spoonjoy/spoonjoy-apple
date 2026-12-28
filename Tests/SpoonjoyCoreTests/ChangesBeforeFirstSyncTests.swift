@@ -169,7 +169,7 @@ struct ChangesBeforeFirstSyncTests {
     }
 
     enum LeavingError: CaseIterable, Sendable {
-        case signedOut, cancelled, serverTrouble, signInRefused
+        case signedOut, cancelled, serverTrouble, signInRefused, offline
 
         var error: any Error {
             let api = { (status: Int) in
@@ -180,6 +180,7 @@ struct ChangesBeforeFirstSyncTests {
             case .cancelled: CancellationError()
             case .serverTrouble: api(503)
             case .signInRefused: api(401)
+            case .offline: APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
             }
         }
     }
@@ -810,13 +811,7 @@ struct ChangesBeforeFirstSyncTests {
         try await phone.signIn(as: "chef_ari")
         phone.syncFilesWhileForgetting = []
         try await Self.leave(phone) { phone in
-            if isDeleted {
-                await phone.server.answerNextDirect(with: Self.taken) {}
-                try await DirectSend.deleteAccount.send(from: phone.app)
-            } else {
-                await phone.server.fail(with: TokenRefreshError.sessionRevoked)
-                await phone.app.bootstrap()
-            }
+            try await Self.endAccount(phone, isDeleted: isDeleted)
         }
         // The app may quit at any moment, so they mustn't be saved for a while either.
         #expect(!phone.syncFilesWhileForgetting.isEmpty)
@@ -827,6 +822,126 @@ struct ChangesBeforeFirstSyncTests {
         }
         try await phone.signIn(as: "chef_ari")
         #expect(await phone.server.sent.isEmpty)
+    }
+
+    /// The person deletes their account, or it is signed out everywhere, which the next sync finds out.
+    private static func endAccount(_ phone: Phone, isDeleted: Bool) async throws {
+        if isDeleted {
+            await phone.server.answerNextDirect(with: taken) {}
+            try await DirectSend.deleteAccount.send(from: phone.app)
+        } else {
+            await phone.server.fail(with: TokenRefreshError.sessionRevoked)
+            await phone.app.bootstrap()
+        }
+    }
+
+    /// Nothing Ari made before the account ended is saved or sent, but a change made since signing in again is kept as ever.
+    private static func expectOnlyLaterChangesAreKept(_ phone: Phone) async throws {
+        let saved = try String(contentsOf: phone.syncFile, encoding: .utf8)
+        #expect(!saved.contains("cm_milk") && !saved.contains("cm_photo"))
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent.isEmpty)
+        #expect(phone.content.queuedMutations.isEmpty)
+        await phone.server.answerNextDirect(with: nil) { [weak phone] in try await phone?.signOut() }
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await DirectSend.saveRecipe.send(from: phone.app, making: milk("cm_later"))
+        }
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent == ["chef_ari: cm_later"])
+    }
+
+    @Test("a save still out when its maker's account ends isn't kept, however it ends", arguments: LeavingError.allCases, [true, false])
+    func saveStillOutGoesWithTheAccount(ending: LeavingError, isDeleted: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.answerNextDirect(with: nil) { @MainActor [weak phone] in
+            guard let phone else { return }
+            try await Self.endAccount(phone, isDeleted: isDeleted)
+            throw ending.error
+        }
+        await #expect(throws: TokenRefreshError.missingSession) { try await DirectSend.saveRecipe.send(from: phone.app) }
+        try await Self.expectOnlyLaterChangesAreKept(phone)
+    }
+
+    @Test("a save from before the account ended isn't kept once its maker has signed in again", arguments: [true, false])
+    func saveStillOutIsNotKeptForANewSignIn(isDeleted: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.answerNextDirect(with: nil) { @MainActor [weak phone] in
+            guard let phone else { return }
+            try await Self.endAccount(phone, isDeleted: isDeleted)
+            try await phone.signIn(as: "chef_ari")
+            throw LeavingError.offline.error
+        }
+        // Not an offline error: the screens would queue an offline copy.
+        await #expect(throws: TokenRefreshError.missingSession) { try await DirectSend.saveRecipe.send(from: phone.app) }
+        await phone.app.bootstrap()
+        try await Self.expectOnlyLaterChangesAreKept(phone)
+    }
+
+    @Test("a new recipe's photo isn't kept when its maker's account ends before the recipe is made", arguments: [true, false])
+    func photoGoesWithTheAccount(isDeleted: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        let photo = NativeQueuedMutation.coverUpload(
+            recipeID: "recipe_local_cm_milk",
+            image: NativeStagedMediaUpload(localStageID: "stage_soup", fileName: "cover.jpg", contentType: "image/jpeg", data: Data([1])),
+            clientMutationID: "cm_photo", activate: true, generateEditorial: false, createdAt: Self.madeAt
+        )
+        await phone.server.answerNextDirect(with: Self.taken) { @MainActor [weak phone] in
+            guard let phone else { return }
+            try await Self.endAccount(phone, isDeleted: isDeleted)
+        }
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await phone.app.executeRecipeCreateRequest(ModerationRequests.blocks(), making: [Self.milk(), photo])
+        }
+        try await Self.expectOnlyLaterChangesAreKept(phone)
+    }
+
+    @Test("a change made while the app is removing its maker's account isn't kept", arguments: [true, false], [true, false])
+    func changeMadeWhileTheAccountIsRemoved(isDeleted: Bool, endsMeanwhile: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        let plan = try Self.shoppingAdd("milk")
+        let tap = SecondChange()
+        phone.whileForgetting = { [weak phone] in
+            guard let phone else { return }
+            let sentBefore = await phone.server.sentDirectly.count
+            await phone.server.answerNextDirect(with: nil) {
+                if !endsMeanwhile { try await Waiting.wait(for: "the sign-in screen to call off the request") { false } }
+            }
+            tap.task = Task { try await phone.app.performShoppingMutation(plan) }
+            if endsMeanwhile {
+                _ = await tap.task?.result
+            } else {
+                try await Waiting.wait(for: "the shopping change to reach the server") { await phone.server.sentDirectly.count > sentBefore }
+            }
+            await #expect(throws: TokenRefreshError.missingSession) { try await phone.app.queueMutations([Self.milk()]) }
+            #expect(try !String(contentsOf: phone.syncFile, encoding: .utf8).contains("cm_milk"))
+        }
+        try await Self.endAccount(phone, isDeleted: isDeleted)
+        await #expect(throws: CancellationError.self) { try await tap.task?.value }
+        #expect(phone.app.shoppingMutationFeedback == nil)
+        try await Self.expectOnlyLaterChangesAreKept(phone)
+    }
+
+    @Test("shopping changes still waiting stay for their maker when it is someone else's account that is signed out everywhere")
+    func someoneElsesEndedAccountLeavesWaitingShoppingChanges() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        try await Self.leave(phone) { phone in
+            try await phone.signInInAnotherWindow(as: "chef_bo")
+            try await Self.endAccount(phone, isDeleted: false)
+        }
+        #expect(phone.content.authSessionState.session == nil)
+        await Self.expectNothingOfAris(on: phone)
+        try await phone.signIn(as: "chef_ari")
+        try await Self.expectMilkAndSoapMadeOnce(phone)
     }
 
     @Test("a shopping change to try again is only ever sent again as its maker", arguments: ["chef_ari", "chef_bo"])
