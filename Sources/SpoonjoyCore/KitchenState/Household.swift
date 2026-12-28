@@ -193,11 +193,6 @@ public struct Households: Codable, Equatable, Sendable {
         }
     }
 
-    /// Whether the item a change is about is on a list here.
-    func hasItem(of change: HouseholdItemChange) -> Bool {
-        household(id: change.householdID)?.lists.contains { $0.id == change.listID && $0.items.contains { $0.id == change.itemID } } == true
-    }
-
     private var itemIDs: Set<String> {
         Set(all.flatMap(\.lists).flatMap(\.items).map(\.id))
     }
