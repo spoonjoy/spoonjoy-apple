@@ -257,8 +257,8 @@ final class FeelUITests: XCTestCase {
 
     private static let coversTheTabBar: Set<String> = ["Cook mode", "Add a recipe", "Add from recipe", "Font licences"]
 
-    /// Cook mode's bar stays where it is, with the finger down and after it lifts, while its page scrolls up, turns to the
-    /// next step and turns back; and each page comes to rest where the last one was, not part way between two.
+    /// Cook mode's bar stays where it is, with the finger down and after it lifts, while its page is pulled past its top,
+    /// scrolls up, turns to the next step and turns back; and each page comes to rest where the last one was, not part way between two.
     /// scripts/check-feel.sh gives the recipe two steps.
     private func cookModeHoldsItsBar() {
         let find = { (identifier: String) in self.app.descendants(matching: .any)[identifier].firstMatch }
@@ -268,11 +268,14 @@ final class FeelUITests: XCTestCase {
             return
         }
         let before = bar.map { find($0).frame }, pageLeft = find("cook.page").frame.minX
-        for (way, from, to, step) in [("up", CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.4), "Step 1 of 2"),
+        // Pulled down, the page is out of place only while it's held, so that is what shows a finger was down; scrolled up,
+        // it stays there. The pull starts below where one closes Cook mode.
+        for (way, from, to, step) in [("down", CGVector(dx: 0.5, dy: 0.4), CGVector(dx: 0.5, dy: 0.75), "Step 1 of 2"),
+                                      ("up", CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.4), "Step 1 of 2"),
                                       ("to the next step", CGVector(dx: 0.8, dy: 0.5), CGVector(dx: 0.2, dy: 0.5), "Step 2 of 2"),
                                       ("back a step", CGVector(dx: 0.2, dy: 0.5), CGVector(dx: 0.8, dy: 0.5), "Step 1 of 2")] {
-            // The page itself moves sideways; up, it stays and its words move in it.
-            let moving = way == "up" ? "cook.step.text" : "cook.page"
+            // The page itself moves sideways; up and down, it stays and its words move in it.
+            let moving = ["up", "down"].contains(way) ? "cook.step.text" : "cook.page"
             let start = find(moving).frame
             let watch = DragWatch(app: app, moving: moving, still: bar)
             watch.during {
@@ -287,7 +290,13 @@ final class FeelUITests: XCTestCase {
                 return
             }
             let underTheFinger = watch.looks.filter { look in
-                way == "up" ? look.moving.minY < start.minY - 40 : abs(look.moving.minX - start.minX) > 40
+                look.moving.allSatisfy { now in
+                    switch way {
+                    case "up": now.minY < start.minY - 40
+                    case "down": now.minY > start.minY + 40
+                    default: abs(now.minX - start.minX) > 40
+                    }
+                }
             }
             XCTAssertFalse(underTheFinger.isEmpty,
                            "Cook mode: a drag \(way) was never seen moving the page, so whether its bar holds still was not checked")
@@ -296,8 +305,12 @@ final class FeelUITests: XCTestCase {
             }
             for (index, identifier) in bar.enumerated() {
                 let was = before[index]
-                for (when, now) in underTheFinger.map({ ("while the finger was down", $0.still[index]) })
-                    + [("after the finger lifted", find(identifier).frame)] {
+                for (when, now) in underTheFinger.map({ ("during it", $0.still[index]) })
+                    + [("once it was over", find(identifier).frame)] {
+                    guard let now else {
+                        XCTFail("Cook mode: a drag \(way) took \(identifier) off the screen")
+                        continue
+                    }
                     XCTAssertEqual(now.minX, was.minX, accuracy: 1, "Cook mode: a drag \(way) moved \(identifier) sideways \(when)")
                     XCTAssertEqual(now.minY, was.minY, accuracy: 1, "Cook mode: a drag \(way) moved \(identifier) up or down \(when)")
                 }
@@ -311,7 +324,8 @@ final class FeelUITests: XCTestCase {
     /// Reads where things are while a finger is down: XCUITest's drag keeps the main run loop turning, so a timer still
     /// fires. Ouro Feel's own drag does the same.
     @MainActor private final class DragWatch {
-        struct Look { let moving: CGRect; let still: [CGRect] }
+        /// What moves, before and after the rest was read, and the rest; nil is something that was not on screen.
+        struct Look { let moving: [CGRect]; let still: [CGRect?] }
         private(set) var looks: [Look] = []
         private let app: XCUIApplication, moving: String, still: [String]
         private var busy = false
@@ -329,14 +343,14 @@ final class FeelUITests: XCTestCase {
             timer.invalidate()
         }
 
-        /// What moves is read first, so once it has moved, the rest was read with the finger down too.
         private func look() {
             guard !busy else { return }
             busy = true
             defer { busy = false }
-            guard let moved = frame(moving) else { return }
-            let held = still.compactMap(frame)
-            if held.count == still.count { looks.append(Look(moving: moved, still: held)) }
+            guard let first = frame(moving) else { return }
+            let held = still.map { frame($0) }
+            guard let last = frame(moving) else { return }
+            looks.append(Look(moving: [first, last], still: held))
         }
 
         private func frame(_ identifier: String) -> CGRect? {
