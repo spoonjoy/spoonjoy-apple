@@ -314,8 +314,20 @@ public final class ShoppingMutationCoordinator {
 
     private struct PendingRecovery {
         let plan: ShoppingSurfaceMutationPlan
+        let generation: UInt64
         var requiresReplay: Bool
         var feedback: ShoppingMutationFeedback
+    }
+
+    /// A change as the queue would hold it, and when it was made.
+    private struct Unsent {
+        let change: NativeQueuedMutation
+        let generation: UInt64
+    }
+
+    /// What is known of a change that is off the journal while the list is read again.
+    private enum Answer {
+        case made, lost, refused
     }
 
     private struct ProductEvidence: Equatable {
@@ -346,7 +358,8 @@ public final class ShoppingMutationCoordinator {
     private var nextGeneration: UInt64 = 0
     private var scopeEpoch: UInt64 = 0
     private var drainTask: Task<Void, Never>?
-    private var pendingPersistenceBatch: [NativeQueuedMutation] = []
+    private var finishing: (entry: Entry, answer: Answer)?
+    private var pendingPersistenceBatch: [Unsent] = []
     private var pendingPersistenceIdentity: ShoppingSurfaceMutationIdentity?
     private var isSaving = false
     private var saveWaiters: [CheckedContinuation<Void, Never>] = []
@@ -415,15 +428,20 @@ public final class ShoppingMutationCoordinator {
         }
     }
 
-    /// Forgets every change still waiting, as they are one person's and someone else may be next. Whatever is still under
-    /// way must check `scopeEpoch` after each wait, so that it neither goes on nor puts anything back.
-    public func resetScope() {
+    /// Lets go of every change still waiting, as they are one person's and someone else may be next, and returns them in
+    /// the order they were made, for the caller to keep for that person. One whose answer is still out is among them: sent
+    /// again under its own ID, it is made once. Whatever is still under way must check `scopeEpoch` after each wait, so
+    /// that it neither goes on nor puts anything back.
+    @discardableResult
+    public func resetScope() -> [NativeQueuedMutation] {
+        let unsent = unsentChanges()
         scopeEpoch &+= 1
         drainTask?.cancel()
         drainTask = nil
         let cancelledEntries = entries
         entries.removeAll()
         baselineShoppingList = nil
+        finishing = nil
         pendingPersistenceBatch = []
         pendingPersistenceIdentity = nil
         // The next person's changes don't wait for a save of the last person's.
@@ -434,6 +452,34 @@ public final class ShoppingMutationCoordinator {
         isDraining = false
         recordFeedback(nil)
         cancelledEntries.forEach { $0.continuation.resume(throwing: CancellationError()) }
+        return unsent
+    }
+
+    /// Everything the server may not have, oldest first. A change it took comes along only when a waiting one names the
+    /// item it added: sent again, it says which item that is.
+    private func unsentChanges() -> [NativeQueuedMutation] {
+        var waiting = entries
+        var unsent = pendingPersistenceBatch + pendingRecoveries.filter(\.requiresReplay).compactMap { Self.unsent($0.plan, $0.generation) }
+        var made = pendingRecoveries.filter { !$0.requiresReplay }.compactMap { Self.unsent($0.plan, $0.generation) }
+        if let (entry, answer) = finishing {
+            let change = [Self.unsent(entry.plan, entry.generation)].compactMap(\.self)
+            switch answer {
+            case .made: made += change
+            case .lost: unsent += change
+            case .refused:
+                let neverAdded = availabilityCreatedItemIDs(for: entry.plan)
+                waiting.removeAll { dependsOnRejectedItem($0.plan, rejectedLocalItemIDs: neverAdded) }
+            }
+        }
+        unsent += waiting.compactMap { Self.unsent($0.plan, $0.generation) }
+        let needed = made.filter { creator in
+            unsent.contains { $0.change.referencesLocalIDs(createdBy: creator.change.clientMutationID) }
+        }
+        return (unsent + needed).sorted { $0.generation < $1.generation }.map(\.change)
+    }
+
+    private static func unsent(_ plan: ShoppingSurfaceMutationPlan, _ generation: UInt64) -> Unsent? {
+        plan.savedForLater.map { Unsent(change: $0, generation: generation) }
     }
 
     private func drain(scopeEpoch drainEpoch: UInt64) async {
@@ -490,8 +536,10 @@ public final class ShoppingMutationCoordinator {
             return
         }
         entries.removeFirst()
+        finishing = (entry, .made)
         let reconciled = try? await fetchShoppingList()
         if endedBySignOut(entry) { return }
+        finishing = nil
         if let reconciled {
             baselineShoppingList = reconciled
             settleReflectedRecoveries(in: reconciled)
@@ -499,7 +547,7 @@ public final class ShoppingMutationCoordinator {
             clearRefusal(madeSince: entry)
             entry.continuation.resume(returning: .synced)
         } else {
-            enqueueRecovery(plan, requiresReplay: false, feedback: ShoppingMutationFeedback(
+            enqueueRecovery(entry, requiresReplay: false, feedback: ShoppingMutationFeedback(
                 identity: plan.identity,
                 state: .recovering,
                 title: "Your change was saved",
@@ -528,7 +576,7 @@ public final class ShoppingMutationCoordinator {
 
     /// Saves `batch` after the changes that couldn't be saved before it. One save runs at a time, so changes are kept in
     /// the order they were made.
-    private func save(_ batch: [NativeQueuedMutation]) async throws {
+    private func save(_ batch: [Unsent]) async throws {
         let epoch = scopeEpoch
         while isSaving, epoch == scopeEpoch {
             await withCheckedContinuation { saveWaiters.append($0) }
@@ -541,7 +589,7 @@ public final class ShoppingMutationCoordinator {
             if epoch == scopeEpoch { endSaving() }
         }
         do {
-            try await persistAlreadyAppliedBatch(unsaved)
+            try await persistAlreadyAppliedBatch(unsaved.map(\.change))
             guard epoch == scopeEpoch else { throw CancellationError() }
             pendingPersistenceBatch = []
         } catch {
@@ -650,7 +698,7 @@ public final class ShoppingMutationCoordinator {
         let epoch = scopeEpoch
         let result: Result<ShoppingSurfaceMutationOutcome, Error>
         do {
-            try await save(ready.compactMap(\.plan.savedForLater))
+            try await save(ready.compactMap { Self.unsent($0.plan, $0.generation) })
             result = .success(.queuedForSync)
         } catch {
             result = .failure(ShoppingMutationCoordinatorError.unsaved)
@@ -673,8 +721,10 @@ public final class ShoppingMutationCoordinator {
         entries.removeFirst()
         // An item that is gone shouldn't come back onto the list.
         if !entries.isEmpty || ChangeFailure.isGone(error) {
+            finishing = (entry, .refused)
             let reconciled = try? await fetchShoppingList()
             if endedBySignOut(entry) { return }
+            finishing = nil
             if let reconciled { baselineShoppingList = reconciled }
         }
         refuse(entry.plan, error: error)
@@ -706,14 +756,16 @@ public final class ShoppingMutationCoordinator {
 
     private func recoverIndeterminate(_ entry: Entry, error: Error) async {
         entries.removeFirst()
+        finishing = (entry, .lost)
         let reconciled = try? await fetchShoppingList()
         if endedBySignOut(entry) { return }
+        finishing = nil
         if let reconciled {
             baselineShoppingList = reconciled
             if mutationIsReflected(entry.plan, in: reconciled) {
                 guard rebindDependentEntries(createdBy: entry.plan, in: reconciled) else {
                     enqueueRecovery(
-                        entry.plan,
+                        entry,
                         requiresReplay: false,
                         feedback: Self.unconfirmed(entry.plan, retryIntent: .reconcileOnly(entry.plan.identity))
                     )
@@ -728,7 +780,7 @@ public final class ShoppingMutationCoordinator {
             }
         }
         enqueueRecovery(
-            entry.plan,
+            entry,
             requiresReplay: true,
             feedback: Self.unconfirmed(entry.plan, retryIntent: .reconcileThenReplaySameID(entry.plan.identity))
         )
@@ -782,12 +834,13 @@ public final class ShoppingMutationCoordinator {
     }
 
     private func enqueueRecovery(
-        _ plan: ShoppingSurfaceMutationPlan,
+        _ entry: Entry,
         requiresReplay: Bool,
         feedback: ShoppingMutationFeedback
     ) {
+        let plan = entry.plan
         guard !pendingRecoveries.contains(where: { $0.plan.identity == plan.identity }) else { return }
-        pendingRecoveries.append(PendingRecovery(plan: plan, requiresReplay: requiresReplay, feedback: feedback))
+        pendingRecoveries.append(PendingRecovery(plan: plan, generation: entry.generation, requiresReplay: requiresReplay, feedback: feedback))
         publishCurrentFeedback()
     }
 
@@ -803,7 +856,7 @@ public final class ShoppingMutationCoordinator {
             state: .failed,
             title: "Couldn't save your shopping changes",
             message: "They're on this list but not saved yet. Retry before you close Spoonjoy.",
-            retryIntent: .persistAlreadyAppliedBatch(pendingPersistenceBatch.map(\.clientMutationID))
+            retryIntent: .persistAlreadyAppliedBatch(pendingPersistenceBatch.map(\.change.clientMutationID))
         )
     }
 
