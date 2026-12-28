@@ -240,7 +240,8 @@ final class FeelUITests: XCTestCase {
         let cook = app.buttons["kitchen.recipe.cook"].firstMatch
         XCTAssertTrue(cook.waitForExistence(timeout: 30), "nothing on the kitchen starts cooking")
         cook.tap()
-        XCTAssertTrue(app.buttons["cookMode.next"].firstMatch.waitForExistence(timeout: 30), "cooking didn't start")
+        // The step's own line: a recipe with one step has no Next.
+        XCTAssertTrue(app.staticTexts["cook.step.meta"].firstMatch.waitForExistence(timeout: 30), "cooking didn't start")
         save { $0.savePage("Main job 2: Cooking") }
 
         func save(_ pages: (OuroFeel) -> FeelResult) {

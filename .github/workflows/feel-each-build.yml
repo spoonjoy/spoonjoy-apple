@@ -102,7 +102,8 @@ jobs:
         for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done
 
   # The main pages, saved and compared with the last ones: length, buttons, and taps to start cooking. What grew goes in
-  # this run's summary (ourostack/ouro-ui-apple#578). It judges nothing, and never turns this run red.
+  # this run's summary (ourostack/ouro-ui-apple#578). It judges nothing, and a page
+  # that won't save doesn't fail this run. A Mac GitHub never gives it does, and the rerun script looks past that.
   pages:
     name: Pages
     needs: build
