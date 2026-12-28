@@ -25,7 +25,7 @@ struct SpoonjoyMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup(id: SpoonjoyNewWindowCommands.windowID) {
+        WindowGroup(id: SpoonjoyWindowCommands.windowID) {
             SpoonjoyMacWindowRoot()
                 .frame(minWidth: 900, minHeight: 620)
                 // A spoonjoy:// or spoonjoy.app link goes to the window already open. Without this, SwiftUI opens
@@ -37,13 +37,7 @@ struct SpoonjoyMacApp: App {
         .commands {
             SpoonjoyAddRecipeCommands()
             SpoonjoyGoBackCommands()
-            SpoonjoyNewWindowCommands()
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
-                    NotificationCenter.default.post(name: .spoonjoyOpenSettings, object: nil)
-                }
-                .keyboardShortcut(",", modifiers: .command)
-            }
+            SpoonjoyWindowCommands()
         }
     }
 }
@@ -77,19 +71,31 @@ private struct SpoonjoyAddRecipeCommands: Commands {
     }
 }
 
-/// ⇧⌘N always opens another window, on the page the app was last on. A click on the Dock icon is different: it brings
-/// back a window that is already open (`SpoonjoyMacMainWindowCoordinator`).
-private struct SpoonjoyNewWindowCommands: Commands {
+/// ⇧⌘N always opens another window, on the page of the one in front, and ⌘, turns only the one in front to Settings.
+/// A click on the Dock icon is different: it brings back a window that is already open (`SpoonjoyMacMainWindowCoordinator`).
+private struct SpoonjoyWindowCommands: Commands {
     static let windowID = "main"
 
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.spoonjoyMacWindow) private var frontWindow
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("New Window") {
+                frontWindow?.rememberPage()
                 openWindow(id: Self.windowID)
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") {
+                if let frontWindow {
+                    frontWindow.openSettings()
+                } else {
+                    NotificationCenter.default.post(name: .spoonjoyOpenSettings, object: nil)
+                }
+            }
+            .keyboardShortcut(",", modifiers: .command)
         }
     }
 }

@@ -32,6 +32,10 @@ struct SpoonjoyRootView: View {
     @State private var pageAfterSignIn = PageAfterSignIn()
     /// Holds the page this window opened until the system names the window, as for the link that launched the app.
     @State private var pageRecorder = OpenedPageRecorder()
+#if os(macOS)
+    /// This window's own last page worth reopening on, which New Window opens when this window is in front.
+    @State private var lastSavedPage = AppRoute.kitchen
+#endif
 #if os(iOS)
     /// The system's name for this window, which outlives the app being killed; nil until the window is up.
     @State private var sceneID: String?
@@ -233,7 +237,11 @@ struct SpoonjoyRootView: View {
                 applyURL(url)
             }
 #if os(macOS)
-            // The app menu's Settings… item (⌘,) opens the same Settings screen as the sidebar.
+            .focusedSceneValue(\.spoonjoyMacWindow, SpoonjoyMacWindowActions(
+                openSettings: { navigation.navigate(to: .settings) },
+                rememberPage: { rememberWindowPage(lastSavedPage) }
+            ))
+            // The app menu's Settings… item (⌘,) when no window has the focus, such as with About Spoonjoy in front.
             .onReceive(NotificationCenter.default.publisher(for: .spoonjoyOpenSettings)) { _ in
                 navigation.navigate(to: .settings)
             }
@@ -1034,6 +1042,9 @@ struct SpoonjoyRootView: View {
         guard SceneRestoration.remembers(route), !liveStore.bootstrapState.isGuest else {
             return
         }
+#if os(macOS)
+        lastSavedPage = route
+#endif
         liveStore.recordingOpenedRoute(route)
         saveWindowPage(pageRecorder.opened(route))
     }
@@ -1607,6 +1618,24 @@ private enum OAuthURLSessionSupport {
 extension Notification.Name {
     /// Posted by the Mac app menu's Settings… command.
     static let spoonjoyOpenSettings = Notification.Name("app.spoonjoy.openSettings")
+}
+
+/// What the Mac's menus ask of the window in front.
+struct SpoonjoyMacWindowActions {
+    let openSettings: @MainActor () -> Void
+    /// Makes this window's page the app's last page, which a new window opens on.
+    let rememberPage: @MainActor () -> Void
+}
+
+private struct SpoonjoyMacWindowFocusedKey: FocusedValueKey {
+    typealias Value = SpoonjoyMacWindowActions
+}
+
+extension FocusedValues {
+    var spoonjoyMacWindow: SpoonjoyMacWindowActions? {
+        get { self[SpoonjoyMacWindowFocusedKey.self] }
+        set { self[SpoonjoyMacWindowFocusedKey.self] = newValue }
+    }
 }
 #endif
 

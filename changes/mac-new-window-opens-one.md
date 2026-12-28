@@ -1,5 +1,5 @@
 ---
-testflight: Mac: New Window (⇧⌘N) opens another window even when one is already on screen.
+testflight: Mac: New Window (⇧⌘N) opens another window even when one is already on screen, and Settings (⌘,) opens only in the window in front.
 platforms: [mac]
 order: 38
 ---

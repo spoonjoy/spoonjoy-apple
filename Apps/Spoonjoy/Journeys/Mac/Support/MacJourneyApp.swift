@@ -86,23 +86,29 @@ struct JourneyApp {
 
     /// SwiftUI numbers its windows in the order they open: "main-AppWindow-1" is the one from launch.
     var launchWindow: XCUIElement {
-        app.windows.matching(Self.isLaunchWindow).firstMatch
+        window(1)
     }
 
-    /// The one New Window opened.
-    var secondWindow: XCUIElement {
-        app.windows.matching(NSCompoundPredicate(notPredicateWithSubpredicate: Self.isLaunchWindow)).firstMatch
+    /// The ones New Window opened.
+    var secondWindow: XCUIElement { window(2) }
+    var thirdWindow: XCUIElement { window(3) }
+
+    private func window(_ number: Int) -> XCUIElement {
+        app.windows.matching(NSPredicate(format: "identifier ENDSWITH %@", "AppWindow-\(number)")).firstMatch
     }
 
-    private static let isLaunchWindow = NSPredicate(format: "identifier ENDSWITH %@", "AppWindow-1")
-
-    /// Opens a second window over the first, which stays on its kitchen, and turns the second to Settings.
+    /// Opens a second window over the first, which stays on its kitchen.
     func openSecondWindow() {
         waitFor(launchWindow, timeout: Self.interactionTimeout, "The launch window is missing.")
+        XCTAssertFalse(secondWindow.exists, "A second window was open before New Window.")
         app.typeKey("n", modifierFlags: [.command, .shift])
         waitFor(secondWindow, timeout: Self.launchTimeout, "New Window opened no second window.")
         waitFor(element(JourneyID.kitchenRoot, in: secondWindow), timeout: Self.networkTimeout, "The second window does not show the kitchen.")
-        click(secondWindow.staticTexts[JourneyMacCopy.settings].firstMatch, "Settings in the second window's sidebar")
+    }
+
+    /// Opens Settings with ⌘, which must leave the window behind on its kitchen.
+    func openSettingsInSecondWindow() {
+        app.typeKey(",", modifierFlags: .command)
         waitFor(element(JourneyID.settingsSignOut, in: secondWindow), timeout: Self.launchTimeout, "The second window's Settings has no Sign Out.")
         XCTAssertTrue(element(JourneyID.kitchenRoot, in: launchWindow).exists, "Opening Settings in the second window moved the first off its kitchen.")
     }
@@ -131,5 +137,5 @@ struct JourneyApp {
 
 /// Copy only the Mac shows, for what carries no identifier.
 enum JourneyMacCopy {
-    static let settings = "Settings"
+    static let shopping = "Shopping"
 }

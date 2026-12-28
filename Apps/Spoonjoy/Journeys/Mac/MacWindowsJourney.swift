@@ -11,6 +11,7 @@ final class MacWindowsJourney: JourneyTestCase {
         journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
 
         journey.openSecondWindow()
+        journey.openSettingsInSecondWindow()
         journey.attachScreenshot(named: "mac-windows-1-both-signed-in", to: self)
         journey.signOutInSecondWindow()
 
@@ -27,6 +28,34 @@ final class MacWindowsJourney: JourneyTestCase {
 
         verifyAfterRelaunch(journey) {
             journey.waitFor(journey.element(JourneyID.passwordSignIn), timeout: JourneyApp.launchTimeout, "The app did not stay signed out after a relaunch.")
+        }
+    }
+
+    /// New Window opens on the page of the window in front, not on the last page any window turned to (#840).
+    func testNewWindowOpensOnThePageOfTheWindowInFrontJourney() throws {
+        let account = try JourneyAccounts.account(1)
+        let journey = JourneyApp.launchFresh()
+        journey.signIn(as: account.username, password: account.password)
+        journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
+
+        journey.openSecondWindow()
+        journey.click(journey.secondWindow.staticTexts[JourneyMacCopy.shopping].firstMatch, "Shopping in the second window's sidebar")
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRoot, in: journey.secondWindow).waitForNonExistence(timeout: JourneyApp.interactionTimeout),
+            "The second window did not leave its kitchen for Shopping."
+        )
+        journey.app.typeKey("`", modifierFlags: .command)
+        journey.app.typeKey("n", modifierFlags: [.command, .shift])
+        journey.waitFor(journey.thirdWindow, timeout: JourneyApp.launchTimeout, "New Window opened no third window.")
+        journey.waitFor(
+            journey.element(JourneyID.kitchenRoot, in: journey.thirdWindow),
+            timeout: JourneyApp.interactionTimeout,
+            "The third window did not open on the first window's kitchen."
+        )
+        journey.attachScreenshot(named: "mac-windows-3-front-page", to: self)
+
+        verifyAfterRelaunch(journey) {
+            journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.launchTimeout, "The app did not reopen on the page of its last window.")
         }
     }
 }
