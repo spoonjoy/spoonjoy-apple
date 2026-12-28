@@ -51,10 +51,10 @@ struct PlatformNavigationView: View {
     /// at launch or brought back by a link is simply there.
     @State private var cookOpenRequestedAt: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// At the accessibility sizes a large bar title ends in "…" ("Cookbo…"), so the bar's title goes inline and the
-    /// page's own heading, which wraps, carries the title.
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 #endif
+    /// At the accessibility sizes a large bar title ends in "…" ("Cookbo…"), so the bar's title goes inline and the
+    /// page's own heading, which wraps, carries the title. A shared list's name wraps in the sidebar at those sizes too.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var pendingCoverUploads: [String: PendingRecipeCoverUpload] = [:]
     @State private var isRetryingCoverUpload = false
     /// Add a recipe replaces the old New Recipe form: every create entry, ⌘N and `/recipes/new` open this sheet.
@@ -1451,7 +1451,7 @@ struct PlatformNavigationView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(list.name)
-                                .lineLimit(1)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                             Text(list.householdName)
                                 .font(KitchenTableTheme.uiLabel)
                                 .foregroundStyle(KitchenTableTheme.ink2)
