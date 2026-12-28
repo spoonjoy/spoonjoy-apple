@@ -550,8 +550,7 @@ public enum SettingsAccountStatus: Equatable, Sendable {
     /// The person has to sign in before Spoonjoy can sync.
     public var needsSignIn: Bool { self == .signedOut || self == .sessionEnded }
 
-    /// What "Sign out?" says will happen.
-    public static let signOutConfirmation = "Spoonjoy will sign out on this device, then open the website so you can sign out there too."
+    static let signOutConfirmation = "Spoonjoy will sign out on this device, then open the website so you can sign out there too."
 }
 
 public struct SettingsSurfaceViewModel: Sendable {
@@ -565,6 +564,11 @@ public struct SettingsSurfaceViewModel: Sendable {
     public let securityRows: [SettingsSecurityRow]
     public let partialFailureSummary: String?
     public let queuedWorkSummary: String?
+    /// Changes kept on this device for someone else, without what they say.
+    public let unclaimedChangesNotes: [String]
+    /// What "Sign out?" says will happen. Before a sync has named the account, unsent changes can only follow this
+    /// sign-in, so it says what becomes of them.
+    public let signOutConfirmation: String
     public let conflictBanner: SettingsSurfaceConflictBanner?
     public let offlineIndicator: OfflineIndicatorState
     /// Where the person changes their email: Account settings on the web.
@@ -590,9 +594,14 @@ public struct SettingsSurfaceViewModel: Sendable {
         secureHandoffRoutes: SettingsSecureHandoffRoutes,
         now: @escaping @Sendable () -> Date,
         accountNotLoaded: Bool = false,
-        sessionEnded: Bool = false
+        sessionEnded: Bool = false,
+        unclaimedChanges: NativeUnclaimedChanges = .none,
+        unnamedSession: AuthSession? = nil,
+        hasDrafts: Bool = false
     ) {
         self.data = data
+        unclaimedChangesNotes = unclaimedChanges.notes
+        signOutConfirmation = SettingsAccountStatus.signOutConfirmation + Self.unsentChangesNote(count: queuedMutations.count, hasDrafts: hasDrafts, unnamedSession: unnamedSession)
         let hasAccount = data.account != nil
         accountStatus = if sessionEnded {
             .sessionEnded
@@ -685,7 +694,8 @@ public struct SettingsSurfaceViewModel: Sendable {
     public static func signedOut(
         environment: NativeCacheEnvironment,
         offline: OfflineState,
-        secureHandoffRoutes: SettingsSecureHandoffRoutes
+        secureHandoffRoutes: SettingsSecureHandoffRoutes,
+        unclaimedChanges: NativeUnclaimedChanges = .none
     ) -> SettingsSurfaceViewModel {
         SettingsSurfaceViewModel(
             data: SettingsSurfaceData(
@@ -701,8 +711,26 @@ public struct SettingsSurfaceViewModel: Sendable {
             conflicts: [],
             connectivity: .online,
             secureHandoffRoutes: secureHandoffRoutes,
-            now: Date.init
+            now: Date.init,
+            unclaimedChanges: unclaimedChanges
         )
+    }
+
+    static func unsentChangesNote(count: Int, hasDrafts: Bool = false, unnamedSession: AuthSession?) -> String {
+        guard let unnamedSession else {
+            return ""
+        }
+        let canReturn = AuthSession.canSignInAgain(asOwner: unnamedSession.unnamedQueueOwner)
+        var note = ""
+        if count > 0 {
+            note = " \(count) \(count == 1 ? "change hasn't" : "changes haven't") been sent yet." + (canReturn
+                ? " Sign in the same way again to send \(count == 1 ? "it" : "them")."
+                : " Once you sign out, Spoonjoy can't send \(count == 1 ? "it" : "them").")
+        }
+        if hasDrafts, !canReturn {
+            note += " Once you sign out, you can't open your drafts again."
+        }
+        return note
     }
 
     private static func accountMutations(_ mutations: [NativeQueuedMutation]) -> [NativeQueuedMutation] {

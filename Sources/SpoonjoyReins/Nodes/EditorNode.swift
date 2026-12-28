@@ -268,7 +268,7 @@ extension SpoonjoyReinsShell {
                     queuedMutations: content.queuedMutations,
                     queueMutation: { try await self.store.queueMutation($0) },
                     queueMutations: { try await self.store.queueMutations($0, drainImmediately: $1) },
-                    execute: { try await self.store.executeRecipeEditorRequest($0) }
+                    execute: { try await self.store.executeRecipeEditorRequest($0, making: plan.offlineFallbackMutation) }
                 )
             }
             if let route = submission.successRoute {

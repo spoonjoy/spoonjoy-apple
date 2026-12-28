@@ -1412,9 +1412,9 @@ struct NativeLiveStoreTests {
             let liveStore = Self.liveStore(directory: directory, vault: vault, syncStore: syncStore, transport: transport)
 
             // The new session is signed in, but until its first sync names the account an edit made now is queued
-            // with the environment and no account.
+            // under that sign-in.
             let meanwhile = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_resign", clientMutationID: "cm_meanwhile", title: "Meanwhile", description: nil, servings: nil, createdAt: Self.isoString(Self.now))
-            _ = try await syncStore.appendMutations([meanwhile], accountID: nil, environment: .production)
+            _ = try await syncStore.appendMutations([meanwhile], accountID: try #require(try await vault.loadSession()).savedWorkOwner, environment: .production)
             #expect(try await syncStore.loadQueue().mutations == [waiting])
 
             await liveStore.bootstrap()
@@ -7313,7 +7313,7 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
         try transform(.empty)
     }
 
-    func queuedClientMutationIDs() throws -> Set<String> {
+    func queuedClientMutationIDs(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> Set<String> {
         []
     }
 }

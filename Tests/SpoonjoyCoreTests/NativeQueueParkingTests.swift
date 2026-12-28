@@ -31,6 +31,9 @@ struct NativeQueueParkingTests {
         #expect(try await store.loadQueue().mutations.isEmpty)
     }
 
+    /// What a sign-in's edits are filed under until a sync names its account.
+    private static let signIn = "unbound:password-ari"
+
     @Test("an edit made before the account is known keeps the stored queue and cache, then goes to the account the sync confirms")
     func editBeforeAccountIsKnownJoinsConfirmedAccount() async throws {
         let waiting = Self.edit("cm_waiting_milk")
@@ -45,16 +48,17 @@ struct NativeQueueParkingTests {
 
         let early = Self.edit("cm_early_eggs")
         let dropped = Self.edit("cm_early_dropped")
-        let queued = try await store.appendMutations([early, dropped], accountID: nil, environment: .production)
-        let afterRemove = try await store.removeMutations(clientMutationIDs: ["cm_early_dropped"], accountID: nil, environment: .production)
+        let queued = try await store.appendMutations([early, dropped], accountID: Self.signIn, environment: .production)
+        let afterRemove = try await store.removeMutations(clientMutationIDs: ["cm_early_dropped"], accountID: Self.signIn, environment: .production)
 
         #expect(queued.mutations.map(\.clientMutationID) == ["cm_early_eggs", "cm_early_dropped"])
         #expect(afterRemove.mutations.map(\.clientMutationID) == ["cm_early_eggs"])
         let snapshot = await store.loadSnapshot()
         #expect(snapshot.queue.mutations.map(\.clientMutationID) == ["cm_waiting_milk"])
         #expect(snapshot.cachedRecords == [cached])
-        #expect(snapshot.queue(accountID: nil, environment: .production).mutations.map(\.clientMutationID) == ["cm_early_eggs"])
-        #expect(snapshot.queue(accountID: nil, environment: .preview).mutations.isEmpty)
+        #expect(snapshot.queue(accountID: Self.signIn, environment: .production).mutations.map(\.clientMutationID) == ["cm_early_eggs"])
+        #expect(snapshot.queue(accountID: "unbound:password-someone-else", environment: .production).mutations.isEmpty)
+        #expect(snapshot.queue(accountID: Self.signIn, environment: .preview).mutations.isEmpty)
         #expect(snapshot.queue(accountID: "chef_someone_else", environment: .production).mutations.isEmpty)
 
         let transport = AccountSyncTransport(accountID: "chef_ari")
@@ -62,7 +66,7 @@ struct NativeQueueParkingTests {
         _ = try await engine.bootstrapAndDrain(
             configuration: Self.configuration,
             trigger: .launch,
-            scope: NativeSyncExecutionScope(expectedAccountID: nil, environment: .production)
+            scope: NativeSyncExecutionScope(expectedAccountID: nil, environment: .production, unnamedOwner: Self.signIn)
         )
 
         #expect(await transport.sentClientMutationIDs() == ["cm_waiting_milk", "cm_early_eggs"])
@@ -80,18 +84,18 @@ struct NativeQueueParkingTests {
                 fileURL: fileURL,
                 fallback: NativeSyncSnapshot(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: try NativeMutationQueue(mutations: [waiting]))
             )
-            let queued = try await store.appendMutations([Self.edit("cm_early_eggs")], accountID: nil, environment: .production)
+            let queued = try await store.appendMutations([Self.edit("cm_early_eggs")], accountID: Self.signIn, environment: .production)
             #expect(queued.mutations.map(\.clientMutationID) == ["cm_early_eggs"])
             #expect(try await store.loadQueue().mutations == [waiting])
 
             let reopened = try FileBackedNativeSyncStore(fileURL: fileURL)
-            #expect(try await reopened.loadSnapshot().queue(accountID: nil, environment: .production).mutations.map(\.clientMutationID) == ["cm_early_eggs"])
+            #expect(try await reopened.loadSnapshot().queue(accountID: Self.signIn, environment: .production).mutations.map(\.clientMutationID) == ["cm_early_eggs"])
 
             let transport = AccountSyncTransport(accountID: "chef_ari")
             _ = try await NativeSyncEngine(store: reopened, transport: transport, clock: { Self.now }).bootstrapAndDrain(
                 configuration: Self.configuration,
                 trigger: .launch,
-                scope: NativeSyncExecutionScope(expectedAccountID: nil, environment: .production)
+                scope: NativeSyncExecutionScope(expectedAccountID: nil, environment: .production, unnamedOwner: Self.signIn)
             )
             #expect(await transport.sentClientMutationIDs() == ["cm_waiting_milk", "cm_early_eggs"])
             #expect(try await reopened.loadSnapshot().parkedQueues.isEmpty)
