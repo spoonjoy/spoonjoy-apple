@@ -78,6 +78,9 @@ struct SignedOutSetupView: View {
             await restoreState()
             await writeCapturePendingProofIfNeeded()
         }
+        .task(id: server) {
+            await SpoonjoyAppProof.forServer(SpoonjoyAppServer.configuration().baseURL).prepare()
+        }
         .onDisappear {
             // A start still waiting on its request must not open a sheet for a window that has gone.
             browserSignIn?.cancelStart()
