@@ -598,7 +598,7 @@ public final class ShoppingMutationCoordinator {
         if hadLaterEntries {
             let reconciled = try? await fetchShoppingList()
             guard entry.scopeEpoch == scopeEpoch else { return entry.continuation.resume(throwing: error) }
-            baselineShoppingList = reconciled ?? baselineShoppingList
+            if let reconciled { baselineShoppingList = reconciled }
         }
         let rejectedLocalItemIDs = availabilityCreatedItemIDs(for: entry.plan)
         let dependentEntries = entries.filter { dependsOnRejectedItem($0.plan, rejectedLocalItemIDs: rejectedLocalItemIDs) }
