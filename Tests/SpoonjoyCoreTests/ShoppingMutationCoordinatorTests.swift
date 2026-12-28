@@ -2301,6 +2301,266 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
+    @Test("an add still being sent at its deadline is saved under the same id and synced")
+    func slowAddIsSavedAtItsDeadline() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var savedIDs: [String] = []
+        var syncRequests = 0
+        let gate = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
+            executeRemote: { _ in try await gate.wait() },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 },
+            requestSync: { syncRequests += 1 },
+            sleep: deadline.sleep
+        )
+        let add = Task { [plan = try addMint(to: visible, id: "cm_slow_add")] in try await coordinator.submit(plan) }
+        await gate.waitUntilEntered(count: 1)
+
+        await deadline.pass()
+
+        #expect(try await add.value == .queuedForSync)
+        #expect(savedIDs == ["cm_slow_add"])
+        #expect(syncRequests == 1)
+        #expect(visible.item(id: "item_local_cm_slow_add")?.name == "mint")
+
+        await gate.resumeNext()
+        await Task.yield()
+        #expect(savedIDs == ["cm_slow_add"])
+        #expect(visible.item(id: "item_local_cm_slow_add")?.name == "mint")
+    }
+
+    @MainActor
+    @Test("an add waiting behind a slow change is saved with it, in order")
+    func addBehindSlowChangeIsSavedWithIt() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var savedIDs: [String] = []
+        let gate = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
+            executeRemote: { _ in try await gate.wait() },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 },
+            sleep: deadline.sleep
+        )
+        let check = Task { [plan = try checkLemons(in: visible, id: "cm_slow_check")] in try await coordinator.submit(plan) }
+        await gate.waitUntilEntered(count: 1)
+        let add = Task { [plan = try addMint(to: visible, id: "cm_waiting_add")] in try await coordinator.submit(plan) }
+
+        await deadline.pass()
+
+        #expect(try await add.value == .queuedForSync)
+        #expect(try await check.value == .queuedForSync)
+        #expect(savedIDs == ["cm_slow_check", "cm_waiting_add"])
+        #expect(visible.item(id: "item_lemons")?.checked == true)
+        #expect(visible.item(id: "item_local_cm_waiting_add")?.name == "mint")
+        await gate.resumeNext()
+    }
+
+    @MainActor
+    @Test("an add the server took answers at its deadline while the list is still being read")
+    func sentAddAnswersWhileListIsRead() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var savedIDs: [String] = []
+        let gate = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
+            executeRemote: { _ in },
+            fetchShoppingList: {
+                try await gate.wait()
+                return baseline
+            },
+            recordShoppingList: { visible = $0 },
+            sleep: deadline.sleep
+        )
+        let add = Task { [plan = try addMint(to: visible, id: "cm_sent_add")] in try await coordinator.submit(plan) }
+        await gate.waitUntilEntered(count: 1)
+
+        await deadline.pass()
+        #expect(try await add.value == .synced)
+
+        // The read goes on, and the list still ends up as the server has it.
+        await gate.resumeNext()
+        while visible != baseline { await Task.yield() }
+        #expect(savedIDs.isEmpty)
+    }
+
+    @MainActor
+    @Test("an add waiting for an earlier change's read is saved at its deadline")
+    func addBehindSlowReadIsSaved() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var savedIDs: [String] = []
+        let gate = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
+            executeRemote: { _ in },
+            fetchShoppingList: {
+                try await gate.wait()
+                return baseline
+            },
+            recordShoppingList: { visible = $0 },
+            sleep: deadline.sleep
+        )
+        let check = Task { [plan = try checkLemons(in: visible, id: "cm_sent_check")] in try await coordinator.submit(plan) }
+        await gate.waitUntilEntered(count: 1)
+        let add = Task { [plan = try addMint(to: visible, id: "cm_unsent_add")] in try await coordinator.submit(plan) }
+
+        await deadline.pass()
+
+        #expect(try await add.value == .queuedForSync)
+        #expect(try await check.value == .recovering)
+        #expect(savedIDs == ["cm_unsent_add"])
+        await gate.resumeNext()
+    }
+
+    @MainActor
+    @Test("a late add leaves behind a change whose item has no server id yet")
+    func lateAddLeavesChangeAwaitingItsItem() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var savedIDs: [String] = []
+        let deadline = ShoppingAddTestDeadline()
+        let lost = APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
+            executeRemote: { _ in throw lost },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 },
+            sleep: deadline.sleep
+        )
+        #expect(try await coordinator.submit(addMint(to: visible, id: "cm_lost_add")) == .recovering)
+        await deadline.pass()
+
+        let check = Task { [plan = try viewModel(visible).plan(.setItemChecked(
+            itemID: "item_local_cm_lost_add",
+            checked: true,
+            clientMutationID: "cm_parked_check"
+        ))] in try await coordinator.submit(plan) }
+        await Task.yield()
+        let add = Task { [plan = try addItem("basil", to: visible, id: "cm_late_add")] in try await coordinator.submit(plan) }
+
+        await deadline.pass()
+
+        #expect(try await add.value == .queuedForSync)
+        #expect(savedIDs == ["cm_late_add"])
+        coordinator.resetScope()
+        await #expect(throws: CancellationError.self) { try await check.value }
+    }
+
+    @MainActor
+    @Test("an add that failed answers at its deadline while the list is still being read", arguments: [true, false])
+    func failedAddAnswersWhileListIsRead(refused: Bool) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        let sends = ShoppingMutationTestGate(firstResult: .failure(refused
+            ? ShoppingMutationCoordinatorTestError.rejected
+            : APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)))
+        let reads = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in try await sends.wait() },
+            fetchShoppingList: {
+                try await reads.wait()
+                return baseline
+            },
+            recordShoppingList: { visible = $0 },
+            sleep: deadline.sleep
+        )
+        let add = Task { [plan = try addMint(to: visible, id: "cm_failed_add")] in try await coordinator.submit(plan) }
+        await sends.waitUntilEntered(count: 1)
+        let check = Task { [plan = try checkLemons(in: visible, id: "cm_later_check")] in try await coordinator.submit(plan) }
+        await Task.yield()
+        await sends.resumeNext()
+        await reads.waitUntilEntered(count: 1)
+
+        await deadline.pass()
+
+        if refused {
+            await #expect(throws: ShoppingMutationCoordinatorTestError.rejected) { try await add.value }
+        } else {
+            #expect(try await add.value == .recovering)
+        }
+        coordinator.resetScope()
+        await #expect(throws: CancellationError.self) { try await check.value }
+        await reads.resumeNext()
+    }
+
+    @MainActor
+    @Test("signing out while a late add is being saved shows nothing of it in the next account")
+    func scopeResetWhileSaving() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        let sends = ShoppingMutationTestGate()
+        let saves = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in try await saves.wait() },
+            executeRemote: { _ in try await sends.wait() },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 },
+            sleep: deadline.sleep
+        )
+        let add = Task { [plan = try addMint(to: visible, id: "cm_signed_out_add")] in try await coordinator.submit(plan) }
+        await sends.waitUntilEntered(count: 1)
+        await deadline.pass()
+        await saves.waitUntilEntered(count: 1)
+
+        coordinator.resetScope()
+        visible = baseline
+        await saves.resumeNext()
+
+        await #expect(throws: CancellationError.self) { try await add.value }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(visible == baseline)
+        await sends.resumeNext()
+    }
+
+    @MainActor
+    @Test("a change sent now and its queued copy have the same body, so the server takes a repeat as the same change")
+    func liveAndQueuedBodiesMatch() throws {
+        let list = try ShoppingListState.decodeFromBundle()
+        let actions: [ShoppingSurfaceAction] = [
+            .addItem(name: "mint", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_body"),
+            .addItem(name: "mint", quantity: 2, unit: "bunch", categoryKey: "produce", iconKey: "leaf", clientMutationID: "cm_body"),
+            .setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_body")
+        ]
+        let configuration = APIClientConfiguration(baseURL: APIClientConfiguration.spoonjoyProduction.baseURL, bearerToken: "sj_token")
+        for action in actions {
+            let plan = try viewModel(list).plan(action)
+            let live = try #require(plan.remoteRequestBuilder).urlRequest(configuration: configuration)
+            let queued = try #require(plan.offlineFallbackMutation).requestBuilder().urlRequest(configuration: configuration)
+            #expect(live.method == queued.method)
+            #expect(live.url == queued.url)
+            #expect(try JSONDecoder().decode(JSONValue.self, from: #require(live.body)) == JSONDecoder().decode(JSONValue.self, from: #require(queued.body)))
+        }
+    }
+
+    @MainActor
+    private func addItem(_ name: String, to list: ShoppingListState, id: String) throws -> ShoppingSurfaceMutationPlan {
+        try viewModel(list).plan(.addItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: id))
+    }
+
+    @MainActor
+    private func checkLemons(in list: ShoppingListState, id: String) throws -> ShoppingSurfaceMutationPlan {
+        try viewModel(list).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: id))
+    }
+
+    @MainActor
+    private func addMint(to list: ShoppingListState, id: String) throws -> ShoppingSurfaceMutationPlan {
+        try addItem("mint", to: list, id: id)
+    }
+
+    @MainActor
     private func viewModel(_ shoppingList: ShoppingListState) -> ShoppingSurfaceViewModel {
         ShoppingSurfaceViewModel(
             shoppingList: shoppingList,
@@ -2316,6 +2576,21 @@ private enum ShoppingMutationCoordinatorTestError: Error {
     case rejected
     case readFailed
     case persistenceFailed
+}
+
+/// An add's time limit that passes when a test says so.
+@MainActor
+private final class ShoppingAddTestDeadline {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func sleep(_: Duration) async {
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func pass() async {
+        while waiting.isEmpty { await Task.yield() }
+        waiting.removeFirst().resume()
+    }
 }
 
 private actor ShoppingMutationTestGate {
