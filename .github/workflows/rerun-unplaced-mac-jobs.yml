@@ -14,7 +14,12 @@ name: Rerun unplaced macOS jobs
 # commit or a live queue entry with a required job that has waited over 45 minutes for Ari's Mac, which may be offline. The schedule is only a fallback: GitHub
 # starts it 1 to 6 times a day, not every 10 minutes (#562). It also cancels a Native run whose pull request is closed
 # or has a newer commit, which nothing else does for a conflicted pull request.
+#
+# A merge-queue run also starts a sweep 21 minutes later: if GitHub still hasn't placed one of its
+# Mac jobs and Ari's Mac is idle, its pull request goes back in the queue and picks a Mac again. Nothing else runs while
+# the queue stands still: on 2026-12-27 #747's run waited over two hours, and 43 minutes went by without a sweep (#739).
 on:
+  merge_group:
   workflow_run:
     workflows: [Native, TestFlight, Feel of each build]
     types: [completed]
@@ -55,7 +60,25 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: ruby scripts/rerun-unplaced-mac-jobs.rb
 
+  # The queue's next run ends this wait. The sweep is a run of its own on main so that nothing ends it too: stopping a
+  # stuck run starts the next one, and orphan-runs.yml, before the stopped one's pull request is back in the queue.
+  queue-wait:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: rerun-unplaced-mac-jobs-queue-wait
+      cancel-in-progress: true
+    steps:
+      - name: Give GitHub 21 minutes to place the queue run's Mac jobs
+        run: sleep 1260
+      - name: Start the sweep
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run rerun-unplaced-mac-jobs.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   sweep:
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -78,4 +101,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           QUEUE_TOKEN: ${{ steps.app-token.outputs.token }}
+          SPOONJOY_LOCAL_MAC: ${{ vars.SPOONJOY_LOCAL_MAC }}
         run: ruby scripts/rerun-unplaced-mac-jobs.rb --sweep
