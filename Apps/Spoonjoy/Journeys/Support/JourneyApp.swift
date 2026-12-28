@@ -353,11 +353,16 @@ final class JourneyApp {
         scope.tap()
     }
 
-    /// Taps the navigation bar's back button and waits for the page above to go away.
+    /// Taps the back button. A closed iPhone Duo has it in a toolbar down the side, with no navigation bar.
     func goBack(file: StaticString = #filePath, line: UInt = #line) {
-        let back = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertTrue(back.waitForExistence(timeout: Self.interactionTimeout), "There is no back button. Screen: \(screen)", file: file, line: line)
-        back.tap()
+        let inBar = app.navigationBars.buttons.element(boundBy: 0)
+        let named = app.buttons["BackButton"].firstMatch
+        let appeared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in named.exists || inBar.exists }, object: nil)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [appeared], timeout: Self.interactionTimeout), .completed,
+            "There is no back button. Screen: \(screen)", file: file, line: line
+        )
+        (named.exists ? named : inBar).tap()
     }
 
     /// Taps a stepper's plus button once. SwiftUI names the button after the stepper: "<id>-Increment".
