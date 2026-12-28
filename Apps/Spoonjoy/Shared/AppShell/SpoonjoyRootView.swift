@@ -686,7 +686,7 @@ struct SpoonjoyRootView: View {
             performShoppingMutation: { plan in
                 try await liveStore.performShoppingMutation(plan)
             },
-            refreshHouseholds: { try await liveStore.refreshHouseholds() },
+            refreshSharedLists: { try await liveStore.refreshSharedLists() },
             shoppingMutationFeedback: liveStore.shoppingMutationFeedback,
             retryShoppingMutationRecovery: liveStore.retryShoppingMutationRecovery,
             performSettingsSessionOperation: { operation in
