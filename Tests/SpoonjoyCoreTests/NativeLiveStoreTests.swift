@@ -5451,9 +5451,8 @@ struct NativeLiveStoreTests {
             #expect(queueContent.offlineIndicatorState.display == .syncFailure(errorID: "queue", retryAfter: nil))
 
             let signedInVault = try await Self.signedInVault(accountID: "chef_ari")
-            // Launch: 1 is the cached-kitchen head start, 2 the sync's own read, 3 the offline restore. Switching
-            // environments: 4 the sync's read, 5 the offline restore. Every restore fails; the sync reads succeed.
-            let flakyRestoreSyncStore = FlakyRestoreNativeSyncStore(failingLoadSnapshotCalls: [1, 3, 5])
+            // Every restore fails: the head start at launch, and the one after each sync finds no connection.
+            let flakyRestoreSyncStore = FlakyRestoreNativeSyncStore()
             let configuration = APIClientConfiguration.spoonjoyProduction
             let offlineError = APITransportError(
                 kind: .offline,
@@ -5464,10 +5463,7 @@ struct NativeLiveStoreTests {
             )
             let engine = NativeSyncEngine(
                 store: flakyRestoreSyncStore,
-                transport: ScriptedLiveStoreSyncTransport(bootstraps: [
-                    .failure(offlineError),
-                    .failure(offlineError)
-                ]),
+                transport: OfflineBeforeRestoreSyncTransport(store: flakyRestoreSyncStore, error: offlineError),
                 clock: { Self.now }
             )
             let offlineFallbackStore = NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
@@ -7137,11 +7133,10 @@ private actor ScriptedLiveStoreSyncTransport: NativeSyncTransport {
 }
 
 private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
-    private let failingLoadSnapshotCalls: Set<Int>
-    private var loadSnapshotCallCount = 0
+    private var failsNextRead = true
 
-    init(failingLoadSnapshotCalls: Set<Int>) {
-        self.failingLoadSnapshotCalls = failingLoadSnapshotCalls
+    func failNextRead() {
+        failsNextRead = true
     }
 
     func loadQueue() throws -> NativeMutationQueue {
@@ -7179,8 +7174,8 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
     }
 
     func loadSnapshot() throws -> NativeSyncSnapshot {
-        loadSnapshotCallCount += 1
-        if failingLoadSnapshotCalls.contains(loadSnapshotCallCount) {
+        if failsNextRead {
+            failsNextRead = false
             throw NativeSyncStoreError.unavailable("restore unavailable")
         }
         return .empty
@@ -7196,6 +7191,20 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
 
     func queuedClientMutationIDs(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> Set<String> {
         []
+    }
+}
+
+private struct OfflineBeforeRestoreSyncTransport: NativeSyncTransport {
+    let store: FlakyRestoreNativeSyncStore
+    let error: APITransportError
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        await store.failNextRead()
+        throw error
+    }
+
+    func send(_: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        throw error
     }
 }
 
