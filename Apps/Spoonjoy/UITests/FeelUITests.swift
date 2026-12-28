@@ -257,12 +257,13 @@ final class FeelUITests: XCTestCase {
 
     private static let coversTheTabBar: Set<String> = ["Cook mode", "Add a recipe", "Add from recipe", "Font licences"]
 
-    /// Cook mode's bar stays where it is while its page scrolls up, turns to the next step and turns back, and each page
-    /// comes to rest where the last one was, not part way between two. scripts/check-feel.sh gives the recipe two steps.
+    /// Cook mode's bar stays where it is, with the finger down and after it lifts, while its page scrolls up, turns to the
+    /// next step and turns back; and each page comes to rest where the last one was, not part way between two.
+    /// scripts/check-feel.sh gives the recipe two steps.
     private func cookModeHoldsItsBar() {
         let find = { (identifier: String) in self.app.descendants(matching: .any)[identifier].firstMatch }
         let bar = ["cook.close", "cook.segments", "cook.more"]
-        for identifier in bar + ["cook.page"] where !find(identifier).exists {
+        for identifier in bar + ["cook.page", "cook.step.text"] where !find(identifier).exists {
             XCTFail("Cook mode: \(identifier) was not on screen, so whether it holds still was not checked")
             return
         }
@@ -270,23 +271,77 @@ final class FeelUITests: XCTestCase {
         for (way, from, to, step) in [("up", CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.4), "Step 1 of 2"),
                                       ("to the next step", CGVector(dx: 0.8, dy: 0.5), CGVector(dx: 0.2, dy: 0.5), "Step 2 of 2"),
                                       ("back a step", CGVector(dx: 0.2, dy: 0.5), CGVector(dx: 0.8, dy: 0.5), "Step 1 of 2")] {
-            app.coordinate(withNormalizedOffset: from)
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to))
+            // The page itself moves sideways; up, it stays and its words move in it.
+            let moving = way == "up" ? "cook.step.text" : "cook.page"
+            let start = find(moving).frame
+            let watch = DragWatch(app: app, moving: moving, still: bar)
+            watch.during {
+                app.coordinate(withNormalizedOffset: from)
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to),
+                           withVelocity: .slow, thenHoldForDuration: 1.5)
+            }
             Thread.sleep(forTimeInterval: 1.5)
             guard find("cook.segments").exists, find("cook.segments").label == step, find("cook.page").exists else {
                 Self.keepScreenshot(app, named: "Cook mode after a drag \(way)")
                 XCTFail("Cook mode: after a drag \(way) it was not on \(step), so whether it holds still was not checked")
                 return
             }
-            for (identifier, was) in zip(bar, before) {
-                let now = find(identifier).frame
-                XCTAssertEqual(now.minX, was.minX, accuracy: 1, "Cook mode: a drag \(way) moved \(identifier) sideways")
-                XCTAssertEqual(now.minY, was.minY, accuracy: 1, "Cook mode: a drag \(way) moved \(identifier) up or down")
+            let underTheFinger = watch.looks.filter { look in
+                way == "up" ? look.moving.minY < start.minY - 40 : abs(look.moving.minX - start.minX) > 40
+            }
+            XCTAssertFalse(underTheFinger.isEmpty,
+                           "Cook mode: a drag \(way) was never seen moving the page, so whether its bar holds still was not checked")
+            if way == "up" {
+                XCTAssertLessThan(find(moving).frame.minY, start.minY - 40, "Cook mode: a drag up did not scroll its page")
+            }
+            for (index, identifier) in bar.enumerated() {
+                let was = before[index]
+                for (when, now) in underTheFinger.map({ ("while the finger was down", $0.still[index]) })
+                    + [("after the finger lifted", find(identifier).frame)] {
+                    XCTAssertEqual(now.minX, was.minX, accuracy: 1, "Cook mode: a drag \(way) moved \(identifier) sideways \(when)")
+                    XCTAssertEqual(now.minY, was.minY, accuracy: 1, "Cook mode: a drag \(way) moved \(identifier) up or down \(when)")
+                }
             }
             XCTAssertEqual(find("cook.page").frame.minX, pageLeft, accuracy: 1,
                            "Cook mode: after a drag \(way) its page rests to one side")
         }
         Self.keepScreenshot(app, named: "Cook mode after its drags")
+    }
+
+    /// Reads where things are while a finger is down: XCUITest's drag keeps the main run loop turning, so a timer still
+    /// fires. Ouro Feel's own drag does the same.
+    @MainActor private final class DragWatch {
+        struct Look { let moving: CGRect; let still: [CGRect] }
+        private(set) var looks: [Look] = []
+        private let app: XCUIApplication, moving: String, still: [String]
+        private var busy = false
+
+        init(app: XCUIApplication, moving: String, still: [String]) {
+            (self.app, self.moving, self.still) = (app, moving, still)
+        }
+
+        func during(_ drag: () -> Void) {
+            let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
+                MainActor.assumeIsolated { self.look() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            drag()
+            timer.invalidate()
+        }
+
+        /// What moves is read first, so once it has moved, the rest was read with the finger down too.
+        private func look() {
+            guard !busy else { return }
+            busy = true
+            defer { busy = false }
+            guard let moved = frame(moving) else { return }
+            let held = still.compactMap(frame)
+            if held.count == still.count { looks.append(Look(moving: moved, still: held)) }
+        }
+
+        private func frame(_ identifier: String) -> CGRect? {
+            (try? app.descendants(matching: .any)[identifier].firstMatch.snapshot())?.frame
+        }
     }
 
     /// Account and settings is longer than the 15 swipes Ouro Feel gives a page, so this swipes until a swipe no
