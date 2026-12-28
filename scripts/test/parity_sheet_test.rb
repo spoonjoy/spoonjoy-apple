@@ -9,7 +9,7 @@ require_relative "../lib/parity_sheet"
 class ParitySheetTest < Minitest::Test
   def test_canonical_keys_cover_every_screen_device_and_scheme
     keys = ParitySheet.canonical_keys
-    assert_equal 20 * 5 * 2 + 3 * 2, keys.size
+    assert_equal 23 * 5 * 2 + 3 * 2, keys.size
     # Every tab's page is a screen: Recipes and Plan as well as Kitchen, Cookbooks and Shopping.
     assert_includes keys, "recipes-iphone-light"
     assert_includes keys, "plan-duo-open-dark"
@@ -19,6 +19,9 @@ class ParitySheetTest < Minitest::Test
     # And screens both apps have that the capture doesn't shoot in the app yet.
     assert_includes keys, "recipe-edit-iphone-light"
     assert_includes keys, "settings-duo-open-dark"
+    assert_includes keys, "everyone-recipes-desktop-light"
+    assert_includes keys, "saved-recipes-iphone-dark"
+    assert_includes keys, "chefs-ipad-landscape-light"
     # The cook journey's screens are on the iPhone only.
     assert_includes keys, "cook-checked-iphone-dark"
     refute_includes keys, "cook-next-ipad-light"
@@ -196,6 +199,35 @@ class ParitySheetTest < Minitest::Test
     # Once ParityJourneys shoots one, the debt is paid and the sheet says to remove it.
     closed = ParitySheet.pairs(web: { "settings-iphone-light" => "/w/s.png" }, native: { "settings-iphone-light" => "/n/s.png" })
     assert(ParitySheet.strict_failures(closed).any? { |failure| failure.start_with?("settings-iphone-light: has a native shot, but GAPS still lists it") })
+  end
+
+  def test_the_desktop_bars_other_pages_the_app_has_but_doesnt_shoot_are_capture_debt
+    pair = ->(screen, device) { ParitySheet::Pair.new(screen, device, "light", "/w.png", nil) }
+    assert_equal :capture, ParitySheet.classify(pair.call("everyone-recipes", "desktop"))
+    assert_equal :capture, ParitySheet.classify(pair.call("saved-recipes", "duo-open"))
+    assert_equal :capture, ParitySheet.classify(pair.call("chefs", "ipad-landscape"))
+    assert_equal "native: ParityJourneys doesn't open Everyone's recipes yet", ParitySheet.gap_label("native", "everyone-recipes", "iphone")
+    assert_equal "native: ParityJourneys doesn't open Saved yet", ParitySheet.gap_label("native", "saved-recipes", "ipad")
+    assert_equal "native: ParityJourneys doesn't open Chefs yet", ParitySheet.gap_label("native", "chefs", "desktop")
+    # Their shots stay apart from the chef page's and the Recipes tab's.
+    assert_equal ["chefs-iphone-light", :plain], ParitySheet.shot_key("parity-chefs-iphone-light.png")
+    assert_equal ["chef-iphone-light", :plain], ParitySheet.shot_key("parity-chef-iphone-light.png")
+    assert_equal ["saved-recipes-ipad-landscape-dark", :plain], ParitySheet.shot_key("parity-saved-recipes-ipad-landscape-dark.png")
+    assert_equal ["recipes-ipad-landscape-dark", :plain], ParitySheet.shot_key("parity-recipes-ipad-landscape-dark.png")
+  end
+
+  # shot_key drops a shot for a screen SCREENS doesn't list, so a page the web starts shooting would pair with nothing
+  # and the sheet would say nothing (the web shot Tags, Households, the editor and Settings that way).
+  def test_a_screen_the_web_shoots_that_the_sheet_doesnt_list_fails_a_strict_sheet
+    paths = %w[
+      /w/parity-kitchen-iphone-light.png /w/parity-pantry-iphone-light.png /w/parity-pantry-ipad-landscape-dark.png
+      /w/parity-recipe-edit-desktop-dark.png /w/parity-larder-desktop-light.png /w/notes.png
+    ]
+    assert_equal [
+      "larder: the web shoots it, but SCREENS doesn't list it, so its shots pair with nothing (list it, with a GAPS entry for a side the app lacks)",
+      "pantry: the web shoots it, but SCREENS doesn't list it, so its shots pair with nothing (list it, with a GAPS entry for a side the app lacks)",
+    ], ParitySheet.unlisted_web_screens(paths)
+    assert_equal [], ParitySheet.unlisted_web_screens(%w[/w/parity-kitchen-iphone-light.png /w/parity-chefs-desktop-dark.png])
   end
 
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
