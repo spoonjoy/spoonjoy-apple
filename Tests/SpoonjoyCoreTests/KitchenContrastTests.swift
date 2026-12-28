@@ -84,6 +84,9 @@ struct KitchenContrastTests {
         #expect(theme.contains("static let photoTopFade = dynamic(Day.bone, Night.photoCharcoalNight)"))
         let page = try String(contentsOf: Self.recipePage, encoding: .utf8)
         #expect(page.contains("photoTopFade.opacity(0.5), location: 0.14)"))
+        // On the hero's own frame: laid on the photo itself, a tall photo's crop cuts the fade's strongest part away.
+        let hero = page.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+        #expect(hero.contains(".clipped() .overlay { if coverImageURL != nil { photoTopFade } }"))
     }
 
     /// A recipe cover without a photo sets its letter in brass mixed 40% toward the text colour, as web's Ouro UI Cover
