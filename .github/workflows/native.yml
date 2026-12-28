@@ -24,7 +24,7 @@ concurrency:
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job picks it (it waits behind one run there, a merge-queue run behind two),
 # and on hosted xcode-27 otherwise, except that a pull request's skips instead and leaves the build to the merge queue: those
-# builds took the Macs TestFlight needs (#739). A merge-queue run that finds no run ahead of it there sends its Swift jobs too. This repository is public: the pick sends only the merge queue, main
+# builds took the Macs TestFlight needs (#739). A merge-queue run sends its Swift jobs there by the same rule. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
