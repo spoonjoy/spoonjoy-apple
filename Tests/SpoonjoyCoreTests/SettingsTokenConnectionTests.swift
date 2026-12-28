@@ -507,7 +507,8 @@ struct SettingsTokenConnectionTests {
         #expect(result.data.partialFailures.map(\.diagnostic.apiCode) == ["insufficient_scope", "internal_error", "expired_token"])
         #expect(result.data.partialFailures.map(\.diagnostic.retry) == ["do_not_retry", "retry_same_request:30", "refresh_authentication"])
         #expect(result.persistedRecords.map(\.metadata.domain) == [
-            .settings
+            .settings,
+            .newRecipeVisibility
         ])
 
         let viewModel = SettingsSurfaceViewModel(

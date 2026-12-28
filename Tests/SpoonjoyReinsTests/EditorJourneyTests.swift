@@ -186,6 +186,7 @@ struct EditorJourney {
             #expect(await api.version(of: Self.soup)?.visibility == .private)
             #expect(await api.version(of: Self.soup)?.title == Self.original, "nothing else changed")
 
+            try await journey.do("selectTab", ["tab": "kitchen"], until: { $0.focus == "kitchen" })
             try await journey.do("openSettings", until: { $0.focus == "settings" && $0.state["newRecipeVisibility"] == "public" })
             try await journey.do("setNewRecipeVisibility", ["level": "household"], until: { $0.state["newRecipeVisibility"] == "household" })
             #expect(await api.newRecipeVisibility == .household)
