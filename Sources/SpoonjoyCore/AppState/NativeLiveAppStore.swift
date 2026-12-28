@@ -3015,6 +3015,9 @@ public final class NativeLiveAppStore: ObservableObject {
             } else {
                 try await dependencies.authSessionRepository.revokeAndLogout()
             }
+            // A sync that began while the server was told still had the session, so it is dropped the same way.
+            authGeneration += 1
+            queueVersion += 1
         }
         await bootstrap()
     }
