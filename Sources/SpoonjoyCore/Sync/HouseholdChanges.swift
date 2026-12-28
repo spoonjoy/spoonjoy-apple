@@ -26,12 +26,10 @@ extension NativeQueuedMutation {
         _ clientMutationID: String,
         _ createdAt: String
     ) -> NativeQueuedMutation {
-        NativeQueuedMutation(
-            clientMutationID: clientMutationID,
-            createdAt: createdAt,
-            queueableKind: kind,
-            values: values.merging(["householdId": .string(householdID), "householdListId": .string(listID)]) { value, _ in value }
-        )
+        var values = values
+        values["householdId"] = .string(householdID)
+        values["householdListId"] = .string(listID)
+        return NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: kind, values: values)
     }
 
     /// The id an item has on this device until the server names it.
