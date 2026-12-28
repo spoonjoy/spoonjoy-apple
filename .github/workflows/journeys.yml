@@ -849,6 +849,8 @@ jobs:
 
   mac-journey:
     name: Mac journey
+    # Throwaway: a red probe emails Ari and says nothing; the job and its artifact hold the result.
+    continue-on-error: true
     if: ${{ !inputs.ax5 && contains('all mac', inputs.only || 'all') }}
     # SpoonjoyMacJourneys drives the Mac app on the runner itself: two windows of one account, signed out from one of
     # them. It signs ad hoc, because macOS runs no unsigned test runner.

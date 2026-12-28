@@ -259,7 +259,7 @@ struct SpoonjoyRootView: View {
                 if SpoonjoyMacWindowActions.lastActiveWindowID == nil {
                     SpoonjoyMacWindowActions.lastActiveWindowID = macWindowID
                 }
-                guard SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID else { return }
+                guard SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID || ProcessInfo.processInfo.environment["PROBE_OLD_SETTINGS"] == "1" else { return }
                 navigation.navigate(to: .settings)
             }
             // `initial`, because a window opened later finds the kitchen already loaded.

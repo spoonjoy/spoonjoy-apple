@@ -58,4 +58,26 @@ final class MacWindowsJourney: JourneyTestCase {
             journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.launchTimeout, "The app did not reopen on the page of its last window.")
         }
     }
+
+    /// Throwaway: the same key with the old action behind it. This one should fail.
+    func testOldNewWindowShouldFailJourney() throws {
+        let journey = JourneyApp.launchFresh()
+        journey.app.launchEnvironment["PROBE_OLD_NEW_WINDOW"] = "1"
+        journey.relaunch()
+        journey.waitFor(journey.element(JourneyID.passwordSignIn), timeout: JourneyApp.launchTimeout, "The relaunch did not show sign-in.")
+        journey.app.typeKey("n", modifierFlags: [.command, .shift])
+        journey.waitFor(journey.secondWindow, timeout: JourneyApp.interactionTimeout, "OLD ACTION: New Window opened no second window.")
+    }
+
+    /// Throwaway: the old Settings command, which turned every window. This one should fail.
+    func testOldSettingsShouldFailJourney() throws {
+        let account = try JourneyAccounts.account(1)
+        let journey = JourneyApp.launchFresh()
+        journey.app.launchEnvironment["PROBE_OLD_SETTINGS"] = "1"
+        journey.relaunch()
+        journey.signIn(as: account.username, password: account.password)
+        journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
+        journey.openSecondWindow()
+        journey.openSettingsInSecondWindow()
+    }
 }
