@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		69400000000000000000000000000001 /* OuroFeel in Frameworks */ = {isa = PBXBuildFile; productRef = 69400000000000000000000000000002 /* OuroFeel */; };
 		000599FB1CAD82C797203C239DC1281D /* SpoonjoyCaptureDraftEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06FA3123F8E36EE4837F701A3E4012B9 /* SpoonjoyCaptureDraftEntities.swift */; };
 		00A681D9568489DA7390442EFE385D81 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3228137EF135D5028D1845248163EF82 /* JourneyQA.swift */; };
 		00C3B7FEB2C728FA5AE5FBE9D8BF0FCA /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD79BD675C42543512378DF107AF20FF /* JourneySelfHostedServer.swift */; };
@@ -752,6 +753,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				69400000000000000000000000000001 /* OuroFeel in Frameworks */,
 				72BB89A6AAE7B57A74031C4DE4299CCD /* SpoonjoyCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1375,6 +1377,7 @@
 			);
 			name = SpoonjoyDuoJourneys;
 			packageProductDependencies = (
+				69400000000000000000000000000002 /* OuroFeel */,
 				B0F3FFA0B89CA2BB198024077713857C /* SpoonjoyCore */,
 			);
 			productName = SpoonjoyDuoJourneys;
@@ -3250,12 +3253,17 @@
 			repositoryURL = "https://github.com/ourostack/ouro-ui-apple.git";
 			requirement = {
 				kind = revision;
-				revision = 8652d1c41e0d7f4c648b95fb42396132f8afa054;
+				revision = dc7b6928b25c38da5235663df6c6cfc304cfd3fe;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		69400000000000000000000000000002 /* OuroFeel */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4F0D6AC9547877D85FD9E8D49193360E /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroFeel;
+		};
 		0E8EE825F064616611D39FE7BCC363A6 /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = C69F5D0E78DB5B4B52CB311BEE826AC6 /* XCLocalSwiftPackageReference "." */;
