@@ -2124,6 +2124,10 @@ public final class NativeLiveAppStore: ObservableObject {
             let authState = try await authorizedAuthState(from: restoredAuthState)
             guard case .authenticated(let session) = authState else {
                 apply(.signedOut(await signedOutContent()))
+                // Someone who signed in while this ran joined this sync, which read that nobody was. It goes once more for them.
+                if case .signedOut = restoredAuthState, let state = try? await dependencies.authSessionRepository.restoreState(), state != .signedOut {
+                    queueVersion += 1
+                }
                 return
             }
 
