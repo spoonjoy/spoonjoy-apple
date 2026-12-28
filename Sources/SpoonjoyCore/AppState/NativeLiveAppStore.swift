@@ -2885,6 +2885,10 @@ public final class NativeLiveAppStore: ObservableObject {
             }
             _ = try? await dependencies.syncStore.appendMutations(changes, accountID: maker.savedWorkOwner, environment: cacheEnvironment)
         }
+        // Signing out ends with a sync of its own. One started here would still be for the account that is leaving.
+        guard !isSigningOut else {
+            return
+        }
         queueVersion += 1
         requestSync(trigger: .foreground)
     }
