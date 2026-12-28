@@ -4049,12 +4049,28 @@ public final class NativeLiveAppStore: ObservableObject {
             offlineIndicatorState: OfflineIndicatorState(display: display, dismissal: record.value.dismissedIndicators.first)
         )
         if !isStaleSyncPass {
-            restoredRoute = appSnapshot?.lastOpenedRoute
-                .flatMap(AppRoute.init(stateIdentifier:))?
-                .restorable(recipeIDs: Set(content.recipes.map(\.id)), cookbookIDs: Set(content.cookbooks.map(\.id)))
+            restoredRoute = lastOpenedRoute(in: appSnapshot, content: content)
             currentContentState = content
         }
         return content
+    }
+
+    /// The app's last page as saved now, for a window opened while the app runs: `restoredRoute` is only as new as the
+    /// last sync.
+    public func lastOpenedRoute() -> AppRoute? {
+        lastOpenedRoute(
+            in: loadAppSnapshot(
+                authSessionState: currentContentState.authSessionState,
+                savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())
+            ),
+            content: currentContentState
+        )
+    }
+
+    private func lastOpenedRoute(in appSnapshot: NativeAppSnapshot?, content: NativeShellContentState) -> AppRoute? {
+        appSnapshot?.lastOpenedRoute
+            .flatMap(AppRoute.init(stateIdentifier:))?
+            .restorable(recipeIDs: Set(content.recipes.map(\.id)), cookbookIDs: Set(content.cookbooks.map(\.id)))
     }
 
     private func loadOrCreateCacheSnapshot(authSessionState: NativeAuthSessionState) throws -> NativeDurableCacheStoreRecord {

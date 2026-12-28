@@ -237,7 +237,8 @@ struct SpoonjoyRootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .spoonjoyOpenSettings)) { _ in
                 navigation.navigate(to: .settings)
             }
-            .onChange(of: liveStore.bootstrapState.shellPresentation(isShowingSettings: false) == .kitchen) { _, _ in
+            // `initial`, because a window opened later finds the kitchen already loaded.
+            .onChange(of: liveStore.bootstrapState.shellPresentation(isShowingSettings: false) == .kitchen, initial: true) { _, _ in
                 applyRestoredRouteIfNeeded()
             }
 #endif
@@ -1001,9 +1002,9 @@ struct SpoonjoyRootView: View {
             isOnlyWindow: SceneWindowCount.isOnlyWindow
         )
 #else
-        let restored = navigation.route == .kitchen ? liveStore.restoredRoute : nil
-        // Every Mac window shows the same store, which reads the app's last page again each time a window opens. A window
-        // takes it only when its kitchen first shows, so a page opened in another window never moves this one.
+        let restored = navigation.route == .kitchen ? liveStore.lastOpenedRoute() : nil
+        // Every Mac window shows the same store, which reads the app's last page again on each sync. A window takes it
+        // only when its kitchen first shows, so a page opened in another window never moves this one.
         hasAppliedRestoredRoute = true
 #endif
         guard let route = restored else {

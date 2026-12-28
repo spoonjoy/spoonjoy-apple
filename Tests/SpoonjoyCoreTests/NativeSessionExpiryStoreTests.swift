@@ -612,6 +612,9 @@ struct NativeSessionExpiryStoreTests {
         )
         try await fixture.store.queueMutation(added)
         fixture.store.recordingOpenedRoute(.recipeDetail(id: "recipe_cached", presentation: .detail))
+        // A window opened now starts on that page, with no sync in between.
+        #expect(fixture.store.restoredRoute == nil)
+        #expect(fixture.store.lastOpenedRoute() == .recipeDetail(id: "recipe_cached", presentation: .detail))
         let draft = CaptureDraft(
             id: "draft_while_expired",
             source: .text,
@@ -793,6 +796,7 @@ struct NativeSessionExpiryStoreTests {
         #expect(content.recipes.isEmpty)
         #expect(content.queuedMutations.isEmpty)
         #expect(content.captureDraft == nil)
+        #expect(fixture.store.lastOpenedRoute() == nil)
         #expect(try await fixture.vault.loadSession() == nil)
         #expect(try await fixture.vault.loadClientID() == nil)
 

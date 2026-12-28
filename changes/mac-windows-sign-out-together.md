@@ -1,5 +1,5 @@
 ---
-testflight: Mac: signing out in one Spoonjoy window signs out every other one too, and choosing another server moves them all.
+testflight: Mac: signing out in one Spoonjoy window signs out every other one too, and a change made in one shows in the others.
 platforms: [mac]
 order: 37
 ---

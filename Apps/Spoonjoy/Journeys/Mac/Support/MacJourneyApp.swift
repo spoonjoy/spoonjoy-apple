@@ -103,6 +103,9 @@ struct JourneyApp {
         let title = first.title
         XCTAssertFalse(title.isEmpty, "The launch window has no title to find it by in the Window menu.")
         app.typeKey("m", modifierFlags: .command)
+        // New Window finds a window still on its way to the Dock, so let it get there.
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: first)
+        _ = XCTWaiter().wait(for: [gone], timeout: 5)
         app.typeKey("n", modifierFlags: [.command, .shift])
         waitFor(secondWindow, timeout: Self.launchTimeout, "New Window opened no second window.")
         waitFor(element(JourneyID.kitchenRoot, in: secondWindow), timeout: Self.networkTimeout, "The second window does not show the kitchen.")
@@ -132,7 +135,6 @@ struct JourneyApp {
             element(JourneyID.settingsSignOut, in: secondWindow).waitForNonExistence(timeout: Self.networkTimeout),
             "The second window still offers Sign Out after signing out.\n\(app.debugDescription)"
         )
-        app.activate()
     }
 
     func attachScreenshot(named name: String, to test: XCTestCase) {

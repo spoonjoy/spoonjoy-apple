@@ -14,12 +14,14 @@ final class MacWindowsJourney: JourneyTestCase {
         journey.attachScreenshot(named: "mac-windows-1-both-signed-in", to: self)
         journey.signOutInSecondWindow()
 
-        // Nobody has touched the first window since.
+        // The browser is in front with the web's sign-out page and Spoonjoy is not brought back, because coming back
+        // syncs every window: a window that only noticed then would pass too.
         journey.waitFor(
             journey.element(JourneyID.passwordSignIn, in: journey.launchWindow),
-            timeout: JourneyApp.launchTimeout,
+            timeout: JourneyApp.interactionTimeout,
             "Signing out in the second window did not bring the first to the sign-in screen."
         )
+        journey.app.activate()
         XCTAssertFalse(journey.element(JourneyID.kitchenRoot).exists, "A window still shows the signed-out account's kitchen.")
         journey.attachScreenshot(named: "mac-windows-2-both-signed-out", to: self)
 
