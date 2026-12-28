@@ -1,0 +1,70 @@
+name: See the released fixes working (throwaway probe)
+
+# spoonjoy-apple#767. Each release is built from its exact commit on a Mac of its own, and only test files are laid over
+# it. One Mac at a time, in the lane for runs started by hand. A person reads the results: nothing here gates anything.
+on:
+  push:
+    branches: ['probe/see-767-fixes']
+    paths: ['.github/workflows/probe-see-767.yml', 'probe/see/**']
+
+permissions:
+  contents: read
+
+env:
+  SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
+
+jobs:
+  see:
+    name: ${{ matrix.build }}
+    runs-on: xcode-27
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: '276, with the fixes', commit: 025fb4368c8fa86f9b447020d3fd34519af1fff8 }
+          - { build: '275, without them', commit: 731450ac6f77b5862a80ce73db68e3eacbe9f4cd }
+    env:
+      WALKS: all
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ matrix.commit }}
+          path: release
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Build the release from its commit
+        timeout-minutes: 50
+        run: bash probe/see/see.sh build
+      - name: Create disposable QA accounts
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 4 --out "$RUNNER_TEMP/see-secrets/accounts.json"
+      - name: Walk
+        timeout-minutes: 100
+        run: bash probe/see/see.sh walk
+      - name: Print app crash reports
+        if: ${{ always() }}
+        run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports" || true
+      - name: Rotate the accounts' passwords
+        id: rotate
+        if: ${{ always() }}
+        run: scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$RUNNER_TEMP/see-secrets/accounts.json"
+      - name: Scan the results for passwords
+        id: scan
+        if: ${{ always() }}
+        run: scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/see-secrets/accounts.json" "$RUNNER_TEMP/see-out"
+      - name: Remove credentials
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/see-secrets"
+      - name: Keep what was seen
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' && steps.rotate.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: see-${{ matrix.commit }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/see-out
+          retention-days: 30
