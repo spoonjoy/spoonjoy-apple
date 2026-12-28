@@ -580,6 +580,123 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sentDirectly == ["chef_ari"])
         #expect(phone.content.shoppingList?.items.contains { ["milk", "soap"].contains($0.name) } != true)
         #expect(phone.app.shoppingMutationFeedback == nil)
+
+        // Both are kept for Ari.
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari")
+        try await Self.expectMilkAndSoapMadeOnce(phone)
+    }
+
+    /// Ari adds milk, then soap, which waits behind it. `leaving` happens while the server has the milk, before its answer.
+    private static func leave(_ phone: Phone, by leaving: @escaping @MainActor (Phone) async throws -> Void) async throws {
+        let (first, second) = (try shoppingAdd("milk"), try shoppingAdd("soap"))
+        let waiting = SecondChange()
+        await phone.server.answerNextDirect(with: Data("{}".utf8)) { @MainActor [weak phone] in
+            guard let phone else { return }
+            waiting.task = Task { try await phone.app.performShoppingMutation(second) }
+            try await Waiting.wait(for: "the second change to be in line") { phone.content.shoppingList?.items.contains { $0.name == "soap" } == true }
+            try await leaving(phone)
+        }
+        await #expect(throws: CancellationError.self) { try await phone.app.performShoppingMutation(first) }
+        await #expect(throws: CancellationError.self) { try await waiting.task?.value }
+        #expect(await phone.server.made == ["chef_ari: cm_milk"])
+    }
+
+    /// Nobody on screen is told of Ari's changes, and none has been sent again.
+    private static func expectNothingOfAris(on phone: Phone) async {
+        #expect(await phone.server.sent.isEmpty)
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(phone.content.shoppingList?.items.contains { ["milk", "soap"].contains($0.name) } != true)
+        #expect(phone.app.shoppingMutationFeedback == nil)
+    }
+
+    /// The milk is asked for again, since its answer never came, with the very same request, so it is made only once.
+    private static func expectMilkAndSoapMadeOnce(_ phone: Phone) async throws {
+        try await Waiting.wait(for: "the changes kept for Ari to go out") { await phone.server.sent.count >= 2 }
+        #expect(await phone.server.sent == ["chef_ari: cm_milk", "chef_ari: cm_soap"])
+        #expect(await phone.server.made == ["chef_ari: cm_milk", "chef_ari: cm_soap"])
+        #expect(await phone.server.clashes.isEmpty)
+    }
+
+    @Test("a shopping change still waiting at sign-out is kept for its maker and sent once they are back", arguments: [false, true])
+    func signOutKeepsWaitingShoppingChanges(milkIsQueuedAlready: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        if milkIsQueuedAlready {
+            await phone.server.fail(with: URLError(.badServerResponse))
+            _ = try await phone.app.queueMutations([#require(try Self.shoppingAdd("milk").savedForLater)])
+        }
+        try await Self.leave(phone) { try await $0.signOut() }
+
+        try await phone.signIn(as: "chef_bo")
+        await Self.expectNothingOfAris(on: phone)
+        try await phone.signOut()
+
+        try await phone.signIn(as: "chef_ari")
+        try await Self.expectMilkAndSoapMadeOnce(phone)
+    }
+
+    @Test("a shopping change still waiting when the server changes is kept for the server it was made for")
+    func changeOfServerKeepsWaitingShoppingChanges() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        try await Self.leave(phone) { phone in
+            await phone.server.move(to: .preview)
+            await phone.app.switchEnvironment(.preview)
+        }
+        await phone.app.bootstrap()
+        await Self.expectNothingOfAris(on: phone)
+
+        await phone.server.move(to: .production)
+        await phone.app.switchEnvironment(.production)
+        try await Self.expectMilkAndSoapMadeOnce(phone)
+    }
+
+    @Test("a shopping change still waiting is there for the store that takes this one's place")
+    func nextStoreFindsWaitingShoppingChanges() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        try await Self.leave(phone) { await $0.app.keepWaitingShoppingChanges() }
+        try phone.launch()
+        await phone.app.bootstrap()
+        try await Self.expectMilkAndSoapMadeOnce(phone)
+    }
+
+    @Test("a shopping change still waiting when the session runs out is sent after its maker comes back through the browser")
+    func browserSignInSendsWaitingShoppingChanges() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        try await Self.leave(phone) { phone in
+            await phone.server.fail(with: TokenRefreshError.sessionExpired)
+            await phone.app.bootstrap()
+            #expect(phone.content.authSessionState.session?.accountID == "chef_ari")
+            try await phone.signIn(as: "chef_ari", inBrowser: true)
+        }
+        try await Self.expectMilkAndSoapMadeOnce(phone)
+    }
+
+    @Test("shopping changes still waiting go with an account that is deleted or signed out everywhere", arguments: [true, false])
+    func endedAccountTakesItsWaitingShoppingChanges(isDeleted: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        try await Self.leave(phone) { phone in
+            if isDeleted {
+                await phone.server.answerNextDirect(with: Self.taken) {}
+                try await DirectSend.deleteAccount.send(from: phone.app)
+            } else {
+                await phone.server.fail(with: TokenRefreshError.sessionRevoked)
+                await phone.app.bootstrap()
+            }
+        }
+        let saved = try String(contentsOf: phone.syncFile, encoding: .utf8)
+        #expect(!saved.contains("cm_milk") && !saved.contains("cm_soap"))
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent.isEmpty)
     }
 
     @Test("a shopping change to try again is only ever sent again as its maker", arguments: ["chef_ari", "chef_bo"])

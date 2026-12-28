@@ -443,7 +443,8 @@ struct SpoonjoyRootView: View {
                 showsReauthSheet = false
                 await liveStore.bootstrap()
                 applyRestoredRouteIfNeeded()
-            }
+            },
+            beforeServerChange: { await liveStore.keepWaitingShoppingChanges() }
         )
     }
 
@@ -466,6 +467,7 @@ struct SpoonjoyRootView: View {
             openSettings: { navigation.navigate(to: .settings) },
             appleSignInTelemetry: Self.defaultAppleSignInTelemetryClient(),
             onSignedIn: { await signedIn() },
+            beforeServerChange: { await liveStore.keepWaitingShoppingChanges() },
             continueCooking: continueCooking
         )
     }
