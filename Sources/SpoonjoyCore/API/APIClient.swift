@@ -3,10 +3,27 @@ import Foundation
 public struct APIClientConfiguration: Equatable, Sendable {
     public let baseURL: URL
     public let bearerToken: String?
+    /// Whose token it is, when it comes from a sign-in. A request the server refuses is sent again only as them, never
+    /// as someone who signed in meanwhile.
+    public let person: SignedInPerson?
 
     public init(baseURL: URL, bearerToken: String? = nil) {
+        self.init(baseURL: baseURL, bearerToken: bearerToken, person: nil)
+    }
+
+    public init(baseURL: URL, session: AuthSession) {
+        self.init(baseURL: baseURL, bearerToken: session.accessToken, person: session.person)
+    }
+
+    private init(baseURL: URL, bearerToken: String?, person: SignedInPerson?) {
         self.baseURL = baseURL
         self.bearerToken = bearerToken
+        self.person = person
+    }
+
+    /// The same person's configuration with the token a request carried.
+    func carrying(_ bearerToken: String) -> APIClientConfiguration {
+        APIClientConfiguration(baseURL: baseURL, bearerToken: bearerToken, person: person)
     }
 
     public static let spoonjoyProduction = APIClientConfiguration(
