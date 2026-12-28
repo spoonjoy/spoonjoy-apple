@@ -54,7 +54,7 @@ private final class FakeDevice: AppAttester {
 
 /// The server's half: numbered challenges, and whatever it says about a key.
 private final class FakeServer: URLSessionPerforming {
-    struct State { var paths: [String] = []; var keeps = true; var down = false; var seconds = 600; var keyBodies: [Data] = [] }
+    struct State { var paths: [String] = []; var keeps = true; var down = false; var dropsKeys = false; var seconds = 600; var keyBodies: [Data] = [] }
     let state = Mutex(State())
     var now: State { state.withLock { $0 } }
 
@@ -68,6 +68,7 @@ private final class FakeServer: URLSessionPerforming {
                 return #"{"challenge":"c\#(count)","expiresInSeconds":\#($0.seconds)}"#
             }
             $0.keyBodies.append(request.httpBody!)
+            if $0.dropsKeys { throw URLError(.networkConnectionLost) }
             return #"{"kept":\#($0.keeps)}"#
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
@@ -164,6 +165,25 @@ private final class FakeServer: URLSessionPerforming {
         #expect(try await header(app) == "unavailable")
         server.state.withLock { $0.down = false }
         #expect(try await sent(app).key == "key1")
+    }
+
+    @Test func whenTheConnectionDropsAsItHandsOverTheKeyItTriesAnotherNextTime() async throws {
+        let app = app()
+        server.state.withLock { $0.dropsKeys = true }
+        #expect(try await header(app) == "unavailable")
+        server.state.withLock { $0.dropsKeys = false }
+        // Apple vouches for a key once, so the first can't be sent again.
+        #expect(try await sent(app).key == "key2")
+    }
+
+    @Test func aRequestWithoutABodySignsAnEmptyOne() async throws {
+        let request = APIRequestBuilder(method: .get, pathComponents: ["api", "v1", "me"], queryItems: [], headers: [:], body: nil)
+        let proved = try await app().proving(request)
+        #expect(proved.body == nil)
+        let proof = try #require(proved.headers["X-App-Proof"])
+        let sent = try JSONDecoder().decode(Sent.self, from: #require(Data(base64Encoded: proof)))
+        let text = "\(sent.challenge)\nGET\n/api/v1/me\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        #expect(device.now.signed[0].hash == Data(SHA256.hash(data: Data(text.utf8))))
     }
 
     @Test func aSlowDeviceHoldsUpOnlyTheFirstSignIn() async throws {

@@ -73,7 +73,8 @@ public actor AppProof {
         newKeyName = "AppProof.newKey.\(baseURL.absoluteString)"
     }
 
-    private var defaults: UserDefaults { suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
+    /// Without a suite, these are the app's own.
+    private var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
 
     /// Gets a key and a challenge ready, so the next proof is quick. Call it when somebody might be about to sign in.
     public func prepare() async {
