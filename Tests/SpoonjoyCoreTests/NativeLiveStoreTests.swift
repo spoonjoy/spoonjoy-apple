@@ -7444,6 +7444,9 @@ private struct ClientIDStuckVault: TokenVault {
     func clearClientID() async throws { throw CocoaError(.fileWriteUnknown) }
     func loadSession() async throws -> AuthSession? { try await wrapped.loadSession() }
     func saveSession(_ session: AuthSession) async throws { try await wrapped.saveSession(session) }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        try await wrapped.replaceSession(withRefreshToken: refreshToken, by: session)
+    }
     func clearSession() async throws { try await wrapped.clearSession() }
 }
 
