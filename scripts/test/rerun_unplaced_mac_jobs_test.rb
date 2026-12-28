@@ -51,6 +51,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     pages = job("Pages / Spoonjoy pages from iPhone 17 at abc", "failure", runner: "GitHub Actions 1")
     assert_equal :rerun, decide(event: "workflow_run", branch: "main", jobs: [phone, pages]).first
     assert_equal :none, decide(event: "workflow_run", branch: "main", jobs: [pages]).first
+    # A call cancelled before it starts is listed by its own name alone.
+    assert_equal :rerun, decide(event: "workflow_run", branch: "main", jobs: [phone, job("Pages", "cancelled", runner: "", messages: [])]).first
   end
 
   def test_leaves_a_job_cancelled_for_another_reason_alone
