@@ -249,7 +249,7 @@ struct NativeMobileDesignContractTests {
             navigation,
             in: navigationPath,
             contains: [
-                ".navigationBarTitleDisplayMode(tab == .kitchen || dynamicTypeSize.isAccessibilitySize ? .inline : .large)",
+                ".navigationBarTitleDisplayMode(tab == .kitchen || dynamicTypeSize.isAccessibilitySize || (tab == .shopping && !sharedShoppingLists.all.isEmpty) ? .inline : .large)",
                 ".toolbar(removing: tab != .kitchen && dynamicTypeSize.isAccessibilitySize ? .title : nil)",
                 "&& !dynamicTypeSize.isAccessibilitySize",
                 ".navigationBarTitleDisplayMode(barShowsLargeTitle(for: route) ? .large : .inline)"
