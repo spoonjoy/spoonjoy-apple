@@ -29,4 +29,14 @@ final class MacWindowsJourney: JourneyTestCase {
             journey.waitFor(journey.element(JourneyID.passwordSignIn), timeout: JourneyApp.launchTimeout, "The app did not stay signed out after a relaunch.")
         }
     }
+
+    /// Throwaway: the same key with the old action behind it. This one should fail.
+    func testOldNewWindowShouldFailJourney() throws {
+        let journey = JourneyApp.launchFresh()
+        journey.app.launchEnvironment["PROBE_OLD_NEW_WINDOW"] = "1"
+        journey.relaunch()
+        journey.waitFor(journey.element(JourneyID.passwordSignIn), timeout: JourneyApp.launchTimeout, "The relaunch did not show sign-in.")
+        journey.app.typeKey("n", modifierFlags: [.command, .shift])
+        journey.waitFor(journey.secondWindow, timeout: JourneyApp.interactionTimeout, "OLD ACTION: New Window opened no second window.")
+    }
 }

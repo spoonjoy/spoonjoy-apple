@@ -87,7 +87,11 @@ private struct SpoonjoyNewWindowCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("New Window") {
-                openWindow(id: Self.windowID)
+                if ProcessInfo.processInfo.environment["PROBE_OLD_NEW_WINDOW"] == "1" {
+                    SpoonjoyMacMainWindowCoordinator.shared.showMainWindow()
+                } else {
+                    openWindow(id: Self.windowID)
+                }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
         }
