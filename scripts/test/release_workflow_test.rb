@@ -118,6 +118,16 @@ class ReleaseWorkflowTest < Minitest::Test
     assert_equal [MAIN_VERSION], project.scan(/MARKETING_VERSION = ([^;]+);/).flatten.uniq
   end
 
+  # The shared reporter finds a release's commit and its publish step by name, so a rename here would silence it.
+  def test_failed_release_report_names_what_testflight_uses
+    given = workflow("release-report.yml").fetch("jobs").fetch("report").fetch("with")
+    testflight = workflow(given.fetch("workflow"))
+    assert_equal [testflight.fetch("name")], workflow("release-report.yml").fetch(true).fetch("workflow_run").fetch("workflows")
+    assert testflight.fetch("run-name").start_with?("#{given.fetch("run-name-prefix")}${{"), "run-name must be the prefix, then the commit"
+    names = testflight.fetch("jobs").values.flat_map { |job| job.fetch("steps", []) }.map { |step| step["name"] }
+    assert_includes names, given.fetch("publish-step")
+  end
+
   def test_distribution_check_ties_listing_to_marketing_version
     check = File.read(File.join(ROOT, "scripts/check-apple-distribution-kit.sh"))
     assert_match(/listing\.json/, check)
