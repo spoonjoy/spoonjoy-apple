@@ -57,6 +57,14 @@ public struct APITransportError: Error, Equatable, Sendable {
         kind == .cancelled
     }
 
+    /// The request went out and its answer didn't come, or was to ask again, so the change may have been made.
+    var isIndeterminate: Bool {
+        if case .retrySameRequest = retryDecision {
+            return true
+        }
+        return isCancelled
+    }
+
     /// The server refused the request itself, so sending it again gets the same answer. A sign-in it refused, a wait it
     /// asked for, the same request still being answered or a recipe changed elsewhere says nothing final about the change.
     var turnedTheChangeDown: Bool {
