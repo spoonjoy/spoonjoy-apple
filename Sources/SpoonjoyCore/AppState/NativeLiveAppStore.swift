@@ -1933,8 +1933,8 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Goes up on every sign-out. Each sync pass runs under the generation it started with, and a pass that
     /// started before a sign-out cannot put anything on screen, so the old account's kitchen never comes back.
     private var authGeneration = 0
-    /// The device whose notifications are being turned on, while the server is asked.
-    private var deviceTurningOn: String?
+    /// This device's ID, once for each Turn On the server is being asked for.
+    private var devicesTurningOn: [String] = []
     /// How many times notifications were turned off for this device, so a renewal can tell that it was overtaken.
     private var deviceStopCount = 0
     /// The device registration a sync started, while it runs. Nothing waits for it: Apple can take seconds to answer.
@@ -2060,7 +2060,8 @@ public final class NativeLiveAppStore: ObservableObject {
         defer { finishLaunchRestore() }
         // Set once the vault has been read, so a failure after that point can still show the cached kitchen
         // under the stored account instead of an empty signed-out scope.
-        var restoredForRecovery = currentContentState.authSessionState
+        let authStateAtStart = currentContentState.authSessionState
+        var restoredForRecovery = authStateAtStart
         do {
             guard !dependencies.fixtureFallbackPolicy.allowsProductionFallback() else {
                 throw NativeLiveAppStoreError.fixtureFallbackEnabledInProduction
@@ -2139,6 +2140,10 @@ public final class NativeLiveAppStore: ObservableObject {
                 contentState: currentContentState
             )
             if !hasKitchenContent(currentContentState) {
+                // An account this sync has named keeps its name, so the next person to sign in is seen as someone else.
+                if currentContentState.trustedAccountID != nil, currentContentState.authSessionState != authStateAtStart {
+                    restoredForRecovery = currentContentState.authSessionState
+                }
                 // With an unreadable cache the account is still signed in, and Settings must offer to sign it out.
                 currentContentState = (try? await restoreFromCache(authSessionState: restoredForRecovery))
                     ?? currentContentState.copy(authSessionState: restoredForRecovery)
@@ -2167,7 +2172,11 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         try? await dependencies.syncStore.saveQueue(NativeMutationQueue(), accountID: nil, environment: nil, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
         try? await dependencies.syncStore.clearCheckpoint()
-        if let emptyCache = try? NativeDurableCacheSnapshot(schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: signedOutScope, environment: cacheEnvironment, createdAt: dependencies.now(), records: [], dismissedIndicators: []) {
+        // Someone else who signed out offline keeps their notifications setting; this account's goes with the rest.
+        // A file that can't be read is replaced with an empty one all the same.
+        let cache = try? loadOrCreateCacheSnapshot(authSessionState: currentContentState.authSessionState).value.withoutDeviceNotifications()
+            .switchingAccount(to: signedOutScope, environment: cacheEnvironment, at: dependencies.now())
+        if let emptyCache = try? cache ?? NativeDurableCacheSnapshot(schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: signedOutScope, environment: cacheEnvironment, createdAt: dependencies.now(), records: [], dismissedIndicators: []) {
             try? dependencies.cacheStore.save(emptyCache)
         }
         try? dependencies.appStateStoreProvider()?.save(NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: signedOutScope, environment: cacheEnvironment, savedAt: savedAt))
@@ -2998,7 +3007,7 @@ public final class NativeLiveAppStore: ObservableObject {
             // This goes first, while the account is still signed in. One being turned on right now counts too. If the
             // server can't be told, it keeps sending, so signing back in still shows them as on, with a way to stop.
             if operation != .signOutLocally,
-               let deviceID = deviceNotifications?.apnsRegistration?.deviceID ?? deviceTurningOn,
+               let deviceID = deviceNotifications?.apnsRegistration?.deviceID ?? devicesTurningOn.last,
                await stopDeviceNotifications(deviceID: deviceID) {
                 await forgetDeviceNotifications()
             }
@@ -3041,7 +3050,24 @@ public final class NativeLiveAppStore: ObservableObject {
         guard await isStillSignedIn(), signOutCount == dependencies.deviceNotifications?.signOutCount else {
             throw NotificationAPNsNativeBridgeError.deviceTokenUnavailable
         }
-        return try await request()
+        // From here a sync leaves the device alone, so it can't stop what is being turned on.
+        markDeviceUpToDate()
+        dependencies.deviceNotifications?.turnOnStarted()
+        do {
+            let action = try await request()
+            dependencies.deviceNotifications?.turnOnEnded()
+            return action
+        } catch {
+            dependencies.deviceNotifications?.turnOnEnded()
+            await stopDeviceAfterFailedTurnOn()
+            throw error
+        }
+    }
+
+    private func markDeviceUpToDate() {
+        if let accountID = trustedAccountID(for: currentContentState.authSessionState) {
+            dependencies.deviceNotifications?.markUpToDate(for: accountID)
+        }
     }
 
     /// Whether this store's account is the one signed in on this device. Siri or another window may have signed it out,
@@ -3058,22 +3084,60 @@ public final class NativeLiveAppStore: ObservableObject {
         guard let change = plan.deviceChange, !isSigningOut else {
             return
         }
+        guard change.isOn else {
+            try await sendDeviceChange(change, plan: plan)
+            return
+        }
+        devicesTurningOn.append(change.deviceID)
+        dependencies.deviceNotifications?.turnOnStarted()
+        let result: Result<Bool, any Error>
+        do {
+            result = .success(try await sendDeviceChange(change, plan: plan))
+        } catch {
+            result = .failure(error)
+        }
+        devicesTurningOn.removeLast()
+        dependencies.deviceNotifications?.turnOnEnded()
+        if (try? result.get()) != true {
+            await stopDeviceAfterFailedTurnOn()
+        }
+        _ = try result.get()
+    }
+
+    /// True once the change is made and remembered.
+    @discardableResult
+    private func sendDeviceChange(_ change: APNsDeviceChange, plan: NotificationAPNsActionPlan) async throws -> Bool {
         let generation = authGeneration
         let signOutCount = dependencies.deviceNotifications?.signOutCount
-        deviceTurningOn = change.isOn ? change.deviceID : nil
-        defer { deviceTurningOn = nil }
         // When someone signs out while it is sent, the answer belongs to the account that left.
         guard try await submitDeviceNotifications(plan), generation == authGeneration else {
-            return
+            return false
         }
         if !change.isOn {
             deviceStopCount += 1
         } else if signOutCount == dependencies.deviceNotifications?.signOutCount {
             // Otherwise Siri or another window signed out meanwhile, so signing back in has to register again.
-            dependencies.deviceNotifications?.markUpToDate()
+            markDeviceUpToDate()
         }
-        // The change is made, so a failed cache write must not report it as failed.
-        try? rememberDeviceNotifications(change)
+        do {
+            try rememberDeviceNotifications(change)
+        } catch where !change.isOn {
+            // They are off, so a failed cache write must not report otherwise. One that can't be remembered as on is
+            // stopped again, so that has to be reported.
+        }
+        return true
+    }
+
+    /// Asking Apple for a token makes the device take notifications again, so one that led nowhere has to stop it: but
+    /// not while another Turn On needs it, nor when someone else has signed in since. The next sync checks again.
+    private func stopDeviceAfterFailedTurnOn() async {
+        let isStillSignedIn = await isStillSignedIn()
+        guard let device = dependencies.deviceNotifications, !device.isTurningOn else {
+            return
+        }
+        if !isStillSignedIn || !stopDeviceIfSavedAsOff() {
+            device.needsSettingUp()
+        }
     }
 
     /// False when the server turned the change down.
@@ -3091,27 +3155,33 @@ public final class NativeLiveAppStore: ObservableObject {
         return true
     }
 
-    /// Runs after every sync, and registers this device again once per launch, because Apple can change its token at any
-    /// time, and once after each sign-in, because signing out made it turn notifications away. A try that fails goes
-    /// again after the next sync.
+    /// Runs after every sync, and sets this device up once per launch and once after each sign-in. It registers again if
+    /// the account has notifications on, because Apple can change its token at any time and signing out made it turn them
+    /// away. If the account has them off, it stops any that someone else left coming. A try that fails goes again after
+    /// the next sync.
     func renewDeviceNotificationsIfNeeded() {
-        guard let device = dependencies.deviceNotifications, !device.isUpToDate, deviceRenewal == nil,
-              deviceNotifications != nil else {
+        guard let device = dependencies.deviceNotifications, deviceRenewal == nil, !sessionExpired,
+              let accountID = trustedAccountID(for: currentContentState.authSessionState), !device.isUpToDate(for: accountID) else {
             return
         }
         deviceRenewal = Task { @MainActor [self] in
             let signOutCount = device.signOutCount
             var isDone = false
-            // The count is checked after the session is read, because someone can sign out during the read.
-            if await isStillSignedIn(), signOutCount == device.signOutCount {
-                isDone = await renewDeviceNotifications(device.register)
+            // Checked again after the session is read, because someone can sign out or turn them on during the read.
+            if await isStillSignedIn(), signOutCount == device.signOutCount, !device.isUpToDate(for: accountID) {
+                if deviceNotifications != nil {
+                    isDone = await renewDeviceNotifications(device.register)
+                } else {
+                    isDone = stopDeviceIfSavedAsOff()
+                }
             }
             deviceRenewal = nil
-            if signOutCount != device.signOutCount {
-                // Someone signed out meanwhile, and may have signed back in while this was in the way.
+            if signOutCount == device.signOutCount, isDone {
+                device.markUpToDate(for: accountID)
+            }
+            if signOutCount != device.signOutCount || accountID != trustedAccountID(for: currentContentState.authSessionState) {
+                // Someone signed out or in meanwhile, while this was in the way.
                 renewDeviceNotificationsIfNeeded()
-            } else if isDone {
-                device.markUpToDate()
             }
         }
     }
@@ -3137,6 +3207,19 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Nil when notifications are off for this device.
     private var deviceNotifications: NotificationAPNsSurfaceViewModel? {
         currentContentState.notificationAPNsSurfaceViewModel.flatMap { $0.isRegistered ? $0 : nil }
+    }
+
+    /// When this account has notifications off, any the device still takes are someone else's, so it stops: after a sync,
+    /// and after a Turn On that failed. It reads the saved answer, because the screen can be empty for a moment while a
+    /// sync has trouble. When that can't be read they may be someone else's too, so it stops, but the answer is false, as
+    /// it is when they are on: the device has to be set up again once it can.
+    private func stopDeviceIfSavedAsOff() -> Bool {
+        let saved = try? loadOrCreateCacheSnapshot(authSessionState: currentContentState.authSessionState).value
+        guard saved?.record(for: .apnsStatus) == nil else {
+            return false
+        }
+        dependencies.deviceNotifications?.stop()
+        return saved != nil
     }
 
     /// The server keeps sending to a device after it signs out, so whoever uses it next would see this account's
@@ -4069,7 +4152,11 @@ public final class NativeLiveAppStore: ObservableObject {
         let record = try dependencies.cacheStore.loadOrRecover(fallback: fallback)
         guard record.value.accountID == fallback.accountID,
               record.value.environment == fallback.environment else {
-            return NativeDurableCacheStoreRecord(value: fallback, source: .fallback, recovery: record.recovery)
+            return NativeDurableCacheStoreRecord(
+                value: try record.value.switchingAccount(to: fallback.accountID, environment: fallback.environment, at: fallback.createdAt),
+                source: .fallback,
+                recovery: record.recovery
+            )
         }
         return record
     }
@@ -4164,6 +4251,10 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations)
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
+        if !isStaleSyncPass, currentContentState.authSessionState == .authenticated(session) {
+            // Whose session it is stays known even if their saved kitchen can't be read below.
+            currentContentState = currentContentState.copy(authSessionState: boundAuthState)
+        }
         clearDrainedCaptureImports(
             Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
             authSessionState: boundAuthState

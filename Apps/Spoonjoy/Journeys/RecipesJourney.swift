@@ -51,6 +51,8 @@ final class RecipesJourney: JourneyTestCase {
         JourneyTruncation.assertNone(journey, on: "The Kitchen at the default text size")
         // UI: the lead's two actions keep their labels on one line, as on the web: "Start cooking" broke over two
         // lines on an iPhone, given half the row beside Recipe (parity-shots-iphone, run 51599533966).
+        // The lead sits under the chef's header, so this journey's long title puts its buttons under the tab bar.
+        journey.scrollClearOfBars(journey.element(JourneyID.kitchenRecipeCook))
         JourneyTruncation.assertOnOneLine(
             journey,
             [(JourneyID.kitchenRecipeCook, "Start cooking"), (JourneyID.kitchenRecipeOpen, "Recipe")],

@@ -28,6 +28,11 @@ concurrency:
   group: spoonjoy-app-store
   cancel-in-progress: false
 
+# As in testflight.yml: a checkout from a silent GitHub is tried again.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
+
 jobs:
   release:
     name: Send the newest build to App Review
