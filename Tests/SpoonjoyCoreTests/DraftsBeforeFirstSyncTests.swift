@@ -12,7 +12,7 @@ struct DraftsBeforeFirstSyncTests {
 
     /// Waits for something another task does. It gives up with a clear message, because the time limit alone can't end a
     /// wait inside the app's own sync, which outlives the test's cancellation.
-    nonisolated static func wait(
+    static func wait(
         for what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation,
         until isDone: () async throws -> Bool
     ) async throws {
@@ -233,7 +233,7 @@ struct DraftsBeforeFirstSyncTests {
 
         func send<Value: Decodable & Equatable>(_ request: APIRequestBuilder, configuration: APIClientConfiguration, decode _: Value.Type) async throws -> APIEnvelope<Value> {
             // Reads the app makes by itself, such as Settings, are not what these tests send.
-            guard request.pathComponents.last == "blocks" else {
+            guard request.pathComponents.last == "blocks" || request.pathComponents.contains("shopping-list") else {
                 throw URLError(.badServerResponse)
             }
             let answer = try await server.answerDirect(token: configuration.bearerToken)

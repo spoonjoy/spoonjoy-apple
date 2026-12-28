@@ -79,6 +79,22 @@ struct MealPlanStoreTests {
         }
     }
 
+    @Test("someone else signing in from another window doesn't get their plan saved as this person's")
+    func planOfTheNextPerson() async throws {
+        try await Self.withStore { store, server, _ in
+            await store.bootstrap()
+            await server.plan("theirs", on: Self.today.text)
+            let asked = await server.requests.count
+            let state = try #require(OAuthState(rawValue: "state"))
+            _ = try await store.authSessionRepository.startSignIn(state: state, codeChallenge: "challenge")
+            let callback = try #require(URL(string: "\(NativeAuthSession.redirectURI.absoluteString)?code=code&state=state"))
+            _ = try await store.authSessionRepository.handleOAuthCallback(callback, expectedState: state, codeVerifier: "verifier")
+            await #expect(throws: TokenRefreshError.missingSession) { try await store.refreshMealPlan() }
+            #expect(await server.requests.count == asked)
+            #expect(Self.plan(store)?.entry(id: "theirs") == nil)
+        }
+    }
+
     @Test("a store that isn't given a way to read the plan asks the server nothing")
     func planNotRead() async throws {
         try await Self.withStore(readsPlan: false) { store, server, _ in
