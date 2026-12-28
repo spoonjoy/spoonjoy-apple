@@ -534,6 +534,58 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent == ["chef_ari: cm_milk", "chef_bo: cm_bos"])
     }
 
+    @MainActor
+    private final class SecondChange {
+        var task: Task<ShoppingSurfaceMutationOutcome, any Error>?
+    }
+
+    private static func shoppingAdd(_ name: String) throws -> ShoppingSurfaceMutationPlan {
+        try ShoppingSurfaceViewModel(shoppingList: ShoppingListState.decodeFromBundle(), queuedMutations: [], conflicts: [], connectivity: .online, now: { madeAt })
+            .plan(.addItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_\(name)"))
+    }
+
+    @Test("a shopping change waiting behind another isn't sent as whoever signs in from another window")
+    func waitingShoppingChangeIsNotSentAsTheNextPerson() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        let (first, second) = (try Self.shoppingAdd("milk"), try Self.shoppingAdd("soap"))
+        let waiting = SecondChange()
+        await phone.server.answerNextDirect(with: Data("{}".utf8)) { @MainActor [weak phone] in
+            waiting.task = Task { try await phone?.app.performShoppingMutation(second) ?? .synced }
+            try await Waiting.wait(for: "the second change to be in line") { phone?.content.shoppingList?.items.contains { $0.name == "soap" } == true }
+            try await phone?.signInInAnotherWindow(as: "chef_bo")
+            await phone?.app.bootstrap()
+        }
+        await #expect(throws: CancellationError.self) { try await phone.app.performShoppingMutation(first) }
+        await #expect(throws: CancellationError.self) { try await waiting.task?.value }
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        #expect(await phone.server.sentDirectly == ["chef_ari"])
+        #expect(phone.content.shoppingList?.items.contains { ["milk", "soap"].contains($0.name) } != true)
+        #expect(phone.app.shoppingMutationFeedback == nil)
+    }
+
+    @Test("a shopping change to try again is only ever sent again as its maker", arguments: ["chef_ari", "chef_bo"])
+    func shoppingRetryIsItsMakers(next: String) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.answerNextDirect(with: nil) {
+            throw APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+        }
+        #expect(try await phone.app.performShoppingMutation(Self.shoppingAdd("milk")) == .recovering)
+        let sentBefore = await phone.server.sentDirectly.count
+
+        try await phone.signInInAnotherWindow(as: next)
+        await phone.app.bootstrap()
+        #expect((phone.app.shoppingMutationFeedback != nil) == (next == "chef_ari"))
+        _ = try? await phone.app.retryShoppingMutationRecovery()
+        let sentAfter = await phone.server.sentDirectly.dropFirst(sentBefore)
+        #expect(sentAfter.isEmpty == (next == "chef_bo"))
+        #expect(sentAfter.allSatisfy { $0 == "chef_ari" })
+    }
+
     @Test("a browser sign-in doesn't say who it was, so its unsent changes are kept, never sent, and it says so before signing out")
     func browserSignInCannotBeMatched() async throws {
         let phone = try await Self.phoneWithWaitingChanges(inBrowser: true)

@@ -1895,7 +1895,13 @@ public final class NativeLiveAppStore: ObservableObject {
     private let dependencies: NativeLiveAppStoreDependencies
     private var configuration: APIClientConfiguration
     private var cacheEnvironment: NativeCacheEnvironment
-    private var currentContentState: NativeShellContentState
+    private var currentContentState: NativeShellContentState {
+        didSet {
+            // Shopping changes still waiting to be sent are the last person's, and go no further once they have left.
+            // Someone whose session ran out is still on screen, so theirs wait for them to sign in again.
+            if let last = oldValue.authSessionState.session, !isOnScreen(last) { shoppingMutationCoordinator.resetScope() }
+        }
+    }
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
     private var sessionExpired = false
     private lazy var shoppingMutationCoordinator = ShoppingMutationCoordinator(
@@ -2538,6 +2544,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func persistAlreadyAppliedShoppingBatch(_ mutations: [NativeQueuedMutation]) async throws {
+        let maker = currentContentState.authSessionState.session
         let scope = currentQueueScope()
         for mutation in mutations {
             try mutation.saveStagedMedia(to: dependencies.stagedMediaDirectory)
@@ -2548,6 +2555,8 @@ public final class NativeLiveAppStore: ObservableObject {
             accountID: scope.accountID,
             environment: scope.environment
         )
+        // They are saved for their maker, and whoever is on screen by now must not see them.
+        guard isOnScreen(maker) else { throw CancellationError() }
         let indicator = OfflineIndicatorState(
             display: .queuedWork(
                 count: nextQueue.mutations.count,
@@ -2704,10 +2713,13 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Throws what kept them from being read.
     public func refreshMealPlan(showing shown: MealPlanDays? = nil) async throws {
         guard let mealPlanTransport = dependencies.mealPlanTransport,
-              let accountID = trustedAccountID(for: currentContentState.authSessionState) else {
+              let reader = currentContentState.authSessionState.session,
+              let accountID = reader.accountID else {
             return
         }
         let session = try await dependencies.authSessionRepository.validSession()
+        // Someone else may have signed in from another window. Their plan must not be saved as this person's.
+        guard reader.person.isSame(as: session.person) else { throw TokenRefreshError.missingSession }
         do {
             try await MealPlanSync(
                 store: dependencies.syncStore,
@@ -2715,7 +2727,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     authSessionRepository: dependencies.authSessionRepository,
                     baseURL: dependencies.configuration.baseURL
                 )),
-                configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken),
+                configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session),
                 accountID: accountID,
                 environment: cacheEnvironment
             ).refresh(today: MealPlanDay(dependencies.now(), in: .current), showing: shown)
