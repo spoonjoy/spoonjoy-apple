@@ -3358,7 +3358,8 @@ struct NativeLiveStoreTests {
                 vault: vault,
                 syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
                 transport: transport,
-                spotlight: spotlight
+                spotlight: spotlight,
+                clearsWhenSignedOut: true
             )
             await reopened.bootstrap()
 
@@ -8118,7 +8119,8 @@ private extension NativeLiveStoreTests {
         ))
     }
 
-    /// A store whose purges empty `spotlight`.
+    /// A store whose purges empty `spotlight`. Its signed-out clear does nothing unless asked for, so it can't hide a
+    /// purge that missed something.
     @MainActor
     static func liveStore(
         directory: URL,
@@ -8126,6 +8128,7 @@ private extension NativeLiveStoreTests {
         syncStore: any NativeSyncStore,
         transport: any NativeSyncTransport,
         spotlight: FakeSpotlight,
+        clearsWhenSignedOut: Bool = false,
         revoke: @escaping NativeRevokeOperation = { _, _ in }
     ) -> NativeLiveAppStore {
         liveStore(
@@ -8138,7 +8141,7 @@ private extension NativeLiveStoreTests {
             captureDraftEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
             chefProfileEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
             recipeCookbookEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
-            spotlightClear: { await spotlight.clear() },
+            spotlightClear: { if clearsWhenSignedOut { await spotlight.clear() } },
             revoke: revoke
         )
     }

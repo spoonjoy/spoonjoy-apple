@@ -1317,7 +1317,7 @@ struct SpoonjoyRootView: View {
 #if canImport(CoreSpotlight)
         await SpotlightMaintenanceQueue.shared.enqueue {
             if #available(iOS 27.0, macOS 27.0, *) {
-                try? await SpoonjoySpotlightIndexer().deleteEverything()
+                await SpoonjoySpotlightIndexer().deleteEverything()
             }
         }
 #endif

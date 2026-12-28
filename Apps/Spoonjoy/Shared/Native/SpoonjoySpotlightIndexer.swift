@@ -183,16 +183,19 @@ struct SpoonjoySpotlightIndexer {
         )
     }
 
-    /// Removes every account's entries and donations, for a device nobody is signed in on.
-    func deleteEverything() async throws {
+    /// Removes every account's entries and donations, for a device nobody is signed in on. Each kind is tried even when
+    /// another fails, and the next signed-out sync asks for all of them again.
+    func deleteEverything() async {
         guard CSSearchableIndex.isIndexingAvailable() else {
             return
         }
 
         let index = CSSearchableIndex.default()
-        try await deleteSearchableDomainIdentifiers([SpotlightIndexPlan.rootDomainIdentifier], in: index)
-        try await deleteAllAppEntityTypes(in: index)
-        try await deleteDonations(AppEntityDeletionIdentifiers(), domainTypes: Set(Self.searchableTypes))
+        try? await deleteSearchableDomainIdentifiers([SpotlightIndexPlan.rootDomainIdentifier], in: index)
+        for type in Self.searchableTypes {
+            try? await deleteAppEntities(AppEntityDeletionIdentifiers(), domainTypes: [type], in: index)
+            try? await deleteDonations(AppEntityDeletionIdentifiers(), domainTypes: [type])
+        }
     }
 
     func index(
