@@ -170,13 +170,12 @@ public actor AppProof {
 
     /// The key, and a challenge nobody else gets.
     private func take() async throws -> (key: String, challenge: String) {
-        while true {
-            if let ready {
-                held = nil
-                return ready
-            }
+        guard let ready = self.ready else {
             try await getReady()
+            return try await take()
         }
+        held = nil
+        return ready
     }
 
     private var ready: (key: String, challenge: String)? {
