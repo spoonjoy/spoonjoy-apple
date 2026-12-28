@@ -479,10 +479,10 @@ public struct NativeIntentNotificationPreferencesSummary: Equatable, Sendable {
     public init(preferences: SettingsNotificationPreferences) {
         self.preferences = preferences
         value = [
-            "Spoons: \(Self.status(preferences.notifySpoonOnMyRecipe))",
-            "Forks: \(Self.status(preferences.notifyForkOfMyRecipe))",
-            "Cookbook saves: \(Self.status(preferences.notifyCookbookSaveOfMine))",
-            "Fellow-chef cooks: \(Self.status(preferences.notifyFellowChefOriginCook))"
+            "\(NotificationKind.cooks.title): \(Self.status(preferences.notifySpoonOnMyRecipe))",
+            "\(NotificationKind.forks.title): \(Self.status(preferences.notifyForkOfMyRecipe))",
+            "\(NotificationKind.cookbookSaves.title): \(Self.status(preferences.notifyCookbookSaveOfMine))",
+            "\(NotificationKind.fellowChefCooks.title): \(Self.status(preferences.notifyFellowChefOriginCook))"
         ].joined(separator: ", ")
     }
 

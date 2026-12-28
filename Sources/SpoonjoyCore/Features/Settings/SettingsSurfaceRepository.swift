@@ -94,6 +94,33 @@ public struct SettingsNotificationPreferences: Codable, Equatable, Hashable, Sen
     )
 }
 
+/// A kind of notification, in the words the website's settings use (spoonjoy-v2
+/// `app/components/notifications-section.tsx`), so a switch has one name wherever someone meets it.
+/// `UpdateNotificationPreferencesIntent` repeats the titles, because App Intents only reads literals.
+public enum NotificationKind: CaseIterable, Sendable {
+    case cooks
+    case forks
+    case cookbookSaves
+    case fellowChefCooks
+
+    public var title: String {
+        switch self {
+        case .cooks: "Someone cooks my recipe"
+        case .forks: "Someone forks my recipe"
+        case .cookbookSaves: "Someone saves my recipe to a cookbook"
+        case .fellowChefCooks: "A fellow chef cooks a new recipe of their own"
+        }
+    }
+
+    public var explanation: String? {
+        switch self {
+        case .cooks, .forks: nil
+        case .cookbookSaves: "A save without a cookbook is private, so you won't hear about it."
+        case .fellowChefCooks: "Fellow chefs are the people whose recipes you've cooked, forked or saved to a cookbook."
+        }
+    }
+}
+
 public struct SettingsAPITokenSummary: Codable, Equatable, Hashable, Sendable, Identifiable {
     public let id: String
     public let name: String

@@ -51,10 +51,10 @@ struct NotificationAPNsSettingsView: View {
     private var notificationPreferencesSection: some View {
         KitchenTableSection(title: "Notifications", subtitle: "Activity worth interrupting dinner prep") {
             OuroCard {
-                notificationToggle("Spoons", isOn: $notifySpoonOnMyRecipe)
-                notificationToggle("Forks", isOn: $notifyForkOfMyRecipe)
-                notificationToggle("Cookbook saves", isOn: $notifyCookbookSaveOfMine)
-                notificationToggle("Fellow-chef cooks", isOn: $notifyFellowChefOriginCook)
+                NotificationKindToggle(kind: .cooks, isOn: $notifySpoonOnMyRecipe)
+                NotificationKindToggle(kind: .forks, isOn: $notifyForkOfMyRecipe)
+                NotificationKindToggle(kind: .cookbookSaves, isOn: $notifyCookbookSaveOfMine)
+                NotificationKindToggle(kind: .fellowChefCooks, isOn: $notifyFellowChefOriginCook)
                 if !notificationSaveDisabled(comparedWith: viewModel.notificationDraft) {
                     Button {
                         planNotificationAPNsAction(
@@ -180,15 +180,6 @@ struct NotificationAPNsSettingsView: View {
             }
             .settingsCardText()
         }
-    }
-
-    private func notificationToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Text(title)
-                .font(KitchenTableTheme.bodyNote)
-                .foregroundStyle(KitchenTableTheme.ink)
-        }
-        .tint(KitchenTableTheme.herb)
     }
 
     private func notificationRowLabel(
@@ -518,5 +509,28 @@ private enum NotificationRowProminence {
         case .destructive:
             KitchenTableTheme.tomato.opacity(0.42)
         }
+    }
+}
+
+/// The switch for one kind of notification: its name, and under it what the name leaves out.
+struct NotificationKindToggle: View {
+    let kind: NotificationKind
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(kind.title)
+                    .font(KitchenTableTheme.bodyNote)
+                    .foregroundStyle(KitchenTableTheme.ink)
+                if let explanation = kind.explanation {
+                    Text(explanation)
+                        .font(KitchenTableTheme.uiLabel)
+                        .foregroundStyle(KitchenTableTheme.ink2)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .tint(KitchenTableTheme.herb)
     }
 }
