@@ -82,14 +82,18 @@ private struct SpoonjoyWindowCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("New Window") {
-                frontWindow?.rememberPage()
-                openWindow(id: Self.windowID)
+                if ProcessInfo.processInfo.environment["PROBE_OLD_NEW_WINDOW"] == "1" {
+                    SpoonjoyMacMainWindowCoordinator.shared.showMainWindow()
+                } else {
+                    frontWindow?.rememberPage()
+                    openWindow(id: Self.windowID)
+                }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") {
-                if let frontWindow {
+                if let frontWindow, ProcessInfo.processInfo.environment["PROBE_OLD_SETTINGS"] != "1" {
                     frontWindow.openSettings()
                 } else {
                     NotificationCenter.default.post(name: .spoonjoyOpenSettings, object: nil)

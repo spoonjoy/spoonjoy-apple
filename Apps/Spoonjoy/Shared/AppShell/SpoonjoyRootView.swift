@@ -251,7 +251,7 @@ struct SpoonjoyRootView: View {
             // The app menu's Settings… item (⌘,) when no window has the focus, such as with About Spoonjoy in front:
             // only the window last in front turns.
             .onReceive(NotificationCenter.default.publisher(for: .spoonjoyOpenSettings)) { _ in
-                guard SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID else { return }
+                guard SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID || ProcessInfo.processInfo.environment["PROBE_OLD_SETTINGS"] == "1" else { return }
                 navigation.navigate(to: .settings)
             }
             // `initial`, because a window opened later finds the kitchen already loaded.
