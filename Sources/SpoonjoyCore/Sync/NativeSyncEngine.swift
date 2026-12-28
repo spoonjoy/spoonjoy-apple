@@ -1528,7 +1528,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
                     title: stringValue("title") ?? recipe.title,
                     description: containsValue("description") ? optionalStringValue("description") : recipe.description,
                     servings: containsValue("servings") ? optionalStringValue("servings") : recipe.servings,
-                    updatedAt: now
+                    updatedAt: now,
+                    visibility: stringValue("visibility").flatMap(RecipeVisibility.init(rawValue:))
                 )
             }
         case .recipeDelete:
@@ -2374,7 +2375,8 @@ extension NativeQueuedMutation {
             steps: stepsValue("steps").enumerated().map { index, step in
                 optimisticStep(from: step, index: index + 1, now: now)
             },
-            cookbooks: []
+            cookbooks: [],
+            visibility: stringValue("visibility").flatMap(RecipeVisibility.init(rawValue:))
         )
     }
 
@@ -3110,7 +3112,8 @@ private extension Recipe {
         coverVariant: RecipeCoverVariant?? = nil,
         updatedAt: String,
         steps: [RecipeStep]? = nil,
-        recentSpoons: [RecipeDetailRecentSpoon]? = nil
+        recentSpoons: [RecipeDetailRecentSpoon]? = nil,
+        visibility: RecipeVisibility? = nil
     ) -> Recipe {
         Recipe(
             id: id,
@@ -3129,7 +3132,8 @@ private extension Recipe {
             updatedAt: updatedAt,
             steps: steps ?? self.steps,
             cookbooks: cookbooks,
-            recentSpoons: recentSpoons ?? self.recentSpoons
+            recentSpoons: recentSpoons ?? self.recentSpoons,
+            visibility: visibility ?? self.visibility
         )
     }
 
@@ -3362,14 +3366,19 @@ private extension Array where Element == Int {
 }
 
 public extension NativeQueuedMutation {
-    static func recipeCreate(clientMutationID: String, title: String, description: String?, servings: String?, steps: [RecipeStepDraft], createdAt: String) throws -> NativeQueuedMutation {
+    /// `visibility` is left out when the cook didn't choose one, so the server gives the recipe their default.
+    static func recipeCreate(clientMutationID: String, title: String, description: String?, servings: String?, visibility: RecipeVisibility? = nil, steps: [RecipeStepDraft], createdAt: String) throws -> NativeQueuedMutation {
         try validateCreateRecipeSteps(steps)
-        return NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .recipeCreate, values: [
+        var values: [String: JSONValue] = [
             "title": .string(title),
             "description": stringOrNull(description),
             "servings": stringOrNull(servings),
             "steps": stepDrafts(steps)
-        ])
+        ]
+        if let visibility {
+            values["visibility"] = .string(visibility.rawValue)
+        }
+        return NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .recipeCreate, values: values)
     }
 
     static func recipeUpdate(recipeID: String, clientMutationID: String, title: String, description: String?, servings: String?, createdAt: String) -> NativeQueuedMutation {
@@ -4026,6 +4035,7 @@ public enum NativeOfflineAction: Equatable, Sendable {
     case oauthCallback
     case apiTokenCreate
     case apiTokenRevoke
+    case newRecipeVisibilityChange
     case providerConnectionDisconnect
     case logout
     case sessionRevoke
@@ -4058,6 +4068,8 @@ public enum NativeOfflineMutationPolicy {
             NativeOfflineMutationDecision(queueableKind: nil, onlineOnlyReason: "Access key creation is online-only and was not queued.")
         case .apiTokenRevoke:
             NativeOfflineMutationDecision(queueableKind: nil, onlineOnlyReason: "Access key revocation is online-only and was not queued.")
+        case .newRecipeVisibilityChange:
+            NativeOfflineMutationDecision(queueableKind: nil, onlineOnlyReason: "Changing who can see new recipes is online-only and was not queued.")
         case .providerConnectionDisconnect:
             NativeOfflineMutationDecision(queueableKind: nil, onlineOnlyReason: "Provider disconnect is online-only and was not queued.")
         case .logout:

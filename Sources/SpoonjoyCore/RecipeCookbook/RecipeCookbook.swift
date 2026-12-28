@@ -288,6 +288,29 @@ public struct RecipeSummary: Codable, Equatable, Sendable {
     }
 }
 
+/// Who can see a recipe, in the server's values and the web's words.
+public enum RecipeVisibility: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case `public`
+    case household
+    case `private`
+
+    public var label: String {
+        switch self {
+        case .public: "Public"
+        case .household: "Household"
+        case .private: "Only me"
+        }
+    }
+
+    public var explanation: String {
+        switch self {
+        case .public: "Anyone can find it, cook it and save it."
+        case .household: "Only you and the people in your household."
+        case .private: "Hidden from everyone else, in search and on your profile."
+        }
+    }
+}
+
 public struct Recipe: Codable, Equatable, Sendable {
     public let id: String
     public let title: String
@@ -306,6 +329,8 @@ public struct Recipe: Codable, Equatable, Sendable {
     public let steps: [RecipeStep]
     public let cookbooks: [CookbookLink]
     public let recentSpoons: [RecipeDetailRecentSpoon]
+    /// Who can see the recipe, or `nil` when it isn't known: a copy saved by an earlier version of the app.
+    public let visibility: RecipeVisibility?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -325,6 +350,7 @@ public struct Recipe: Codable, Equatable, Sendable {
         case steps
         case cookbooks
         case recentSpoons
+        case visibility
     }
 
     public init(
@@ -344,7 +370,8 @@ public struct Recipe: Codable, Equatable, Sendable {
         updatedAt: String,
         steps: [RecipeStep],
         cookbooks: [CookbookLink],
-        recentSpoons: [RecipeDetailRecentSpoon] = []
+        recentSpoons: [RecipeDetailRecentSpoon] = [],
+        visibility: RecipeVisibility? = nil
     ) {
         self.id = id
         self.title = title
@@ -363,6 +390,7 @@ public struct Recipe: Codable, Equatable, Sendable {
         self.steps = steps
         self.cookbooks = cookbooks
         self.recentSpoons = recentSpoons
+        self.visibility = visibility
     }
 
     public var displayCoverImageURL: URL? {
@@ -393,6 +421,7 @@ public struct Recipe: Codable, Equatable, Sendable {
         steps = try container.decode([RecipeStep].self, forKey: .steps)
         cookbooks = try container.decode([CookbookLink].self, forKey: .cookbooks)
         recentSpoons = try container.decodeIfPresent([RecipeDetailRecentSpoon].self, forKey: .recentSpoons) ?? []
+        visibility = (try? container.decodeIfPresent(RecipeVisibility.self, forKey: .visibility)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -414,6 +443,7 @@ public struct Recipe: Codable, Equatable, Sendable {
         try container.encode(steps, forKey: .steps)
         try container.encode(cookbooks, forKey: .cookbooks)
         try container.encode(recentSpoons, forKey: .recentSpoons)
+        try container.encodeIfPresent(visibility, forKey: .visibility)
     }
 }
 

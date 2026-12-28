@@ -354,6 +354,7 @@ public struct RecipeEditorViewModel {
                 title: draft.titleForRequest,
                 description: draft.descriptionForRequest,
                 servings: draft.servingsForRequest,
+                visibility: draft.visibility,
                 steps: draft.apiStepDrafts
             ),
             offline: try NativeQueuedMutation.recipeCreate(
@@ -361,6 +362,7 @@ public struct RecipeEditorViewModel {
                 title: draft.titleForRequest,
                 description: draft.descriptionForRequest,
                 servings: draft.servingsForRequest,
+                visibility: draft.visibility,
                 steps: draft.apiStepDrafts,
                 createdAt: now()
             ),
@@ -376,7 +378,7 @@ public struct RecipeEditorViewModel {
         }
         return NativeRecipeEdit(
             from: NativeRecipeFields(recipe: recipe),
-            to: NativeRecipeFields(title: draft.title, description: draft.description, servings: draft.servings),
+            to: NativeRecipeFields(title: draft.title, description: draft.description, servings: draft.servings, visibility: draft.visibility),
             expectedUpdatedAt: recipe.updatedAt
         )
     }

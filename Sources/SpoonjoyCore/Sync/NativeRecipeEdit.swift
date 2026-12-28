@@ -5,6 +5,7 @@ public enum NativeRecipeEditField: String, CaseIterable, Equatable, Sendable {
     case title
     case description
     case servings
+    case visibility
 
     /// The field's name as the cook reads it.
     public var label: String {
@@ -12,7 +13,16 @@ public enum NativeRecipeEditField: String, CaseIterable, Equatable, Sendable {
         case .title: "Title"
         case .description: "Description"
         case .servings: "Servings"
+        case .visibility: "Who can see this recipe"
         }
+    }
+
+    /// A value of this field as the cook reads it: a level by its name, any other field as written.
+    public func display(_ value: String?) -> String? {
+        guard self == .visibility, let value else {
+            return value
+        }
+        return RecipeVisibility(rawValue: value)?.label ?? value
     }
 }
 
@@ -22,15 +32,18 @@ public struct NativeRecipeFields: Equatable, Sendable {
     public let title: String
     public let description: String?
     public let servings: String?
+    /// `nil` when this version doesn't say who can see the recipe.
+    public let visibility: RecipeVisibility?
 
-    public init(title: String, description: String?, servings: String?) {
+    public init(title: String, description: String?, servings: String?, visibility: RecipeVisibility? = nil) {
         self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.description = Self.trimmedOptional(description)
         self.servings = Self.trimmedOptional(servings)
+        self.visibility = visibility
     }
 
     public init(recipe: Recipe) {
-        self.init(title: recipe.title, description: recipe.description, servings: recipe.servings)
+        self.init(title: recipe.title, description: recipe.description, servings: recipe.servings, visibility: recipe.visibility)
     }
 
     public subscript(field: NativeRecipeEditField) -> String? {
@@ -38,6 +51,7 @@ public struct NativeRecipeFields: Equatable, Sendable {
         case .title: title
         case .description: description
         case .servings: servings
+        case .visibility: visibility?.rawValue
         }
     }
 
@@ -112,7 +126,9 @@ public struct NativeRecipeEdit: Equatable, Sendable {
             if current == change.value {
                 continue
             }
-            if change.base == NativeRecipeFieldBase(current) {
+            // An answer that doesn't say who can see the recipe can't disagree about it.
+            let isUnknown = change.field == .visibility && current == nil
+            if isUnknown || change.base == NativeRecipeFieldBase(current) {
                 unconflicted.append(NativeRecipeFieldChange(field: change.field, value: change.value, base: NativeRecipeFieldBase(current)))
             } else {
                 conflicts.append(NativeRecipeEditConflict.Field(field: change.field, mine: change.value, theirs: current))
@@ -151,7 +167,8 @@ public struct NativeRecipeServerVersion: Equatable, Sendable {
             fields: NativeRecipeFields(
                 title: title,
                 description: Self.string(recipe["description"]),
-                servings: Self.string(recipe["servings"])
+                servings: Self.string(recipe["servings"]),
+                visibility: Self.string(recipe["visibility"]).flatMap(RecipeVisibility.init(rawValue:))
             ),
             updatedAt: updatedAt
         )

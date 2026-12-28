@@ -19,7 +19,8 @@ public extension Recipe {
             updatedAt: updatedAt,
             steps: steps,
             cookbooks: cookbooks,
-            recentSpoons: recentSpoons
+            recentSpoons: recentSpoons,
+            visibility: visibility
         )
     }
 

@@ -83,6 +83,19 @@ public enum PrivateAccountRequests {
         APIRequestSupport.privateRead(pathComponents: ["api", "v1", "me", "connections"])
     }
 
+    /// GET /api/v1/me/new-recipe-visibility: who can see the recipes this person adds from now on.
+    public static func newRecipeVisibility() -> APIRequestBuilder {
+        APIRequestSupport.privateRead(pathComponents: ["api", "v1", "me", "new-recipe-visibility"])
+    }
+
+    public static func updateNewRecipeVisibility(_ visibility: RecipeVisibility) throws -> APIRequestBuilder {
+        try APIRequestSupport.privateJSON(
+            method: .patch,
+            pathComponents: ["api", "v1", "me", "new-recipe-visibility"],
+            body: ["visibility": visibility.rawValue]
+        )
+    }
+
     /// PATCH /api/v1/me. Like every account write, v2 requires a client mutation ID and rejects the
     /// request without one.
     public static func updateProfile(email: String, username: String, clientMutationID: String) throws -> APIRequestBuilder {
@@ -689,19 +702,24 @@ public enum RecipeWriteRequests {
         title: String,
         description: String?,
         servings: String?,
+        visibility: RecipeVisibility? = nil,
         steps: [RecipeStepDraft]
     ) throws -> APIRequestBuilder {
         try validateCreateRecipeSteps(steps)
+        var body: [String: Any] = [
+            "clientMutationId": clientMutationID,
+            "title": title,
+            "description": description ?? NSNull(),
+            "servings": servings ?? NSNull(),
+            "steps": steps.map(\.jsonObject)
+        ]
+        if let visibility {
+            body["visibility"] = visibility.rawValue
+        }
         return try APIRequestSupport.privateJSON(
             method: .post,
             pathComponents: ["api", "v1", "recipes"],
-            body: [
-                "clientMutationId": clientMutationID,
-                "title": title,
-                "description": description ?? NSNull(),
-                "servings": servings ?? NSNull(),
-                "steps": steps.map(\.jsonObject)
-            ]
+            body: body
         )
     }
 
