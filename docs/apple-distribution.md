@@ -328,7 +328,9 @@ The `publish-mac-app-store` job in `.github/workflows/testflight.yml` runs besid
 
 1. `signing import` imports the same Apple Distribution identity. A separate step imports the Mac Installer Distribution identity, which signs the `.pkg`, from the repository secrets `MAC_INSTALLER_CERTIFICATE_P12_BASE64` and `MAC_INSTALLER_CERTIFICATE_PASSWORD` into its own temporary keychain. That certificate (`VW477JD8WC`) expires on 2027-10-25.
 2. `signing profiles --profile-type MAC_APP_STORE` installs the `ADK CI Mac app.spoonjoy <certificate id>` profile and writes export options on top of `distribution/ExportOptions.mac-app-store.plist`, with the installer identity added.
-3. `scripts/ci-publish-mac-app-store.sh` numbers the build after the newest `MAC_OS` build, runs `scripts/package-mac-app-store.sh` (which refuses an archive that is not sandboxed or not `app.spoonjoy`), uploads with `altool --type macos` and waits until App Store Connect marks the build `VALID`.
+3. `scripts/ci-publish-mac-app-store.sh` numbers the build after the newest `MAC_OS` build, runs `scripts/package-mac-app-store.sh` (which refuses an archive that is not sandboxed or not `app.spoonjoy`), opens the app with `scripts/open-mac-app.sh`, uploads with `altool --type macos` and waits until App Store Connect marks the build `VALID`.
+
+`open-mac-app.sh` passes when the app shows a window, stays open for 20 seconds and quits when asked. A build that doesn't is never uploaded, so it is never recorded for the App Store. The app it opens is a copy signed for that Mac alone, because macOS won't open an App Store build that didn't come from the App Store, so push, associated domains and Sign in with Apple are off in it. What a failed app was doing, or its crash report, is in the run's `mac-app-store-publish-artifacts` under `open-mac-app`. The script opens and ends apps, so try changes to it on a hosted Mac.
 
 The job never submits for review. Attach the build to the macOS App Store version and submit it from App Store Connect.
 
@@ -383,7 +385,7 @@ Ari asked that fixes reach the App Store without being sent ("keep the fixes flo
 TestFlight writes down each build that may go on to the App Store, and nothing else is sent from.
 
 - **Launch smoke runs in the TestFlight run**, for the commit being published, beside the two publish jobs (`launch-smoke` in `testflight.yml`). After TestFlight used to run it, hours later and only when the commit was still main's head, so most published builds never had a result.
-- **The record** (`record-builds` in `testflight.yml`, `scripts/testflight-builds.rb`): the iPhone and iPad build is recorded when it is on TestFlight and Launch smoke passed for its commit. The Mac build is recorded when Apple has called its upload valid; Launch smoke launches only the iOS app.
+- **The record** (`record-builds` in `testflight.yml`, `scripts/testflight-builds.rb`): the iPhone and iPad build is recorded when it is on TestFlight and Launch smoke passed for its commit. The Mac build is recorded when Apple has called its upload valid, and it is uploaded only after the app has opened (`scripts/open-mac-app.sh`); Launch smoke launches only the iOS app.
 - **A record is a GitHub deployment** of the build's commit in the `testflight-builds` environment, with the platform and build number in its payload. It is not a tag, because GitHub refuses `GITHUB_TOKEN` a new ref at a commit whose workflow files differ from the ones it compares them with. `ruby scripts/testflight-builds.rb tags` turns the records into `testflight/ios/<build>` and `testflight/mac/<build>` tags in a clone, and `list` prints them. iPhone and Mac count builds separately, so each has its own tags.
 
 ## App Review
