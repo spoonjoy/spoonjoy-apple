@@ -2241,8 +2241,9 @@ public final class NativeLiveAppStore: ObservableObject {
             let served = try? await dependencies.syncStore.loadSnapshot()
             for owner in Set([session.savedWorkOwner, session.unnamedQueueOwner]) {
                 for environment in Set([cacheEnvironment, served?.accountID == owner ? served?.environment : cacheEnvironment]) {
-                    let emptied = try? await dependencies.syncStore.emptyQueue(accountID: owner, environment: environment)
-                    dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: emptied ?? [])
+                    if let emptied = try? await dependencies.syncStore.emptyQueue(accountID: owner, environment: environment) {
+                        dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: emptied)
+                    }
                 }
             }
         }
@@ -2873,8 +2874,9 @@ public final class NativeLiveAppStore: ObservableObject {
         let maker = currentContentState.authSessionState.session
         // Once the recipe is made its photo isn't sent yet, and whoever is on screen by then must not send it.
         let photos = { (answer: JSONValue) in
-            changes.filter { $0.queueableKind == .coverUpload }.compactMap { photo in
-                RecipeCreateResponse.recipeID(from: answer).map { photo.replacingResourceIDs([photo.recipeID ?? "": $0]) }
+            changes.compactMap { change -> NativeQueuedMutation? in
+                guard change.queueableKind == .coverUpload, let unsentID = change.recipeID, let recipeID = RecipeCreateResponse.recipeID(from: answer) else { return nil }
+                return change.replacingResourceIDs([unsentID: recipeID])
             }
         }
         let answer = try await send(request, decode: JSONValue.self, making: changes, thenStillToSend: photos)
@@ -3707,9 +3709,7 @@ public final class NativeLiveAppStore: ObservableObject {
             APIClientConfiguration(baseURL: configuration.baseURL, session: session)
         ))
         // Someone else may sign in while the server answers. Progress is read, sent and saved for one person only.
-        let isStillTheirs = { [self] in
-            currentContentState.authSessionState.session.map { $0.person.isSame(as: session.person) } ?? false
-        }
+        let isStillTheirs = { [self] in isOnScreen(session) }
         guard isStillTheirs() else {
             return
         }
@@ -4580,7 +4580,8 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func refreshSettingsSurfaceCache(authSessionState: NativeAuthSessionState) async throws -> SettingsSurfaceResult? {
-        guard let accountID = trustedAccountID(for: authSessionState),
+        guard let session = authSessionState.session,
+              let accountID = session.accountID,
               let settingsSurfaceFetch = dependencies.settingsSurfaceFetch else {
             return nil
         }
@@ -4589,7 +4590,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let result = try await settingsSurfaceFetch(
             accountID,
             cacheEnvironment,
-            authSessionState.session.map { APIClientConfiguration(baseURL: configuration.baseURL, session: $0) } ?? configuration,
+            APIClientConfiguration(baseURL: configuration.baseURL, session: session),
             NativeDurableCache(records: currentSnapshot.records),
             grantedScopes(for: authSessionState)
         )
