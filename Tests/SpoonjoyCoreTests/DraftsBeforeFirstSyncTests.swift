@@ -100,7 +100,26 @@ struct DraftsBeforeFirstSyncTests {
             let action = refresh
             refresh = nil
             try await action?()
+            if hasEndedTheSession { throw TokenRefreshError.sessionExpired }
             throw NativeAuthSessionError.missingAuthorizationCode
+        }
+
+        private var hasEndedTheSession = false
+
+        /// From now on no request for a new token is granted, because the session has run out.
+        func endTheSession() { hasEndedTheSession = true }
+
+        private var deviceStop: (@Sendable () async throws -> Void)?
+        private(set) var isStoppingDevice = false
+
+        /// What happens while the server is told to send this device no more notifications, the first step of signing out.
+        func whileStoppingDevice(_ action: @escaping @Sendable () async throws -> Void) {
+            deviceStop = action
+        }
+
+        func stopDevice() async throws {
+            isStoppingDevice = true
+            try await deviceStop?()
         }
 
         private var revoke: (@Sendable () async throws -> Void)?
@@ -270,6 +289,10 @@ struct DraftsBeforeFirstSyncTests {
         let server: Server
 
         func send<Value: Decodable & Equatable>(_ request: APIRequestBuilder, configuration: APIClientConfiguration, decode _: Value.Type) async throws -> APIEnvelope<Value> {
+            if request.pathComponents.contains("apns-devices") {
+                if request.method == .delete { try await server.stopDevice() }
+                return APIEnvelope(requestID: "req", data: try JSONDecoder().decode(Value.self, from: Data("{}".utf8)))
+            }
             // Reads the app makes by itself, such as Settings, are not what these tests send.
             guard request.pathComponents.last == "blocks" || request.pathComponents.contains("shopping-list") else {
                 throw URLError(.badServerResponse)
@@ -456,6 +479,14 @@ struct DraftsBeforeFirstSyncTests {
 
         func signOut() async throws {
             try await app.performSettingsSessionOperation(.logout)
+        }
+
+        /// With notifications on, signing out tells the server about this device before anything else.
+        func turnOnNotifications() async throws {
+            try await app.changeDeviceNotifications(NotificationAPNsActionPlanner(connectivity: .online).plan(.registerDevice(
+                deviceID: "phone_1", platform: .ios, environment: .production, token: "token_1",
+                deviceName: "Phone", appVersion: "1.4.0", clientMutationID: "cm_turn_on"
+            )))
         }
 
         private(set) var signingOut: Task<Void, any Error>?
