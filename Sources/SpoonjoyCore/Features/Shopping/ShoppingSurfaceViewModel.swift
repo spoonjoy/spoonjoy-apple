@@ -1707,7 +1707,7 @@ public struct ShoppingSurfaceViewModel {
     }
 }
 
-private extension ShoppingListState {
+extension ShoppingListState {
     init(readData: ShoppingListReadData) {
         self.init(
             id: readData.shoppingList.id,

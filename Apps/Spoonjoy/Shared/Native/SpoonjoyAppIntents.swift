@@ -1880,7 +1880,7 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
 
     func validConfiguration() async throws -> APIClientConfiguration {
         let session = try await refreshCoordinator.validSession(at: Date())
-        return APIClientConfiguration(baseURL: baseURL, bearerToken: session.accessToken)
+        return APIClientConfiguration(baseURL: baseURL, session: session)
     }
 
     func refreshedConfiguration(
@@ -1889,9 +1889,10 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
     ) async throws -> APIClientConfiguration {
         let session = try await refreshCoordinator.sessionAfterRejecting(
             accessToken: configuration.bearerToken,
+            of: configuration.person,
             at: Date()
         )
-        return APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: session.accessToken)
+        return APIClientConfiguration(baseURL: configuration.baseURL, session: session)
     }
 }
 
