@@ -42,3 +42,59 @@ stateDiagram-v2
   class s1 blue
   class s2 teal
 ```
+
+## A change made before any sync has named the account
+
+`WhoseChange.tla` follows one change. Ari signs in, loses the connection before the first sync and makes it, so the app doesn't know which account is Ari's. Ari may sign out, and Bo may sign in on the same device, any number of times and also while a sync of Ari's is still out. It mirrors `NativeMutationQueueParking`, `NativeSyncStore.giveEdits`, `bootstrapAndDrain` and `RefreshCoordinator.sessionAfterRejecting`.
+
+| Rule | In your words |
+|---|---|
+| `OnlyEverSentAsAri` | The change is never sent as Bo. |
+| `NeverInBosQueue` | Bo's screens never show it. |
+| `ItsMakerGetsItBack` | Once Ari is signed in and a sync has named the account, the change shows as Ari's. |
+| `NeverDeleted` | The change stays until it is sent, or until Ari's own account is deleted or signed out everywhere. |
+
+- `WhoseChange.cfg`: the change is filed under Ari's sign-in, and a sync that is refused stops when someone else has signed in. Every rule holds. A change that was waiting when the app was updated is filed under nobody: it is kept and never sent.
+- `WhoseChangeBefore.cfg`: the change is filed under nobody, and the next account a sync names takes it. Every rule but `ItsMakerGetsItBack` breaks.
+- `WhoseChangeRefused.cfg`: a refused sync of Ari's goes on with Bo's token. The same three rules break, before and after the server has named Ari.
+
+`ChangesBeforeFirstSyncTests` has each breaking path as a test.
+
+The model takes "the same sign-in" as given. A password or Apple sign-in is the same for the same person each time. A browser sign-in is new each time, so for the model it is another person.
+
+The model follows changes in the queue. It leaves out what the app sends right away with a connection, such as a recipe edit, and the ways that can end when Bo signs in before the answer. The tests in `ChangesBeforeFirstSyncTests` cover those.
+
+```mermaid
+---
+title: "A change Ari made before any sync, on a device Bo uses too"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: done
+    lg1: waiting
+    lg2: idle
+  }
+  class lg0 teal
+  class lg1 blue
+  class lg2 tan
+  s0: No change yet
+  s1: Kept, nobody knows whose
+  s2: Waiting for Ari's sign-in
+  s3: Forgotten with Ari's account
+  s4: In Ari's queue
+  s5: Saved on the server as Ari
+  [*] --> s0
+  [*] --> s1
+  s0 --> s2: Ari makes a change
+  s2 --> s3: Ari's account is ended everywhere
+  s2 --> s4: the server names Ari or Ari's kitchen is shown
+  s0 --> s4: Ari makes a change
+  s4 --> s3: Ari's account is ended everywhere
+  s4 --> s5: the sync sends it as Ari
+  class s0 tan
+  class s1 blue
+  class s2 blue
+  class s3 teal
+  class s4 blue
+  class s5 teal
+```
