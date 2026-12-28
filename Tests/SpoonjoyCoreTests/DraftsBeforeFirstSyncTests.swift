@@ -42,7 +42,45 @@ struct DraftsBeforeFirstSyncTests {
 
         func record(_ mutation: NativeQueuedMutation, token: String?) {
             sent.append("\(Self.account(of: token)): \(mutation.clientMutationID)")
+            if let request = try? mutation.requestBuilder() { make(request, token: token) }
             if mutation.queueableKind == .coverUpload, let recipeID = mutation.recipeID { photoRecipes.append(recipeID) }
+        }
+
+        /// Every change made, and the account it was made as. Asked for again under the same ID, it is made only once.
+        private(set) var made: [String] = []
+        /// Changes asked for again with a different request, which the server turns down.
+        private(set) var clashes: [String] = []
+
+        private struct Asked: Equatable {
+            let method: APIRequestMethod
+            let path: [String]
+            let body: JSONValue
+        }
+
+        private var asked: [String: Asked] = [:]
+
+        /// Takes a request that makes a change, however it was sent. Reads have no change ID.
+        func make(_ request: APIRequestBuilder, token: String?) {
+            guard let body = request.body.flatMap({ try? JSONDecoder().decode(JSONValue.self, from: $0) }),
+                  case .object(let fields) = body, case .string(let id)? = fields["clientMutationId"]
+            else {
+                return
+            }
+            let change = "\(Self.account(of: token)): \(id)"
+            let now = Asked(method: request.method, path: request.pathComponents, body: body)
+            if let before = asked[change] {
+                if before != now { clashes.append(change) }
+            } else {
+                asked[change] = now
+                made.append(change)
+            }
+        }
+
+        private var environment = NativeCacheEnvironment.production
+
+        /// The app talks to another server from now on.
+        func move(to environment: NativeCacheEnvironment) {
+            self.environment = environment
         }
 
         /// The recipes whose cover photos were taken.
@@ -185,7 +223,7 @@ struct DraftsBeforeFirstSyncTests {
             return .syncData(NativeSyncData(
                 freshness: NativeSyncFreshness(
                     accountID: Self.account(of: token),
-                    environment: .production,
+                    environment: environment,
                     schemaVersion: 1,
                     sourceEndpoint: "/api/v1/me/sync",
                     generatedAt: "2026-06-16T12:00:00.000Z",
@@ -236,6 +274,7 @@ struct DraftsBeforeFirstSyncTests {
             guard request.pathComponents.last == "blocks" || request.pathComponents.contains("shopping-list") else {
                 throw URLError(.badServerResponse)
             }
+            await server.make(request, token: configuration.bearerToken)
             let answer = try await server.answerDirect(token: configuration.bearerToken)
             return APIEnvelope(requestID: "req", data: try JSONDecoder().decode(Value.self, from: answer))
         }
