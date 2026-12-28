@@ -53,7 +53,7 @@ class OptionalChecksWaitTest < Minitest::Test
   # merge queue (#769). Checkout sets no time limit of its own, so the step needs one, and a second attempt after it.
   def test_a_stalled_checkout_gets_a_second_attempt_in_every_required_check
     required = REQUIRED_JOBS.keys.flat_map { |id| [id, *native_jobs.fetch(id)["needs"]] }.uniq
-    jobs = native_jobs.slice(*required).merge("fragment" => workflow("changelog.yml").fetch("jobs").fetch("fragment"))
+    jobs = native_jobs.slice(*required).merge(workflow("changelog.yml").fetch("jobs"), workflow("actions.yml").fetch("jobs"))
     jobs.each do |id, job|
       first, second, *others = job.fetch("steps").select { |step| step["uses"].to_s.start_with?("actions/checkout@") }
       assert_equal [first, second], job.fetch("steps").first(2), "#{id}: both attempts come before everything else"
