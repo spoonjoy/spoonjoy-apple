@@ -1,0 +1,57 @@
+name: Meal plan in Siri compiles and passes (throwaway probe)
+# spoonjoy-apple#534: finds compile errors before the merge queue does. Gates nothing.
+on:
+  push:
+    branches: ['probe/siri-plan-build']
+permissions:
+  contents: read
+jobs:
+  swift:
+    name: Swift tests
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-swift-toolchain
+      - name: Swift tests and coverage
+        run: |
+          set -euo pipefail
+          swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests
+          ruby scripts/enforce-swift-coverage.rb --coverage-json "$(swift test --show-codecov-path)" --minimum 100 --include 'Sources/SpoonjoyCore'
+      - name: App Intents contract
+        if: ${{ !cancelled() }}
+        run: ruby scripts/check-app-intents-contract.rb --domain all
+  app:
+    name: App builds
+    runs-on: xcode-27
+    # The lane for runs started by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-xcode
+      - name: Build the iPhone and Mac apps
+        run: |
+          set -euo pipefail
+          for spec in "Spoonjoy iOS|generic/platform=iOS Simulator" "Spoonjoy macOS|generic/platform=macOS"; do
+            IFS='|' read -r scheme destination <<<"$spec"
+            log="$RUNNER_TEMP/build.log"
+            xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "$scheme" -configuration BootstrapDebug -destination "$destination" ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$log"
+            ruby scripts/fail-on-warning.rb --log "$log"
+          done
+      - name: Check the App Shortcuts Siri can reach
+        run: ruby scripts/check-app-shortcuts.rb "$(find "$RUNNER_TEMP/DerivedData/Build/Products/BootstrapDebug-iphonesimulator/Spoonjoy.app" -name extract.actionsdata | head -1)"
