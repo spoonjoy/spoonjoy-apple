@@ -85,6 +85,7 @@ struct PlatformNavigationView: View {
     /// words and goes back to the tab before, so what the tabs report is ignored.
     @State private var isClosingTabSearch = false
     @State private var closedTabSearchHadCaret = false
+    @State private var searchTabCaret = SearchTabCaret()
     @State private var searchFieldSync = SearchFieldSync()
     @State private var searchFocusRequest = SearchFocusRequest()
 
@@ -246,17 +247,35 @@ struct PlatformNavigationView: View {
 #if os(iOS)
         .onChange(of: horizontalSizeClass) { _, width in
             guard width != .compact, !isClosingTabSearch, let closeTabSearch else { return }
-            closedTabSearchHadCaret = isSearchTabFieldFocused
+            closedTabSearchHadCaret = searchTabCaret.wasInField(at: Date())
             isClosingTabSearch = true
             // A search that selecting the tab opened goes back to the tab before when it closes; one opened by hand stays.
             searchTabSelectedHoldingQuery = true
             Task { await finishTabSearch(closeTabSearch) }
         }
         .onChange(of: isClosingTabSearch) { _, isClosing in
-            // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back.
-            if !isClosing, horizontalSizeClass == .compact, closedTabSearchHadCaret {
-                isSearchTabFieldFocused = true
+            guard !isClosing else { return }
+            if horizontalSizeClass != .compact {
+                // A search that would not close holds the tabs no longer. Shut again by then, the Duo keeps them, and the way
+                // to close that search for the next opening.
+                closeTabSearch = nil
             }
+            guard closedTabSearchHadCaret else { return }
+            if horizontalSizeClass == .compact {
+                // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back.
+                isSearchTabFieldFocused = true
+            } else if isFoldable, routeKeepsSearchFocus(navigation.route) {
+                // The search was closed before the wide page is drawn, so that page's field has to ask. An iPad window made
+                // wide leaves the caret away, as in `SearchView.systemFieldName`.
+                searchFocusRequest.handOver()
+            }
+        }
+        // The system's search field alone: the pages' own fields are plain text fields.
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+            if note.object is UISearchTextField { searchTabCaret.came() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification)) { note in
+            if note.object is UISearchTextField { searchTabCaret.left(at: Date()) }
         }
 #endif
         .sheet(isPresented: $isAddRecipePresented) {
@@ -345,7 +364,8 @@ struct PlatformNavigationView: View {
             try? await Task.sleep(for: .milliseconds(50))
             waitsSinceClosed = closeTabSearch == nil ? waitsSinceClosed + 1 : 0
         }
-        closeTabSearch = nil
+        // The tab's page takes its request with it, so the wide page has to ask again.
+        liveSearchRequestMarker = nil
         isClosingTabSearch = false
     }
 
