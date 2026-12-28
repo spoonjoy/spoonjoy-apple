@@ -70,9 +70,8 @@ struct PlatformNavigationView: View {
     @State private var isPickingShoppingRecipe = false
     /// The recipe picked there, until the list adds it.
     @State private var pickedShoppingRecipe: Recipe?
-    /// The shared list Shopping showed last (`SharedShoppingList.ID`), or empty for the cook's own.
-    static let chosenSharedListKey = "shopping.sharedList"
-    @AppStorage(PlatformNavigationView.chosenSharedListKey) private var chosenSharedListName = ""
+    /// The shared list this window's Shopping shows, or nil for the cook's own.
+    @Binding private var chosenSharedList: SharedShoppingList.ID?
 #if os(iOS)
     @State private var shellWindowSize: CGSize = .zero
     @State private var shellHingeDivision: SpreadDivision?
@@ -142,6 +141,7 @@ struct PlatformNavigationView: View {
     init(
         navigation: Binding<AppNavigationState>,
         search: Binding<SearchState>,
+        chosenSharedList: Binding<SharedShoppingList.ID?>,
         contentState: NativeShellContentState,
         offlineIndicatorState: OfflineIndicatorState,
         dismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void,
@@ -194,6 +194,7 @@ struct PlatformNavigationView: View {
     ) {
         _navigation = navigation
         _search = search
+        _chosenSharedList = chosenSharedList
         _compactTabs = State(initialValue: CompactTabNavigation(route: navigation.wrappedValue.route, recipesRoot: Self.savedRecipesPage))
         self.contentState = contentState
         self.offlineIndicatorState = offlineIndicatorState
@@ -2266,15 +2267,10 @@ struct PlatformNavigationView: View {
         }
     }
 
-    private var chosenSharedList: SharedShoppingList.ID? {
-        get { SharedShoppingList.ID(rawValue: chosenSharedListName) }
-        nonmutating set { chosenSharedListName = newValue?.rawValue ?? "" }
-    }
-
     private var shoppingListChoices: some View {
         ShoppingListChoices(
             lists: sharedShoppingLists.all,
-            chosen: Binding(get: { chosenSharedList }, set: { chosenSharedList = $0 })
+            chosen: $chosenSharedList
         )
     }
 
