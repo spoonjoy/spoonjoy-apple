@@ -180,7 +180,9 @@ tests`, `Native scenario verifier`, `App bundle`, `Contracts` and `Reins journey
 journeys` existed may lack that one job, but never fail it).
 
 What to Test is worked out at publish time, for each platform on its own: the changelog lines added or
-changed since that platform's last recorded build, then the others still waiting (`changes/README.md`).
+changed since that platform's last recorded build, then, under "Not on the App Store yet", the others that
+the platform's live version doesn't have word for word (`changes/README.md`). App Store Connect says which
+build is live. When that can't be read, or the live build has no record, the list is left out with a warning.
 The builds are the deployments of the `testflight-builds` environment
 (`scripts/lib/testflight_builds.rb`). With none recorded, every waiting line counts as new. An iPhone
 build is recorded only once it passes Launch smoke, and one that wasn't is not counted from. The
