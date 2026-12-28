@@ -104,7 +104,8 @@ struct RecipeEditorSessionTests {
 
         func sentLevel(_ draft: RecipeEditorDraft) throws -> String? {
             let request = try #require(try editor.updatingDraft(draft).plan(.save(clientMutationID: "cm_create")).remoteRequestBuilder)
-            let body = try #require(try JSONSerialization.jsonObject(with: try #require(request.body)) as? [String: Any])
+            let data = try #require(request.body)
+            let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
             return body["visibility"] as? String
         }
         var draft = editor.draft
