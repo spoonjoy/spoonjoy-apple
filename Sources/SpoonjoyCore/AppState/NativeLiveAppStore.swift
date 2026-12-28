@@ -3874,7 +3874,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
             captureDraft: .some(saved?.captureDraft),
-            waitingCaptureCount: saved?.waitingCaptures.count ?? 0
+            waitingCaptureCount: saved?.waitingCaptures.count
         )))
     }
 
