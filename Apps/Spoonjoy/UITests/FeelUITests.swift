@@ -278,10 +278,11 @@ final class FeelUITests: XCTestCase {
             let moving = ["up", "down"].contains(way) ? "cook.step.text" : "cook.page"
             let start = find(moving).frame
             let watch = DragWatch(app: app, moving: moving, still: bar)
+            // One look takes a second or more on a hosted Mac, and has to fit while the finger is down.
             watch.during {
                 app.coordinate(withNormalizedOffset: from)
                     .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to),
-                           withVelocity: .slow, thenHoldForDuration: 1.5)
+                           withVelocity: .slow, thenHoldForDuration: 5)
             }
             Thread.sleep(forTimeInterval: 1.5)
             guard find("cook.segments").exists, find("cook.segments").label == step, find("cook.page").exists else {
