@@ -448,6 +448,8 @@ public final class ShoppingMutationCoordinator {
         }
     }
 
+    /// Forgets every change still waiting, as they are one person's and someone else may be next. Whatever is still under
+    /// way must check `scopeEpoch` after each wait, so that it neither goes on nor puts anything back.
     public func resetScope() {
         scopeEpoch &+= 1
         drainTask?.cancel()
@@ -594,7 +596,7 @@ public final class ShoppingMutationCoordinator {
         removeFirstEntry(whenLate: .success(.synced))
         let reconciled = try? await fetchBeforeTimeRunsOut()
         guard entry.scopeEpoch == scopeEpoch else {
-            entry.answer.give(.success(.synced))
+            entry.answer.give(.failure(CancellationError()))
             return
         }
         if let reconciled {
@@ -664,8 +666,11 @@ public final class ShoppingMutationCoordinator {
         }
         guard let pendingRecovery = pendingRecoveries.first else { return .synced }
         let plan = pendingRecovery.plan
-        // While Retry waits, a timed-out add can save this change for the next sync, or its cook can sign out.
-        if let preflight = try? await fetchShoppingList(), isPending(pendingRecovery) {
+        let epoch = scopeEpoch
+        let preflight = try? await fetchShoppingList()
+        guard epoch == scopeEpoch else { throw CancellationError() }
+        // While Retry waits, a timed-out add can save this change for the next sync.
+        if let preflight, isPending(pendingRecovery) {
             baselineShoppingList = preflight
             settleReflectedRecoveries(in: preflight)
             if !isPending(pendingRecovery) {
@@ -679,6 +684,7 @@ public final class ShoppingMutationCoordinator {
         guard isPending(pendingRecovery) else { return .synced }
         if pendingRecovery.requiresReplay, let request = plan.remoteRequestBuilder {
             try await executeRemote(request)
+            guard epoch == scopeEpoch else { throw CancellationError() }
             guard let index = pendingRecoveries.firstIndex(where: { $0.generation == pendingRecovery.generation }) else { return .synced }
             pendingRecoveries[index].requiresReplay = false
             pendingRecoveries[index].feedback = ShoppingMutationFeedback(
@@ -689,6 +695,7 @@ public final class ShoppingMutationCoordinator {
             )
         }
         let reconciled = try await fetchShoppingList()
+        guard epoch == scopeEpoch else { throw CancellationError() }
         guard isPending(pendingRecovery) else { return .synced }
         guard mutationIsReflected(plan, in: reconciled) else {
             baselineShoppingList = reconciled
@@ -729,6 +736,7 @@ public final class ShoppingMutationCoordinator {
         } catch {
             failure = error
         }
+        // A reset has already ended these entries.
         guard epoch == scopeEpoch else { return }
         let saved = Set((earlier + made).map(\.generation) + ready.map(\.generation))
         baselineShoppingList = projectedState(
