@@ -1,0 +1,68 @@
+name: Probe 780 Mac back
+on:
+  push:
+    branches: ['probe/780-mac-back']
+permissions:
+  contents: read
+jobs:
+  walk:
+    name: Walk Mac ${{ matrix.build }}
+    runs-on: xcode-27
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: '185'
+            commit: 20b71bcbd8395c7ec38ebd2d30f395629e603abe
+          - build: '184'
+            commit: 731450ac6f77b5862a80ce73db68e3eacbe9f4cd
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          path: probe-src
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ matrix.commit }}
+          path: app
+          persist-credentials: false
+      - uses: ./app/.github/actions/select-xcode
+      - name: Compile the walk and check Accessibility
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          swiftc -O probe-src/probe/walk.swift -o "$RUNNER_TEMP/walk"
+          "$RUNNER_TEMP/walk" --trusted
+      - name: Build this release's commit
+        working-directory: app
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          xcodebuild -quiet -project Spoonjoy.xcodeproj -scheme "Spoonjoy macOS" -configuration BootstrapDebug \
+            -destination "generic/platform=macOS" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build
+      - name: Seed the made-up kitchen, then walk
+        working-directory: app
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/out"
+          app="$RUNNER_TEMP/dd/Build/Products/BootstrapDebug/Spoonjoy.app"
+          { echo "build ${{ matrix.build }} commit $(git rev-parse HEAD)"; /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' -c 'Print CFBundleVersion' "$app/Contents/Info.plist"; sw_vers; } | tee "$out/version.txt"
+          # Leave the seeded kitchen and launch settings in place after the capture.
+          sed -i '' 's/^  trap restore_capture_state EXIT$/  :/' scripts/capture-native-screenshots.sh
+          SPOONJOY_SCREENSHOT_HIDE_OFFLINE_STATUS=1 SPOONJOY_SCREENSHOT_MACOS_APP_PATH="$app" \
+            bash scripts/capture-native-screenshots.sh --capture-platform macos --route kitchen --appearance light \
+            --macos-window 1000x700 --artifact-root "$RUNNER_TEMP/seed" > "$out/seed.log" 2>&1 || echo "seed script exit $?"
+          pkill -x Spoonjoy; sleep 2
+          open -n "$app"; sleep 8
+          pid="$(pgrep -x Spoonjoy | tail -n 1)"
+          ps -o pid,command -p "$pid" | tee -a "$out/version.txt"
+          "$RUNNER_TEMP/walk" "$pid" "$out" 2>&1 | tee "$out/walk.log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: walk-${{ matrix.build }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
