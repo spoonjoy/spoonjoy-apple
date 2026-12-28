@@ -17,6 +17,8 @@ enum JourneyCopy {
     static let cookbooksTab = "Cookbooks"
     static let shoppingTab = "Shopping"
     static let searchTab = "Search"
+    /// Under Search's title while nothing is typed.
+    static let searchEmptySubtitle = "Find something cookable."
     static let mineScope = "Mine"
     static let everyoneScope = "Everyone"
 
