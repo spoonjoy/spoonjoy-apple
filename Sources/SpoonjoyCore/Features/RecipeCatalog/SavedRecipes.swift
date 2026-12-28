@@ -166,7 +166,11 @@ private extension NativeQueuedMutation {
             return others
         }
         let isNewlyKept = (after.inSaved && !before.inSaved) || after.cookbookIDs.count > before.cookbookIDs.count
-        others.insert(after, at: isNewlyKept ? 0 : index ?? 0)
+        if let index, !isNewlyKept {
+            others.insert(after, at: index)
+        } else {
+            others.insert(after, at: 0)
+        }
         return others
     }
 
