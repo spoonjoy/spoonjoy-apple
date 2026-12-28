@@ -29,10 +29,10 @@ struct NotificationIntentTests {
                     "struct ReadNotificationPreferencesIntent: AppIntent",
                     "struct UpdateNotificationPreferencesIntent: AppIntent",
                     "struct OpenNotificationAPNsStatusIntent: AppIntent",
-                    "@Parameter(title: \"Spoons\")",
-                    "@Parameter(title: \"Forks\")",
-                    "@Parameter(title: \"Cookbook Saves\")",
-                    "@Parameter(title: \"Fellow-Chef Cooks\")",
+                    "@Parameter(title: \"Someone cooks my recipe\")",
+                    "@Parameter(title: \"Someone forks my recipe\")",
+                    "@Parameter(title: \"Someone saves my recipe to a cookbook\")",
+                    "@Parameter(title: \"A fellow chef cooks a new recipe of their own\")",
                     "SettingsNotificationPreferences(",
                     "NativeIntentActionResolver().readNotificationPreferences(",
                     "NativeIntentActionResolver().updateNotificationPreferences(",
@@ -196,10 +196,10 @@ struct NotificationIntentTests {
                     label: "UpdateNotificationPreferencesIntent",
                     pattern: #"struct\s+UpdateNotificationPreferencesIntent\s*:\s*AppIntent"#,
                     requiredTokens: [
-                        "@Parameter(title: \"Spoons\")",
-                        "@Parameter(title: \"Forks\")",
-                        "@Parameter(title: \"Cookbook Saves\")",
-                        "@Parameter(title: \"Fellow-Chef Cooks\")",
+                        "@Parameter(title: \"Someone cooks my recipe\")",
+                        "@Parameter(title: \"Someone forks my recipe\")",
+                        "@Parameter(title: \"Someone saves my recipe to a cookbook\")",
+                        "@Parameter(title: \"A fellow chef cooks a new recipe of their own\")",
                         "var spoons: Bool?",
                         "var forks: Bool?",
                         "var cookbookSaves: Bool?",
@@ -497,6 +497,8 @@ struct NotificationIntentTests {
         )
         let summary = try resolver.readNotificationPreferences(data: liveData, hasCachedPreferences: false, connectivity: .online)
         #expect(summary.preferences == .disabled)
+        #expect(summary.value == "Someone cooks my recipe: off, Someone forks my recipe: off, "
+            + "Someone saves my recipe to a cookbook: off, A fellow chef cooks a new recipe of their own: off")
 
         let statusAction = resolver.openNotificationAPNsStatus(data: liveData)
         #expect(statusAction.deliveryBlocker == .localValidation)

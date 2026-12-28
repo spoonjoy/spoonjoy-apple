@@ -154,16 +154,16 @@ struct UpdateNotificationPreferencesIntent: AppIntent {
     static let title: LocalizedStringResource = "Update Notification Preferences"
     static let description = IntentDescription("Update your Spoonjoy notification preferences.")
 
-    @Parameter(title: "Spoons", description: "On to be notified when someone logs a cook of one of your recipes; off to stop. Leave empty to keep it as it is.")
+    @Parameter(title: "Someone cooks my recipe", description: "On to be notified when someone logs a cook of one of your recipes; off to stop. Leave empty to keep it as it is.")
     var spoons: Bool?
 
-    @Parameter(title: "Forks", description: "On to be notified when someone makes a variation of one of your recipes; off to stop. Leave empty to keep it as it is.")
+    @Parameter(title: "Someone forks my recipe", description: "On to be notified when someone makes a variation of one of your recipes; off to stop. Leave empty to keep it as it is.")
     var forks: Bool?
 
-    @Parameter(title: "Cookbook Saves", description: "On to be notified when someone saves your recipe to a cookbook; off to stop. Leave empty to keep it as it is.")
+    @Parameter(title: "Someone saves my recipe to a cookbook", description: "On to be notified when someone saves your recipe to a cookbook; off to stop. Leave empty to keep it as it is.")
     var cookbookSaves: Bool?
 
-    @Parameter(title: "Fellow-Chef Cooks", description: "On to be notified when a fellow chef cooks a new recipe of their own; off to stop. Leave empty to keep it as it is.")
+    @Parameter(title: "A fellow chef cooks a new recipe of their own", description: "On to be notified when a fellow chef cooks a new recipe of their own; off to stop. Leave empty to keep it as it is.")
     var fellowChefCooks: Bool?
 
     init() {
