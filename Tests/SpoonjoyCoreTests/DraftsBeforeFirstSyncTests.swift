@@ -431,7 +431,11 @@ struct DraftsBeforeFirstSyncTests {
         phone.app.recordCaptureDraft(Self.capture("new", minutesIn: 5))
         phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof"), forRecipeID: "bread")
 
-        let kitchen = phone.directory.appendingPathComponent("cache.json").path
+        let kitchenFile = phone.directory.appendingPathComponent("cache.json"), kitchen = kitchenFile.path
+        try NativeDurableCacheStore(fileURL: kitchenFile).save(NativeDurableCacheSnapshot(
+            schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: "chef_ari", environment: .production,
+            createdAt: Self.now, records: [], dismissedIndicators: []
+        ))
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: kitchen)
         await phone.reconnect(as: "chef_ari")
         #expect(phone.content.trustedAccountID == "chef_ari")
