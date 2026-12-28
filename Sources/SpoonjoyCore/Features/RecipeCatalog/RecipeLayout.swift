@@ -146,27 +146,29 @@ enum MiseEnPlace {
     /// amounts that can't be added stay apart. In the order the recipe first uses each.
     static func lines(_ ingredients: [Ingredient], scaleFactor: Double, unitSystem: UnitSystem) -> [String] {
         // By the name's bytes: Swift calls "crème" typed two ways equal, and JavaScript, so the web, doesn't.
-        var foods: [[UInt8]] = []
-        var groups: [[UInt8]: [[Ingredient]]] = [:]
+        var places: [[UInt8]: Int] = [:]
+        var foods: [[[Ingredient]]] = []
         for ingredient in ingredients {
             let food = Array(ingredient.name.trimmingCharacters(in: UnitConversion.javaScriptWhitespace).lowercased().utf8)
-            if groups[food] == nil {
-                foods.append(food)
+            guard let place = places[food] else {
+                places[food] = foods.count
+                foods.append([[ingredient]])
+                continue
             }
-            var parts = groups[food, default: []]
-            if let index = parts.firstIndex(where: { addsUp($0, ingredient) }) {
-                parts[index].append(ingredient)
+            if let index = foods[place].firstIndex(where: { addsUp($0, ingredient) }) {
+                foods[place][index].append(ingredient)
             } else {
-                parts.append([ingredient])
+                foods[place].append([ingredient])
             }
-            groups[food] = parts
         }
-        return foods.flatMap { groups[$0, default: []] }.map { group in
+        return foods.joined().map { group in
             let first = group[0]
             // One amount goes as it is, since adding goes by way of millilitres and grams and can leave 1.125 a
             // hair under. An amount the cook judges is only words, so the first says it for all.
-            let isAlone = group.count == 1 || first.judged != nil
-            let total = isAlone ? first.amount : UnitConversion.combine(group.map(\.amount)) ?? first.amount
+            var total = first.amount
+            if group.count > 1, first.judged == nil, let sum = UnitConversion.combine(group.map(\.amount)) {
+                total = sum
+            }
             let amount = UnitConversion.amountText(in: unitSystem, quantity: total.quantity.map { $0 * scaleFactor }, unit: first.unit)
             return RecipeQuantityFormatter.ingredientLine(amount: amount, unit: first.unit, name: first.name)
         }
