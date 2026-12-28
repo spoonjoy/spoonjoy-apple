@@ -527,7 +527,12 @@ public final class ShoppingMutationCoordinator {
             await persistOfflineRemainder(error: error)
             return
         }
-        if let error = remoteError as? APITransportError, Self.isIndeterminate(error) {
+        // Without a session the server hasn't turned anything down, so the changes are saved for their maker.
+        if let remoteError, Self.isWithoutSession(remoteError) {
+            await persistOfflineRemainder(error: remoteError)
+            return
+        }
+        if let error = remoteError as? APITransportError, error.isIndeterminate {
             await recoverIndeterminate(entry, error: error)
             return
         }
@@ -630,7 +635,7 @@ public final class ShoppingMutationCoordinator {
                 try await executeRemote(request)
             } catch {
                 // Only the server's own answer turns it down. Anything else leaves it to be tried later.
-                if let answer = error as? APITransportError, !answer.isOffline, !Self.isIndeterminate(answer),
+                if let answer = error as? APITransportError, !answer.isOffline, !answer.isIndeterminate, !Self.isWithoutSession(error),
                    let index = recoveryIndex(of: plan) {
                     pendingRecoveries.remove(at: index)
                     refuse(plan, error: error)
@@ -657,6 +662,10 @@ public final class ShoppingMutationCoordinator {
 
     private func recoveryIndex(of plan: ShoppingSurfaceMutationPlan) -> Int? {
         pendingRecoveries.firstIndex { $0.plan.identity == plan.identity }
+    }
+
+    private static func isWithoutSession(_ error: any Error) -> Bool {
+        error is TokenRefreshError || (error as? APITransportError)?.retryDecision == .refreshAuthentication
     }
 
     private func persistQueuedPrefix() async {
@@ -1292,12 +1301,6 @@ public final class ShoppingMutationCoordinator {
             nextCursor: baseline.nextCursor,
             updatedAt: deletedAt
         )
-    }
-
-    private static func isIndeterminate(_ error: APITransportError) -> Bool {
-        if error.isCancelled { return true }
-        if case .retrySameRequest = error.retryDecision { return true }
-        return false
     }
 }
 

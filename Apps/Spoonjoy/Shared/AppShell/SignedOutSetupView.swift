@@ -542,12 +542,14 @@ struct SignedOutSetupView: View {
             isSigningIn = false
             showsServerPicker = false
         }
+        // Before the session ends, and again for what was still under way until then.
+        await beforeServerChange()
         if canDisconnect {
             guard await revokeAndLogout() else {
                 return
             }
+            await beforeServerChange()
         }
-        await beforeServerChange()
         SpoonjoyAppServer.choose(address)
         server = SpoonjoyAppServer.current()
         chosenServer = SpoonjoyAppServer.chosen()
