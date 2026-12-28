@@ -2522,21 +2522,25 @@ private struct SpoonjoyIntentStateWriter {
             throw NativeIntentActionError.authRequired
         }
         await stopDeviceNotifications()
-        let scope = try await trustedIntentScope(from: syncStore.loadSnapshot())
-        switch operation {
-        case .logout, .signOutLocally:
+        let syncSnapshot = try await syncStore.loadSnapshot()
+        let scope = try await trustedIntentScope(from: syncSnapshot)
+        if operation == .revokeAndLogout, let session = try? await authVault.loadSession() {
+            // Best-effort: signing out must clear this device even when the revoke fails.
+            try? await executeOAuthRequest(OAuthRequests.revoke(refreshToken: session.refreshToken, clientID: session.clientID))
+        }
+        var failure: (any Error)?
+        do {
             try await authVault.clearSession()
             try await authVault.clearClientID()
-        case .revokeAndLogout:
-            if let session = try? await authVault.loadSession() {
-                // Best-effort: signing out must clear this device even when the revoke fails.
-                try? await executeOAuthRequest(OAuthRequests.revoke(refreshToken: session.refreshToken, clientID: session.clientID))
-            }
-            try await authVault.clearSession()
-            try await authVault.clearClientID()
+        } catch {
+            // The session can be gone all the same, so the purge still runs.
+            failure = error
         }
         // Last: until the session is gone, a sync in the open app can index this account again.
-        try await purgePrivateEntityIndexes(scope: scope)
+        try await purgePrivateEntityIndexes(syncSnapshot: syncSnapshot, scope: scope)
+        if let failure {
+            throw failure
+        }
     }
 
     /// The server keeps sending to a device after it signs out, so stop it first, as signing out in Settings does.
@@ -2562,8 +2566,10 @@ private struct SpoonjoyIntentStateWriter {
         }
     }
 
-    private func purgePrivateEntityIndexes(scope: (accountID: String, environment: NativeCacheEnvironment)) async throws {
-        let syncSnapshot = try await syncStore.loadSnapshot()
+    private func purgePrivateEntityIndexes(
+        syncSnapshot: NativeSyncSnapshot,
+        scope: (accountID: String, environment: NativeCacheEnvironment)
+    ) async throws {
         let appSnapshot = loadScopedAppSnapshot(scope: scope)
         let cacheSnapshot = loadScopedCacheSnapshot(scope: scope)
         let accountID = scope.accountID
