@@ -425,7 +425,7 @@ public actor NativeAuthSessionRepository {
     public func bindAccountID(_ accountID: String) async throws -> AuthSession {
         let session = try await validSession()
         let boundSession = try session.bindingAccountID(accountID)
-        guard try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
+        guard isChosenServer(), try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
             throw TokenRefreshError.missingSession
         }
         return boundSession
