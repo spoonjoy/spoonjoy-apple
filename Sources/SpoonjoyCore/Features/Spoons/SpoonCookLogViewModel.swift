@@ -186,7 +186,7 @@ public struct SpoonCookLogFormDraft {
 
     /// Whether the form holds something it hasn't saved.
     public mutating func isNew(_ draft: SpoonCookLogDraftState?) -> Bool {
-        guard !Self.isSame(held.last ?? nil, draft) else {
+        if let last = held.last, Self.isSame(last, draft) {
             return false
         }
         held.append(draft)
