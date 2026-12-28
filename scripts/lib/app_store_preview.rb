@@ -51,7 +51,7 @@ module AppStorePreview
 
   # One difference. apple and ours are the two sides, or nil for one that is only named.
   Difference = Struct.new(:what, :apple, :ours, keyword_init: true)
-  # against: the version compared with. holds: why a release would wait instead. unread: why the comparison isn't whole.
+  # against: the version compared with. holds: why the listing couldn't be sent now. unread: why the comparison isn't whole.
   Result = Struct.new(:platform, :against, :differences, :holds, :notes, :unread, keyword_init: true)
 
   # One platform's comparison. pictures is the folder that holds a folder for each set. out gets the pictures that differ.
@@ -138,7 +138,7 @@ module AppStorePreview
         value = value.join("\n") if value.is_a?(Array)
         @result.differences << Difference.new(what: "App Review #{field}") if plain(held[field]) != plain(value)
       end
-      @result.notes << "The demo account's password would be sent, as it is every time, because Apple never shows it back." if password
+      @result.notes << "The demo account's password isn't compared, because Apple never shows it back." if password
       missing = SECRETS.keys.reject { |field| wanted.key?(field) || (field == "demoAccountPassword" && password) }
       @result.notes << "No secret here for App Review #{missing.join(', ')}, so it isn't compared." if missing.any?
     end
@@ -146,7 +146,7 @@ module AppStorePreview
     # What both platforms share. Only the iPhone's listing sends it.
     def compare_shared
       compare("Content rights", @app.dig("attributes", "contentRightsDeclaration"), @listing["contentRightsDeclaration"])
-      info, open = app_information
+      info, locked = app_information
       before = @result.differences.length
       compare_words(@client.get_all("/v1/appInfos/#{info}/appInfoLocalizations"), APP_FIELDS)
       @listing.fetch("categories").each do |which, wanted|
@@ -154,11 +154,12 @@ module AppStorePreview
       end
       rating = @client.get("/v1/appInfos/#{info}/ageRatingDeclaration").dig("data", "attributes")
       @listing.fetch("ageRating").each { |question, answer| compare("Age rating #{question}", rating[question], answer) }
-      return if open || @result.differences.length == before
+      return if !locked || @result.differences.length == before
 
-      @result.notes << "Apple can't take a change to the name, subtitle, privacy link, categories or age rating while a version of the app is with App Review."
+      @result.holds << "Apple can't take a change to the name, subtitle, privacy link, categories or age rating while a version of the app is with App Review."
     end
 
+    # The app information a change would go to, and whether Apple has locked it. With only a live one, the next version opens another.
     def app_information
       order = lambda do |info|
         now = info.dig("attributes", "state")
@@ -167,7 +168,7 @@ module AppStorePreview
       info = @client.get_all("/v1/apps/#{@app['id']}/appInfos").reject { |row| row.dig("attributes", "state") == "REPLACED_WITH_NEW_INFO" }.min_by(&order)
       raise AppStoreListing::Error, "App Store Connect returned no app information" unless info
 
-      [info["id"], order.call(info).zero?]
+      [info["id"], order.call(info) == 1]
     end
 
     def compare_pictures(words)
@@ -254,16 +255,16 @@ module AppStorePreview
   # The page for the run's summary. Every value from Apple or the listing is escaped.
   def self.page(results, commit:)
     lines = ["# What the listing would change on the App Store", "", "Our side is `listing.json` and the screenshots of #{commit}. Nothing was changed. " \
-             "What's New isn't compared, because each version gets its own. Nor are price, availability and the header art, which the App Store workflow doesn't send. Two pictures of ours that only look alike would hold a release, and that isn't checked here.", ""]
+             "What's New isn't compared, because each version gets its own. Nor are price, availability and the header art. Apple-distribution-kit won't send two pictures that only look alike, and that isn't checked here.", ""]
     results.each do |result|
       lines << "## #{NAMES.fetch(result.platform)}" << ""
       lines << "Compared with Apple's #{result.against}." << "" if result.against
       result.unread.each { |reason| lines << "**Not all compared.** #{CGI.escapeHTML(reason)}" << "" }
-      result.holds.each { |reason| lines << "**A release would wait.** #{CGI.escapeHTML(reason)}" << "" }
+      result.holds.each { |reason| lines << "**The listing couldn't be sent now.** #{CGI.escapeHTML(reason)}" << "" }
       lines << "Nothing differs." << "" if [result.differences, result.unread, result.holds].all?(&:empty?)
       result.differences.each do |difference|
         lines << "**#{CGI.escapeHTML(difference.what)}**" << ""
-        lines << (difference.ours ? sides(difference) : "Differs, and would be sent. Its value isn't shown, because this page is public.") << ""
+        lines << (difference.ours ? sides(difference) : "Differs. Its value isn't shown, because this page is public.") << ""
       end
       result.notes.each { |note| lines << "- #{CGI.escapeHTML(note)}" }
       lines << ""
@@ -274,7 +275,7 @@ module AppStorePreview
   # One line of HTML, because a blank line would end the table.
   def self.sides(difference)
     cells = [difference.apple, difference.ours].map { |text| "<td valign=\"top\">#{text.empty? ? '<i>nothing</i>' : CGI.escapeHTML(text).gsub(/\r?\n/, '<br>')}</td>" }
-    "<table><tr><th>Apple has</th><th>We would send</th></tr><tr>#{cells.join}</tr></table>"
+    "<table><tr><th>Apple has</th><th>The listing has</th></tr><tr>#{cells.join}</tr></table>"
   end
 
   # Writes preview.md and the pictures that differ into out. True when everything was read, whether or not it differs.
@@ -287,7 +288,7 @@ module AppStorePreview
     results.each do |result|
       log.puts "#{NAMES.fetch(result.platform)}: compared with #{result.against || 'nothing'}, #{result.differences.length} difference(s)"
       result.differences.each { |difference| log.puts "- #{difference.what}" }
-      result.holds.each { |reason| log.puts "::warning::#{NAMES.fetch(result.platform)}: a release would wait. #{reason}" }
+      result.holds.each { |reason| log.puts "::warning::#{NAMES.fetch(result.platform)}: the listing couldn't be sent now. #{reason}" }
       result.unread.each { |reason| log.puts "::error::#{NAMES.fetch(result.platform)}: #{reason}" }
     end
     results.all? { |result| result.unread.empty? }

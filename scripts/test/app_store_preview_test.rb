@@ -148,7 +148,7 @@ class AppStorePreviewTest < Minitest::Test
     assert_equal 2, page.scan("Nothing differs.").length, page
     assert_includes page, "Apple's 1.10 (IN_REVIEW)"
     assert_includes page, "Apple's 1.2 (READY_FOR_DISTRIBUTION)"
-    assert_equal 2, page.scan("password would be sent, as it is every time").length
+    assert_equal 2, page.scan("password isn&#39;t compared, because Apple never shows it back").length
     assert_match(/iPhone and iPad: compared with 1.10 \(IN_REVIEW\), 0 difference/, log)
   end
 
@@ -173,7 +173,6 @@ class AppStorePreviewTest < Minitest::Test
     named = ->(part) { part.scan(/^\*\*(.+)\*\*$/).flatten.sort }
     assert_equal (words + review + shared + ["Pictures phone (PHONE)"]).sort, named.call(iphone)
     assert_equal (words + review + ["Pictures desk (DESKTOP)"]).sort, named.call(mac), "only the iPhone sends what both share"
-    assert_includes iphone, "while a version of the app is with App Review"
     assert_equal %w[apple/01-apple.png ours/01-a.png], Dir.chdir(File.join(@out, "pictures/IOS/phone")) { Dir.glob("*/*").sort }
   end
 
@@ -263,9 +262,25 @@ class AppStorePreviewTest < Minitest::Test
     whole, page, log = preview
     iphone = page.split("## Mac").first
     assert whole
-    assert_includes iphone, "**A release would wait.** #{CGI.escapeHTML(reason)}"
+    assert_includes iphone, "**The listing couldn't be sent now.** #{CGI.escapeHTML(reason)}"
     refute_includes iphone, "Nothing differs."
-    assert_includes log, "::warning::iPhone and iPad: a release would wait. #{reason}"
+    assert_includes log, "::warning::iPhone and iPad: the listing couldn't be sent now. #{reason}"
+  end
+
+  LOCKED = "Apple can't take a change to the name, subtitle, privacy link, categories or age rating while a version of the app is with App Review."
+
+  def test_a_shared_change_waits_while_either_platforms_version_is_with_app_review
+    @apple.table["/v1/appInfos/info/primaryCategory"] = { "id" => "GAMES" }
+    assert_waits LOCKED
+  end
+
+  def test_a_shared_change_waits_for_nothing_when_every_version_is_live
+    @apple.table["/v1/appInfos/info/primaryCategory"] = { "id" => "GAMES" }
+    @apple.table["/v1/apps/app/appInfos"] = [row("info", "state" => "READY_FOR_DISTRIBUTION")]
+    _, page, log = preview
+    assert_includes page, "**Primary category**"
+    refute_includes page + log, "with App Review"
+    refute_includes page, "couldn't be sent now"
   end
 
   def test_a_language_apple_lacks_would_hold_a_release
