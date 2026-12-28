@@ -78,6 +78,20 @@ struct SharedShoppingListsTests {
         #expect(lists.waitingCount == 1)
     }
 
+    @Test("what wasn't added isn't waiting, and nor is a check of it; a check of an item still on its way is")
+    func waiting() throws {
+        let check = { (item: String) in
+            NativeQueuedMutation.householdCheckItem(
+                id: NativeQueuedMutation.localHouseholdItemID(addedBy: "cm_\(item)"), true, on: "list_home", in: "home",
+                clientMutationID: "cm_check_\(item)", createdAt: Self.createdAt
+            )
+        }
+        let refused = [try Self.refused("milk", because: "Gone."), check("milk")]
+        #expect(SharedShoppingLists(households: nil, queue: refused).waitingCount == 0)
+        let eggs = NativeQueuedMutation.householdAddItem("eggs", to: "list_home", in: "home", clientMutationID: "cm_eggs", createdAt: Self.createdAt)
+        #expect(SharedShoppingLists(households: nil, queue: refused + [eggs, check("eggs")]).waitingCount == 2)
+    }
+
     @Test("an item is added as it was typed, up to what the server takes")
     func adding() throws {
         let list = try Self.groceries()
