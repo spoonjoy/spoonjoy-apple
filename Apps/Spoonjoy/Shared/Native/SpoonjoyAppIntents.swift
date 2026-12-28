@@ -1769,7 +1769,15 @@ struct SpoonjoyIntentTelemetry {
         await record(NativeIntentTelemetryDescriptor.failed(intentName: intentName, error: error))
     }
 
+    /// Sends the event without making Siri wait for it: renewing the sign-in and sending can outlast Siri's deadline.
     private static func record(_ descriptor: NativeIntentTelemetryDescriptor) async {
+        let sending = Task {
+            await send(descriptor)
+        }
+        await AppLeavingForegroundWork.finish(sending, named: "Send Siri telemetry")
+    }
+
+    private static func send(_ descriptor: NativeIntentTelemetryDescriptor) async {
         do {
             let refresher = SpoonjoyIntentAPIRefresher(vault: SpoonjoyAppTokenVault.current())
             let configuration = try await refresher.validConfiguration()
