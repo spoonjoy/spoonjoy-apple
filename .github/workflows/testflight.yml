@@ -131,12 +131,12 @@ jobs:
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
+      # Whole checkouts: a sparse one downloads its files after the fetch, where checkout never tries again.
       - name: Check out the script that reads Ouro UI for Apple's version
         if: steps.select.outputs.publish == 'true'
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: scripts
           persist-credentials: false
 
       - name: Check out Package.swift at the release commit, or today's for a rollback
@@ -145,8 +145,6 @@ jobs:
         with:
           ref: ${{ steps.select.outputs.kit_from }}
           path: tested
-          sparse-checkout: /Package.swift
-          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Read the version of Ouro UI for Apple it pins

@@ -371,6 +371,8 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
 
   def test_the_fetch_of_main_waits_out_an_outage_too
     git_down = "command failed (git fetch): fatal: unable to access 'https://github.com/o/r/': The requested URL returned error: 502"
+    # What git says when it gives up on a silent GitHub (GIT_HTTP_LOW_SPEED_TIME in testflight.yml).
+    git_silent = "command failed (git fetch): error: RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec transferred the last 30 seconds"
     Dir.mktmpdir do |dir|
       waits = 0
       evidence = lambda do |runner|
@@ -383,10 +385,10 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
 
           super
         end
-      end.new(git_down, "", "")
+      end.new(git_down, git_silent, "", "")
       capture_io { assert evidence.call(runner).main_ancestor?(SOURCE, MAIN) }
-      assert_equal ["git fetch --no-tags", "git fetch --no-tags", "git merge-base --is-ancestor"], runner.commands
-      assert_equal 1, waits
+      assert_equal ["git fetch --no-tags", "git fetch --no-tags", "git fetch --no-tags", "git merge-base --is-ancestor"], runner.commands
+      assert_equal 2, waits
     end
   end
 

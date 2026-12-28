@@ -37,7 +37,8 @@ class ReleaseWorkflowTest < Minitest::Test
   end
 
   # Checkout tries a failed fetch again, but git waits for good on a server that says nothing, so a release could sit
-  # until its job's limit (#801). A called workflow doesn't get its caller's env, so each one sets this itself.
+  # until its job's limit (#801). A called workflow doesn't get its caller's env, so each of ours sets this
+  # itself; Ouro Feel's, also called, is ouro-ui-apple's to set.
   def test_a_release_checkout_gives_up_on_a_silent_server
     called = workflow("testflight.yml").fetch("jobs").values.filter_map { |job| job["uses"] }.grep(%r{\A\./})
     ["testflight.yml", "app-store.yml", *called.map { |uses| File.basename(uses) }].each do |name|
