@@ -2680,15 +2680,15 @@ public final class NativeLiveAppStore: ObservableObject {
         }
     }
 
-    /// True when a meal was planned before the plan was ever read. It is sent only after trying to read the plan: if its
-    /// answer is then lost, the server's copy can be told from meals that were already there. Everything else goes
-    /// without waiting.
+    /// True until the plan was ever read. A meal planned by then, or while the sync runs, is sent only after trying to
+    /// read the plan: if its answer is then lost, the server's copy can be told from meals that were already there.
+    /// Everything else goes without waiting.
     private func newMealsShouldWait() async -> Bool {
         guard dependencies.mealPlanTransport != nil, !hasTriedReadingPlan,
               let snapshot = try? await dependencies.syncStore.loadSnapshot() else {
             return false
         }
-        return snapshot.queue.mutations.contains(where: \.isNewMeal) && MealPlanSync.savedPlan(in: snapshot)?.cursor == nil
+        return MealPlanSync.savedPlan(in: snapshot)?.cursor == nil
     }
 
     /// Reads the plan on its own, after a sync. A failed read leaves the saved plan on screen; the next sync asks again
@@ -2707,23 +2707,24 @@ public final class NativeLiveAppStore: ObservableObject {
                 }
             } while planReadVersion != versionAtStart
             activePlanRead = nil
-            if newMealsWaitForPlanRead {
-                newMealsWaitForPlanRead = false
+            if newMealsWaitForPlanRead, currentContentState.queuedMutations.contains(where: \.isNewMeal) {
                 hasTriedReadingPlan = true
                 queueVersion += 1
                 requestSync()
             }
+            newMealsWaitForPlanRead = false
         }
     }
 
-    /// Takes a meal off the plan. One the server refused was never on it, so its add is dropped instead, with every
-    /// change that waits for it.
+    /// Takes a meal off the plan. One the server refused, or one planned on a server with no planner, was never on it, so
+    /// its add is dropped instead, with every change that waits for it.
     public func removeFromMealPlan(entryID: String, clientMutationID: String) async throws {
-        let refusedAdd = currentContentState.queuedMutations.first { mutation in
-            mutation.queueableKind == .planAddEntry && mutation.refusal != nil && mutation.plannedEntryID == entryID
+        let neverPlanned = currentContentState.queuedMutations.first { mutation in
+            mutation.queueableKind == .planAddEntry && mutation.plannedEntryID == entryID
+                && (mutation.refusal != nil || !serverHasMealPlanner)
         }
-        if let refusedAdd {
-            try await discardQueuedMutation(clientMutationID: refusedAdd.clientMutationID)
+        if let neverPlanned {
+            try await discardQueuedMutation(clientMutationID: neverPlanned.clientMutationID)
             return
         }
         try await queueMutations([.planRemoveEntry(

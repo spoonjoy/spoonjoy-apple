@@ -29,8 +29,8 @@ All of these need a meal whose answer was lost, and most end when it comes.
 
 ## What the model leaves out
 
-- **Reading the plan doesn't hold up a sync.** The server is asked outside the turn a sync takes (`NativeSyncDrainTurns`); only looking at the queue and saving take one. If a sync ran meanwhile and may have changed the plan, the answer is dropped and the plan read again, so what is saved is what one uninterrupted read would have saved, as in the model. `drainDuringSlowRead` tests it.
-- **A meal planned before the plan was ever read waits for one try at reading it** (`NativeSyncExecutionScope.holdsNewMeals`), so meals that were already there are known. Only the meal, and what needs it, waits: `slowPlanReadHoldsUpNothing`.
+- **Reading the plan doesn't hold up a sync.** The server is asked outside the turn a sync takes (`NativeSyncDrainTurns`); only looking at the queue and saving take one. If a sync ran meanwhile and may have changed the plan, the answer is dropped and the plan read again, so what is saved is what one uninterrupted read would have saved, as in the model. `drainDuringSlowRead` tests it. Only a sync counts: two reads at once don't drop each other's answers (`readsAtOnce`).
+- **A meal planned before the plan was ever read waits for one try at reading it** (`NativeSyncExecutionScope.holdsNewMeals`), so meals that were already there are known. Only the meal, and what needs it, waits: `slowPlanReadHoldsUpNothing`. A meal planned while such a sync runs waits too: `addDuringSyncBeforeFirstRead`.
 
 Run it with pstack's script (it installs TLC through mise, or takes `TLA2TOOLS` and `JAVA`):
 

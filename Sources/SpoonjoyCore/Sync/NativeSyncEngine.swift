@@ -4820,6 +4820,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
     ) async throws -> NativeSyncReport {
         try await NativeSyncDrainTurns.take(on: store)
         defer { NativeSyncDrainTurns.hand(on: store) }
+        NativeSyncDrainTurns.countDrain(on: store)
         let previousSnapshot = try await store.loadSnapshot()
         let previousCheckpoint = Self.reusableCheckpoint(from: previousSnapshot, scope: scope)
         let bootstrapApplication = try await applyBootstrap(
