@@ -12,10 +12,12 @@ module ParitySheet
   # recipe-checked is the recipe with an ingredient checked; cook-finish is cook mode's last step with its Finish in view
   # (#276); search is Search for "lemon"; second-window is a recipe opened in a window of its own (iPad); recipes and
   # plan are the Recipes and Plan tabs' pages; tags and households are the web's Tags and Households pages; recipe-edit
-  # is the recipe's editor and settings the account's settings.
+  # is the recipe's editor and settings the account's settings; everyone-recipes, saved-recipes and chefs are the other
+  # pages the web's desktop bar links to (Recipes, Saved and Chefs).
   SCREENS = %w[
     kitchen recipe recipe-checked cook-step cook-finish shopping cookbooks cookbook chef search sign-in kitchen-empty
     sheet-add-to-list second-window cook-checked cook-next cook-back recipes plan tags households recipe-edit settings
+    everyone-recipes saved-recipes chefs
   ].freeze
   # ipad-landscape is the iPad turned on its side, shot by ParityJourneys right after each portrait iPad shot.
   DEVICES = %w[iphone duo-open ipad ipad-landscape desktop].freeze
@@ -49,6 +51,9 @@ module ParitySheet
     ["native", "households"] => [:product, "The app has no households yet (spoonjoy/spoonjoy-apple#538)"],
     ["native", "recipe-edit"] => [:capture, "ParityJourneys doesn't open the recipe editor yet"],
     ["native", "settings"] => [:capture, "ParityJourneys doesn't open Settings yet"],
+    ["native", "everyone-recipes"] => [:capture, "ParityJourneys doesn't open Everyone's recipes yet"],
+    ["native", "saved-recipes"] => [:capture, "ParityJourneys doesn't open Saved yet"],
+    ["native", "chefs"] => [:capture, "ParityJourneys doesn't open Chefs yet"],
     ["web", "sheet-add-to-list"] => [:platform, "The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"],
     ["native", "desktop"] => [:capture, "Mac capture comes with the Mac store frames (Task 10)"]
   }.freeze
@@ -108,6 +113,16 @@ module ParitySheet
     return nil unless match && SCREENS.include?(match[:screen])
 
     ["#{match[:screen]}-#{match[:device]}-#{match[:scheme]}", match[:inner] ? :inner : :plain]
+  end
+
+  # Why a strict sheet fails on the web's shots: a screen they are named for that SCREENS doesn't list. shot_key drops
+  # those shots, so a page the web starts shooting would pair with nothing and the sheet would say nothing.
+  def unlisted_web_screens(paths)
+    screens = paths.map { |path| NAME.match(File.basename(path)) }.compact.map { |match| match[:screen] }
+    (screens.uniq - SCREENS).sort.map do |screen|
+      "#{screen}: the web shoots it, but SCREENS doesn't list it, so its shots pair with nothing " \
+        "(list it, with a GAPS entry for a side the app lacks)"
+    end
   end
 
   # { key => path } from shot paths. On the native side only the inner display counts for the open Duo; everywhere
