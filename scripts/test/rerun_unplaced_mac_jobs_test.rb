@@ -358,10 +358,10 @@ class RerunUnplacedMacJobsTest < Minitest::Test
 
   # Sweeps the given runs, each with an App bundle that has waited for the local Mac since 2000 and the other `jobs`.
   # `entries` holds the queue entry's commit at each read of the pull request (nil: not in the queue), then keeps the last.
-  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false, labels: ["spoonjoy-local-mac"], since: "2000-01-01T00:00:00Z")
+  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false, labels: ["spoonjoy-local-mac"], since: "2000-01-01T00:00:00Z", started: since)
     calls = []
     entries = entries.dup
-    runs = runs.map { |run| { "head_sha" => "sha#{run['id']}", "run_attempt" => 1, "path" => ".github/workflows/native.yml", "status" => "queued" }.merge(run) }
+    runs = runs.map { |run| { "head_sha" => "sha#{run['id']}", "run_attempt" => 1, "path" => ".github/workflows/native.yml", "status" => "queued", "run_started_at" => started }.merge(run) }
     build = queued("App bundle", 0, labels: labels).merge("started_at" => since)
     reads = Hash.new(0)
     fake = lambda do |*args, token: nil|
@@ -469,9 +469,9 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # #747's queue run waited for GitHub's Macs from 20:35Z to 22:50Z on 2026-12-27 while Ari's Mac was idle (#739).
   def test_the_sweep_moves_a_queue_run_github_has_not_placed_to_the_idle_local_mac
     idle = { "QUEUE_TOKEN" => "app", "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i - 1300} loaded 61 351" }
-    _, calls, error = sweep_local([QUEUED], env: idle, labels: ["xcode-27"], since: (Time.now - 1260).utc.iso8601)
+    _, calls, error = sweep_local([QUEUED], env: idle, labels: ["xcode-27"], since: (Time.now - 840).utc.iso8601, started: (Time.now - 1260).utc.iso8601)
     assert_nil error
-    assert_equal ["11"], cancels(calls)
+    assert_equal ["11"], cancels(calls), "its App bundle was queued 7 minutes into the run"
     assert_equal ["511"], requeues(calls)
     assert_includes calls.find { |call| call.first(2) == %w[pr comment] }.last, "while Ari's Mac was idle"
 
