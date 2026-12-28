@@ -3209,6 +3209,38 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("a sync that finishes while Sign Out waits for the server leaves nothing of the account in Spotlight")
+    func syncDuringSignOutLeavesNothingInSpotlight() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let spotlight = FakeSpotlight()
+            let window = SignOutWindow()
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(try Self.spotlightSyncData())),
+                spotlight: spotlight,
+                revoke: { _, _ in
+                    await window.syncAndIndex(into: spotlight)
+                }
+            )
+            window.store = liveStore
+
+            await liveStore.bootstrap()
+            await window.syncAndIndex(into: spotlight)
+            #expect(await spotlight.titles() == ["Lemon Pasta", "Lemon Pasta cook log", "lemons"])
+
+            try await liveStore.performSettingsSessionOperation(.revokeAndLogout)
+
+            guard case .signedOut = liveStore.bootstrapState else {
+                Issue.record("Expected Sign Out to end signed out; got \(liveStore.bootstrapState)")
+                return
+            }
+            #expect(await spotlight.titles() == [])
+        }
+    }
+
+    @MainActor
     @Test("live store purges capture draft entity indexes on logout")
     func liveStorePurgesCaptureDraftEntityIndexesOnLogout() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
@@ -7297,6 +7329,50 @@ private actor StaticNativeSyncTriggerRunner: NativeSyncTriggerRunning {
     }
 }
 
+/// The device's search index: documents go in as the app's window sends them, and leave by the store's purge requests.
+private actor FakeSpotlight {
+    private var documents: [SpotlightIndexDocument] = []
+
+    func index(_ new: [SpotlightIndexDocument]) {
+        documents += new
+    }
+
+    func purge(identifiers: [String], domainIdentifiers: [String]) {
+        documents.removeAll {
+            identifiers.contains($0.uniqueIdentifier) || domainIdentifiers.contains($0.domainIdentifier)
+        }
+    }
+
+    func titles() -> [String] {
+        Set(documents.map(\.title)).sorted()
+    }
+}
+
+/// The app's window: it syncs, then sends the kitchen it shows to Spotlight.
+@MainActor
+private final class SignOutWindow {
+    var store: NativeLiveAppStore?
+
+    func syncAndIndex(into spotlight: FakeSpotlight) async {
+        await store?.requestSync(trigger: .foreground).value
+        guard case .liveSynced(let content)? = store?.bootstrapState,
+              let shoppingList = content.shoppingList,
+              let scope = content.spotlightIndexScope else {
+            return
+        }
+        let spoonScope = SpoonEntityScope(accountID: scope.accountID, environment: scope.environment)
+        await spotlight.index(SpotlightIndexPlan.documents(
+            recipes: content.recipes,
+            cookbooks: content.cookbooks,
+            shoppingList: shoppingList,
+            spoons: content.recipes.flatMap { recipe in
+                recipe.recentSpoons.map { SpoonEntityDescriptor(spoon: $0, recipe: recipe, scope: spoonScope) }
+            },
+            scope: scope
+        ))
+    }
+}
+
 private actor CapturingShoppingEntityIndexPurge {
     private var recordedRequests: [NativeShoppingEntityIndexPurgeRequest] = []
 
@@ -7857,6 +7933,53 @@ private extension NativeLiveStoreTests {
             deviceNotifications: deviceNotifications,
             now: { Self.now }
         ))
+    }
+
+    /// A store whose purges empty `spotlight`.
+    @MainActor
+    static func liveStore(
+        directory: URL,
+        vault: InMemoryTokenVault,
+        syncStore: any NativeSyncStore,
+        transport: any NativeSyncTransport,
+        spotlight: FakeSpotlight,
+        revoke: @escaping NativeRevokeOperation = { _, _ in }
+    ) -> NativeLiveAppStore {
+        liveStore(
+            directory: directory,
+            vault: vault,
+            syncStore: syncStore,
+            transport: transport,
+            shoppingEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
+            spoonEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
+            captureDraftEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
+            chefProfileEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
+            recipeCookbookEntityIndexPurge: { await spotlight.purge(identifiers: $0.identifiers, domainIdentifiers: $0.domainIdentifiers) },
+            revoke: revoke
+        )
+    }
+
+    /// chef_ari's kitchen: one recipe cooked once, and one thing to buy.
+    static func spotlightSyncData() throws -> NativeSyncData {
+        try sampleSyncData(
+            recipe: sampleRecipe(id: "recipe_spotlight", title: "Lemon Pasta", recentSpoons: [
+                RecipeDetailRecentSpoon(
+                    id: "spoon_spotlight",
+                    chefID: "chef_ari",
+                    recipeID: "recipe_spotlight",
+                    cookedAt: isoString(now),
+                    photoURL: nil,
+                    note: "Too salty.",
+                    nextTime: nil,
+                    deletedAt: nil,
+                    createdAt: isoString(now),
+                    updatedAt: isoString(now),
+                    chef: ChefSummary(id: "chef_ari", username: "ari")
+                )
+            ]),
+            shoppingItem: sampleShoppingItem(id: "item_spotlight", name: "lemons"),
+            accountID: "chef_ari"
+        )
     }
 
     static func signedInVault(accountID: String?) async throws -> InMemoryTokenVault {
