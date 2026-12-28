@@ -253,7 +253,18 @@ struct DraftsBeforeFirstSyncTests {
         func loadClientID() async throws -> String? { try await saved.loadClientID() }
         func saveClientID(_ clientID: String) async throws { try await saved.saveClientID(clientID) }
         func clearClientID() async throws { try await saved.clearClientID() }
-        func loadSession() async throws -> AuthSession? { try await saved.loadSession() }
+        private var afterNextRead: (@Sendable () async throws -> Void)?
+
+        /// What happens once the next read of who is signed in has its answer, before the app has used it.
+        func afterNextRead(_ action: @escaping @Sendable () async throws -> Void) { afterNextRead = action }
+
+        func loadSession() async throws -> AuthSession? {
+            let session = try await saved.loadSession()
+            let action = afterNextRead
+            afterNextRead = nil
+            try await action?()
+            return session
+        }
         func saveSession(_ session: AuthSession) async throws { try await saved.saveSession(session) }
         func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
             try await saved.replaceSession(withRefreshToken: refreshToken, by: session)
@@ -353,7 +364,7 @@ struct DraftsBeforeFirstSyncTests {
             await app.bootstrap()
         }
 
-        private func enterPassword(of account: String) async throws {
+        func enterPassword(of account: String) async throws {
             _ = try await repository().handlePasswordSignInCredential(NativePasswordSignInCredential(emailOrUsername: account, password: "pw"))
         }
 
