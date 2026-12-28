@@ -21,7 +21,9 @@ public enum NativeEntityWebLink {
         switch route {
         case .kitchen, .unknownLink:
             "/"
-        case .recipes, .everyoneRecipes:
+        case .recipes:
+            "/my-recipes"
+        case .everyoneRecipes:
             "/recipes"
         case .savedRecipes:
             "/saved-recipes"
