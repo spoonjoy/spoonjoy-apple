@@ -8,10 +8,13 @@ require_relative "../lib/parity_sheet"
 class ParitySheetTest < Minitest::Test
   def test_canonical_keys_cover_every_screen_device_and_scheme
     keys = ParitySheet.canonical_keys
-    assert_equal 16 * 5 * 2 + 3 * 2, keys.size
+    assert_equal 18 * 5 * 2 + 3 * 2, keys.size
     # Every tab's page is a screen: Recipes and Plan as well as Kitchen, Cookbooks and Shopping.
     assert_includes keys, "recipes-iphone-light"
     assert_includes keys, "plan-duo-open-dark"
+    # So are the web's pages the app doesn't have yet.
+    assert_includes keys, "tags-ipad-landscape-dark"
+    assert_includes keys, "households-desktop-light"
     # The cook journey's screens are on the iPhone only.
     assert_includes keys, "cook-checked-iphone-dark"
     refute_includes keys, "cook-next-ipad-light"
@@ -159,6 +162,20 @@ class ParitySheetTest < Minitest::Test
     pairs = ParitySheet.pairs(web: { "plan-iphone-light" => "/w/p.png", "recipes-iphone-light" => "/w/r.png" }, native: {})
     failures = ParitySheet.strict_failures(pairs)
     refute(failures.any? { |failure| failure.start_with?("plan-iphone-light:", "recipes-iphone-light:") })
+  end
+
+  def test_the_apps_missing_tags_and_households_pages_are_product_gaps_that_name_their_issues
+    pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
+    assert_equal :product, ParitySheet.classify(pair.call("tags", "iphone", "/w.png", nil))
+    assert_equal :product, ParitySheet.classify(pair.call("households", "desktop", "/w.png", nil))
+    assert_equal "native: The app has no tags, categories or tools yet (spoonjoy/spoonjoy-apple#591)", ParitySheet.gap_label("native", "tags", "ipad")
+    assert_equal "native: The app has no households yet (spoonjoy/spoonjoy-apple#538)", ParitySheet.gap_label("native", "households", "duo-open")
+    pairs = ParitySheet.pairs(web: { "tags-iphone-light" => "/w/t.png", "households-ipad-dark" => "/w/h.png" }, native: {})
+    failures = ParitySheet.strict_failures(pairs)
+    refute(failures.any? { |failure| failure.start_with?("tags-iphone-light:", "households-ipad-dark:") })
+    # Once the app shoots one of them, the gap has closed and the sheet says to remove it.
+    closed = ParitySheet.pairs(web: { "tags-iphone-light" => "/w/t.png" }, native: { "tags-iphone-light" => "/n/t.png" })
+    assert(ParitySheet.strict_failures(closed).any? { |failure| failure.start_with?("tags-iphone-light: has a native shot, but GAPS still lists it") })
   end
 
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
