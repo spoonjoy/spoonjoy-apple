@@ -98,6 +98,8 @@ struct GuestPagesView<SignIn: View>: View {
             performSpoonCookLogAction: { _ in },
             serverCooksDidLoad: { _ in },
             recordSpoonCookLogDraft: { _, _ in },
+            // A guest is never shown the form that logs a cook, so there is no draft to finish.
+            finishSpoonCookLogDraft: { _, _ in nil },
             discardSpoonCookLogConflict: { _ in },
             performShoppingAction: { _ in .synced },
             cookLink: RecipePageCookLink(saved: { store.progress(for: $0) }, record: { store.record($0) })
