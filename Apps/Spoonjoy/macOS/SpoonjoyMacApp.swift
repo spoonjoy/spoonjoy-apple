@@ -56,10 +56,9 @@ struct SpoonjoyMacApp: App {
 /// One Mac window's shell. SwiftUI's windows and the one AppKit opens (`SpoonjoyMacMainWindowCoordinator`) all show the
 /// same store and Cooking now list, so signing out in one signs out the others, and the kitchen syncs once.
 private struct SpoonjoyMacWindowRoot: View {
-    private static let sharedServer = SpoonjoyServerScopedStore()
     private static let sharedCookingNow = CookingNowCenter()
 
-    @ObservedObject private var server = Self.sharedServer
+    @StateObject private var server = SpoonjoyServerScopedStore()
 
     var body: some View {
         SpoonjoyRootView(liveStore: server.liveStore, cookingNow: Self.sharedCookingNow)
