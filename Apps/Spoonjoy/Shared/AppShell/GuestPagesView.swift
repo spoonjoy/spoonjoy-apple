@@ -40,11 +40,13 @@ struct GuestPagesView<SignIn: View>: View {
                 .toolbar(.hidden, for: .navigationBar)
 #endif
                 .navigationDestination(for: GuestPages.Page.self) { page in
-                    destination(page)
-                        .environment(\.guestSignIn) { pages.open(.kitchen) }
+                    PushedPage {
+                        destination(page)
+                            .environment(\.guestSignIn) { pages.open(.kitchen) }
 #if os(iOS)
-                        .navigationBarTitleDisplayMode(.inline)
+                            .navigationBarTitleDisplayMode(.inline)
 #endif
+                    }
                 }
         }
         .tint(KitchenTableTheme.action)

@@ -568,7 +568,7 @@ struct PlatformNavigationView: View {
                 splitDetailPage(for: splitDetail.root)
                     // Must stay inside this NavigationStack's closure (see swappingRouteNavigationStack).
                     .navigationDestination(for: AppRoute.self) { route in
-                        splitDetailPage(for: route)
+                        PushedPage { splitDetailPage(for: route) }
                     }
             },
             spotlightPayload: spotlightPayload
@@ -675,7 +675,7 @@ struct PlatformNavigationView: View {
                     // SwiftUI cannot associate it with any stack and logs "navigationDestination modifier only works
                     // inside a NavigationStack" at runtime (evidence: CI run 36349596485).
                     .navigationDestination(for: AppRoute.self) { route in
-                        destinationContent(for: route)
+                        PushedPage { destinationContent(for: route) }
                     }
             },
             spotlightPayload: spotlightPayload
@@ -763,7 +763,7 @@ struct PlatformNavigationView: View {
             compactTabRoot(for: tab)
                 // Must stay inside this NavigationStack's closure (see swappingRouteNavigationStack).
                 .navigationDestination(for: AppRoute.self) { route in
-                    compactPushedPage(for: route, tab: tab, recipeZoom: zoom)
+                    PushedPage { compactPushedPage(for: route, tab: tab, recipeZoom: zoom) }
                 }
         }
         .environment(\.recipeZoomNamespace, zoom)
@@ -3507,3 +3507,10 @@ private struct CookSheetPan: UIViewRepresentable {
 }
 #endif
 
+/// Makes a page that's pushed, and reads nothing itself: a pushed page that has an `@Environment` or an `@OuroKeptState` of
+/// its own can freeze the app as it opens (ourostack/ouro-ui-apple#682). Ouro UI's `OuroPushedPage` replaces it once it's released.
+struct PushedPage<Page: View>: View {
+    @ViewBuilder var page: () -> Page
+
+    var body: some View { page() }
+}
