@@ -505,20 +505,21 @@ struct ProfileSettingsIntentTests {
                     label: "performSettingsSessionOperation",
                     pattern: #"func\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)\s+async\s+throws"#,
                     requiredTokens: [
-                        "try await purgePrivateEntityIndexesForCurrentScope()\n        switch operation",
-                        "try await purgePrivateEntityIndexesForCurrentScope()",
                         "OAuthRequests.revoke",
-                        "clearClientID()"
+                        "clearClientID()",
+                        "try await purgePrivateEntityIndexes(scope: scope)"
                     ],
-                    forbiddenTokens: ["case .logout, .revokeAndLogout:\n            try await authVault.clearSession()"]
+                    forbiddenTokens: [
+                        "case .logout, .revokeAndLogout:\n            try await authVault.clearSession()",
+                        "try await purgePrivateEntityIndexes(scope: scope)\n        switch operation"
+                    ]
                 ),
                 (
                     relativePath: "Apps/Spoonjoy/Shared/Native/SpoonjoyAppIntents.swift",
-                    label: "purgePrivateEntityIndexesForCurrentScope",
-                    pattern: #"func\s+purgePrivateEntityIndexesForCurrentScope\(\)\s+async\s+throws"#,
+                    label: "purgePrivateEntityIndexes",
+                    pattern: #"func\s+purgePrivateEntityIndexes\("#,
                     requiredTokens: [
                         "let syncSnapshot = try await syncStore.loadSnapshot()",
-                        "let scope = try await trustedIntentScope(from: syncSnapshot)",
                         "ShoppingEntityIndexPurgePlan.accountScopePurge",
                         "SpoonEntityIndexPurgePlan.accountScopePurge",
                         "CaptureDraftEntityIndexPurgePlan.accountScopePurge",

@@ -116,6 +116,7 @@ struct PlatformNavigationView: View {
     private let recordSearchSurfacePageHandler: @MainActor @Sendable (SearchSurfacePage, String) async throws -> Void
     private let searchSurfaceRepositoryHandler: @MainActor @Sendable (SearchSurfaceContext) -> any SearchSurfaceRepository
     private let syncTriggerCoordinator: NativeSyncTriggerCoordinator
+    private let isSignedIn: @Sendable (String) async -> Bool
     private let purgeShoppingEntityIndexesHandler: @Sendable (NativeShoppingEntityIndexPurgeRequest) async -> Void
     private let purgeSpoonEntityIndexesHandler: @Sendable (NativeSpoonEntityIndexPurgeRequest) async -> Void
     private let purgeCaptureDraftEntityIndexesHandler: @Sendable (NativeCaptureDraftEntityIndexPurgeRequest) async -> Void
@@ -163,6 +164,7 @@ struct PlatformNavigationView: View {
         recordSearchSurfacePage: @escaping @MainActor @Sendable (SearchSurfacePage, String) async throws -> Void,
         searchSurfaceRepository: @escaping @MainActor @Sendable (SearchSurfaceContext) -> any SearchSurfaceRepository,
         syncTriggerCoordinator: NativeSyncTriggerCoordinator,
+        isSignedIn: @escaping @Sendable (String) async -> Bool,
         purgeShoppingEntityIndexes: @escaping @Sendable (NativeShoppingEntityIndexPurgeRequest) async -> Void,
         purgeSpoonEntityIndexes: @escaping @Sendable (NativeSpoonEntityIndexPurgeRequest) async -> Void,
         purgeCaptureDraftEntityIndexes: @escaping @Sendable (NativeCaptureDraftEntityIndexPurgeRequest) async -> Void,
@@ -210,6 +212,7 @@ struct PlatformNavigationView: View {
         self.recordSearchSurfacePageHandler = recordSearchSurfacePage
         self.searchSurfaceRepositoryHandler = searchSurfaceRepository
         self.syncTriggerCoordinator = syncTriggerCoordinator
+        self.isSignedIn = isSignedIn
         self.purgeShoppingEntityIndexesHandler = purgeShoppingEntityIndexes
         self.purgeSpoonEntityIndexesHandler = purgeSpoonEntityIndexes
         self.purgeCaptureDraftEntityIndexesHandler = purgeCaptureDraftEntityIndexes
@@ -356,7 +359,7 @@ struct PlatformNavigationView: View {
     private func shellLifecycle<Content: View>(_ content: Content, spotlightPayload: SpotlightIndexPayload) -> some View {
         content
             .task(id: spotlightIndexIdentity) {
-                await Self.indexSpotlightIfAvailable(payload: spotlightPayload)
+                await Self.indexSpotlightIfAvailable(payload: spotlightPayload, isSignedIn: isSignedIn)
             }
 #if canImport(AppIntents)
             .spoonjoyEntityActivity(routeEntityIdentifier)
@@ -2740,6 +2743,7 @@ struct PlatformNavigationView: View {
 
         let recipeCookbookScope = RecipeCookbookEntityScope(accountID: scope.accountID, environment: scope.environment)
         return SpotlightIndexPayload(
+            accountID: scope.accountID,
             scope: scope,
             documents: documents,
             recipes: contentState.recipes.compactMap { try? RecipeEntityDescriptor(recipe: $0, scope: recipeCookbookScope) },
@@ -2928,26 +2932,31 @@ struct PlatformNavigationView: View {
         try await queueMutation(mutation)
     }
 
-    private static func indexSpotlightIfAvailable(payload: SpotlightIndexPayload) async {
+    private static func indexSpotlightIfAvailable(
+        payload: SpotlightIndexPayload,
+        isSignedIn: @escaping @Sendable (String) async -> Bool
+    ) async {
 #if canImport(CoreSpotlight)
         // Switched off by the server (NativeFeature.spotlightIndexing): the index keeps what it already holds.
         guard SpoonjoyKillSwitches.center.current.allows(.spotlightIndexing) else {
             return
         }
-        if #available(iOS 27.0, macOS 27.0, *) {
-            let indexer = SpoonjoySpotlightIndexer()
-            try? await indexer.replaceAll(payload.documents, scope: payload.scope)
-            try? await indexer.replaceAllAppEntities(
-                recipes: payload.recipes.map(SpoonjoyRecipeEntity.init),
-                cookbooks: payload.cookbooks.map(SpoonjoyCookbookEntity.init),
-                shoppingLists: payload.shoppingLists.map(SpoonjoyShoppingListEntity.init),
-                shoppingItems: payload.shoppingItems.map(SpoonjoyShoppingItemEntity.init),
-                spoons: payload.spoons.map(SpoonjoySpoonEntity.init),
-                captureDrafts: payload.captureDrafts.map(SpoonjoyCaptureDraftEntity.init),
-                chefProfiles: payload.chefProfiles.map(SpoonjoyChefProfileEntity.init)
-            )
-            // "Cook <recipe> with Spoonjoy" names the recipes the query suggests; Siri learns new ones only when asked.
-            SpoonjoyAppShortcuts.updateAppShortcutParameters()
+        await SpotlightMaintenanceQueue.shared.enqueueWrite(for: payload.accountID, isSignedIn: isSignedIn) {
+            if #available(iOS 27.0, macOS 27.0, *) {
+                let indexer = SpoonjoySpotlightIndexer()
+                try? await indexer.replaceAll(payload.documents, scope: payload.scope)
+                try? await indexer.replaceAllAppEntities(
+                    recipes: payload.recipes.map(SpoonjoyRecipeEntity.init),
+                    cookbooks: payload.cookbooks.map(SpoonjoyCookbookEntity.init),
+                    shoppingLists: payload.shoppingLists.map(SpoonjoyShoppingListEntity.init),
+                    shoppingItems: payload.shoppingItems.map(SpoonjoyShoppingItemEntity.init),
+                    spoons: payload.spoons.map(SpoonjoySpoonEntity.init),
+                    captureDrafts: payload.captureDrafts.map(SpoonjoyCaptureDraftEntity.init),
+                    chefProfiles: payload.chefProfiles.map(SpoonjoyChefProfileEntity.init)
+                )
+                // "Cook <recipe> with Spoonjoy" names the recipes the query suggests; Siri learns new ones only when asked.
+                SpoonjoyAppShortcuts.updateAppShortcutParameters()
+            }
         }
 #endif
     }
@@ -2983,7 +2992,9 @@ private struct SearchTabActivation: ViewModifier {
 }
 #endif
 
-private struct SpotlightIndexPayload {
+private struct SpotlightIndexPayload: Sendable {
+    /// Whose entries these are; nil when the payload is empty and only takes things out.
+    let accountID: String?
     let scope: SpotlightIndexScope
     let documents: [SpotlightIndexDocument]
     let recipes: [RecipeEntityDescriptor]
@@ -2995,6 +3006,7 @@ private struct SpotlightIndexPayload {
     let chefProfiles: [ChefProfileEntityDescriptor]
 
     static let empty = SpotlightIndexPayload(
+        accountID: nil,
         scope: SpotlightIndexScope(accountID: "signed-out", environment: .production),
         documents: [],
         recipes: [],
