@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import SpoonjoyCore
 
@@ -13,6 +14,13 @@ struct HouseholdStoreTests {
         .householdAddItem(text, to: "list_home", in: "home", clientMutationID: id, createdAt: createdAt)
     }
 
+    /// The time on the device, which a test moves on.
+    fileprivate final class Clock: Sendable {
+        private let time = Mutex(HouseholdStoreTests.now)
+        var now: Date { time.withLock { $0 } }
+        func pass(_ seconds: TimeInterval) { time.withLock { $0 += seconds } }
+    }
+
     fileprivate struct App {
         /// The app opened again on the same device.
         let reopen: @MainActor @Sendable () -> NativeLiveAppStore
@@ -22,6 +30,7 @@ struct HouseholdStoreTests {
         let syncStore: InMemoryNativeSyncStore
         /// Where the kitchen is saved.
         let kitchen: URL
+        let clock: Clock
 
         @MainActor var households: Households? { store.bootstrapState.contentState.households }
         @MainActor var items: [String]? { households?.household(id: "home")?.lists.flatMap(\.items).map(\.text) }
@@ -39,9 +48,10 @@ struct HouseholdStoreTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeHouseholdServer()
+        let clock = Clock()
         let configuration = APIClientConfiguration.spoonjoyProduction
         let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
-        let engine = NativeSyncEngine(store: syncStore, transport: FakePlanSyncTransport(server: server), clock: { now })
+        let engine = NativeSyncEngine(store: syncStore, transport: FakePlanSyncTransport(server: server), clock: { clock.now })
         let vault = InMemoryTokenVault()
         try await vault.saveClientID("client_live")
         let tokens = OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
@@ -51,7 +61,7 @@ struct HouseholdStoreTests {
         let makeStore: @MainActor @Sendable () -> NativeLiveAppStore = { NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
             authSessionRepository: NativeAuthSessionRepository(
                 vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
-                exchangeCode: { _, _, _, _ in tokens }, refresh: { _, _ in tokens }, revoke: { _, _ in }, now: { now }
+                exchangeCode: { _, _, _, _ in tokens }, refresh: { _, _ in tokens }, revoke: { _, _ in }, now: { clock.now }
             ),
             cacheStore: NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")),
             syncStore: syncStore,
@@ -62,9 +72,9 @@ struct HouseholdStoreTests {
             cacheEnvironment: .production,
             cookSessionClient: { _ in OffCookSessionClient() },
             householdTransport: readsHouseholds ? transport : nil,
-            now: { now }
+            now: { clock.now }
         )) }
-        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore, kitchen: directory.appendingPathComponent("cache.json"))
+        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore, kitchen: directory.appendingPathComponent("cache.json"), clock: clock)
         try await app.signIn("chef_ari")
         await server.start("home", role: "owner", items: ["eggs"])
         try await body(app)
@@ -326,6 +336,52 @@ struct HouseholdStoreTests {
             let ended = try await Self.addMilk(app, asMakerLeavesBy: departure)
             #expect(throws: (any Error).self) { try ended.added.get() }
             #expect(!ended.showsFailure)
+        }
+    }
+
+    @Test("while a shared list is open, a change the server failed to take goes again once its wait has passed, and no sooner")
+    func sendingAgain() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.fail("cm_milk", .init(status: 500, code: "internal_error"))
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            await app.store.requestSync().value
+            await app.store.waitForSync()
+
+            // The seconds since the last try, and how often the change has gone out by then.
+            for (seconds, sent) in [(4.0, 1), (1, 2), (29, 2), (1, 3)] {
+                if sent == 3 {
+                    await app.server.fail("cm_milk", nil)
+                }
+                app.clock.pass(seconds)
+                try await app.store.refreshSharedLists()
+                await app.store.waitForSync()
+                #expect(await app.server.count(of: "POST", "/api/v1/households") == sent)
+            }
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+            #expect(app.items == ["eggs", "milk"])
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+        }
+    }
+
+    @Test("while a shared list is open, a change whose answer timed out goes again, and is there once")
+    func askingAgain() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            await app.server.loseAnswer(to: "cm_milk")
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            await app.store.requestSync().value
+            await app.store.waitForSync()
+            #expect(app.store.bootstrapState.contentState.queuedMutations.count == 1)
+
+            await app.server.add("salt", to: "home")
+            app.clock.pass(5)
+            try await app.store.refreshSharedLists()
+            await app.store.waitForSync()
+            #expect(app.items == ["eggs", "milk", "salt"])
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
         }
     }
 
