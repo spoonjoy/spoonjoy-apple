@@ -350,6 +350,8 @@ public struct NativeShellContentState {
     public let captureDraft: CaptureDraft?
     /// How many captures wait behind `captureDraft`.
     public let waitingCaptureCount: Int
+    /// Changes on this device that aren't this person's, as far as the app can tell. Settings says they are here.
+    public let unclaimedChanges: NativeUnclaimedChanges
     public let cookProgressByRecipeID: [String: CookModeProgress]
     public let spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]
     public let queuedMutations: [NativeQueuedMutation]
@@ -448,7 +450,8 @@ public struct NativeShellContentState {
                 conflicts: syncConflicts,
                 connectivity: offlineIndicatorState.display == .offline ? .offline : .online,
                 secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
-                now: now
+                now: now,
+                unclaimedChanges: unclaimedChanges
             )
         }
 
@@ -457,7 +460,8 @@ public struct NativeShellContentState {
             return SettingsSurfaceViewModel.signedOut(
                 environment: environment,
                 offline: offlineState,
-                secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL)
+                secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
+                unclaimedChanges: unclaimedChanges
             )
         }
 
@@ -482,7 +486,10 @@ public struct NativeShellContentState {
             secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
             now: now,
             accountNotLoaded: true,
-            sessionEnded: sessionEnded
+            sessionEnded: sessionEnded,
+            unclaimedChanges: unclaimedChanges,
+            unnamedSession: authSessionState.session.flatMap { $0.accountID == nil ? $0 : nil },
+            hasDrafts: captureDraft != nil || !spoonCookLogDraftsByRecipeID.isEmpty
         )
     }
 
@@ -1104,6 +1111,7 @@ public struct NativeShellContentState {
         mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?? = nil,
         waitingCaptureCount: Int? = nil,
+        unclaimedChanges: NativeUnclaimedChanges? = nil,
         cookProgressByRecipeID: [String: CookModeProgress]? = nil,
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]? = nil,
         queuedMutations: [NativeQueuedMutation]? = nil,
@@ -1127,6 +1135,7 @@ public struct NativeShellContentState {
             mealPlan: mealPlan ?? self.mealPlan,
             captureDraft: captureDraft ?? self.captureDraft,
             waitingCaptureCount: waitingCaptureCount ?? self.waitingCaptureCount,
+            unclaimedChanges: unclaimedChanges ?? self.unclaimedChanges,
             cookProgressByRecipeID: cookProgressByRecipeID ?? self.cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID ?? self.spoonCookLogDraftsByRecipeID,
             queuedMutations: queuedMutations ?? self.queuedMutations,
@@ -1755,6 +1764,7 @@ public struct NativeShellContentState {
         mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?,
         waitingCaptureCount: Int = 0,
+        unclaimedChanges: NativeUnclaimedChanges = .none,
         cookProgressByRecipeID: [String: CookModeProgress],
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState],
         queuedMutations: [NativeQueuedMutation],
@@ -1779,6 +1789,7 @@ public struct NativeShellContentState {
         self.mealPlan = mealPlan
         self.captureDraft = captureDraft
         self.waitingCaptureCount = waitingCaptureCount
+        self.unclaimedChanges = unclaimedChanges
         self.cookProgressByRecipeID = cookProgressByRecipeID
         self.spoonCookLogDraftsByRecipeID = spoonCookLogDraftsByRecipeID
         self.queuedMutations = queuedMutations
@@ -1903,11 +1914,21 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public var syncTriggerCoordinator: NativeSyncTriggerCoordinator {
-        dependencies.syncTriggerCoordinator.scoped(
+        syncCoordinator(for: currentContentState.authSessionState)
+    }
+
+    /// A sync's token and the owner of the changes it sends come from the same session, so they are always one person's.
+    private func syncCoordinator(for authSessionState: NativeAuthSessionState) -> NativeSyncTriggerCoordinator {
+        var configuration = configuration
+        if case .authenticated(let session) = authSessionState {
+            configuration = APIClientConfiguration(baseURL: configuration.baseURL, session: session)
+        }
+        return dependencies.syncTriggerCoordinator.scoped(
             configuration: configuration,
             scope: NativeSyncExecutionScope(
-                expectedAccountID: trustedAccountID(for: currentContentState.authSessionState),
-                environment: cacheEnvironment
+                expectedAccountID: trustedAccountID(for: authSessionState),
+                environment: cacheEnvironment,
+                unnamedOwner: authSessionState.session?.unnamedQueueOwner
             )
         )
     }
@@ -2174,13 +2195,17 @@ public final class NativeLiveAppStore: ObservableObject {
     private func wipeLocalAccountStores(of authSessionState: NativeAuthSessionState) async {
         let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
         let signedOutScope = accountID(for: .signedOut)
-        if let queue = try? await dependencies.syncStore.loadQueue() {
-            dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: queue.mutations)
-        }
-        // Empty the queue inside the account's own scope first. Leaving a scope parks its edits for a later sign-in
-        // (see `NativeMutationQueueParking`), so saving straight into the signed-out scope would keep them.
-        if let syncSnapshot = try? await dependencies.syncStore.loadSnapshot() {
-            try? await dependencies.syncStore.saveQueue(NativeMutationQueue(), accountID: syncSnapshot.accountID, environment: syncSnapshot.environment, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
+        // Empty the account's own queue first, and what this sign-in made before a sync named it. Leaving a scope parks
+        // its edits for a later sign-in (see `NativeMutationQueueParking`), so saving straight into the signed-out scope
+        // would keep them. Anyone else's edits stay parked.
+        if let session = authSessionState.session {
+            let served = try? await dependencies.syncStore.loadSnapshot()
+            for owner in Set([session.savedWorkOwner, session.unnamedQueueOwner]) {
+                for environment in Set([cacheEnvironment, served?.accountID == owner ? served?.environment : cacheEnvironment]) {
+                    let emptied = try? await dependencies.syncStore.emptyQueue(accountID: owner, environment: environment)
+                    dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: emptied ?? [])
+                }
+            }
         }
         try? await dependencies.syncStore.saveQueue(NativeMutationQueue(), accountID: nil, environment: nil, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
         try? await dependencies.syncStore.clearCheckpoint()
@@ -2318,7 +2343,6 @@ public final class NativeLiveAppStore: ObservableObject {
     public func switchEnvironment(_ environment: NativeCacheEnvironment) async {
         shoppingMutationCoordinator.resetScope()
         cacheEnvironment = environment
-        configuration = APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: configuration.bearerToken)
         let authSessionState = currentContentState.authSessionState
         apply(.restoringCache(emptyContent(authSessionState: authSessionState, display: .stale(domain: .accountBootstrap))))
 
@@ -2735,21 +2759,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Sends a change made online. `change` is the same change as the queue would hold it.
     public func executeRecipeEditorRequest(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-        _ = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: JSONValue.self
-        )
+        _ = try await send(request, decode: JSONValue.self, making: change.map { [$0] } ?? [])
         // The change is made, so a failed cache write must not report it as failed.
         try? await recordSentCookChanges(change.map { [$0] } ?? [])
         await bootstrap()
@@ -2780,148 +2790,146 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can
-    /// be uploaded to it.
-    public func executeRecipeCreateRequest(_ request: APIRequestBuilder) async throws -> String? {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-        let envelope = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: JSONValue.self
-        )
+    /// be uploaded to it. `changes` is the recipe and its photo as the queue would hold them.
+    public func executeRecipeCreateRequest(_ request: APIRequestBuilder, making changes: [NativeQueuedMutation] = []) async throws -> String? {
+        let maker = currentContentState.authSessionState.session
+        // Once the recipe is made its photo isn't sent yet, and whoever is on screen by then must not send it.
+        let photos = { (answer: JSONValue) in
+            changes.filter { $0.queueableKind == .coverUpload }.compactMap { photo in
+                RecipeCreateResponse.recipeID(from: answer).map { photo.replacingResourceIDs([photo.recipeID ?? "": $0]) }
+            }
+        }
+        let answer = try await send(request, decode: JSONValue.self, making: changes, thenStillToSend: photos)
         await bootstrap()
-        return RecipeCreateResponse.recipeID(from: envelope.data)
+        guard isOnScreen(maker) else {
+            await keep(photos(answer), for: maker)
+            throw TokenRefreshError.missingSession
+        }
+        return RecipeCreateResponse.recipeID(from: answer)
     }
 
-    private func send(_ request: APIRequestBuilder) async throws {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-        _ = try await transport.send(request, configuration: configuration, decode: JSONValue.self)
+    /// Sends a request right away, for the person on screen and nobody else. Someone else can sign in, in this window or
+    /// another, before it goes out or while the server answers. Then it isn't sent as them, its answer isn't shown to them,
+    /// and it ends as `missingSession`, so nobody queues an offline copy in their name. `changes` is what the request
+    /// makes, as the queue would hold it: unless the server took it or turned it down, it waits for its maker. So does
+    /// `thenStillToSend`, what follows once the server took it. Before anybody is on screen, whoever is signed in counts.
+    private func send<Value: Decodable & Equatable & SendableMetatype>(
+        _ request: APIRequestBuilder,
+        decode valueType: Value.Type,
+        making changes: [NativeQueuedMutation] = [],
+        thenStillToSend: ((Value) -> [NativeQueuedMutation])? = nil,
+        onceTaken: ((AuthSession) async throws -> Void)? = nil
+    ) async throws -> Value {
+        let maker = currentContentState.authSessionState.session
+        let generation = authGeneration
+        let session: AuthSession
+        let answer: Value
+        do {
+            session = try await dependencies.authSessionRepository.validSession()
+            guard maker?.person.isSame(as: session.person) ?? true else {
+                throw TokenRefreshError.missingSession
+            }
+            let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
+            self.configuration = configuration
+            let transport = dependencies.recipeEditorAPITransport(NativeAuthSessionAPIRefresher(
+                authSessionRepository: dependencies.authSessionRepository,
+                baseURL: dependencies.configuration.baseURL
+            ))
+            answer = try await transport.send(request, configuration: configuration, decode: valueType).data
+        } catch {
+            // Signing out ends the request while its maker is still on screen. `missingSession`: another window signed
+            // them out, or signed someone else in.
+            let isLeaving = isSigningOut || generation != authGeneration || error as? TokenRefreshError == .missingSession
+            // Nothing is kept of a change the server turned down, so its maker hears why if they are still here, or back.
+            let isRefused = (error as? APITransportError)?.turnedTheChangeDown == true
+            guard !isOnScreen(maker) || (isLeaving && !isRefused) else {
+                throw error
+            }
+            await keep(isRefused ? [] : changes, for: maker)
+            throw TokenRefreshError.missingSession
+        }
+        let isStillTheirs = isOnScreen(maker)
+        try await onceTaken?(session)
+        guard isStillTheirs else {
+            await keep(thenStillToSend?(answer) ?? [], for: maker)
+            throw TokenRefreshError.missingSession
+        }
+        return answer
+    }
+
+    private func isOnScreen(_ session: AuthSession?) -> Bool {
+        guard let session else {
+            return true
+        }
+        return currentContentState.authSessionState.session?.person.isSame(as: session.person) ?? false
+    }
+
+    /// Saves changes for the person who made them, who is no longer signed in here, and shows whoever is.
+    private func keep(_ changes: [NativeQueuedMutation], for maker: AuthSession?) async {
+        if let maker, !changes.isEmpty {
+            for change in changes {
+                try? change.saveStagedMedia(to: dependencies.stagedMediaDirectory)
+            }
+            _ = try? await dependencies.syncStore.appendMutations(changes, accountID: maker.savedWorkOwner, environment: cacheEnvironment)
+        }
+        queueVersion += 1
+        requestSync(trigger: .foreground)
+    }
+
+    private func send(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
+        _ = try await send(request, decode: JSONValue.self, making: change.map { [$0] } ?? [])
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        return try await LiveShoppingSurfaceRepository(
-            transport: dependencies.recipeEditorAPITransport(refresher),
-            configuration: configuration
-        ).fetchShoppingList()
+        ShoppingListState(readData: try await send(ShoppingListRequests.readShoppingList(), decode: ShoppingListReadData.self))
     }
 
+    /// `change` is the same change as the queue would hold it, for a request that has one.
     public func executeSettingsActionRequest(
         _ request: APIRequestBuilder,
-        responseHandling: SettingsActionResponseHandling
+        responseHandling: SettingsActionResponseHandling,
+        making change: NativeQueuedMutation? = nil
     ) async throws -> SettingsActionOutcome? {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-
         switch responseHandling {
         case .refreshOnly:
-            _ = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            try await send(request, making: change)
             await bootstrap()
             return nil
         case .refreshInBackground:
-            _ = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            try await send(request, making: change)
             _ = requestSync(trigger: .launch)
             return nil
         case .captureCreatedAPIToken:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: SettingsCreatedAPIToken.self
-            )
+            let maker = currentContentState.authSessionState.session
+            let token = try await send(request, decode: SettingsCreatedAPIToken.self)
             await bootstrap()
-            return .createdAPIToken(envelope.data)
+            // Nobody else may see it.
+            guard isOnScreen(maker) else {
+                throw TokenRefreshError.missingSession
+            }
+            return .createdAPIToken(token)
         case .captureAccountExport(let username):
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            let export = try await send(request, decode: JSONValue.self)
             return .exportedAccountData(try AccountExportFile(
                 username: username,
                 exportedAt: dependencies.now(),
-                export: envelope.data
+                export: export
             ))
         case .deleteAccountThenSignOutLocally:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: AccountDeletionResult.self
-            )
-            try await signOutLocallyAfterAccountDeletion()
-            return .deletedAccount(envelope.data)
+            return .deletedAccount(try await send(request, decode: AccountDeletionResult.self, onceTaken: signOutLocallyAfterAccountDeletion(of:)))
         case .captureChefBlocks:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: ChefBlockListResponse.self
-            )
-            return .chefBlocks(envelope.data.blocks)
+            return .chefBlocks(try await send(request, decode: ChefBlockListResponse.self).blocks)
         }
     }
 
     public func executeCaptureImportRequest(_ request: APIRequestBuilder) async throws -> RecipeImportResponse {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-        let envelope = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: RecipeImportResponse.self
-        )
-        if let recipe = envelope.data.recipe {
+        let answer = try await send(request, decode: RecipeImportResponse.self)
+        if let recipe = answer.recipe {
             var recipes = currentContentState.recipes.filter { $0.id != recipe.id }
             recipes.insert(recipe, at: 0)
             apply(stateMatchingCurrentSeverity(with: currentContentState.copy(recipes: recipes)))
         }
-        return envelope.data
+        return answer
     }
 
     /// Removes the signed-in account's private data from the system search and entity indexes on this device.
@@ -3113,7 +3121,11 @@ public final class NativeLiveAppStore: ObservableObject {
         let generation = authGeneration
         let signOutCount = dependencies.deviceNotifications?.signOutCount
         // When someone signs out while it is sent, the answer belongs to the account that left.
-        guard try await submitDeviceNotifications(plan), generation == authGeneration else {
+        do {
+            guard try await submitDeviceNotifications(plan), generation == authGeneration else {
+                return false
+            }
+        } catch TokenRefreshError.missingSession where generation != authGeneration {
             return false
         }
         if !change.isOn {
@@ -3150,6 +3162,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         if let request = plan.remoteRequestBuilder {
             do {
+                // Nothing is kept for someone who signs out meanwhile: signing out turns notifications off on this device.
                 try await send(request)
             } catch let error as APITransportError where error.isOffline {
                 try await queueMutations([plan.offlineFallbackMutation].compactMap(\.self))
@@ -3279,12 +3292,24 @@ public final class NativeLiveAppStore: ObservableObject {
     /// has nothing left to do. Wipe what this device kept for the account (the queue of changes waiting to sync,
     /// which can never be sent now, the durable cache and the app-state snapshot), then sign out locally, which
     /// also clears the system search index.
-    private func signOutLocallyAfterAccountDeletion() async throws {
+    private func signOutLocallyAfterAccountDeletion(of session: AuthSession) async throws {
         sessionExpired = false
         // Drop whatever a sync already running finishes, so it cannot write the deleted account back after the wipe.
         authGeneration += 1
         queueVersion += 1
-        await wipeLocalAccountStores(of: currentContentState.authSessionState)
+        let isSomeoneElse = { (other: AuthSession?) in other.map { !$0.person.isSame(as: session.person) } ?? false }
+        let isStillOnScreen = !isSomeoneElse(currentContentState.authSessionState.session)
+        let signedIn = try? await dependencies.authSessionRepository.restoreState().session
+        await wipeLocalAccountStores(of: .authenticated(session))
+        guard isStillOnScreen, !isSomeoneElse(signedIn) else {
+            // Someone else is signed in by now, here or in another window. They stay signed in, and their kitchen is
+            // loaded again.
+            if isStillOnScreen {
+                await purgeLocalAccountData()
+            }
+            await bootstrap()
+            return
+        }
         try await performSettingsSessionOperation(.signOutLocally)
     }
 
@@ -3410,17 +3435,13 @@ public final class NativeLiveAppStore: ObservableObject {
         return discarded
     }
 
-    /// The account and environment that new queue entries belong to. Before the server confirms the account (a fresh
-    /// sign-in has no account id until its first sync), there is no account: the store keeps those edits apart, without
-    /// touching the stored account's queue, and they join the account that sync confirms. Signed out, there is no
-    /// session at all, so edits get no scope and never join whichever account signs in next.
+    /// Whose queue a change made now goes into: the account's, or this sign-in's until a sync has named the account.
+    /// Signed out, there is no session at all, so edits get no scope and never join whichever account signs in next.
     private func currentQueueScope() -> (accountID: String?, environment: NativeCacheEnvironment?) {
-        switch currentContentState.authSessionState {
-        case .signedOut:
+        guard let session = currentContentState.authSessionState.session else {
             return (nil, nil)
-        case .authenticated, .refreshRequired:
-            return (trustedAccountID(for: currentContentState.authSessionState), cacheEnvironment)
         }
+        return (session.savedWorkOwner, cacheEnvironment)
     }
 
     private func finishLaunchRestore() {
@@ -3576,8 +3597,15 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
         let reconciler = CookSessionReconciler(client: dependencies.cookSessionClient(
-            APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: session.accessToken)
+            APIClientConfiguration(baseURL: configuration.baseURL, session: session)
         ))
+        // Someone else may sign in while the server answers. Progress is read, sent and saved for one person only.
+        let isStillTheirs = { [self] in
+            currentContentState.authSessionState.session.map { $0.person.isSame(as: session.person) } ?? false
+        }
+        guard isStillTheirs() else {
+            return
+        }
         let pulls = cookPullRecipeIDs
         var recipeIDs = pulls
         if let snapshot = try? scopedAppSnapshot(appStateStore) {
@@ -3606,6 +3634,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 pull: pulls.contains(recipeID),
                 bounds: progress.syncBounds
             )
+            guard isStillTheirs() else {
+                return
+            }
 
             switch result.outcome {
             case .synced:
@@ -4077,7 +4108,13 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         let record = try loadOrCreateCacheSnapshot(authSessionState: authSessionState)
+        // A change made while the first sync was finishing is still under the sign-in's name.
+        if let session = authSessionState.session, let accountID = session.accountID {
+            try? await dependencies.syncStore.giveEdits(of: session.unnamedQueueOwner, to: accountID, environment: cacheEnvironment)
+        }
         let syncSnapshot = try await scopedSyncSnapshot(authSessionState: authSessionState)
+        let unclaimedChanges = try await dependencies.syncStore.loadSnapshot()
+            .unclaimedChanges(besides: authSessionState.session, environment: cacheEnvironment)
         let appSnapshot = loadAppSnapshot(
             authSessionState: authSessionState,
             savedAt: savedAt
@@ -4103,7 +4140,7 @@ public final class NativeLiveAppStore: ObservableObject {
             configuration: configuration,
             optimisticMutations: optimisticMutations,
             offlineIndicatorState: OfflineIndicatorState(display: display, dismissal: record.value.dismissedIndicators.first)
-        )
+        ).copy(unclaimedChanges: unclaimedChanges)
         if !isStaleSyncPass {
             restoredRoute = appSnapshot?.lastOpenedRoute
                 .flatMap(AppRoute.init(stateIdentifier:))?
@@ -4142,6 +4179,11 @@ public final class NativeLiveAppStore: ObservableObject {
             expectedAccountID: trustedAccountID(for: authSessionState),
             expectedEnvironment: cacheEnvironment
         )
+        if let session = authSessionState.session, session.accountID == nil {
+            // No saved kitchen can be shown before a sync names the account, but this sign-in's own changes can.
+            let queue = snapshot.queue(accountID: session.savedWorkOwner, environment: cacheEnvironment)
+            return NativeSyncSnapshot(checkpoint: nil, queue: try dependencies.stagedMediaDirectory.map(queue.resolvingStagedMedia(using:)) ?? queue)
+        }
         guard let expectedAccountID = trustedAccountID(for: authSessionState),
               snapshot.accountID == expectedAccountID,
               snapshot.environment == cacheEnvironment else {
@@ -4213,6 +4255,7 @@ public final class NativeLiveAppStore: ObservableObject {
     ) async throws {
         do {
         await readMealPlanBeforeFirstAdd()
+        let syncTriggerCoordinator = syncCoordinator(for: .authenticated(session))
         let report = try await syncTriggerCoordinator.handle(trigger)
         for request in report.shoppingEntityPurgeRequests {
             await purgeShoppingEntityIdentifiers(
@@ -4421,7 +4464,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let result = try await settingsSurfaceFetch(
             accountID,
             cacheEnvironment,
-            configuration,
+            authSessionState.session.map { APIClientConfiguration(baseURL: configuration.baseURL, session: $0) } ?? configuration,
             NativeDurableCache(records: currentSnapshot.records),
             grantedScopes(for: authSessionState)
         )
@@ -4666,11 +4709,8 @@ public final class NativeLiveAppStore: ObservableObject {
             return .authenticated(session)
         }
 
-        let boundSession = try await dependencies.authSessionRepository.bindAccountID(accountID)
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: boundSession.accessToken
-        )
+        let boundSession = try await dependencies.authSessionRepository.bindAccountID(accountID, to: session)
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: boundSession)
         return .authenticated(boundSession)
     }
 
@@ -4679,10 +4719,7 @@ public final class NativeLiveAppStore: ObservableObject {
         case .signedOut:
             configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
         case .authenticated(let session), .refreshRequired(let session):
-            configuration = APIClientConfiguration(
-                baseURL: dependencies.configuration.baseURL,
-                bearerToken: session.accessToken
-            )
+            configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         }
     }
 
@@ -4696,10 +4733,7 @@ public final class NativeLiveAppStore: ObservableObject {
         case .authenticated, .refreshRequired:
             let session = try await dependencies.authSessionRepository.validSession()
             sessionExpired = false
-            configuration = APIClientConfiguration(
-                baseURL: dependencies.configuration.baseURL,
-                bearerToken: session.accessToken
-            )
+            configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
             return .authenticated(session)
         }
     }
@@ -4906,8 +4940,8 @@ public struct NativeAuthSessionAPIRefresher: APIAuthenticationRefresher {
         after _: APIError,
         configuration: APIClientConfiguration
     ) async throws -> APIClientConfiguration {
-        let session = try await authSessionRepository.sessionAfterRejecting(accessToken: configuration.bearerToken)
-        return APIClientConfiguration(baseURL: baseURL, bearerToken: session.accessToken)
+        let session = try await authSessionRepository.sessionAfterRejecting(accessToken: configuration.bearerToken, of: configuration.person)
+        return APIClientConfiguration(baseURL: baseURL, session: session)
     }
 }
 

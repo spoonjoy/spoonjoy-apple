@@ -88,8 +88,8 @@ struct PlatformNavigationView: View {
     private let requestSync: (@MainActor @Sendable () async -> Void)?
     private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void
     private let recordSentCookChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
-    private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> String?
-    private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?
+    private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder, [NativeQueuedMutation]) async throws -> String?
+    private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling, NativeQueuedMutation?) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
     private let performShoppingMutationHandler: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     private let shoppingMutationFeedback: ShoppingMutationFeedback?
@@ -137,8 +137,8 @@ struct PlatformNavigationView: View {
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
         executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void,
         recordSentCookChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
-        executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> String?,
-        executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?,
+        executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder, [NativeQueuedMutation]) async throws -> String?,
+        executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling, NativeQueuedMutation?) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
         performShoppingMutation: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
         shoppingMutationFeedback: ShoppingMutationFeedback?,
@@ -2422,22 +2422,23 @@ struct PlatformNavigationView: View {
             guard let queued = plan.queuedMutation else {
                 throw RecipeEditorPlanningError.missingQueuedMutation
             }
-            try await queueCreateWithPhoto(queued, photo: photo)
+            _ = try await queueMutations(changesCreating(queued, photo: photo), false)
             return plan.successRoute ?? .recipes
         }
+        let offlineChanges = plan.offlineFallbackMutation.map { changesCreating($0, photo: photo) } ?? []
         let result: RecipeCreateWithPhotoResult
         do {
             result = try await RecipeCreateWithPhoto.run(
                 photo: photo,
                 clientMutationID: Self.coverUploadMutationID,
-                create: { try await executeRecipeCreateRequest(request) },
+                create: { try await executeRecipeCreateRequest(request, offlineChanges) },
                 upload: performCoverAction
             )
         } catch let error as APITransportError where error.isOffline {
             // The create never reached the server: queue it with its photo. The photo uploads after the
             // create syncs.
-            if let fallback = plan.offlineFallbackMutation {
-                try await queueCreateWithPhoto(fallback, photo: photo)
+            if !offlineChanges.isEmpty {
+                _ = try await queueMutations(offlineChanges, false)
                 return plan.successRoute ?? .recipes
             }
             throw error
@@ -2448,14 +2449,13 @@ struct PlatformNavigationView: View {
         return result.route
     }
 
-    private func queueCreateWithPhoto(_ create: NativeQueuedMutation, photo: NativeStagedMediaUpload) async throws {
-        let mutations = RecipeCreateOfflineQueue.mutations(
+    private func changesCreating(_ create: NativeQueuedMutation, photo: NativeStagedMediaUpload) -> [NativeQueuedMutation] {
+        RecipeCreateOfflineQueue.mutations(
             create: create,
             photo: photo,
             clientMutationID: Self.coverUploadMutationID("cover-upload"),
             createdAt: ISO8601DateFormatter().string(from: Date())
         )
-        _ = try await queueMutations(mutations, false)
     }
 
     @MainActor private func retryCoverUpload(_ pending: PendingRecipeCoverUpload) async {
@@ -2489,7 +2489,7 @@ struct PlatformNavigationView: View {
             queuedMutations: contentState.queuedMutations,
             queueMutation: queueMutation,
             queueMutations: queueMutations,
-            execute: { try await executeRecipeEditorRequest($0, nil) }
+            execute: { try await executeRecipeEditorRequest($0, plan.offlineFallbackMutation) }
         )
     }
 
@@ -2545,7 +2545,7 @@ struct PlatformNavigationView: View {
             queuedMutations: contentState.queuedMutations,
             queueMutation: queueSettingsMutationIfNeeded,
             queueMutations: { _ = try await queueMutations($0, $1) },
-            execute: executeSettingsActionRequest,
+            execute: { try await executeSettingsActionRequest($0, $1, plan.offlineFallbackMutation) },
             sessionOperation: performSettingsSessionOperation,
             openURL: { openURL($0) }
         )
@@ -2590,7 +2590,7 @@ struct PlatformNavigationView: View {
 
         if let requestBuilder = plan.remoteRequestBuilder {
             do {
-                _ = try await executeSettingsActionRequest(requestBuilder, .refreshOnly)
+                _ = try await executeSettingsActionRequest(requestBuilder, .refreshOnly, plan.offlineFallbackMutation)
             } catch let error as APITransportError where error.isOffline {
                 if let offlineFallbackMutation = plan.offlineFallbackMutation {
                     try await queueNotificationAPNsMutationIfNeeded(offlineFallbackMutation)

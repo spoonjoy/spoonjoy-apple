@@ -239,7 +239,7 @@ public struct NativeSyncSnapshot: Codable, Equatable, Sendable {
     public let queue: NativeMutationQueue
     public let cachedRecords: [NativeSyncCachedRecord]
     public let tombstones: [NativeSyncTombstone]
-    /// Pending edits kept for other accounts, and edits made before the account was known.
+    /// Pending edits kept for other accounts, and edits made before a sync named the account.
     public let parkedQueues: [NativeParkedMutationQueue]
 
     public static let empty = NativeSyncSnapshot(
@@ -339,8 +339,8 @@ public protocol NativeSyncStore: Actor {
         environment: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate
-    /// The client mutation IDs queued now.
-    func queuedClientMutationIDs() throws -> Set<String>
+    /// The client mutation IDs queued now for one account, also while the store serves another.
+    func queuedClientMutationIDs(accountID: String?, environment: NativeCacheEnvironment?) throws -> Set<String>
 }
 
 /// What one `updateQueue` step writes: the next queue and the cache records that change with it.
@@ -348,12 +348,24 @@ public struct NativeQueueUpdate: Sendable {
     public let queue: NativeMutationQueue
     public let upsertingCachedRecords: [NativeSyncCachedRecord]
     public let deletingCachedRecordKeys: Set<String>
+    /// The sign-in whose edits `queue` has taken over. The same save empties its own entry.
+    let takingOverFrom: String?
 
     public init(
         queue: NativeMutationQueue,
         upsertingCachedRecords: [NativeSyncCachedRecord] = [],
         deletingCachedRecordKeys: Set<String> = []
     ) {
+        self.init(queue: queue, upsertingCachedRecords: upsertingCachedRecords, deletingCachedRecordKeys: deletingCachedRecordKeys, takingOverFrom: nil)
+    }
+
+    init(
+        queue: NativeMutationQueue,
+        upsertingCachedRecords: [NativeSyncCachedRecord] = [],
+        deletingCachedRecordKeys: Set<String> = [],
+        takingOverFrom: String?
+    ) {
+        self.takingOverFrom = takingOverFrom
         self.queue = queue
         self.upsertingCachedRecords = upsertingCachedRecords
         self.deletingCachedRecordKeys = deletingCachedRecordKeys
@@ -361,6 +373,16 @@ public struct NativeQueueUpdate: Sendable {
 }
 
 extension NativeSyncStore {
+    /// Drops every edit queued for this scope, in one step, and returns them.
+    func emptyQueue(accountID: String?, environment: NativeCacheEnvironment?) throws -> [NativeQueuedMutation] {
+        let emptied = OSAllocatedUnfairLock(initialState: [NativeQueuedMutation]())
+        try updateQueue(accountID: accountID, environment: environment) { snapshot in
+            emptied.withLock { $0 = snapshot.queue.mutations }
+            return NativeQueueUpdate(queue: NativeMutationQueue())
+        }
+        return emptied.withLock { $0 }
+    }
+
     /// Appends `mutations` to the queue for this scope in one step.
     @discardableResult
     public func appendMutations(
@@ -482,7 +504,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
     }
 
     /// Starts serving another account: parks the current account's edits and clears its cache, then brings back the
-    /// new account's parked edits and any made before the account was known.
+    /// new account's parked edits.
     private func enterScope(accountID: String?, environment: NativeCacheEnvironment?) {
         let entered = NativeMutationQueueParking.entering(
             accountID: accountID,
@@ -530,12 +552,6 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
         }
         accountID = syncData.freshness.accountID
         environment = syncData.freshness.environment
-        // The server has confirmed the account, so edits made before it was known now belong to it.
-        let unbound = NativeMutationQueueParking.unboundQueue(environment: environment, in: parkedQueues)
-        if !unbound.mutations.isEmpty {
-            queue = NativeMutationQueueParking.merged([queue, unbound])
-            parkedQueues = NativeMutationQueueParking.replacingUnboundQueue(environment: environment, with: NativeMutationQueue(), in: parkedQueues)
-        }
         // Builds before #536 filed this account's Siri and Shortcuts edits under the server's own word for itself.
         if let serverEnvironment = syncData.serverEnvironment {
             let misfiled = NativeMutationQueueParking.taking(accountID: accountID, environment: serverEnvironment, from: parkedQueues)
@@ -597,19 +613,20 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
         let scopeMatches = self.accountID == accountID && self.environment == environment
-        if !scopeMatches && accountID == nil {
+        if !scopeMatches && NativeMutationQueueParking.isUnnamed(accountID) {
             let update = try transform(NativeSyncSnapshot(
                 environment: environment,
                 checkpoint: nil,
-                queue: NativeMutationQueueParking.unboundQueue(environment: environment, in: parkedQueues)
+                queue: NativeMutationQueueParking.unnamedQueue(of: accountID, environment: environment, in: parkedQueues)
             ))
-            parkedQueues = NativeMutationQueueParking.replacingUnboundQueue(environment: environment, with: update.queue, in: parkedQueues)
+            parkedQueues = NativeMutationQueueParking.replacingUnnamedQueue(of: accountID, environment: environment, with: update.queue, in: parkedQueues)
             return NativeQueueUpdate(queue: update.queue)
         }
         if !scopeMatches {
             enterScope(accountID: accountID, environment: environment)
         }
         let update = try transform(snapshot(queue: queue))
+        parkedQueues = NativeMutationQueueParking.emptying(update.takingOverFrom, environment: environment, in: parkedQueues)
         commit(update.queue, upsertingCachedRecords: update.upsertingCachedRecords, deletingCachedRecordKeys: update.deletingCachedRecordKeys)
         return NativeQueueUpdate(
             queue: queue,
@@ -618,8 +635,10 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
         )
     }
 
-    public func queuedClientMutationIDs() -> Set<String> {
-        Set(queue.mutations.map(\.clientMutationID))
+    public func queuedClientMutationIDs(accountID: String?, environment: NativeCacheEnvironment?) -> Set<String> {
+        let isServed = self.accountID == accountID && self.environment == environment
+        let queued = isServed ? queue : NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues).queue
+        return Set(queued.mutations.map(\.clientMutationID))
     }
 
     private func snapshot(queue: NativeMutationQueue) -> NativeSyncSnapshot {
@@ -735,7 +754,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     /// Starts serving another account: parks the current account's edits and clears its cache, then brings back the
-    /// new account's parked edits and any made before the account was known. Parked edits keep their staged photos
+    /// new account's parked edits. Parked edits keep their staged photos
     /// on disk; the photos are read again when the edits come back.
     private func enterScope(accountID: String?, environment: NativeCacheEnvironment?) {
         let entered = NativeMutationQueueParking.entering(
@@ -787,12 +806,6 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         }
         accountID = syncData.freshness.accountID
         environment = syncData.freshness.environment
-        // The server has confirmed the account, so edits made before it was known now belong to it.
-        let unbound = NativeMutationQueueParking.unboundQueue(environment: environment, in: parkedQueues)
-        if !unbound.mutations.isEmpty {
-            queue = try resolved(NativeMutationQueueParking.merged([queue, unbound]))
-            parkedQueues = NativeMutationQueueParking.replacingUnboundQueue(environment: environment, with: NativeMutationQueue(), in: parkedQueues)
-        }
         // Builds before #536 filed this account's Siri and Shortcuts edits under the server's own word for itself.
         if let serverEnvironment = syncData.serverEnvironment {
             let misfiled = NativeMutationQueueParking.taking(accountID: accountID, environment: serverEnvironment, from: parkedQueues)
@@ -855,13 +868,13 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
         let scopeMatches = self.accountID == accountID && self.environment == environment
-        if !scopeMatches && accountID == nil {
+        if !scopeMatches && NativeMutationQueueParking.isUnnamed(accountID) {
             let update = try transform(NativeSyncSnapshot(
                 environment: environment,
                 checkpoint: nil,
-                queue: try resolved(NativeMutationQueueParking.unboundQueue(environment: environment, in: parkedQueues))
+                queue: try resolved(NativeMutationQueueParking.unnamedQueue(of: accountID, environment: environment, in: parkedQueues))
             ))
-            parkedQueues = NativeMutationQueueParking.replacingUnboundQueue(environment: environment, with: update.queue, in: parkedQueues)
+            parkedQueues = NativeMutationQueueParking.replacingUnnamedQueue(of: accountID, environment: environment, with: update.queue, in: parkedQueues)
             try persist()
             return NativeQueueUpdate(queue: update.queue)
         }
@@ -870,6 +883,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             queue = try resolved(queue)
         }
         let update = try transform(snapshot())
+        parkedQueues = NativeMutationQueueParking.emptying(update.takingOverFrom, environment: environment, in: parkedQueues)
         try commit(update.queue, upsertingCachedRecords: update.upsertingCachedRecords, deletingCachedRecordKeys: update.deletingCachedRecordKeys)
         return NativeQueueUpdate(
             queue: queue,
@@ -878,8 +892,10 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         )
     }
 
-    public func queuedClientMutationIDs() -> Set<String> {
-        Set(queue.mutations.map(\.clientMutationID))
+    public func queuedClientMutationIDs(accountID: String?, environment: NativeCacheEnvironment?) -> Set<String> {
+        let isServed = self.accountID == accountID && self.environment == environment
+        let queued = isServed ? queue : NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues).queue
+        return Set(queued.mutations.map(\.clientMutationID))
     }
 
     private func persist() throws {
@@ -971,7 +987,7 @@ public actor UnavailableNativeSyncStore: NativeSyncStore {
         throw NativeSyncStoreError.unavailable(message)
     }
 
-    public func queuedClientMutationIDs() throws -> Set<String> {
+    public func queuedClientMutationIDs(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> Set<String> {
         throw NativeSyncStoreError.unavailable(message)
     }
 }
@@ -4150,12 +4166,16 @@ public protocol NativeSyncTriggerRunning: Sendable {
 public struct NativeSyncExecutionScope: Equatable, Sendable {
     public let expectedAccountID: String?
     public let environment: NativeCacheEnvironment?
+    /// What the edits made since this sign-in, before a sync named its account, are filed under. The account the sync
+    /// names gets those, and nobody else's.
+    public let unnamedOwner: String?
 
     public static let unbound = NativeSyncExecutionScope(expectedAccountID: nil, environment: nil)
 
-    public init(expectedAccountID: String?, environment: NativeCacheEnvironment?) {
+    public init(expectedAccountID: String?, environment: NativeCacheEnvironment?, unnamedOwner: String? = nil) {
         self.expectedAccountID = expectedAccountID
         self.environment = environment
+        self.unnamedOwner = unnamedOwner
     }
 }
 
@@ -4921,6 +4941,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 ))
             }
         }
+        if let queueAccountID, let unnamedOwner = scope.unnamedOwner {
+            try await store.giveEdits(of: unnamedOwner, to: queueAccountID, environment: queueEnvironment)
+        }
         // A queue stored for another account is left alone: the save below parks it when it moves the store.
         var originalQueue: NativeMutationQueue
         if canReplayStoredQueue {
@@ -4960,8 +4983,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     break
                 }
                 let mutation = originalQueue.mutations[index].replacingResourceIDs(idReplacements)
-                // An edit discarded while this drain was running is neither sent nor written back.
-                guard try await store.queuedClientMutationIDs().contains(mutation.clientMutationID) else {
+                // An edit discarded while this drain was running is neither sent nor written back. Another window can have
+                // moved the store to someone else meanwhile, which parks this account's edits and discards none.
+                guard try await store.queuedClientMutationIDs(accountID: queueAccountID, environment: queueEnvironment).contains(mutation.clientMutationID) else {
                     index += 1
                     continue
                 }

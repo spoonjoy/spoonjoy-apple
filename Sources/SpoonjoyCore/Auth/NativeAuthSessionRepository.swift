@@ -412,13 +412,19 @@ public actor NativeAuthSessionRepository {
 
     /// The session to retry with after the server answered 401 to `rejectedAccessToken`: a forced refresh, or
     /// the session another caller already refreshed. A refused refresh ends the session as `validSession` does.
-    public func sessionAfterRejecting(accessToken rejectedAccessToken: String?) async throws -> AuthSession {
-        try await refreshCoordinator.sessionAfterRejecting(accessToken: rejectedAccessToken, at: now())
+    /// `person` is who the request was made for: nobody else's session is handed back for it.
+    public func sessionAfterRejecting(accessToken rejectedAccessToken: String?, of person: SignedInPerson? = nil) async throws -> AuthSession {
+        try await refreshCoordinator.sessionAfterRejecting(accessToken: rejectedAccessToken, of: person, at: now())
     }
 
-    /// Fails if the session was signed out or replaced meanwhile, so naming the account never brings it back.
-    public func bindAccountID(_ accountID: String) async throws -> AuthSession {
+    /// Remembers which account a sync named. `synced` is the session that sync ran with: when someone else has signed in
+    /// since, the name isn't theirs. Fails if the session was signed out or replaced meanwhile, so naming the account
+    /// never brings it back.
+    public func bindAccountID(_ accountID: String, to synced: AuthSession? = nil) async throws -> AuthSession {
         let session = try await validSession()
+        if let synced, !synced.person.isSame(as: session.person) {
+            throw TokenRefreshError.missingSession
+        }
         let boundSession = try session.bindingAccountID(accountID)
         guard isChosenServer(), try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
             throw TokenRefreshError.missingSession
