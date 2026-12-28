@@ -3,4 +3,4 @@ testflight: New Plan page in the sidebar, between Cookbooks and Shopping List: p
 platforms: [mac]
 order: 5
 ---
-Every evening at six, the same question crept into the kitchen: what's for dinner? Plan now waits in the sidebar with the answer: a week of meals and notes you can move about, and one button that puts their ingredients on your shopping list. With no connection it keeps your changes and sends them later.
+Every evening at six, the same question crept into the kitchen: what's for dinner? Plan now waits in the sidebar with the answer: a week of meals and notes you can move about, and one button that puts the ingredients for the meals still ahead on your shopping list. With no connection it keeps your changes and sends them later.

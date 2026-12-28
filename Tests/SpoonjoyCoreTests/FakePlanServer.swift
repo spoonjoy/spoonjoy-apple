@@ -69,9 +69,9 @@ actor FakePlanServer: URLSessionPerforming {
         heldReads.forEach { $0.resume() }
         heldReads = []
     }
-    /// Waits until the app is waiting for the plan.
-    func waitForHeldRead() async {
-        while heldReads.isEmpty {
+    /// Waits until the app is waiting for the plan, or for this many answers.
+    func waitForHeldRead(_ count: Int = 1) async {
+        while heldReads.count < count {
             await Task.yield()
         }
     }
