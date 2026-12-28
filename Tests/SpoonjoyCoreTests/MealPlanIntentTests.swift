@@ -41,7 +41,7 @@ struct MealPlanIntentTests {
     }
 
     private static func plan(_ week: MealPlanWeek, queued: [NativeQueuedMutation] = [], failure: MealPlanReadFailure? = nil) -> MealPlanIntentPlan {
-        MealPlanIntentPlan(week: week, queuedMutations: queued, failure: failure)
+        MealPlanIntentPlan(week: week, queuedMutations: queued, failure: failure, accountID: "chef_ari", environment: .local)
     }
 
     private static func recipe() throws -> RecipeEntityDescriptor {
@@ -144,9 +144,7 @@ struct MealPlanIntentTests {
         func step(_ mealType: MealType, in plan: MealPlanIntentPlan, on day: MealPlanDay = Self.today) throws -> MealPlanIntentStep {
             try resolver.planRecipe(recipe: recipe, on: day, mealType, in: plan, createdAt: Self.createdAt)
         }
-        let action = try #require(try step(.lunch, in: Self.plan(Self.week([]))).queued)
-        #expect(action.route == .plan(week: nil))
-        let mutation = try #require(action.nativeQueuedMutation)
+        let mutation = try #require(try step(.lunch, in: Self.plan(Self.week([]))).queued)
         #expect(mutation.clientMutationID.hasPrefix("intent-plan-recipe-"))
         let planned = Self.week([], queued: [mutation])
         let meal = try #require(planned.schedule[1].meals.first)
@@ -159,7 +157,7 @@ struct MealPlanIntentTests {
         #expect(try step(.lunch, in: Self.plan(planned)) == .nothing)
         #expect(try step(.dinner, in: Self.plan(planned, queued: [mutation])).queued != nil)
         let next = Self.today.adding(days: 7)
-        #expect(try step(.lunch, in: Self.plan(Self.week([], of: next)), on: next).queued?.route == .plan(week: MealPlanDay("2026-06-08")))
+        #expect(try step(.lunch, in: Self.plan(Self.week([], of: next)), on: next).queued != nil)
         #expect(throws: NativeIntentActionError.unresolvedRecipeEntity) {
             try resolver.planRecipe(recipe: .placeholder, on: Self.today, .lunch, in: Self.plan(planned), createdAt: Self.createdAt)
         }
@@ -178,7 +176,53 @@ struct MealPlanIntentTests {
         #expect(said(.pending, wasWaiting: true, failure: .offline) == "Stew is already planned for dinner tomorrow. It's waiting to be sent.")
         #expect(said(.synced, failure: .failed) == "Planned Stew for dinner tomorrow. Spoonjoy couldn't check your plan first, so it may be there twice.")
         #expect(said(.rejected(message: "No."), failure: .failed) == "Spoonjoy couldn't save that change: No.")
-        #expect(NativeIntentDialog.alreadyPlannedRecipe(recipeTitle: "Stew", on: Self.today, .snack, today: Self.today) == "Stew is already planned as a snack today.")
+        #expect(NativeIntentDialog.alreadyPlannedRecipe(recipeTitle: "Stew", on: Self.today, .snack, in: Self.plan(Self.week([]))) == "Stew is already planned as a snack today.")
+        #expect(NativeIntentDialog.alreadyPlannedRecipe(recipeTitle: "Stew", on: Self.today, .snack, in: Self.plan(Self.week([]), failure: .offline)) == "Stew is already planned as a snack today. Spoonjoy couldn't check for changes.")
+    }
+
+    // MARK: Queueing it
+
+    @Test("two shortcuts that read the same plan at once plan the recipe once, even when the first is already sent")
+    func plansOnceTogether() async throws {
+        let recipe = try Self.recipe()
+        let store = try await Self.store()
+        let reader = Self.reader(store, FakePlanServer())
+        let plan = try await reader.plan(of: Self.today, today: Self.today) { Self.configuration }
+        func ask(_ createdAt: String) async throws -> MealPlanIntentStep {
+            try await reader.change(plan, on: Self.today) {
+                try NativeIntentActionResolver().planRecipe(recipe: recipe, on: Self.today, .dinner, in: $0, createdAt: createdAt)
+            }
+        }
+        let first = try #require(try await ask(Self.createdAt).queued)
+        #expect(try await ask("2026-06-02T09:00:01.000Z") == .send([first.clientMutationID]))
+        #expect(try await store.loadQueue().mutations == [first])
+
+        let empty = MealPlan(firstDayOfWeek: 1, loadedDays: [Self.today.week(startingOn: 1)], entries: [], cursor: nil)
+        let sent = try MealPlanSync.record(of: try #require(first.applying(to: empty)))
+        try await store.updateQueue(accountID: "chef_ari", environment: .local) { _ in
+            NativeQueueUpdate(queue: NativeMutationQueue(), upsertingCachedRecords: [sent])
+        }
+        #expect(try await ask("2026-06-02T09:00:02.000Z") == .nothing)
+        #expect(try await store.loadQueue().mutations.isEmpty)
+    }
+
+    @Test("a shortcut that is stopped, or whose cook signed out after it read the plan, queues nothing")
+    func queuesNothing() async throws {
+        let store = try await Self.store()
+        let plan = Self.plan(Self.week([Self.meal("a", "Stew")]))
+        let shop: @Sendable (MealPlanIntentPlan) throws -> MealPlanIntentStep = { _ in
+            .queue(.planShop(for: Self.today.week(startingOn: 1), clientMutationID: "cm_shop", createdAt: Self.createdAt))
+        }
+        await #expect(throws: NativeIntentActionError.authRequired) {
+            try await Self.reader(store, FakePlanServer(), accountID: "chef_other").change(plan, on: Self.today, decide: shop)
+        }
+        let stopped = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await Self.reader(store, FakePlanServer()).change(plan, on: Self.today, decide: shop)
+        }
+        stopped.cancel()
+        await #expect(throws: CancellationError.self) { try await stopped.value }
+        #expect(try await store.loadQueue().mutations.isEmpty)
     }
 
     // MARK: Shopping for a week
@@ -186,8 +230,8 @@ struct MealPlanIntentTests {
     @Test("shopping takes what is left of the week, and says what was added, what was there already and what is missing")
     func shopsForTheWeek() throws {
         let stew = Self.meal("a", "Stew")
-        let action = try #require(try NativeIntentActionResolver().shopForWeek(Self.plan(Self.week([stew])), createdAt: Self.createdAt).queued)
-        #expect(action.nativeQueuedMutation?.plannedShoppingDays == MealPlanDays(from: Self.today, to: MealPlanDay("2026-06-07")!))
+        let shop = try #require(try NativeIntentActionResolver().shopForWeek(Self.plan(Self.week([stew])), createdAt: Self.createdAt).queued)
+        #expect(shop.plannedShoppingDays == MealPlanDays(from: Self.today, to: MealPlanDay("2026-06-07")!))
 
         // Monday is over, so its meal is in none of these numbers.
         let week = Self.week([
@@ -226,7 +270,7 @@ struct MealPlanIntentTests {
 
         let resolver = NativeIntentActionResolver()
         let stew = Self.meal("a", "Stew")
-        let shop = try #require(try resolver.shopForWeek(Self.plan(Self.week([stew])), createdAt: Self.createdAt).queued?.nativeQueuedMutation)
+        let shop = try #require(try resolver.shopForWeek(Self.plan(Self.week([stew])), createdAt: Self.createdAt).queued)
         let later = NativeQueuedMutation.planShop(for: next.week(startingOn: 1), clientMutationID: "cm_later", createdAt: Self.createdAt)
         let note = NativeQueuedMutation.planAddEntry(noting: "Leftovers", note: "", on: Self.today, .lunch, clientMutationID: "cm_note", createdAt: Self.createdAt)
         let queued = [shop, later, note]
@@ -253,7 +297,7 @@ struct MealPlanIntentTests {
         let resolver = NativeIntentActionResolver()
         let left = MealPlanDays(from: Self.today, to: MealPlanDay("2026-06-07")!)
         for week in [Self.week([Self.meal("a", "Stew", listed: true)]), Self.week([]), Self.week([], isRead: false)] {
-            let shop = try #require(try resolver.shopForWeek(Self.plan(week, failure: .offline), createdAt: Self.createdAt).queued?.nativeQueuedMutation)
+            let shop = try #require(try resolver.shopForWeek(Self.plan(week, failure: .offline), createdAt: Self.createdAt).queued)
             #expect(shop.plannedShoppingDays == left)
             // Asked again before that is sent, it is sent again.
             #expect(try resolver.shopForWeek(Self.plan(week, queued: [shop], failure: .failed), createdAt: Self.createdAt) == .send([shop.clientMutationID]))
@@ -277,10 +321,10 @@ struct MealPlanIntentTests {
 }
 
 private extension MealPlanIntentStep {
-    var queued: NativeIntentAction? {
-        guard case .queue(let action) = self else {
+    var queued: NativeQueuedMutation? {
+        guard case .queue(let mutation) = self else {
             return nil
         }
-        return action
+        return mutation
     }
 }

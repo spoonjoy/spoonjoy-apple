@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A week of the plan as Siri and Shortcuts know it.
 public struct MealPlanIntentPlan: Sendable {
@@ -7,8 +8,16 @@ public struct MealPlanIntentPlan: Sendable {
     public let queuedMutations: [NativeQueuedMutation]
     /// Why the server's copy couldn't be read just now. Nil when it was.
     public let failure: MealPlanReadFailure?
+    /// Whose plan it is.
+    let accountID: String
+    let environment: NativeCacheEnvironment
 
-    public init(week: MealPlanWeek, queuedMutations: [NativeQueuedMutation] = [], failure: MealPlanReadFailure? = nil) {
+    init(
+        week: MealPlanWeek, queuedMutations: [NativeQueuedMutation], failure: MealPlanReadFailure?,
+        accountID: String, environment: NativeCacheEnvironment
+    ) {
+        self.accountID = accountID
+        self.environment = environment
         self.week = week
         self.queuedMutations = queuedMutations
         self.failure = failure
@@ -16,9 +25,9 @@ public struct MealPlanIntentPlan: Sendable {
 }
 
 /// What asking Siri to change the plan comes to.
-public enum MealPlanIntentStep: Equatable {
+public enum MealPlanIntentStep: Equatable, Sendable {
     /// A new change, to queue and send.
-    case queue(NativeIntentAction)
+    case queue(NativeQueuedMutation)
     /// The change was asked for before and still waits on this device, under these `clientMutationID`s: send it again.
     case send([String])
     /// The plan already has it.
@@ -64,23 +73,62 @@ public struct MealPlanIntentReader: Sendable {
                 return MealPlanReadFailure(error).map { .failure($0) }
             }
         }
-        // A shortcut stopped while it waited changes nothing.
         try Task.checkCancellation()
-        let snapshot = try await store.loadSnapshot()
-        guard snapshot.accountID == accountID, snapshot.environment == environment else {
-            throw NativeIntentActionError.authRequired
-        }
+        let snapshot = try await heldSnapshot()
         let failure: MealPlanReadFailure? = switch answer {
         case .success: nil
         case .failure(.noPlanner): throw MealPlanReadFailure.noPlanner
         case .failure(let failure): failure
         case nil: .failed
         }
+        return shown(in: snapshot, on: day, today: today, locale: locale, failure: failure)
+    }
+
+    /// Queues the change `decide` comes to for the week `day` is in. `decide` sees the plan as it is in the store step
+    /// that queues the change, so of two shortcuts that read the same plan at once, the second finds the first one's
+    /// change. A shortcut that was stopped, or whose cook signed out since `plan` was read, changes nothing.
+    public func change(
+        _ plan: MealPlanIntentPlan,
+        on day: MealPlanDay,
+        locale: Locale = .current,
+        decide: @escaping @Sendable (MealPlanIntentPlan) throws -> MealPlanIntentStep
+    ) async throws -> MealPlanIntentStep {
+        guard plan.accountID == accountID, plan.environment == environment else {
+            throw NativeIntentActionError.authRequired
+        }
+        _ = try await heldSnapshot()
+        let decided = Mutex(MealPlanIntentStep.nothing)
+        try await store.updateQueue(accountID: accountID, environment: environment) { snapshot in
+            try Task.checkCancellation()
+            let step = try decide(shown(in: snapshot, on: day, today: plan.week.today, locale: locale, failure: plan.failure))
+            decided.withLock { $0 = step }
+            guard case .queue(let mutation) = step else {
+                return NativeQueueUpdate(queue: snapshot.queue)
+            }
+            return NativeQueueUpdate(queue: try snapshot.queue.appending(mutation))
+        }
+        return decided.withLock { $0 }
+    }
+
+    /// What this device holds, while it is still this cook's.
+    private func heldSnapshot() async throws -> NativeSyncSnapshot {
+        let snapshot = try await store.loadSnapshot()
+        guard snapshot.accountID == accountID, snapshot.environment == environment else {
+            throw NativeIntentActionError.authRequired
+        }
+        return snapshot
+    }
+
+    private func shown(
+        in snapshot: NativeSyncSnapshot, on day: MealPlanDay, today: MealPlanDay, locale: Locale, failure: MealPlanReadFailure?
+    ) -> MealPlanIntentPlan {
         let week = MealPlanWeek(
             showing: day, today: today, plan: MealPlanSync.shownPlan(in: snapshot),
             queuedMutations: snapshot.queue.mutations, recipes: [], locale: locale
         )
-        return MealPlanIntentPlan(week: week, queuedMutations: snapshot.queue.mutations, failure: failure)
+        return MealPlanIntentPlan(
+            week: week, queuedMutations: snapshot.queue.mutations, failure: failure, accountID: accountID, environment: environment
+        )
     }
 }
 
@@ -100,9 +148,7 @@ extension NativeIntentActionResolver {
             .recipe(MealPlanRecipeChoice(id: id, title: recipe.title, coverImageURL: recipe.imageURL, servings: recipe.servings)), on: day
         )
         draft.mealType = mealType
-        return .queue(planAction(
-            draft.mutation(clientMutationID: "intent-plan-recipe-\(stableToken(id))-\(stableToken(createdAt))", createdAt: createdAt), plan.week
-        ))
+        return .queue(draft.mutation(clientMutationID: "intent-plan-recipe-\(stableToken(id))-\(stableToken(createdAt))", createdAt: createdAt))
     }
 
     /// Puts the ingredients of what is left of a week on the shopping list. When the plan couldn't be read, this device's
@@ -110,7 +156,7 @@ extension NativeIntentActionResolver {
     public func shopForWeek(_ plan: MealPlanIntentPlan, createdAt: String) throws -> MealPlanIntentStep {
         switch plan.week.shopping {
         case .offer(let days, _):
-            return shop(for: days, plan.week, createdAt)
+            return shop(for: days, createdAt)
         case .queued:
             return waitingTrip(in: plan)
         case .done, .nothing:
@@ -121,15 +167,13 @@ extension NativeIntentActionResolver {
                 throw MealPlanReadFailure.signedOut
             case .offline, .noPlanner, .failed:
                 let waiting = waitingTrip(in: plan)
-                return waiting == .nothing ? shop(for: plan.week.daysLeft, plan.week, createdAt) : waiting
+                return waiting == .nothing ? shop(for: plan.week.daysLeft, createdAt) : waiting
             }
         }
     }
 
-    private func shop(for days: MealPlanDays, _ week: MealPlanWeek, _ createdAt: String) -> MealPlanIntentStep {
-        .queue(planAction(
-            .planShop(for: days, clientMutationID: "intent-plan-shop-\(stableToken(createdAt))", createdAt: createdAt), week
-        ))
+    private func shop(for days: MealPlanDays, _ createdAt: String) -> MealPlanIntentStep {
+        .queue(.planShop(for: days, clientMutationID: "intent-plan-shop-\(stableToken(createdAt))", createdAt: createdAt))
     }
 
     private func waitingTrip(in plan: MealPlanIntentPlan) -> MealPlanIntentStep {
@@ -142,11 +186,6 @@ extension NativeIntentActionResolver {
         let waiting = changes.filter { $0.refusal == nil }.map(\.clientMutationID)
         return waiting.isEmpty ? .nothing : .send(waiting)
     }
-
-    private func planAction(_ mutation: NativeQueuedMutation, _ week: MealPlanWeek) -> NativeIntentAction {
-        let route = AppRoute.plan(week: week.isThisWeek ? nil : week.days.from)
-        return .nativeMutation(mutation, route: route, url: DeepLinkURLBuilder.url(for: route))
-    }
 }
 
 extension NativeIntentDialog {
@@ -157,15 +196,18 @@ extension NativeIntentDialog {
         let when = MealPlanDates(today: week.today, locale: locale).when(day)
         let meals = week.schedule.filter { $0.day == day }.flatMap(\.meals).filter { !$0.isRefused }
             .map { "\($0.title) \($0.entry.mealType.purpose)" }
-        let unchecked = plan.failure == nil ? "" : " Spoonjoy couldn't check for changes."
         if meals.isEmpty {
             if let failure = plan.failure, !week.isRead {
                 throw failure
             }
-            return "Nothing is planned \(when).\(unchecked)"
+            return "Nothing is planned \(when).\(unchecked(plan))"
         }
         let said = "\(when.prefix(1).uppercased())\(when.dropFirst()): \(meals.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))))."
-        return week.isRead ? said + unchecked : "\(said) There may be more: Spoonjoy couldn't get the whole plan."
+        return week.isRead ? said + unchecked(plan) : "\(said) There may be more: Spoonjoy couldn't get the whole plan."
+    }
+
+    private static func unchecked(_ plan: MealPlanIntentPlan) -> String {
+        plan.failure == nil ? "" : " Spoonjoy couldn't check for changes."
     }
 
     /// What came of planning a recipe. `wasWaiting` when an earlier request for it was still queued and was sent again.
@@ -188,9 +230,9 @@ extension NativeIntentDialog {
     }
 
     public static func alreadyPlannedRecipe(
-        recipeTitle: String, on day: MealPlanDay, _ mealType: MealType, today: MealPlanDay, locale: Locale = .current
+        recipeTitle: String, on day: MealPlanDay, _ mealType: MealType, in plan: MealPlanIntentPlan, locale: Locale = .current
     ) -> String {
-        "\(recipeTitle) is already planned \(mealType.purpose) \(MealPlanDates(today: today, locale: locale).when(day))."
+        "\(recipeTitle) is already planned \(mealType.purpose) \(MealPlanDates(today: plan.week.today, locale: locale).when(day)).\(unchecked(plan))"
     }
 
     /// What came of shopping for a week: how many meals the server added, how many had been added before, and which it
