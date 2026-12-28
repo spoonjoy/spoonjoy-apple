@@ -79,6 +79,12 @@ struct PlatformNavigationView: View {
 #endif
     /// Whether this is an iPhone that folds, however it is held. Read outside the shells, so a page knows it from the start.
     @State private var isFoldable = false
+    /// Closes the Search tab's search; nil while none is open.
+    @State private var closeTabSearch: DismissSearchAction?
+    /// The window grew too wide for the tabs in mid-search, and that search is being closed. The tab bar then clears its
+    /// words and goes back to the tab before, so what the tabs report is ignored.
+    @State private var isClosingTabSearch = false
+    @State private var closedTabSearchHadCaret = false
     @State private var searchFieldSync = SearchFieldSync()
     @State private var searchFocusRequest = SearchFocusRequest()
 
@@ -237,6 +243,22 @@ struct PlatformNavigationView: View {
         }
         .ouroKeepsState()
         .noticingHinge($isFoldable)
+#if os(iOS)
+        .onChange(of: horizontalSizeClass) { _, width in
+            guard width != .compact, !isClosingTabSearch, let closeTabSearch else { return }
+            closedTabSearchHadCaret = isSearchTabFieldFocused
+            isClosingTabSearch = true
+            // A search that selecting the tab opened goes back to the tab before when it closes; one opened by hand stays.
+            searchTabSelectedHoldingQuery = true
+            Task { await finishTabSearch(closeTabSearch) }
+        }
+        .onChange(of: isClosingTabSearch) { _, isClosing in
+            // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back.
+            if !isClosing, horizontalSizeClass == .compact, closedTabSearchHadCaret {
+                isSearchTabFieldFocused = true
+            }
+        }
+#endif
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
         }
@@ -301,12 +323,30 @@ struct PlatformNavigationView: View {
         .focusedSceneValue(\.spoonjoyAddRecipe, createRecipe)
     }
 
+    /// UIKit crashes if the tab bar goes while the Search tab's search is open, as it did when a Duo was opened in
+    /// mid-search, so the tabs stay until that search is closed.
     private var usesCompactMobileShell: Bool {
 #if os(iOS)
-        horizontalSizeClass == .compact
+        horizontalSizeClass == .compact || closeTabSearch != nil || isClosingTabSearch
 #else
         false
 #endif
+    }
+
+    /// Closes the Search tab's search and waits for its field to have gone, for two seconds at most.
+    @MainActor
+    private func finishTabSearch(_ close: DismissSearchAction) async {
+        // First the tab bar has to hear how its search was opened (SearchTabActivation).
+        try? await Task.sleep(for: .milliseconds(50))
+        var waitsSinceClosed = 0
+        // Short waits, so that a device busy opening gets on with it between them.
+        for wait in 0..<40 where waitsSinceClosed < 7 {
+            if wait.isMultiple(of: 20) { close() }
+            try? await Task.sleep(for: .milliseconds(50))
+            waitsSinceClosed = closeTabSearch == nil ? waitsSinceClosed + 1 : 0
+        }
+        closeTabSearch = nil
+        isClosingTabSearch = false
     }
 
     private func compactMobileShell(spotlightPayload: SpotlightIndexPayload) -> some View {
@@ -363,6 +403,10 @@ struct PlatformNavigationView: View {
                     liveSearchRequestMarker = nil
                 }
             }
+#if os(iOS)
+            // The tabs keep their narrow layout while they wait for a search to close in a window grown wide.
+            .environment(\.horizontalSizeClass, .compact)
+#endif
     }
 
     private func shellLifecycle<Content: View>(_ content: Content, spotlightPayload: SpotlightIndexPayload) -> some View {
@@ -831,7 +875,13 @@ struct PlatformNavigationView: View {
                 }
             }
 #endif
-        case .cookbooks, .shopping, .search:
+        case .search:
+#if os(iOS)
+            root.modifier(TabSearchReporter(close: $closeTabSearch))
+#else
+            root
+#endif
+        case .cookbooks, .shopping:
             root
         }
     }
@@ -1225,6 +1275,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { compactTabs.selectedTab },
             set: { tab in
+                guard !isClosingTabSearch else { return }
                 selectCompactTab(tab)
             }
         )
@@ -1251,6 +1302,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { compactTabs.path(for: tab) },
             set: { path in
+                guard !isClosingTabSearch else { return }
                 updateShell { $0.setPath(path, for: tab) }
             }
         )
@@ -1771,6 +1823,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { search.text },
             set: { value in
+                guard !isClosingTabSearch else { return }
                 if value != search.text {
                     searchFocusRequest.end()
                 }
@@ -3034,6 +3087,20 @@ private struct SearchTabActivation: ViewModifier {
     // the keyboard and every tab's state.
     func body(content: Content) -> some View {
         content.tabViewSearchActivation(focusesOnSelection ? .searchTabSelection : .automatic)
+    }
+}
+
+/// Hands the shell the way to close the Search tab's search while one is open. Goes inside the tab's stack, where SwiftUI
+/// says whether its field is in use.
+private struct TabSearchReporter: ViewModifier {
+    @Binding var close: DismissSearchAction?
+    @Environment(\.isSearching) private var isSearching
+    @Environment(\.dismissSearch) private var dismissSearch
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isSearching, initial: true) { _, isSearching in
+            close = isSearching ? dismissSearch : nil
+        }
     }
 }
 #endif
