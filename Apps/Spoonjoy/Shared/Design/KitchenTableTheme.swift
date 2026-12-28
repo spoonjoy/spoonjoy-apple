@@ -81,6 +81,9 @@ enum KitchenTableTheme {
     static let onPhoto = dynamic(Day.bone, Night.onPhotoNight) // --sj-on-photo
     static let onPhotoMuted = dynamic(Day.onPhotoMuted, Night.onPhotoMutedNight)
     static let photoCharcoal = dynamic(Day.photoCharcoal, Night.photoCharcoalNight)
+    /// What fades over the top of a photo under the status bar: paper behind the day's black clock, charcoal behind the
+    /// night's white one. Charcoal by day left the clock at 2.5:1 on a shadowed photo.
+    static let photoTopFade = dynamic(Day.bone, Night.photoCharcoalNight)
     /// The soft shadow at a spread's fold: 10% ink by day. At night ink is light, so the fold darkens the paper with
     /// black instead, the same way a real crease shades in low light.
     static let foldShadow = dynamic(Day.charcoal.opacity(0.10), Color.black.opacity(0.32))

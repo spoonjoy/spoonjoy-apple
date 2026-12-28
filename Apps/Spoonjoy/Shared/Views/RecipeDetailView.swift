@@ -746,8 +746,8 @@ struct RecipeDetailView: View {
         .accessibilityIdentifier("recipeDetail.cover")
     }
 
-    /// The photo or the initial tile. `underBar` darkens the top of a photo for the status bar and the glass buttons
-    /// over it; the spread's cover sits on its page with nothing over it.
+    /// The photo or the initial tile. `underBar` fades the top of a photo toward the page for the status bar and the glass
+    /// buttons over it; the spread's cover sits on its page with nothing over it.
     @ViewBuilder private func recipeHeroCover(coverImageURL: URL?, underBar: Bool) -> some View {
         if let coverImageURL {
             RecipeCoverImage(
@@ -758,13 +758,15 @@ struct RecipeDetailView: View {
             )
             .scaledToFill()
             .overlay {
-                // Darkens the top so the status bar and the glass buttons read over any photo, including a bright
-                // plate under dark mode's white glyphs. It holds its weight past the buttons before fading.
+                // iOS draws a black clock in light mode and a white one in dark mode, whatever the photo. So the top
+                // fades to paper by day and to charcoal at night, and the clock reads over any photo, dark or bright.
+                // It holds its full weight past the clock, on phones with a Dynamic Island too, before fading.
                 LinearGradient(
                     stops: [
-                        .init(color: KitchenTableTheme.photoCharcoal.opacity(0.5), location: 0),
-                        .init(color: KitchenTableTheme.photoCharcoal.opacity(0.3), location: 0.22),
-                        .init(color: KitchenTableTheme.photoCharcoal.opacity(0), location: 0.42)
+                        .init(color: KitchenTableTheme.photoTopFade.opacity(0.5), location: 0),
+                        .init(color: KitchenTableTheme.photoTopFade.opacity(0.5), location: 0.14),
+                        .init(color: KitchenTableTheme.photoTopFade.opacity(0.3), location: 0.26),
+                        .init(color: KitchenTableTheme.photoTopFade.opacity(0), location: 0.42)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
