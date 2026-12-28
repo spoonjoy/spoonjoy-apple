@@ -1088,6 +1088,18 @@ struct NativeRefreshClientIDTests {
         #expect(try await vault.loadSession() == nil)
     }
 
+    @Test("a sign-out that lands just as a refreshed session is saved stays signed out")
+    func signOutDuringTheSaveStaysSignedOut() async throws {
+        let inner = InMemoryTokenVault()
+        try await inner.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+        let vault = SaveCountingVault(inner)
+        await vault.beforeNextSessionSave { try await inner.clearSession() }
+        let window = RefreshCoordinator(vault: vault, refresh: { _, _ in Self.response() })
+        await #expect(throws: TokenRefreshError.missingSession) { try await window.validSession(at: Self.now) }
+        #expect(try await inner.loadSession() == nil)
+        #expect(try await inner.loadClientID() == nil)
+    }
+
     @Test("a refresh in one window doesn't replace a sign-in made in another meanwhile")
     func lateRefreshLeavesANewSignIn() async throws {
         let vault = InMemoryTokenVault()
@@ -1259,8 +1271,19 @@ private actor SaveCountingVault: TokenVault {
     private let inner: InMemoryTokenVault
     private(set) var saves = 0
 
+    private var beforeSave: (@Sendable () async throws -> Void)?
+
     init(_ inner: InMemoryTokenVault) {
         self.inner = inner
+    }
+
+    func beforeNextSessionSave(_ action: @escaping @Sendable () async throws -> Void) { beforeSave = action }
+
+    private func countSessionSave() async throws {
+        saves += 1
+        let action = beforeSave
+        beforeSave = nil
+        try await action?()
     }
 
     func loadClientID() async throws -> String? { try await inner.loadClientID() }
@@ -1271,11 +1294,11 @@ private actor SaveCountingVault: TokenVault {
     func clearClientID() async throws { try await inner.clearClientID() }
     func loadSession() async throws -> AuthSession? { try await inner.loadSession() }
     func saveSession(_ session: AuthSession) async throws {
-        saves += 1
+        try await countSessionSave()
         try await inner.saveSession(session)
     }
     func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
-        saves += 1
+        try await countSessionSave()
         return try await inner.replaceSession(withRefreshToken: refreshToken, by: session)
     }
     func clearSession() async throws { try await inner.clearSession() }
@@ -1301,6 +1324,10 @@ private actor FailingReadVault: TokenVault {
         return try await inner.loadSession()
     }
     func saveSession(_ session: AuthSession) async throws { try await inner.saveSession(session) }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        if failsReads { throw CocoaError(.fileReadNoPermission) }
+        return try await inner.replaceSession(withRefreshToken: refreshToken, by: session)
+    }
     func clearSession() async throws { try await inner.clearSession() }
 }
 

@@ -130,19 +130,12 @@ public actor RefreshCoordinator {
         return isChosenServer()
     }
 
-    enum Replacement { case allowed, signedOut, notOurs }
-
-    /// Whether a session made from the one with `refreshToken` may replace what is stored. Siri, another window or another
-    /// server's sign-in may have changed it since that one was read.
-    func replacement(ofSessionWith refreshToken: String) async -> Replacement {
+    /// False when the vault can't say.
+    private func isSignedOut() async -> Bool {
         do {
-            guard let stored = try await vault.loadSession() else {
-                return .signedOut
-            }
-            return stored.refreshToken == refreshToken && isChosenServer() ? .allowed : .notOurs
+            return try await vault.loadSession() == nil
         } catch {
-            // The server has used the old token up, so not saving the new one would end the session.
-            return isChosenServer() ? .allowed : .notOurs
+            return false
         }
     }
 
@@ -288,20 +281,31 @@ public actor RefreshCoordinator {
 
     private func store(_ session: AuthSession, replacing refreshToken: String, generation: Int) async throws {
         try ensureCurrentRefreshGeneration(generation)
-        switch await replacement(ofSessionWith: refreshToken) {
-        case .allowed:
-            break
-        case .signedOut:
-            throw TokenRefreshError.missingSession
-        case .notOurs:
+        guard try await replaceStoredSession(with: session, madeFrom: refreshToken) else {
+            if await isSignedOut() {
+                throw TokenRefreshError.missingSession
+            }
             // Someone signed in again or moved to another server, so this session is only good for the work under way.
             return
         }
         try ensureCurrentRefreshGeneration(generation)
         try await vault.saveClientID(session.clientID)
         try ensureCurrentRefreshGeneration(generation)
-        try await vault.saveSession(session)
-        try ensureCurrentRefreshGeneration(generation)
+    }
+
+    /// False when Siri, another window or another server's sign-in has changed what is stored since `refreshToken` was read,
+    /// or when the person has chosen another server.
+    private func replaceStoredSession(with session: AuthSession, madeFrom refreshToken: String) async throws -> Bool {
+        guard isChosenServer() else {
+            return false
+        }
+        do {
+            return try await vault.replaceSession(withRefreshToken: refreshToken, by: session)
+        } catch {
+            // The server has used the old token up, so not saving the new one would end the session.
+            try await vault.saveSession(session)
+            return true
+        }
     }
 
     private func value(
