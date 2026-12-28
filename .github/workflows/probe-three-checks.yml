@@ -96,8 +96,8 @@ jobs:
 
   duo:
     name: "Open iPhone Duo, #656"
-    needs: [quiet, iphone]
-    if: ${{ !cancelled() && needs.quiet.result == 'success' }}
+    needs: [iphone]
+    if: ${{ !cancelled() }}
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
