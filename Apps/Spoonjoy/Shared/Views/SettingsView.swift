@@ -408,6 +408,12 @@ struct SettingsView: View {
                         .font(KitchenTableTheme.bodyNote)
                         .foregroundStyle(KitchenTableTheme.brass)
                 }
+                ForEach(surface.unclaimedChangesNotes, id: \.self) { note in
+                    Label(note, systemImage: "tray.full")
+                        .font(KitchenTableTheme.bodyNote)
+                        .foregroundStyle(KitchenTableTheme.ink2)
+                        .accessibilityIdentifier("settings.unclaimedChanges")
+                }
                 if let conflictBanner = surface.conflictBanner {
                     Label(conflictBanner.message, systemImage: "exclamationmark.triangle")
                         .font(KitchenTableTheme.bodyNote)
@@ -486,7 +492,7 @@ struct SettingsView: View {
             confirmSettingsAction(
                 .logout,
                 title: "Sign out?",
-                message: SettingsAccountStatus.signOutConfirmation,
+                message: surface.signOutConfirmation,
                 confirmButtonTitle: "Sign Out"
             )
         } label: {
