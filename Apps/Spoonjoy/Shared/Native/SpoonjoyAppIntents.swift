@@ -2522,18 +2522,24 @@ private struct SpoonjoyIntentStateWriter {
             throw NativeIntentActionError.authRequired
         }
         await stopDeviceNotifications()
-        try await purgePrivateEntityIndexesForCurrentScope()
-        switch operation {
-        case .logout, .signOutLocally:
+        let syncSnapshot = try await syncStore.loadSnapshot()
+        let scope = try await trustedIntentScope(from: syncSnapshot)
+        if operation == .revokeAndLogout, let session = try? await authVault.loadSession() {
+            // Best-effort: signing out must clear this device even when the revoke fails.
+            try? await executeOAuthRequest(OAuthRequests.revoke(refreshToken: session.refreshToken, clientID: session.clientID))
+        }
+        var failure: (any Error)?
+        do {
             try await authVault.clearSession()
             try await authVault.clearClientID()
-        case .revokeAndLogout:
-            if let session = try? await authVault.loadSession() {
-                // Best-effort: signing out must clear this device even when the revoke fails.
-                try? await executeOAuthRequest(OAuthRequests.revoke(refreshToken: session.refreshToken, clientID: session.clientID))
-            }
-            try await authVault.clearSession()
-            try await authVault.clearClientID()
+        } catch {
+            // The session can be gone all the same, so the purge still runs.
+            failure = error
+        }
+        // Last: until the session is gone, a sync in the open app can index this account again.
+        try await purgePrivateEntityIndexes(syncSnapshot: syncSnapshot, scope: scope)
+        if let failure {
+            throw failure
         }
     }
 
@@ -2560,9 +2566,10 @@ private struct SpoonjoyIntentStateWriter {
         }
     }
 
-    private func purgePrivateEntityIndexesForCurrentScope() async throws {
-        let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
+    private func purgePrivateEntityIndexes(
+        syncSnapshot: NativeSyncSnapshot,
+        scope: (accountID: String, environment: NativeCacheEnvironment)
+    ) async throws {
         let appSnapshot = loadScopedAppSnapshot(scope: scope)
         let cacheSnapshot = loadScopedCacheSnapshot(scope: scope)
         let accountID = scope.accountID
@@ -2669,12 +2676,14 @@ private struct SpoonjoyIntentStateWriter {
             return
         }
 #if canImport(CoreSpotlight)
-        try await SpoonjoySpotlightIndexer().delete(
-            identifiers: identifiers,
-            domainIdentifiers: domainIdentifiers,
-            accountID: accountID,
-            environment: environment
-        )
+        try await SpotlightMaintenanceQueue.shared.run {
+            try await SpoonjoySpotlightIndexer().delete(
+                identifiers: identifiers,
+                domainIdentifiers: domainIdentifiers,
+                accountID: accountID,
+                environment: environment
+            )
+        }
 #else
         _ = identifiers
         _ = domainIdentifiers

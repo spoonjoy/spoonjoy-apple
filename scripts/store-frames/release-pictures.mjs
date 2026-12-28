@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Makes the App Store screenshots that go with a build, from the build's own commit, for the App Store and
-// App Store preview workflows (docs/apple-distribution.md#app-store-screenshots). It decides nothing about the App Store: apple-distribution-kit
+// Makes the App Store screenshots that go with a build, from the build's own commit, for the App Store and App Store
+// preview workflows (docs/apple-distribution.md#app-store-screenshots). It decides nothing about the App Store: apple-distribution-kit
 // compares the folder with Apple's pictures and uploads only a set that differs.
 //
 //   node scripts/store-frames/release-pictures.mjs find --rev SHA --listing FILE
@@ -8,10 +8,11 @@
 //   node scripts/store-frames/release-pictures.mjs make --rev SHA --listing FILE --run ID --out DIR
 //     writes DIR/<set>/*.png for each set the listing names, and DIR/missing.txt: the sets it has no scenes for
 //
-// A set in the frames spec is framed from Store scenes; any other set (the Mac's) is the checked-in pictures. The
-// scenes are the ones photographed for this commit's own scene key, or else the newest from a commit it contains. That is
-// what lets a new caption go out without a Mac: photographs take hours, and one set of them serves many releases. The run
-// warns when the screens may have changed since, because a caption must stay true of the picture under it.
+// A set in the frames spec is framed from Store scenes, or from checked-in scenes where it names them (scenes_from); a
+// set outside the spec is the checked-in pictures. Store scenes are the ones photographed for this commit's own scene
+// key, or else the newest from a commit it contains. That is what lets a new caption go out without a Mac: photographs
+// take hours, and one set of them serves many releases. The run warns when the screens may have changed since, because
+// a caption must stay true of the picture under it.
 // DIR appears only when all of it is made, so a failure can't look like a set that has no pictures.
 //
 // Runs in a whole clone, and reads GitHub through gh.

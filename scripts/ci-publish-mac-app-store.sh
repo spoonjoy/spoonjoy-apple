@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Uploads the Mac App Store build of the exact release commit and waits until App Store Connect marks it VALID.
+# Opens the Mac App Store build of the exact release commit, uploads it, and waits until App Store Connect marks it VALID.
 # The Mac app is the macOS platform of the universal-purchase app.spoonjoy record, so builds are numbered per platform.
 
 CONTROL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -85,6 +85,11 @@ printf 'Packaging Spoonjoy %s Mac App Store build %s from this source revision\n
 "$ROOT_DIR/scripts/check-apple-distribution-kit.sh" | tee "$ARTIFACT_DIR/check-apple-distribution-kit.log"
 "$ROOT_DIR/scripts/package-mac-app-store.sh" | tee "$ARTIFACT_DIR/package-mac-app-store.log"
 require_file "$PKG_PATH" "exported Mac installer package"
+
+# testflight.yml records whatever this script uploads, and a recorded build goes on to the App Store. So an app that
+# doesn't open stops here (#757).
+"$CONTROL_ROOT/scripts/open-mac-app.sh" "$ROOT_DIR/build/apple/mac/Spoonjoy.xcarchive/Products/Applications/Spoonjoy.app" "$ARTIFACT_DIR/open-mac-app" \
+  || fail "the Mac app did not open, so build $BUILD_NUMBER was not uploaded"
 
 kit xcode run \
   --why "$KIT_WHY" \

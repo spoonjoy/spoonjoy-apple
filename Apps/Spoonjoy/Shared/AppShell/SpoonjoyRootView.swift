@@ -667,6 +667,9 @@ struct SpoonjoyRootView: View {
                 liveStore.searchSurfaceRepository(context: context)
             },
             syncTriggerCoordinator: overrideSyncTriggerCoordinator ?? liveStore.syncTriggerCoordinator,
+            isSignedIn: { [repository = liveStore.authSessionRepository] accountID in
+                await repository.isSignedIn(accountID: accountID)
+            },
             purgeShoppingEntityIndexes: { request in
                 await liveStore.purgeShoppingEntityIdentifiers(
                     request.identifiers,
@@ -1593,23 +1596,6 @@ private enum OAuthURLSessionSupport {
         return nil
     }
 }
-
-#if canImport(CoreSpotlight)
-/// Runs Spotlight index maintenance one job at a time, off the caller's path.
-private actor SpotlightMaintenanceQueue {
-    static let shared = SpotlightMaintenanceQueue()
-
-    private var tail: Task<Void, Never>?
-
-    func enqueue(_ job: @escaping @Sendable () async -> Void) {
-        let previous = tail
-        tail = Task(priority: .utility) {
-            await previous?.value
-            await job()
-        }
-    }
-}
-#endif
 
 #if os(macOS)
 extension Notification.Name {

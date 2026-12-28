@@ -205,9 +205,9 @@ class PickMacRunnerTest < Minitest::Test
     end
   end
 
-  # Only a merge-queue run that has the Mac to itself: the three jobs would hold up a build already waiting there.
-  def test_main_sends_the_swift_jobs_there_only_for_a_queue_run_with_none_ahead
-    [["merge_group", 0, "ready", "local"], ["merge_group", 1, "ready", "hosted"], ["merge_group", 0, "low-disk", "hosted"],
+  # The queue tests two entries at once, so the second finds the first there, and perhaps a pull request's build (#811).
+  def test_main_sends_the_swift_jobs_there_only_for_a_queue_run_behind_two_at_most
+    [["merge_group", 0, "ready", "local"], ["merge_group", 2, "busy", "local"], ["merge_group", 3, "busy", "hosted"], ["merge_group", 0, "low-disk", "hosted"],
      ["merge_group", nil, "ready", "hosted"], ["push", 0, "ready", "hosted"], ["pull_request", 0, "ready", "hosted"]].each do |event, ahead, state, expected|
       Dir.mktmpdir do |dir|
         env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",

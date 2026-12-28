@@ -2203,9 +2203,10 @@ public final class NativeLiveAppStore: ObservableObject {
         if let cached = try? await restoreFromCache(authSessionState: scope) {
             currentContentState = cached
         }
-        await purgeLocalAccountData()
         await wipeLocalAccountStores()
         try? await dependencies.authSessionRepository.clearLocalSession()
+        // After the session is gone, when nothing can index this account again.
+        await purgeLocalAccountData()
         configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
         apply(.signedOut(await signedOutContent()))
     }
@@ -3005,11 +3006,27 @@ public final class NativeLiveAppStore: ObservableObject {
             // make it run one more pass, which finds no session and shows the signed-out screen.
             authGeneration += 1
             queueVersion += 1
+            shoppingMutationCoordinator.resetScope()
+            let contentLeaving = currentContentState
+            var failure: (any Error)?
+            do {
+                if operation == .signOutLocally {
+                    try await dependencies.authSessionRepository.clearLocalSession()
+                } else {
+                    try await dependencies.authSessionRepository.revokeAndLogout()
+                }
+            } catch {
+                // The session can be gone all the same, so the purge still runs.
+                failure = error
+            }
+            // The purge waits until the session is gone: a sync can finish while the server answers, and the app then
+            // indexes this account again. If that sync already found nobody signed in, purge the account that was.
+            if case .signedOut = currentContentState.authSessionState {
+                currentContentState = contentLeaving
+            }
             await purgeLocalAccountData()
-            if operation == .signOutLocally {
-                try await dependencies.authSessionRepository.clearLocalSession()
-            } else {
-                try await dependencies.authSessionRepository.revokeAndLogout()
+            if let failure {
+                throw failure
             }
         }
         await bootstrap()
@@ -3952,6 +3969,23 @@ public final class NativeLiveAppStore: ObservableObject {
                 environment: previousCacheSnapshot.environment,
                 plan: recipeCookbookPurgePlan
             ), accountID: previousCacheSnapshot.accountID, environment: previousCacheSnapshot.environment)
+            // The domain covers every shopping item and cook of the account, so these need no ids.
+            let previousScope = SpotlightIndexScope(
+                accountID: previousCacheSnapshot.accountID,
+                environment: previousCacheSnapshot.environment
+            )
+            await purgeShoppingEntityIdentifiers(
+                [],
+                domainIdentifiers: [SpotlightIndexPlan.shoppingListItemDomainIdentifier(scope: previousScope)],
+                accountID: previousScope.accountID,
+                environment: previousScope.environment
+            )
+            await purgeSpoonEntityIdentifiers(
+                [],
+                domainIdentifiers: [SpotlightIndexPlan.spoonDomainIdentifier(scope: previousScope)],
+                accountID: previousScope.accountID,
+                environment: previousScope.environment
+            )
         }
 
         if let appStateStore = dependencies.appStateStoreProvider() {
