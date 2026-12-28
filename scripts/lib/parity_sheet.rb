@@ -11,10 +11,10 @@ require "json"
 module ParitySheet
   # recipe-checked is the recipe with an ingredient checked; cook-finish is cook mode's last step with its Finish in view
   # (#276); search is Search for "lemon"; second-window is a recipe opened in a window of its own (iPad); recipes and
-  # plan are the Recipes and Plan tabs' pages.
+  # plan are the Recipes and Plan tabs' pages; tags and households are the web's Tags and Households pages.
   SCREENS = %w[
     kitchen recipe recipe-checked cook-step cook-finish shopping cookbooks cookbook chef search sign-in kitchen-empty
-    sheet-add-to-list second-window cook-checked cook-next cook-back recipes plan
+    sheet-add-to-list second-window cook-checked cook-next cook-back recipes plan tags households
   ].freeze
   # ipad-landscape is the iPad turned on its side, shot by ParityJourneys right after each portrait iPad shot.
   DEVICES = %w[iphone duo-open ipad ipad-landscape desktop].freeze
@@ -44,6 +44,8 @@ module ParitySheet
     ["native", "second-window", "ipad-landscape"] => [:capture, "Shot upright only"],
     ["native", "second-window", "duo-open"] => [:capture, "Duo windows are in DuoJourney (11-two-windows)"],
     ["native", "recipes"] => [:capture, "ParityJourneys doesn't open the Recipes tab yet"],
+    ["native", "tags"] => [:product, "The app has no tags, categories or tools yet (spoonjoy/spoonjoy-apple#591)"],
+    ["native", "households"] => [:product, "The app has no households yet (spoonjoy/spoonjoy-apple#538)"],
     ["web", "sheet-add-to-list"] => [:platform, "The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"],
     ["native", "desktop"] => [:capture, "Mac capture comes with the Mac store frames (Task 10)"]
   }.freeze
