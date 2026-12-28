@@ -2060,7 +2060,8 @@ public final class NativeLiveAppStore: ObservableObject {
         defer { finishLaunchRestore() }
         // Set once the vault has been read, so a failure after that point can still show the cached kitchen
         // under the stored account instead of an empty signed-out scope.
-        var restoredForRecovery = currentContentState.authSessionState
+        let authStateAtStart = currentContentState.authSessionState
+        var restoredForRecovery = authStateAtStart
         do {
             guard !dependencies.fixtureFallbackPolicy.allowsProductionFallback() else {
                 throw NativeLiveAppStoreError.fixtureFallbackEnabledInProduction
@@ -2139,6 +2140,10 @@ public final class NativeLiveAppStore: ObservableObject {
                 contentState: currentContentState
             )
             if !hasKitchenContent(currentContentState) {
+                // An account this sync has named keeps its name, so the next person to sign in is seen as someone else.
+                if currentContentState.trustedAccountID != nil, currentContentState.authSessionState != authStateAtStart {
+                    restoredForRecovery = currentContentState.authSessionState
+                }
                 // With an unreadable cache the account is still signed in, and Settings must offer to sign it out.
                 currentContentState = (try? await restoreFromCache(authSessionState: restoredForRecovery))
                     ?? currentContentState.copy(authSessionState: restoredForRecovery)
