@@ -198,6 +198,34 @@ struct CookStepTimerRegistryTests {
         #expect(saves == 3)
     }
 
+    @Test("taking over someone's timers leaves none that nobody can stop, and one timer to a step")
+    func takeOverMovesEveryTimerAndCancelsASecondOne() async throws {
+        let onlyTheirs = UUID(), theirSecond = UUID(), mine = UUID(), anothers = UUID()
+        func key(_ owner: String, _ recipe: String) -> String {
+            CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe, stepID: "step")
+        }
+        let registry = CookStepTimerRegistry(persisted: [
+            key("guest", "soup"): onlyTheirs.uuidString,
+            key("guest", "bread"): theirSecond.uuidString,
+            key("chef", "bread"): mine.uuidString,
+            key("other", "soup"): anothers.uuidString,
+        ])
+
+        // The system won't cancel the second alarm: it stays on record, to be tried again.
+        registry.takeOver(from: "guest", to: "chef") { _ in throw Failure() }
+        #expect(registry.alarmIDsByStep[key("chef", "soup")] == onlyTheirs)
+        #expect(registry.alarmIDsByStep[key("guest", "bread")] == theirSecond)
+
+        var cancelled: [UUID] = []
+        registry.takeOver(from: "guest", to: "chef") { cancelled.append($0) }
+        #expect(cancelled == [theirSecond])
+        #expect(registry.alarmIDsByStep == [key("chef", "soup"): onlyTheirs, key("chef", "bread"): mine, key("other", "soup"): anothers])
+
+        let before = registry.alarmIDsByStep
+        registry.takeOver(from: "chef", to: "chef") { cancelled.append($0) }
+        #expect(registry.alarmIDsByStep == before && cancelled == [theirSecond], "their own timers were stopped")
+    }
+
     @Test("saved timers come back after a relaunch, skipping unreadable IDs")
     func restoresPersistedTimers() {
         let alarm = UUID()

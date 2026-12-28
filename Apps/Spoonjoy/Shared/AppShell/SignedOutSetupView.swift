@@ -18,6 +18,8 @@ struct SignedOutSetupView: View {
     let pendingRoute: AppRoute
     let openSettings: () -> Void
     let onSignedIn: @MainActor () async -> Void
+    /// A cook left part-way through while signed out, and the way back to it.
+    let continueCooking: ContinueCooking?
     let appleSignInTelemetry: NativeAppleSignInTelemetry.Client
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -52,13 +54,20 @@ struct SignedOutSetupView: View {
         pendingRoute: AppRoute = .kitchen,
         openSettings: @escaping () -> Void,
         appleSignInTelemetry: NativeAppleSignInTelemetry.Client = .disabled,
-        onSignedIn: @escaping @MainActor () async -> Void = {}
+        onSignedIn: @escaping @MainActor () async -> Void = {},
+        continueCooking: ContinueCooking? = nil
     ) {
+        self.continueCooking = continueCooking
         self.authRepository = authRepository
         self.pendingRoute = pendingRoute
         self.openSettings = openSettings
         self.appleSignInTelemetry = appleSignInTelemetry
         self.onSignedIn = onSignedIn
+    }
+
+    struct ContinueCooking {
+        let title: String
+        let open: () -> Void
     }
 
     var body: some View {
@@ -195,7 +204,7 @@ struct SignedOutSetupView: View {
     private var signInLeadSentence: String {
         let accountLine = chosenServer.map { "Your account on \($0.displayName) works here." }
             ?? "Your spoonjoy.app account works here too."
-        return "Sign in to cook, fork, save, and remember the recipes that actually make it to your table. \(accountLine)"
+        return "Sign in to save, fork, and remember the recipes that actually make it to your table. \(accountLine)"
     }
 
     private var identityHeader: some View {
@@ -219,6 +228,16 @@ struct SignedOutSetupView: View {
 
     private var credentialPanel: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if let continueCooking {
+                Button(action: continueCooking.open) {
+                    Label("Continue cooking \(continueCooking.title)", systemImage: "fork.knife")
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
+                .accessibilityHint("Opens cook mode where you left it.")
+                .accessibilityIdentifier("signedOut.continueCooking")
+            }
+
             if pendingRoute != .kitchen {
                 Label(pendingRouteLabel, systemImage: "arrow.triangle.turn.up.right.circle")
                     .font(KitchenTableTheme.uiLabel)

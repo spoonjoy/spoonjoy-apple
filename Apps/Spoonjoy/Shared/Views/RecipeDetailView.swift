@@ -24,16 +24,20 @@ struct RecipePageCookLink {
 /// the signed-in account's timers.
 struct RecipePageTimerTray: View {
     let recipe: Recipe
+    /// Whose timers these are, asked each time the tray draws: timers move to the account at sign-in, and that change
+    /// draws the tray again, but not the page around it.
+    let owner: @MainActor () -> String?
     @ObservedObject private var stepTimers: CookStepTimerRegistry
     @State private var cancelError: String?
 
-    init(recipe: Recipe) {
+    init(recipe: Recipe, owner: @escaping @MainActor () -> String?) {
         self.recipe = recipe
+        self.owner = owner
         _stepTimers = ObservedObject(wrappedValue: CookModeSessionCenter.shared.stepTimers)
     }
 
     var body: some View {
-        let timers = CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep, owner: CookModeSessionCenter.shared.owner).ordered
+        let timers = CookModeSessionCenter.shared.timerClock.board(recipe: recipe, alarmIDsByStep: stepTimers.alarmIDsByStep, owner: owner()).ordered
         if !timers.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(timers) { timer in
@@ -76,8 +80,7 @@ struct RecipePageTimerTray: View {
     }
 
     private func cancel(_ timer: CookTimerEntry) {
-        let owner = CookModeSessionCenter.shared.owner
-        guard let owner, let step = recipe.steps.first(where: { CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: $0.id) == timer.id }) else {
+        guard let owner = owner(), let step = recipe.steps.first(where: { CookStepTimerRegistry.stepKey(owner: owner, recipeID: recipe.id, stepID: $0.id) == timer.id }) else {
             return
         }
         do {
@@ -124,6 +127,7 @@ struct RecipeDetailRouteView: View {
     @OuroKeptState private var latestLoad = 0
     @State private var errorMessage: String?
     @Environment(\.moderation) private var moderation
+    @Environment(\.guestSignIn) private var guestSignIn
 
     private var moderatedTarget: ContentReportTarget {
         ContentReportTarget(type: .recipe, id: recipeID)
@@ -217,7 +221,11 @@ struct RecipeDetailRouteView: View {
                 )
             case .missing(let errorMessage), .failed(let errorMessage):
                 // The server answers 404 for a recipe the person reported or whose chef they blocked.
-                if let chef = moderation.ledger.blockedChef(hiding: moderatedTarget) {
+                if let guestSignIn {
+                    KitchenTableRouteErrorView(guest: routeState.guestFailure, systemImage: "text.book.closed", signIn: guestSignIn) {
+                        Task { await loadRecipe() }
+                    }
+                } else if let chef = moderation.ledger.blockedChef(hiding: moderatedTarget) {
                     ModerationHiddenView(message: "You blocked \(chef.name), so their recipes are hidden.", unblockChef: chef)
                 } else if moderation.ledger.isHidden(moderatedTarget) {
                     ModerationHiddenView(message: "You reported this recipe, so it's hidden for you.", unblockChef: nil)
@@ -278,8 +286,9 @@ struct RecipeDetailRouteView: View {
             }
         } catch {
             // `RecipePageFailure` (SpoonjoyCore) names the failure, as Ouro Reins' not-found page does.
-            if !hasVisibleCurrentRecipe, load == latestLoad {
-                let failure = RecipePageFailure.message(for: error)
+            // Someone signed out loses a saved copy the server no longer shows them.
+            let failure = RecipePageFailure.message(for: error)
+            if !hasVisibleCurrentRecipe || (guestSignIn != nil && failure.isMissing), load == latestLoad {
                 errorMessage = failure.message
                 routeState = failure.isMissing ? .missing(message: failure.message) : .failed(message: failure.message)
             }
@@ -310,6 +319,10 @@ struct RecipeDetailRouteView: View {
 }
 
 private extension RecipeDetailRouteState {
+    var guestFailure: GuestRecipeFailure {
+        if case .missing = self { .missing } else { .unavailable }
+    }
+
     var currentViewModel: RecipeDetailScreenViewModel? {
         switch self {
         case .loaded(let viewModel):
@@ -385,6 +398,7 @@ struct RecipeDetailView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.moderation) private var moderation
+    @Environment(\.guestSignIn) private var guestSignIn
     @ScaledMetric(relativeTo: .title3) private var scaledUtilityButtonSize = RecipeHeroMetrics.utilityButtonSize
     @ScaledMetric(relativeTo: .body) private var scaledBylineAvatarSize = RecipeHeroMetrics.bylineAvatarSize
     @Environment(\.dismiss) private var dismiss
@@ -465,7 +479,7 @@ struct RecipeDetailView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             // A timer a check on this page started shows here, in view and with its Cancel, wherever the cook has
             // scrolled. Cook mode, which covers the page, shows its own.
-            RecipePageTimerTray(recipe: viewModel.recipe)
+            RecipePageTimerTray(recipe: viewModel.recipe) { CookModeSessionCenter.shared.owner }
         }
         .onAppear {
             syncSavedCookbookStateIfNeeded()
@@ -784,31 +798,43 @@ struct RecipeDetailView: View {
         }
     }
 
-    /// The chef's photo and "By ari", as web's byline; it opens the chef's page.
-    private var recipeByline: some View {
+    /// The chef's photo and "By ari", as web's byline; it opens the chef's page, which needs an account here.
+    @ViewBuilder private var recipeByline: some View {
         let chef = viewModel.recipe.chef
-        return Button {
-            openRoute(.profile(identifier: chef.username))
-        } label: {
-            HStack(spacing: 10) {
-                ChefAvatar(url: chef.photoURL, name: chef.displayName)
-                    .frame(width: bylineAvatarSize, height: bylineAvatarSize)
-                // A long handle wraps after its separators instead of ending in an ellipsis, never inside a word.
-                WholeWordText(line: chef.displayName, lead: "By", leadColor: KitchenTableTheme.ink2)
-                    .font(KitchenTableTheme.uiLabel.weight(.semibold))
-                    .foregroundStyle(KitchenTableTheme.ink)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+        if guestSignIn != nil {
+            recipeBylineLabel
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("By \(chef.displayName)")
+                .accessibilityIdentifier("recipeDetail.byline")
+        } else {
+            Button {
+                openRoute(.profile(identifier: chef.username))
+            } label: {
+                recipeBylineLabel
             }
-            .frame(minHeight: KitchenTableTheme.minimumTouchTarget, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            // A deleted chef has no page to open.
+            .disabled(chef.displayName == ChefDisplayName.deletedChef)
+            .accessibilityLabel("By \(chef.displayName)")
+            .accessibilityHint(bylineHint)
+            .accessibilityIdentifier("recipeDetail.byline")
         }
-        .buttonStyle(.plain)
-        // A deleted chef has no page to open.
-        .disabled(chef.displayName == ChefDisplayName.deletedChef)
-        .accessibilityLabel("By \(chef.displayName)")
-        .accessibilityHint(bylineHint)
-        .accessibilityIdentifier("recipeDetail.byline")
+    }
+
+    private var recipeBylineLabel: some View {
+        let chef = viewModel.recipe.chef
+        return HStack(spacing: 10) {
+            ChefAvatar(url: chef.photoURL, name: chef.displayName)
+                .frame(width: bylineAvatarSize, height: bylineAvatarSize)
+            // A long handle wraps after its separators instead of ending in an ellipsis, never inside a word.
+            WholeWordText(line: chef.displayName, lead: "By", leadColor: KitchenTableTheme.ink2)
+                .font(KitchenTableTheme.uiLabel.weight(.semibold))
+                .foregroundStyle(KitchenTableTheme.ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(minHeight: KitchenTableTheme.minimumTouchTarget, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     /// A deleted chef's byline opens nothing, so it offers nothing.
@@ -1001,6 +1027,20 @@ struct RecipeDetailView: View {
                 }
             }
             .frame(maxWidth: 520, alignment: .leading)
+            if let guestSignIn {
+                Button(action: guestSignIn) {
+                    Text(GuestCopy.signInLine)
+                        .font(KitchenTableTheme.bodyNote)
+                        .foregroundStyle(KitchenTableTheme.ink2)
+                        .underline(color: KitchenTableTheme.brass.opacity(0.45))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: KitchenTableTheme.minimumTouchTarget, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("recipeDetail.guestSignIn")
+            }
             actionStatus
         }
     }
@@ -1200,9 +1240,9 @@ struct RecipeDetailView: View {
     /// Search tab instead.
     private var showsSearchAllInMore: Bool {
 #if os(iOS)
-        horizontalSizeClass == .regular
+        guestSignIn == nil && horizontalSizeClass == .regular
 #else
-        true
+        guestSignIn == nil
 #endif
     }
 
@@ -1371,7 +1411,14 @@ struct RecipeDetailView: View {
         }
     }
 
-    private func cookLogView(showsHeader: Bool) -> some View {
+    @ViewBuilder private func cookLogView(showsHeader: Bool) -> some View {
+        // With no account there is nothing to log here, so with no cooks there is no section.
+        if guestSignIn == nil || !viewModel.spoonSummary.rows.isEmpty {
+            loggedCooks(showsHeader: showsHeader)
+        }
+    }
+
+    private func loggedCooks(showsHeader: Bool) -> some View {
         SpoonCookLogView(
             viewModel: spoonCookLogViewModel(viewModel, viewModel.spoonSummary),
             showsHeader: showsHeader,
@@ -1548,7 +1595,8 @@ struct RecipeDetailView: View {
             availableCookbooks: viewModel.actionContext.availableCookbooks,
             savedInCookbookIDs: currentSavedCookbookIDs,
             hasIngredientsInShoppingList: hasIngredientsInShoppingList,
-            now: viewModel.actionContext.now
+            now: viewModel.actionContext.now,
+            isGuest: viewModel.actionContext.isGuest
         )
     }
 

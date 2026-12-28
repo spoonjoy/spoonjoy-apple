@@ -31,6 +31,7 @@ struct SpoonCookLogView: View {
     @OuroKeptState private var actionInFlight = false
     @OuroKeptState private var isLogging: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.guestSignIn) private var guestSignIn
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     init(
@@ -70,7 +71,9 @@ struct SpoonCookLogView: View {
                 header
             }
             statusMessages
-            createForm
+            if guestSignIn == nil {
+                createForm
+            }
             rows
         }
         .animation(accessibilityReduceMotion ? nil : .snappy, value: isLogging)

@@ -79,9 +79,9 @@ final class SpoonjoyReinsCook {
     private var timersSubscription: AnyCancellable?
 
     var display: SpoonjoyReinsDisplay { shell.fixtures.cook.display }
-    /// The chef signed in now (`CookModeSessionCenter.owner` in the app): cook mode shows, starts and stops only their
-    /// timers, and with no one signed in none at all.
-    var owner: String? { shell.content.trustedAccountID }
+    /// The chef signed in now, or a guest (`CookModeSessionCenter.owner` in the app): cook mode shows, starts and stops
+    /// only their timers.
+    var owner: String? { shell.store.bootstrapState.timerOwner }
     private var now: Date { shell.fixtures.now() }
 
     var alarms: CookStepAlarms {
@@ -141,7 +141,7 @@ final class SpoonjoyReinsCook {
     /// Every change made on this screen comes through here, as in the view: the store records it, and checks that
     /// complete a step start its timer after the pause.
     func update(_ recipe: Recipe, from previous: CookModeProgress, to next: CookModeProgress) {
-        shell.store.recordCookProgress(next)
+        shell.recordCook(next)
         autoStart(recipe, from: previous, to: next, whileOpen: { [unowned self] in self.voice != nil })
     }
 
@@ -149,7 +149,7 @@ final class SpoonjoyReinsCook {
     /// own, as in cook mode, so the store records it and a check that completes a timed step starts its timer after the
     /// same pause. Opening the page, and progress restored or synced, never come here.
     func pageChanged(_ recipe: Recipe, from previous: CookModeProgress, to next: CookModeProgress) {
-        shell.store.recordCookProgress(next)
+        shell.recordCook(next)
         autoStart(recipe, from: previous, to: next, whileOpen: { true })
     }
 
@@ -182,7 +182,7 @@ final class SpoonjoyReinsCook {
             guard !reached.isEmpty, progress.startedAt == cook, self.owner == owner else {
                 return
             }
-            self.shell.store.recordCookProgress(progress.rememberingAutoStarted(reached))
+            self.shell.recordCook(progress.rememberingAutoStarted(reached))
         })
     }
 
@@ -335,7 +335,7 @@ final class SpoonjoyReinsCook {
     }
 
     func perform(voiceCommand command: CookVoiceCommand, recipeID: String) {
-        guard let recipe = shell.content.recipe(id: recipeID) else {
+        guard let recipe = shell.shownRecipe(recipeID) else {
             return
         }
         let model = model(recipe)
@@ -388,7 +388,9 @@ final class SpoonjoyReinsCook {
     func returnToApp(_ recipeID: String) {
         inBackground = false
         voice?.send(.sceneActive)
-        shell.store.cookModeOpened(recipeID: recipeID)
+        if !shell.isGuest {
+            shell.store.cookModeOpened(recipeID: recipeID)
+        }
     }
 
     func showStep() {
@@ -475,7 +477,7 @@ extension SpoonjoyReinsShell {
                 self.cook.update(recipe) { $0.progress.keepingCooking(updatedAt: self.timestamp()) }
             })
         } else if isLastStep {
-            actions.append(ReinsAction("finishCooking", "Finish cooking, which ends this cook on every device") { [unowned self] in
+            actions.append(ReinsAction("finishCooking", isGuest ? "Finish cooking, which ends this cook" : "Finish cooking, which ends this cook on every device") { [unowned self] in
                 self.cook.update(recipe) { $0.progress.finishing(at: self.timestamp()) }
             })
         }
@@ -528,7 +530,7 @@ extension SpoonjoyReinsShell {
             "timer": model.systemTimer.map { .string($0.durationLabel) } ?? .null,
             "ring": ring,
             "runningTimers": .number(Double(cook.runningStepIDs(recipe).count)),
-            "more": .array((model.progress.isFinished ? ["Keep cooking"] : []) + ["Scale", "Units", "Add to list"]),
+            "more": .array((model.progress.isFinished ? ["Keep cooking"] : []) + ["Scale", "Units"] + (isGuest ? [] : ["Add to list"])),
             "scale": .number(model.progress.scaleFactor),
             "units": unitsState,
             "mic": ["label": .string(CookVoiceNoticeText.micLabel(for: voiceState, preparing: cook.voice?.isPreparing ?? false)), "listening": .bool(voiceState.isMicLive)],

@@ -89,6 +89,19 @@ struct ArrivingFromLoading<Content: View>: View {
     }
 }
 
+private struct GuestSignInKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable () -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Set on the pages someone reads and cooks with no account: opens sign-in as the next page. Its presence is what
+    /// tells a page to leave out whatever needs an account.
+    var guestSignIn: (@MainActor @Sendable () -> Void)? {
+        get { self[GuestSignInKey.self] }
+        set { self[GuestSignInKey.self] = newValue }
+    }
+}
+
 private struct SpoonjoyBackToRecipesKey: EnvironmentKey {
     static let defaultValue: (@MainActor @Sendable () -> Void)? = nil
 }
@@ -109,10 +122,20 @@ struct KitchenTableRouteErrorView: View {
 
     let message: String
     let systemImage: String
+    /// What to do about it, when the page knows better than "Back to recipes".
+    private let next: (guidance: String, title: String, perform: () -> Void)?
 
     init(message: String, systemImage: String) {
         self.message = message
         self.systemImage = systemImage
+        next = nil
+    }
+
+    /// Why someone who is not signed in sees no recipe: sign in for one that may be private, or try again.
+    init(guest failure: GuestRecipeFailure, systemImage: String, signIn: @escaping () -> Void, tryAgain: @escaping () -> Void) {
+        message = failure.message
+        self.systemImage = systemImage
+        next = (failure.guidance, failure.actionTitle, failure == .missing ? signIn : tryAgain)
     }
 
     var body: some View {
@@ -141,7 +164,12 @@ struct KitchenTableRouteErrorView: View {
                 .fill(KitchenTableTheme.hairline.opacity(0.55))
                 .frame(height: 1)
 
-            if let backToRecipes {
+            if let next {
+                Button(next.title, action: next.perform)
+                    .buttonStyle(.ouro(.solid, fullWidth: true))
+                    .frame(maxWidth: 260)
+                    .accessibilityIdentifier("route.error.next")
+            } else if let backToRecipes {
                 Button(action: backToRecipes) {
                     Label("Back to recipes", systemImage: "book")
                 }
@@ -160,7 +188,10 @@ struct KitchenTableRouteErrorView: View {
     }
 
     private var guidance: String {
-        message.contains("find")
+        if let next {
+            return next.guidance
+        }
+        return message.contains("find")
             ? "It may have been removed, or the link may be out of date."
             : "Check your connection, then try again from the recipes."
     }
