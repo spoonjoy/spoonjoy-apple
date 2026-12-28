@@ -91,7 +91,9 @@ struct PlanJourney {
             #expect(app.shell.content.cookProgress(for: "recipe_plan_stew")?.scaleFactor == 2)
 
             // The cook goes back to four and checks something off: now it is under way.
-            try await app.journey.do("clearProgress", until: { !$0.actionNames.contains("clearProgress") })
+            for serves in [7, 6, 5, 4] {
+                try await app.journey.do("decrementServes", until: { $0.state["serves"] == .string("Serves \(serves)") })
+            }
             try await app.journey.do("toggleIngredient", ["id": "ing_plan_1"], until: { $0.actionNames.contains("clearProgress") })
             try await app.journey.do("goBack", until: { $0.focus == "plan" })
             try await app.journey.do("openMeal", ["id": meal], until: { $0.actionNames.contains("usePlannedServings") })
