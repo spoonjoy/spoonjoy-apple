@@ -101,10 +101,11 @@ public enum NativeIntentWriteSync {
             return .rejected(message: conflict.message)
         }
         if !queued.isEmpty, queued.isSubset(of: Set(report.drainedClientMutationIDs)) {
-            if let last = clientMutationIDs.last, let answer = report.planShopAnswers[last] {
-                return .shopped(answer)
-            }
-            return .synced
+            let answers = clientMutationIDs.compactMap { report.planShopAnswers[$0] }
+            // Trips over the same days each count the meals whose recipe is gone, but add a meal only once.
+            return answers.map(\.missing).max().map { missing in
+                .shopped(MealPlanShopAnswer(added: answers.map(\.added).reduce(0, +), missing: missing))
+            } ?? .synced
         }
         return .pending
     }

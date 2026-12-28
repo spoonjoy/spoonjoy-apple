@@ -137,6 +137,13 @@ struct NativeIntentOutcomeTests {
         #expect(NativeIntentWriteSync.outcome(clientMutationIDs: ["cm_shop"], report: report) == .shopped(answer))
         #expect(NativeIntentWriteSync.outcome(clientMutationIDs: ["cm_eggs"], report: report) == .synced)
         #expect(NativeIntentDialog.confirmation("Done.", sync: .shopped(answer)) == "Done.")
+
+        // Two trips sent together: every meal added counts, and a gone recipe both trips met counts once.
+        let both = Self.report(drained: ["cm_shop", "cm_again"], conflicts: [], answers: [
+            "cm_shop": answer, "cm_again": MealPlanShopAnswer(added: 1, missing: 1)
+        ])
+        #expect(NativeIntentWriteSync.outcome(clientMutationIDs: ["cm_shop", "cm_again"], report: both)
+            == .shopped(MealPlanShopAnswer(added: 3, missing: 1)))
     }
 
     @Test("draining reports a finished sync")
