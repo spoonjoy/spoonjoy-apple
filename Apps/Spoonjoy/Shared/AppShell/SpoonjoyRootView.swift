@@ -195,6 +195,10 @@ struct SpoonjoyRootView: View {
                 // Step timers are the signed-in account's, or a guest's: another account on this device neither sees nor
                 // stops them.
                 CookModeSessionCenter.shared.setOwner(here.timerOwner)
+                // The next person to sign in here starts on their own shopping list.
+                if here.isGuest {
+                    UserDefaults.standard.removeObject(forKey: PlatformNavigationView.chosenSharedListKey)
+                }
                 guest.follow(
                     liveStore.bootstrapState,
                     timers: CookModeSessionCenter.shared.stepTimers,
@@ -684,6 +688,7 @@ struct SpoonjoyRootView: View {
             performShoppingMutation: { plan in
                 try await liveStore.performShoppingMutation(plan)
             },
+            refreshHouseholds: { try await liveStore.refreshHouseholds() },
             shoppingMutationFeedback: liveStore.shoppingMutationFeedback,
             retryShoppingMutationRecovery: liveStore.retryShoppingMutationRecovery,
             performSettingsSessionOperation: { operation in
@@ -1014,6 +1019,10 @@ struct SpoonjoyRootView: View {
     /// A link or Spotlight result wins over the page this window would reopen on, and becomes this window's page even
     /// when the window was already showing it.
     private func openedFromOutside(_ route: AppRoute) {
+        // Links and Spotlight know only the cook's own shopping list.
+        if route == .shoppingList {
+            UserDefaults.standard.removeObject(forKey: PlatformNavigationView.chosenSharedListKey)
+        }
         hasAppliedRestoredRoute = true
         if liveStore.bootstrapState.isGuest {
             guestPages.show(route)
@@ -1300,6 +1309,7 @@ struct SpoonjoyRootView: View {
             nativeTelemetryMetadata: Self.nativeTelemetryMetadata(),
             bootstrapMode: bootstrapMode,
             mealPlanTransport: { URLSessionAPITransport(authenticationRefresher: $0) },
+            householdTransport: { URLSessionAPITransport(authenticationRefresher: $0) },
             killSwitches: { killSwitches.current },
             deviceNotifications: NotificationAPNsDeviceBridge.deviceNotifications,
             now: Date.init
