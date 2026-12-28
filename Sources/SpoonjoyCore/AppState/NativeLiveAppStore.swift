@@ -2116,6 +2116,7 @@ public final class NativeLiveAppStore: ObservableObject {
     private var activeHouseholdRead: Task<Void, Never>?
     /// Counts the times the households were asked for; the read goes again only when this changed while it was running.
     private var householdReadVersion = 0
+    private var sharedShoppingRetry = SharedShoppingRetry()
 
     /// The one task that reads the meal plan after a sync. The sync doesn't wait for it, so a slow answer holds up no
     /// change waiting to be sent.
@@ -3143,6 +3144,18 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         try await sync.refresh()
         try await showSavedHouseholds()
+    }
+
+    /// Keeps an open shared list up to date both ways: sends again what didn't get through, once its wait has passed, then
+    /// reads what others changed.
+    public func refreshSharedLists() async throws {
+        let scope = currentQueueScope()
+        // The queue as it is saved: after a sync that failed, the screen may not have the time of the next try yet.
+        let queue = try await dependencies.syncStore.queuedMutations(accountID: scope.accountID, environment: scope.environment)
+        if sharedShoppingRetry.isDue(queue, at: dependencies.now()) {
+            await requestSync().value
+        }
+        try await refreshHouseholds()
     }
 
     /// Makes a change that needs a connection, and shows the household as it is afterwards. Throws the server's reason
