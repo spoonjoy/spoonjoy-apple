@@ -6,6 +6,8 @@ public enum LibrarySidebarDestination: Hashable, Sendable {
     case section(AppSection)
     /// One of the current chef's cookbooks, listed under Cookbooks like a table of contents.
     case cookbook(id: String)
+    /// A list a household shares, listed under Shopping List.
+    case sharedList(id: SharedShoppingList.ID)
 }
 
 /// A cookbook listed in the sidebar's table of contents.
@@ -49,8 +51,12 @@ public enum LibrarySidebar {
     public static func selection(
         route: AppRoute,
         sidebarSection: AppSection,
-        cookbookEntries: [LibrarySidebarCookbookEntry]
+        cookbookEntries: [LibrarySidebarCookbookEntry],
+        sharedList: SharedShoppingList.ID? = nil
     ) -> LibrarySidebarDestination {
+        if route == .shoppingList, let sharedList {
+            return .sharedList(id: sharedList)
+        }
         if case .cookbookDetail(let id) = route, cookbookEntries.contains(where: { $0.id == id }) {
             return .cookbook(id: id)
         }

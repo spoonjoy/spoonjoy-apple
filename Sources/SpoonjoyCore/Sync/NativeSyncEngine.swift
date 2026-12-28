@@ -2347,7 +2347,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         "serverEntryId",
         "plannedRecipeTitle",
         "plannedRecipeCover",
-        "serverHouseholdItemId"
+        "serverHouseholdItemId",
+        "householdListName"
     ]
 
     private static let resourceIdentifierValueKeys: Set<String> = [

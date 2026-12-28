@@ -105,6 +105,7 @@ struct ShoppingListView: View {
     private var page: some View {
         KitchenTablePage(maxContentWidth: CGFloat(ShoppingAisleColumns.pageWidth(columns: aisleColumnCount)), topPadding: usesCompactNavigation ? 4 : 20) {
             shoppingRunHeader
+            SharedShoppingRefusals()
             VStack(alignment: .leading, spacing: 10) {
                 shoppingReceiptComposer
                 if let presentation = shoppingPresentation, !(shoppingList?.items.isEmpty ?? true) {
