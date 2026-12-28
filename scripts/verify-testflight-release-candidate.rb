@@ -220,7 +220,7 @@ class TestFlightReleaseCandidateVerifier
 
     rollback = validate_release_mode(main_sha)
     run = select_native_run
-    validate_required_jobs(run.fetch("id"), rollback: rollback)
+    validate_required_jobs(run.fetch("id"))
     release_notes = rollback ? @rollback_notes : @evidence.changelog_notes(@platform).strip
     release_notes_path = write_release_notes(run, release_notes, origin: rollback ? "explicitRollback" : "changelog")
 
@@ -323,10 +323,10 @@ class TestFlightReleaseCandidateVerifier
     latest
   end
 
-  def validate_required_jobs(run_id, rollback: false)
+  def validate_required_jobs(run_id)
     jobs = GreenCommit.with_queue_checks(@evidence.jobs(run_id)["jobs"], @evidence.workflow_runs(@source_sha)["workflow_runs"],
                                          sha: @source_sha) { |id| @evidence.jobs(id)["jobs"] }
-    GreenCommit.required_for(jobs, rollback: rollback).each do |required_name|
+    GreenCommit::REQUIRED_CHECKS.each do |required_name|
       matching = jobs.select { |job| job["name"] == required_name }
       fail_with("missing required Native job #{required_name}") if matching.empty?
       fail_with("required Native job #{required_name} is ambiguous") unless matching.length == 1

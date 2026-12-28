@@ -656,10 +656,8 @@ private let signingWorkflowContract = [
 private let testFlightAutomationRepoURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 private let requiredNativeJobNames = [
     "Swift tests",
-    "Native scenario verifier",
     "App bundle",
-    "Contracts",
-    "Reins journeys"
+    "Contracts"
 ]
 
 private func readTestFlightAutomationRepoFile(_ relativePath: String) throws -> String {

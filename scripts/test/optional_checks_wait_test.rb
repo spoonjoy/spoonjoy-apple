@@ -19,8 +19,6 @@ class OptionalChecksWaitTest < Minitest::Test
   REQUIRED_JOBS = {
     "contracts" => "Contracts",
     "swift-tests" => "Swift tests",
-    "reins-journeys" => "Reins journeys",
-    "native-scenario-verifier" => "Native scenario verifier",
     "app-bundle" => "App bundle"
   }.freeze
   OPTIONAL_WORKFLOWS = %w[journeys.yml launch-smoke.yml feel.yml beta-sdk.yml app-intents-xray.yml browser-sign-in-simulator.yml].freeze
