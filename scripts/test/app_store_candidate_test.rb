@@ -157,7 +157,9 @@ class AppStoreCandidateTest < Minitest::Test
 
   # Apple keeps the shared fields closed during a Mac review, and the action holds a version whose listing it can't send.
   def test_a_mac_version_with_app_review_does_not_hold_the_iphones_back
-    listing = plan("IOS", Store.new(live: "10", with_app_review: ["MAC_OS"])).listing
+    result = plan("IOS", Store.new(live: "10", with_app_review: ["MAC_OS"]))
+    listing = result.listing
+    assert_match(/A Mac version is with App Review/, result.warnings.join)
     assert_equal %w[description whatsNew], listing.dig("localizations", "en-US").keys.sort
     assert_empty listing.keys & %w[categories ageRating contentRightsDeclaration]
     assert_equal "For the phone.", listing.dig("review", "notes"), "the iPhone's own words still go"

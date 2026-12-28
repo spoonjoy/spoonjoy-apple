@@ -87,6 +87,9 @@ module AppStoreCandidate
     listing = listing_at(git, head, platform, env, shared: shared)
     return Plan.new(build: nil, sha: head, whats_new: nil, listing: listing, warnings: warnings, live_sha: base) unless chosen
 
+    if platform == "IOS" && !shared
+      warnings << "A Mac version is with App Review, so the name, subtitle, privacy link, categories, age rating and content rights stay as Apple has them. A later iPhone version sends any change."
+    end
     warnings << "#{platform} build #{live}, which is live, has no record, so What's New tells every waiting tale." if live && base.nil?
     text = whats_new(git, short, base, head)
     listing["localizations"]["en-US"]["whatsNew"] = text
