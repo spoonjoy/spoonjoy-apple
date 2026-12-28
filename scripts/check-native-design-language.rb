@@ -157,7 +157,8 @@ assert_includes(native_content, surface_contract_phrases, "native surface contra
 kitchen_navigation_phrases = [
   "Main Kitchen Navigation",
   "`Kitchen` -> `/`",
-  "`My Recipes` -> `/recipes`",
+  "`My Recipes` -> `/my-recipes`",
+  "`Everyone` -> `/recipes`",
   "`Saved Recipes` -> `/saved-recipes`",
   "`Cookbooks` -> `/cookbooks`",
   "`Shopping List` -> `/shopping-list`",

@@ -25,7 +25,7 @@ struct NativeEntityWebLinkTests {
         let pages: [(AppRoute, String)] = [
             (.kitchen, "/"),
             (.unknownLink, "/"),
-            (.recipes, "/recipes"),
+            (.recipes, "/my-recipes"),
             (.everyoneRecipes, "/recipes"),
             (.savedRecipes, "/saved-recipes"),
             (.recipeDetail(id: "r1", presentation: .detail), "/recipes/r1"),
