@@ -8,27 +8,13 @@ on:
     paths: ['.github/workflows/probe-see-767.yml', 'probe/see/**']
 
 permissions:
-  actions: read
   contents: read
 
 env:
   SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
 
 jobs:
-  quiet:
-    name: Wait until no release job needs a Mac
-    runs-on: ubuntu-24.04
-    timeout-minutes: 355
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash probe/see/quiet.sh
-
   see:
-    needs: quiet
     name: ${{ matrix.build }}
     runs-on: xcode-27
     concurrency:
