@@ -1,7 +1,7 @@
 name: Swift tests for 725, 730 and 733 (throwaway probe)
 on:
   push:
-    branches: [probe/swift-tests-733-3]
+    branches: [probe/swift-tests-stack-1]
 permissions:
   contents: read
 jobs:
