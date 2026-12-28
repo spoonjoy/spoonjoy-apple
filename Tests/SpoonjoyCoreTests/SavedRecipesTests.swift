@@ -153,6 +153,14 @@ struct SavedRecipesTests {
         #expect(asked.map(\.query) == [nil, "version=v2", "version=v2", "version=v2"])
     }
 
+    @Test("an answer that says Saved changed but leaves out the recipes is an error, never an empty list")
+    func changedWithoutRecipes() async throws {
+        let server = SavedRecipesServer([(200, #"{"ok":true,"requestId":"r1","data":{"changed":true,"version":"v3"}}"#)])
+        let fetch = SavedRecipesRequests.fetch(over: URLSessionAPITransport(session: server))
+        let error = await #expect(throws: APITransportError.self) { try await fetch(Self.configuration, "v2") }
+        #expect(error?.kind == .malformedJSONResponse)
+    }
+
     @Test("a waiting save of a recipe that is gone finishes, and one an older server can't take is held")
     func waitingSaveTurnedDown() async throws {
         let server = SavedRecipesServer([
