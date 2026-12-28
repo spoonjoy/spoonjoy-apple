@@ -4911,12 +4911,15 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
     /// Account sync doesn't carry them, so this runs beside it. A change sent while the server was answering is in the
     /// saved copy and may not be in the answer, so the copy then stays and the next read replaces it.
     func refreshOrganizers(configuration: APIClientConfiguration, accountID: String, environment: NativeCacheEnvironment) async throws -> KitchenOrganizers? {
+        let isOurs = { (snapshot: NativeSyncSnapshot) in snapshot.accountID == accountID && snapshot.environment == environment }
         let snapshot = try await store.loadSnapshot()
-        guard snapshot.accountID == accountID, snapshot.environment == environment else {
+        guard isOurs(snapshot) else {
             return nil
         }
         let saved = KitchenOrganizers.cached(in: snapshot.cachedRecords)
-        guard case .changed(let organizers) = try await transport.readOrganizers(knownVersion: saved?.version, configuration: configuration) else {
+        // Someone else may have signed in while the server answered.
+        guard case .changed(let organizers) = try await transport.readOrganizers(knownVersion: saved?.version, configuration: configuration),
+              isOurs(try await store.loadSnapshot()) else {
             return nil
         }
         let record = try organizers.cachedRecord()

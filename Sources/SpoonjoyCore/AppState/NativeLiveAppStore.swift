@@ -4629,8 +4629,14 @@ public final class NativeLiveAppStore: ObservableObject {
     /// keeps the saved copy, and the next sync reads again.
     private func refreshOrganizers() async {
         let scope = currentQueueScope()
-        guard let accountID = scope.accountID, let environment = scope.environment,
-              let organizers = try? await dependencies.syncEngine.refreshOrganizers(configuration: configuration, accountID: accountID, environment: environment),
+        // Read as the person on screen: `configuration` can already hold the session of someone who signed in from
+        // another window, and their names must not be saved as this person's.
+        guard let session = currentContentState.authSessionState.session, let accountID = session.accountID,
+              let organizers = try? await dependencies.syncEngine.refreshOrganizers(
+                  configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session),
+                  accountID: accountID,
+                  environment: cacheEnvironment
+              ),
               currentQueueScope() == scope else {
             return
         }
