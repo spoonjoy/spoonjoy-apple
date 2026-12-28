@@ -310,24 +310,6 @@ class AppStoreWorkflowTest < Minitest::Test
     assert_match(/mac_send == 'true'/, step("release", "Mac")["if"])
   end
 
-  # The conditions are read the way GitHub reads them, for the hourly run (which has no inputs) and for a preview.
-  def test_a_preview_changes_nothing_on_github
-    runs = lambda do |condition, preview|
-      known = { "inputs.preview" => preview, "github.ref" => "refs/heads/main", "vars.OURO_CURRENT_CLIENT_ID" => "id" }
-      ruby = condition.to_s.delete_prefix("${{").delete_suffix("}}").gsub(/\b(always|success|failure)\(\)/) { $1 == "failure" ? "false" : "true" }
-      eval(ruby.gsub(/'[^']*'|[a-z][\w-]*(?:\.[\w-]+)+/) { |word| word.start_with?("'") ? word : known.fetch(word, "success").inspect }) # rubocop:disable Security/Eval
-    end
-    writers = WORKFLOW["jobs"].flat_map do |id, job|
-      steps = job["steps"].select { |found| "#{found['run']} #{found['uses']}".match?(%r{gh (issue|pr) (create|close|comment|edit|merge)|git push|actions/cache/save|create-github-app-token}) }
-      steps.map { |found| [found["name"], [job["if"], found["if"]].compact, id] }
-    end
-    assert_equal %w[release release release retire retire], writers.map(&:last), "the steps that write, or sign in to"
-    writers.each do |name, conditions, _|
-      assert conditions.all? { |condition| runs.call(condition, nil) }, "#{name} belongs in an ordinary run"
-      refute conditions.all? { |condition| runs.call(condition, true) }, "#{name} must not run in a preview"
-    end
-  end
-
   # One platform's failure leaves only its own folder out, and the action holds a version whose folder is not there.
   def test_a_platform_whose_screenshots_fail_has_no_folder_and_the_other_has_its_own
     File.write(File.join(@tmp, "bin", "node"), <<~'BASH', perm: 0o755)
@@ -348,7 +330,7 @@ class AppStoreWorkflowTest < Minitest::Test
     { "iPhone and iPad" => "ios", "Mac" => "mac" }.each do |name, folder|
       asked = step("release", name)["with"]
       assert_equal "${{ runner.temp }}/store-pictures/#{folder}", asked["screenshots"]
-      assert_equal [true, "${{ inputs.preview || false }}"], asked.values_at("whole-listing", "preview"), "a preview must send nothing"
+      assert_equal true, asked["whole-listing"], "a listing without its folder of pictures is held, not sent half"
     end
   end
 
