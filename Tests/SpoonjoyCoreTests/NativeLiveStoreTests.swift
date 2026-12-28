@@ -3241,6 +3241,66 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("a sync that finds nobody signed in during Sign Out doesn't stop the account leaving Spotlight")
+    func signOutPurgesTheAccountThatLeftBeforeItFinished() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let spotlight = FakeSpotlight()
+            let window = SignOutWindow()
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(try Self.spotlightSyncData())),
+                spotlight: spotlight,
+                revoke: { _, _ in
+                    // Siri or another window signs out first, and a sync here notices.
+                    try await vault.clearSession()
+                    await window.syncAndIndex(into: spotlight)
+                }
+            )
+            window.store = liveStore
+            await liveStore.bootstrap()
+            await window.syncAndIndex(into: spotlight)
+
+            try await liveStore.performSettingsSessionOperation(.revokeAndLogout)
+
+            #expect(await spotlight.titles() == [])
+        }
+    }
+
+    @MainActor
+    @Test("opening the app signed out clears a previous account's shopping and cooks from Spotlight")
+    func signedOutLaunchClearsPreviousShoppingAndCooks() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let spotlight = FakeSpotlight()
+            let window = SignOutWindow()
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let transport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(try Self.spotlightSyncData()))
+            let signedIn = Self.liveStore(directory: directory, vault: vault, syncStore: syncStore, transport: transport, spotlight: spotlight)
+            window.store = signedIn
+            await signedIn.bootstrap()
+            await window.syncAndIndex(into: spotlight)
+            try NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")).save(try NativeDurableCacheSnapshot(
+                schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
+                accountID: "chef_ari",
+                environment: .production,
+                createdAt: Self.now,
+                records: [],
+                dismissedIndicators: []
+            ))
+            // The app was closed after the session went and before the entries did.
+            try await vault.clearSession()
+
+            let reopened = Self.liveStore(directory: directory, vault: vault, syncStore: syncStore, transport: transport, spotlight: spotlight)
+            await reopened.bootstrap()
+
+            #expect(await spotlight.titles() == [])
+        }
+    }
+
+    @MainActor
     @Test("live store purges capture draft entity indexes on logout")
     func liveStorePurgesCaptureDraftEntityIndexesOnLogout() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
