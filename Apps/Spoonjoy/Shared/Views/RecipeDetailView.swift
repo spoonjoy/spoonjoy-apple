@@ -714,16 +714,21 @@ struct RecipeDetailView: View {
                 heroHeight: Double(proxy.size.height),
                 reduceMotion: accessibilityReduceMotion
             )
-            recipeHeroCover(coverImageURL: coverImageURL, underBar: true)
+            recipeHeroCover(coverImageURL: coverImageURL)
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped()
+                .overlay {
+                    if coverImageURL != nil {
+                        photoTopFade
+                    }
+                }
                 .scaleEffect(scale, anchor: .top)
                 // Pulled down, the page moves; the cover stays pinned to the top of the screen and grows instead.
                 .offset(y: accessibilityReduceMotion ? 0 : -heroPull)
                 .background(alignment: .top) {
                     // Under Reduce Motion the cover moves down with the page; its ground fills the space above it.
                     let fill = CGFloat(KitchenHeroStretch.stillPhotoFill(pull: Double(heroPull), reduceMotion: accessibilityReduceMotion))
-                    (coverImageURL == nil ? KitchenTableTheme.vellum : KitchenTableTheme.photoCharcoal)
+                    (coverImageURL == nil ? KitchenTableTheme.vellum : KitchenTableTheme.photoTopFade)
                         .frame(height: fill + 1)
                         .offset(y: -fill)
                 }
@@ -736,9 +741,25 @@ struct RecipeDetailView: View {
         .accessibilityIdentifier("recipeDetail.cover")
     }
 
-    /// The photo or the initial tile. `underBar` fades the top of a photo toward the page for the status bar and the glass
-    /// buttons over it; the spread's cover sits on its page with nothing over it.
-    @ViewBuilder private func recipeHeroCover(coverImageURL: URL?, underBar: Bool) -> some View {
+    /// iOS draws a black clock in light mode and a white one in dark mode, whatever the photo. So the top of the hero's
+    /// photo fades to paper by day and to charcoal at night, and the clock and the glass buttons read over any photo. It
+    /// is drawn on the hero's own frame, because a tall photo's top is cropped away, and holds its full weight past the
+    /// clock, on phones with a Dynamic Island too.
+    private var photoTopFade: some View {
+        LinearGradient(
+            stops: [
+                .init(color: KitchenTableTheme.photoTopFade.opacity(0.5), location: 0),
+                .init(color: KitchenTableTheme.photoTopFade.opacity(0.5), location: 0.14),
+                .init(color: KitchenTableTheme.photoTopFade.opacity(0.3), location: 0.26),
+                .init(color: KitchenTableTheme.photoTopFade.opacity(0), location: 0.42)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    /// The photo or the initial tile.
+    @ViewBuilder private func recipeHeroCover(coverImageURL: URL?) -> some View {
         if let coverImageURL {
             RecipeCoverImage(
                 url: coverImageURL,
@@ -747,22 +768,6 @@ struct RecipeDetailView: View {
                 showsFallbackLabel: false
             )
             .scaledToFill()
-            .overlay {
-                // iOS draws a black clock in light mode and a white one in dark mode, whatever the photo. So the top
-                // fades to paper by day and to charcoal at night, and the clock reads over any photo, dark or bright.
-                // It holds its full weight past the clock, on phones with a Dynamic Island too, before fading.
-                LinearGradient(
-                    stops: [
-                        .init(color: KitchenTableTheme.photoTopFade.opacity(0.5), location: 0),
-                        .init(color: KitchenTableTheme.photoTopFade.opacity(0.5), location: 0.14),
-                        .init(color: KitchenTableTheme.photoTopFade.opacity(0.3), location: 0.26),
-                        .init(color: KitchenTableTheme.photoTopFade.opacity(0), location: 0.42)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .opacity(underBar ? 1 : 0)
-            }
         } else {
             // The same vellum-to-brass tile and serif initial every recipe row shows, at hero size.
             RecipeInitialTile(title: viewModel.title)
@@ -1869,7 +1874,7 @@ extension RecipeDetailView {
         VStack(alignment: .leading, spacing: 22) {
             offlineIndicator
             // The left page opens on the cover too: the photo, or the initial tile when there is none.
-            recipeHeroCover(coverImageURL: realCoverURL, underBar: false)
+            recipeHeroCover(coverImageURL: realCoverURL)
                 .frame(maxWidth: .infinity)
                 .frame(height: CGFloat(BookSpreadLayout.coverHeight(pageWidth: Double(pageWidth))))
                 .clipShape(RoundedRectangle(cornerRadius: KitchenTableTheme.Radius.photo, style: .continuous))
