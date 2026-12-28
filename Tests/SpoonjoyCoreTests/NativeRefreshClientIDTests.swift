@@ -631,6 +631,41 @@ struct NativeRefreshClientIDTests {
         #expect(try await vault.loadSession()?.refreshToken == "sj_refresh_rotated")
     }
 
+    @Test("a caller that stops waiting leaves the refresh to finish, and the next caller uses what it stored", arguments: [true, false])
+    func cancelledCallerLeavesTheRefreshRunning(sharesALock: Bool) async throws {
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(clientID: "cm_old"))
+        let server = HeldRefreshServer()
+        let (kept, keep) = AsyncStream.makeStream(of: Task<Void, Never>.self)
+        let coordinator = RefreshCoordinator(
+            vault: vault,
+            refresh: { _, _ in await server.refresh() },
+            refreshLock: sharesALock ? RefreshLock() : nil,
+            keepRunning: { keep.yield($0) }
+        )
+        let left = PassLog()
+
+        let caller = Task {
+            do {
+                _ = try await coordinator.validSession(at: Self.now)
+                await left.record("got a session")
+            } catch is CancellationError {
+                await left.record("cancelled")
+            }
+        }
+        #expect(await NativeSyncDrainTurnsTests.eventually { await server.refreshCount == 1 })
+        caller.cancel()
+        #expect(await NativeSyncDrainTurnsTests.eventually { await left.entries == ["cancelled"] })
+
+        await server.answer()
+        // The app is kept running until the new session is stored.
+        var keptWork = kept.makeAsyncIterator()
+        await keptWork.next()?.value
+        #expect(try await vault.loadSession()?.refreshToken == "sj_refresh_new")
+        #expect(try await coordinator.validSession(at: Self.now).refreshToken == "sj_refresh_new")
+        #expect(await server.refreshCount == 1)
+    }
+
     private static func session(issuedBy server: URL, refresh: String) throws -> AuthSession {
         try AuthSession(
             clientID: "cm_old",
