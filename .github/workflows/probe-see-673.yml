@@ -30,8 +30,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: 275, the newest, with every fix
-            commit: 731450ac6f77b5862a80ce73db68e3eacbe9f4cd
+          - build: 7b46ad6a, the newest release, with every fix
+            commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
             walks: cook screens feel server duo
           - build: 271, before the fixes 272 brought
             commit: 3570667ad78bed3f27282078b3df8ea226518c70
