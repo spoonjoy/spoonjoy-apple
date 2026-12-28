@@ -1131,6 +1131,45 @@ struct NativeRefreshClientIDTests {
         #expect(try await inner.loadSession()?.refreshToken == "sj_refresh_new")
     }
 
+    @Test("a sign-out or a move to another server that lands while a save fails isn't undone")
+    func failedSaveUndoesNothing() async throws {
+        for signsOut in [true, false] {
+            let inner = InMemoryTokenVault()
+            try await inner.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+            let vault = FailingReadVault(inner)
+            let chosen = ChosenServer(Self.productionURL)
+            let coordinator = RefreshCoordinator(vault: vault, refresh: { _, _ in
+                await vault.failReads()
+                return Self.response()
+            }, isChosenServer: { chosen.isChosen(Self.productionURL) })
+            await vault.failNextReplace {
+                if signsOut {
+                    try await coordinator.disconnect()
+                } else {
+                    chosen.choose(Self.qaURL)
+                }
+            }
+            _ = try? await coordinator.validSession(at: Self.now)
+            #expect(try await inner.loadSession()?.refreshToken == (signsOut ? nil : "sj_refresh_old"))
+        }
+    }
+
+    @Test("a refreshed session that can't be saved is tried again, unless someone has signed in meanwhile")
+    func failedSaveLeavesANewSignIn() async throws {
+        for signsIn in [true, false] {
+            let inner = InMemoryTokenVault()
+            try await inner.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
+            let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in")
+            let vault = FailingReadVault(inner)
+            await vault.failNextReplace {
+                if signsIn { try await inner.saveSession(signedIn) }
+            }
+            let coordinator = RefreshCoordinator(vault: vault, refresh: { _, _ in Self.response() })
+            _ = try await coordinator.validSession(at: Self.now)
+            #expect(try await inner.loadSession()?.refreshToken == (signsIn ? "sj_refresh_signed_in" : "sj_refresh_new"))
+        }
+    }
+
     @Test("adopting a session another process stored never writes to the vault")
     func adoptedSessionIsNotWrittenBack() async throws {
         let inner = InMemoryTokenVault()
@@ -1312,8 +1351,11 @@ private actor CallCounter {
 private actor FailingReadVault: TokenVault {
     private let inner: InMemoryTokenVault
     private var failsReads = false
+    private var beforeFailedReplace: (@Sendable () async throws -> Void)?
 
     init(_ inner: InMemoryTokenVault) { self.inner = inner }
+
+    func failNextReplace(after action: @escaping @Sendable () async throws -> Void) { beforeFailedReplace = action }
 
     func failReads() { failsReads = true }
     func loadClientID() async throws -> String? { try await inner.loadClientID() }
@@ -1325,6 +1367,11 @@ private actor FailingReadVault: TokenVault {
     }
     func saveSession(_ session: AuthSession) async throws { try await inner.saveSession(session) }
     func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        if let action = beforeFailedReplace {
+            beforeFailedReplace = nil
+            try await action()
+            throw CocoaError(.fileWriteNoPermission)
+        }
         if failsReads { throw CocoaError(.fileReadNoPermission) }
         return try await inner.replaceSession(withRefreshToken: refreshToken, by: session)
     }

@@ -505,12 +505,12 @@ struct ProfileSettingsIntentTests {
                     label: "performSettingsSessionOperation",
                     pattern: #"func\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)\s+async\s+throws"#,
                     requiredTokens: [
-                        "try await purgePrivateEntityIndexesForCurrentScope()\n        switch operation",
                         "try await purgePrivateEntityIndexesForCurrentScope()",
-                        "OAuthRequests.revoke",
-                        "clearClientID()"
+                        "SpoonjoyIntentAPIRefresher(vault: authVault)",
+                        "session.signOutLocally()",
+                        "session.revokeAndSignOut()"
                     ],
-                    forbiddenTokens: ["case .logout, .revokeAndLogout:\n            try await authVault.clearSession()"]
+                    forbiddenTokens: ["authVault.clearSession()", "authVault.clearClientID()", "case .logout, .revokeAndLogout:"]
                 ),
                 (
                     relativePath: "Apps/Spoonjoy/Shared/Native/SpoonjoyAppIntents.swift",
