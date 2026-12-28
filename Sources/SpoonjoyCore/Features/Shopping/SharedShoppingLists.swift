@@ -89,7 +89,9 @@ public struct SharedShoppingLists: Equatable, Sendable {
         }
         wereRead = households != nil
         let changes = queue.filter { $0.householdChange != nil }
-        waitingCount = changes.filter { $0.refusal == nil }.count
+        // A check or removal of something that wasn't added has nowhere to go: it leaves with the refusal.
+        let notAdded = Set(changes.filter { $0.makesThingHere && $0.refusal != nil }.map(\.dependencyKey))
+        waitingCount = changes.filter { $0.refusal == nil && !notAdded.contains($0.dependencyKey) }.count
         refusals = Self.refusals(in: changes)
     }
 
