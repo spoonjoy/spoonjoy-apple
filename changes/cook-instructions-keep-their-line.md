@@ -1,5 +1,5 @@
 ---
-testflight: In cook mode, scroll partway down a long step's instructions, then open or fold an iPhone Duo. You should still be at the line you were reading.
+testflight: In cook mode, scroll partway down a long step's instructions, then open an iPhone Duo, or shut it and tap Show step. You should be at the same line.
 platforms: [ios]
 order: 26
 ---
