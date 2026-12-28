@@ -906,6 +906,10 @@ struct CookModeView: View {
 #endif
     }
 
+    /// The step's words have one name in every layout: shut, a Duo scrolls them with the ingredients; open, on a page of
+    /// their own.
+    private static func instructionPlace(_ step: RecipeStep) -> String { "cook.instruction.\(step.id)" }
+
     /// The step's title in ink and the step itself in large serif, both set `canvas.scale` times larger on a big page.
     private func stepInstruction(_ step: RecipeStep, isCurrent: Bool, canvas: CookCanvas) -> some View {
         VStack(alignment: .leading, spacing: canvas.interpolate(10, 16)) {
@@ -915,6 +919,7 @@ struct CookModeView: View {
                 .foregroundStyle(KitchenTableTheme.ink)
                 .lineSpacing(4 * canvas.scale)
                 .fixedSize(horizontal: false, vertical: true)
+                .ouroKeepsLine(Self.instructionPlace(step))
                 .accessibilityIdentifier(isCurrent ? "cook.step.text" : "")
         }
     }
@@ -982,6 +987,7 @@ struct CookModeView: View {
                     .foregroundStyle(KitchenTableTheme.ink)
                     .lineSpacing(5)
                     .fixedSize(horizontal: false, vertical: true)
+                    .ouroKeepsLine(Self.instructionPlace(currentStep))
             }
             Group {
                 if let timer = viewModel.systemTimer, !dynamicTypeSize.isAccessibilitySize {
@@ -1743,6 +1749,7 @@ extension CookModeView {
                     .foregroundStyle(KitchenTableTheme.ink)
                     .lineSpacing(6 * canvas.scale)
                     .fixedSize(horizontal: false, vertical: true)
+                    .ouroKeepsLine(Self.instructionPlace(currentStep))
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.spreadStepSpace)).maxY } action: {
                         spreadStepTextBottom = $0
                     }
