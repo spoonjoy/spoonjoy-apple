@@ -9302,7 +9302,7 @@ actor FakeCookServer {
     }
 
     func waitUntilReadIsHeld() async {
-        while !readIsHeld {
+        while !readIsHeld, !Task.isCancelled {
             await Task.yield()
         }
     }
