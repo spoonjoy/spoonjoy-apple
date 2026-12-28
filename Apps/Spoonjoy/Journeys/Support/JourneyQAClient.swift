@@ -325,6 +325,13 @@ struct JourneyQAClient: Sendable {
         return try await cookingNowRecipeIDs(until: settled, attempts: attempts - 1)
     }
 
+    /// Changes a household as this account and returns QA's answer.
+    @discardableResult
+    func household(_ change: HouseholdChange) async throws -> HouseholdAnswer {
+        let builder = try change.request(clientMutationID: "journey-\(UUID().uuidString.lowercased())")
+        return try APIEnvelope<HouseholdAnswer>.decode(try await Self.send(builder, configuration: configuration)).data
+    }
+
     func shoppingList() async throws -> ShoppingListState {
         try await LiveShoppingSurfaceRepository(configuration: configuration).fetchShoppingList()
     }

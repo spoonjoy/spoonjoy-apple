@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B0ACE73F173DD44A4AD975E29A4E9C94"
+               BlueprintIdentifier = "549D29C377EB884C9CE58C7B4B4AABEF"
                BuildableName = "Spoonjoy iOS.app"
                BlueprintName = "Spoonjoy iOS"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -30,7 +30,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B0ACE73F173DD44A4AD975E29A4E9C94"
+            BlueprintIdentifier = "549D29C377EB884C9CE58C7B4B4AABEF"
             BuildableName = "Spoonjoy iOS.app"
             BlueprintName = "Spoonjoy iOS"
             ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -111,7 +111,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "E3D262E7A4D4D7EAF82107588BA0E2B6"
+               BlueprintIdentifier = "94737B10F66DB1AAB0E294C919B29F49"
                BuildableName = "SpoonjoyTwoPhonesJourneys.xctest"
                BlueprintName = "SpoonjoyTwoPhonesJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -143,7 +143,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B0ACE73F173DD44A4AD975E29A4E9C94"
+            BlueprintIdentifier = "549D29C377EB884C9CE58C7B4B4AABEF"
             BuildableName = "Spoonjoy iOS.app"
             BlueprintName = "Spoonjoy iOS"
             ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -160,7 +160,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B0ACE73F173DD44A4AD975E29A4E9C94"
+            BlueprintIdentifier = "549D29C377EB884C9CE58C7B4B4AABEF"
             BuildableName = "Spoonjoy iOS.app"
             BlueprintName = "Spoonjoy iOS"
             ReferencedContainer = "container:Spoonjoy.xcodeproj">

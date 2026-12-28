@@ -38,6 +38,7 @@ struct AddRecipeCopyTests {
         #expect(RecipeListAddNotice.added(recipeTitle: "Tomato Toast", outcome: .synced) == RecipeListAddNotice(message: "Added Tomato Toast to your list", isFailure: false))
         #expect(RecipeListAddNotice.added(recipeTitle: "Tomato Toast", outcome: .recovering).message == "Added Tomato Toast to your list")
         #expect(RecipeListAddNotice.added(recipeTitle: "Tomato Toast", outcome: .queuedForSync) == RecipeListAddNotice(message: "Tomato Toast will reach your list when you're back online", isFailure: false))
+        #expect(RecipeListAddNotice.added(recipeTitle: "Tomato Toast", outcome: .synced, besideSharedLists: true).message == "Added Tomato Toast to your own list")
         #expect(RecipeListAddNotice.failed(recipeTitle: "Tomato Toast") == RecipeListAddNotice(message: "Couldn't add Tomato Toast to your list. Try again.", isFailure: true))
     }
 }

@@ -9,7 +9,7 @@ import Testing
 @Suite("Household sync")
 struct HouseholdSyncTests {
     private static let createdAt = "2026-12-27T09:00:00.000Z"
-    private static let goneHousehold = "You're no longer in that household, so this wasn't added."
+    private static let goneHousehold = "You're no longer in that household."
     private static let configuration = APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_token")
 
     // MARK: Changes to queue
@@ -308,7 +308,7 @@ struct HouseholdSyncTests {
         let device = try await Device.reading(["eggs"])
         await device.server.removeLists(from: "home")
         try await device.queue(Self.add("cm_milk"), Self.check("cm_check", Self.local("cm_milk")), Self.check("cm_eggs", "item_eggs"))
-        #expect(try await device.drain().conflicts.map(\.message) == ["That list was deleted, so this wasn't added."])
+        #expect(try await device.drain().conflicts.map(\.message) == ["That list was deleted."])
         #expect(try await device.queued().first?.householdChange?.action == .add(text: "milk"))
         #expect(try await device.queued().map(\.clientMutationID) == ["cm_milk", "cm_check"])
         try await device.sync.refresh()
@@ -323,14 +323,14 @@ struct HouseholdSyncTests {
         #expect(try await device.queued().isEmpty)
     }
 
-    @Test("someone made view-only sees the list as it is, with the server's reason for each change it refused")
+    @Test("someone made view-only sees the list as it is, and why each change was refused")
     func madeViewOnly() async throws {
         let device = try await Device.reading(["eggs"])
         await device.server.setMyRole("viewer", in: "home")
         try await device.queue(Self.add("cm_milk"), Self.check("cm_eggs", "item_eggs"))
         #expect(try await device.items() == ["+eggs", "milk"])
         try await device.drain()
-        #expect(try await device.queued().map(\.refusal) == Array(repeating: "View-only members can't change shared lists.", count: 2))
+        #expect(try await device.queued().map(\.refusal) == ["You can only see this list now.", "View-only members can't change shared lists."])
         #expect(try await device.items() == ["eggs"])
 
         // Let in again, the next check replaces the refused one.
@@ -386,17 +386,16 @@ struct HouseholdSyncTests {
         #expect(await device.server.items(in: "home") == ["milk"])
     }
 
-    @Test("a refused check goes once its list is gone, with nothing left to say about it")
-    func refusedCheckOfAGoneList() async throws {
+    @Test("a refused check goes at the next read, whose list says all there is to say; what was added stays to say why it isn't there")
+    func refusedCheck() async throws {
         let device = try await Device.reading(["eggs"])
         await device.server.setMyRole("viewer", in: "home")
         try await device.queue(Self.add("cm_milk"), Self.check("cm_eggs", "item_eggs"))
         try await device.drain()
-        try await device.sync.refresh()
         #expect(try await device.queued().map(\.clientMutationID) == ["cm_milk", "cm_eggs"])
-        await device.server.removeMe(from: "home")
         try await device.sync.refresh()
         #expect(try await device.queued().map(\.clientMutationID) == ["cm_milk"])
+        #expect(try await device.items() == ["eggs"])
     }
 
     @Test("leaving drops the household and everything waiting for it, without a word")

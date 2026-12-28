@@ -40,6 +40,15 @@ enum JourneyID {
 
     /// "Add a recipe" on the Shopping List.
     static let shoppingCreateRecipe = "shopping.createRecipe"
+    /// A list a household shares: its field, an item (the label is its text and who added it), the line a view-only member
+    /// sees in place of the field, and the page of a list that is gone.
+    static let sharedListField = "shopping.shared.field"
+    static let sharedListItem = "shopping.shared.item"
+    static let sharedListViewOnly = "shopping.shared.viewOnly"
+    static let sharedListGone = "shopping.shared.gone"
+    static let sharedListShowOwn = "shopping.shared.showOwn"
+    /// A list in the title's menu.
+    static func shoppingChoice(_ listID: String) -> String { "shopping.choose.\(listID)" }
 
     /// The persistent Add a recipe button: the Kitchen and Recipes toolbars and the wide layout's toolbar.
     static let addRecipe = "kitchen.addRecipe"

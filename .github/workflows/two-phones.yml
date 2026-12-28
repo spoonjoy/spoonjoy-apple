@@ -2,7 +2,7 @@ name: Two phones
 
 # Two people, two iPhone simulators, one recipe: the chef's phone and the cook's phone run at once against QA. The cook
 # opens the chef's recipe, logs that they cooked it, and the chef has to find that cook on their own phone
-# (Apps/Spoonjoy/Journeys/TwoPhones). A journey on one phone can't see that a change never reaches the other person.
+# (Apps/Spoonjoy/Journeys/TwoPhones). Then the two share a shopping list. A journey on one phone can't see that a change never reaches the other person.
 #
 # Ouro UI for Apple's scripts/two-phones.py boots both simulators, builds, runs both tests and judges them. This job calls
 # the script itself rather than ouro-ui-apple's reusable two-phones.yml, because QA's accounts must have their passwords
@@ -62,7 +62,7 @@ jobs:
     concurrency:
       group: spoonjoy-macos-lane-c3
       queue: max
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -95,6 +95,21 @@ jobs:
             --build-argument=-only-testing:SpoonjoyTwoPhonesJourneys \
             --build-argument=ARCHS=arm64 --build-argument=CODE_SIGNING_ALLOWED=NO \
             --limit 1200 --out "$RUNNER_TEMP/two-phones" --derived-data "$RUNNER_TEMP/two-phones-build"
+      - name: Shop from a shared list on both phones
+        # After a failed walk too: the two say different things.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/two-phones-secrets/accounts.json"
+          export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
+          python3 -I .build/checkouts/ouro-ui-apple/scripts/two-phones.py run --project Spoonjoy.xcodeproj --scheme "Spoonjoy iOS" \
+            --configuration BootstrapDebug --min-ios 27.2 \
+            --a SpoonjoyTwoPhonesJourneys/SharedListTwoPhonesJourney/testOwnerSharesAListJourney \
+            --b SpoonjoyTwoPhonesJourneys/SharedListTwoPhonesJourney/testGuestShopsFromTheListJourney \
+            --build-argument=-only-testing:SpoonjoyTwoPhonesJourneys \
+            --build-argument=ARCHS=arm64 --build-argument=CODE_SIGNING_ALLOWED=NO \
+            --limit 1200 --out "$RUNNER_TEMP/shared-list" --derived-data "$RUNNER_TEMP/two-phones-build"
       - name: Print app crash reports
         if: ${{ failure() }}
         run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
@@ -112,7 +127,13 @@ jobs:
             "$RUNNER_TEMP/two-phones/B.log" \
             "$RUNNER_TEMP/two-phones/phones" \
             "$RUNNER_TEMP/two-phones/A.xcresult" \
-            "$RUNNER_TEMP/two-phones/B.xcresult"
+            "$RUNNER_TEMP/two-phones/B.xcresult" \
+            "$RUNNER_TEMP/shared-list/build.log" \
+            "$RUNNER_TEMP/shared-list/A.log" \
+            "$RUNNER_TEMP/shared-list/B.log" \
+            "$RUNNER_TEMP/shared-list/phones" \
+            "$RUNNER_TEMP/shared-list/A.xcresult" \
+            "$RUNNER_TEMP/shared-list/B.xcresult"
       - name: Remove credentials
         if: ${{ always() }}
         run: rm -rf "$RUNNER_TEMP/two-phones-secrets"
@@ -129,6 +150,12 @@ jobs:
             ${{ runner.temp }}/two-phones/phones
             ${{ runner.temp }}/two-phones/A.xcresult
             ${{ runner.temp }}/two-phones/B.xcresult
+            ${{ runner.temp }}/shared-list/build.log
+            ${{ runner.temp }}/shared-list/A.log
+            ${{ runner.temp }}/shared-list/B.log
+            ${{ runner.temp }}/shared-list/phones
+            ${{ runner.temp }}/shared-list/A.xcresult
+            ${{ runner.temp }}/shared-list/B.xcresult
           if-no-files-found: warn
           retention-days: 30
 

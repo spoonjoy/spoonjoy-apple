@@ -67,6 +67,9 @@ struct PlatformNavigationView: View {
     @State private var isPickingShoppingRecipe = false
     /// The recipe picked there, until the list adds it.
     @State private var pickedShoppingRecipe: Recipe?
+    /// The shared list Shopping showed last (`SharedShoppingList.ID`), or empty for the cook's own.
+    static let chosenSharedListKey = "shopping.sharedList"
+    @AppStorage(PlatformNavigationView.chosenSharedListKey) private var chosenSharedListName = ""
 #if os(iOS)
     @State private var shellWindowSize: CGSize = .zero
     @State private var shellHingeDivision: SpreadDivision?
@@ -90,6 +93,7 @@ struct PlatformNavigationView: View {
     private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
     private let performShoppingMutationHandler: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
+    private let refreshHouseholds: @MainActor @Sendable () async throws -> Void
     private let shoppingMutationFeedback: ShoppingMutationFeedback?
     private let retryShoppingMutationRecovery: @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome
     private let performSettingsSessionOperation: @MainActor @Sendable (SettingsSessionOperation) async throws -> Void
@@ -136,6 +140,7 @@ struct PlatformNavigationView: View {
         executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
         performShoppingMutation: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
+        refreshHouseholds: @escaping @MainActor @Sendable () async throws -> Void = {},
         shoppingMutationFeedback: ShoppingMutationFeedback?,
         retryShoppingMutationRecovery: @escaping @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome,
         performSettingsSessionOperation: @escaping @MainActor @Sendable (SettingsSessionOperation) async throws -> Void,
@@ -181,6 +186,7 @@ struct PlatformNavigationView: View {
         self.executeSettingsActionRequest = executeSettingsActionRequest
         self.executeCaptureImportRequest = executeCaptureImportRequest
         self.performShoppingMutationHandler = performShoppingMutation
+        self.refreshHouseholds = refreshHouseholds
         self.shoppingMutationFeedback = shoppingMutationFeedback
         self.retryShoppingMutationRecovery = retryShoppingMutationRecovery
         self.performSettingsSessionOperation = performSettingsSessionOperation
@@ -221,6 +227,7 @@ struct PlatformNavigationView: View {
             }
         }
         .ouroKeepsState()
+        .environment(\.sharedShoppingRefusals, sharedShoppingRefusals)
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
         }
@@ -764,7 +771,8 @@ struct PlatformNavigationView: View {
             // the list scrolls. The kitchen sets its own "My Kitchen" header, so the bar's title stays out of the way.
             // At the accessibility sizes a large title can't fit ("Cookbo…"), so every root's bar goes quiet and the
             // page's own heading, which wraps between words, carries the title.
-            .navigationBarTitleDisplayMode(tab == .kitchen || dynamicTypeSize.isAccessibilitySize ? .inline : .large)
+            // With shared lists, Shopping's title is where you choose a list, which only an inline title can offer.
+            .navigationBarTitleDisplayMode(tab == .kitchen || dynamicTypeSize.isAccessibilitySize || (tab == .shopping && !sharedShoppingLists.all.isEmpty) ? .inline : .large)
             .toolbar(removing: tab != .kitchen && dynamicTypeSize.isAccessibilitySize ? .title : nil)
 #endif
         switch tab {
@@ -787,7 +795,26 @@ struct PlatformNavigationView: View {
                 }
             }
 #endif
-        case .cookbooks, .shopping, .search:
+        case .shopping:
+#if os(iOS)
+            if sharedShoppingLists.all.isEmpty, chosenSharedList == nil {
+                root
+            } else {
+                root
+                    .toolbarTitleMenu { shoppingListChoices }
+                    .toolbar {
+                        // The bar has no title at the accessibility sizes, so the lists get a button of their own.
+                        if dynamicTypeSize.isAccessibilitySize {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Menu("Shopping lists", systemImage: "list.bullet") { shoppingListChoices }
+                            }
+                        }
+                    }
+            }
+#else
+            root
+#endif
+        case .cookbooks, .search:
             root
         }
     }
@@ -1239,7 +1266,7 @@ struct PlatformNavigationView: View {
         case .cookbooks:
             "Cookbooks"
         case .shopping:
-            "Shopping List"
+            shoppingPageTitle
         case .search:
             "Search"
         }
@@ -1383,6 +1410,22 @@ struct PlatformNavigationView: View {
                     .buttonStyle(.plain)
                 }
                 sidebarLink(section: .shoppingList, title: "Shopping List", systemImage: "checklist")
+                ForEach(sharedShoppingLists.all) { list in
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(list.name)
+                                .lineLimit(1)
+                            Text(list.householdName)
+                                .font(KitchenTableTheme.uiLabel)
+                                .foregroundStyle(KitchenTableTheme.ink2)
+                        }
+                    } icon: {
+                        Image(systemName: "person.2")
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("sidebar.sharedList")
+                    .tag(LibrarySidebarDestination.sharedList(id: list.id))
+                }
                 sidebarLink(section: .search, title: "Kitchen Search", systemImage: "magnifyingglass")
             }
             Section("More") {
@@ -1635,6 +1678,8 @@ struct PlatformNavigationView: View {
                 },
                 openRoute: openRoute
             )
+        case .shoppingList where sharedShoppingPage != .own:
+            sharedShoppingPageView
         case .shoppingList:
             ShoppingWithRecipeSources(
                 sources: ShoppingRecipeSources.sources(
@@ -1768,13 +1813,20 @@ struct PlatformNavigationView: View {
                 LibrarySidebar.selection(
                     route: splitDetail.sidebarRoute,
                     sidebarSection: splitDetail.sidebarRoute.section ?? navigation.sidebarSelection,
-                    cookbookEntries: sidebarCookbookEntries
+                    cookbookEntries: sidebarCookbookEntries,
+                    sharedList: sharedShoppingPage.list?.id
                 )
             },
             set: { destination in
                 switch destination {
                 case .section(let section):
+                    if section == .shoppingList {
+                        chosenSharedList = nil
+                    }
                     navigateToSidebar(section)
+                case .sharedList(let id):
+                    chosenSharedList = id
+                    navigateToSidebar(.shoppingList)
                 case .cookbook(let id):
                     isSearchFieldFocused = false
                     // A book chosen in the sidebar is a sidebar destination like the sections, so it is the root.
@@ -1849,7 +1901,7 @@ struct PlatformNavigationView: View {
         case .profileGraph(_, let direction, _):
             direction == .fellowChefs ? "Fellow Chefs" : "Kitchen Visitors"
         case .shoppingList:
-            "Shopping List"
+            shoppingPageTitle
         case .search:
             "Kitchen Search"
         case .capture:
@@ -2042,6 +2094,67 @@ struct PlatformNavigationView: View {
     private func openCookbook(_ id: String) {
         isSearchFieldFocused = false
         updateShell { $0.openCookbook(id) }
+    }
+
+    private var sharedShoppingLists: SharedShoppingLists {
+        SharedShoppingLists(households: contentState.households, queue: contentState.queuedMutations)
+    }
+
+    private var sharedShoppingPage: SharedShoppingLists.Page {
+        sharedShoppingLists.page(showing: chosenSharedList)
+    }
+
+    /// The list Shopping shows, by name.
+    private var shoppingPageTitle: String {
+        switch sharedShoppingPage {
+        case .own: "Shopping List"
+        case .shared(let list): list.name
+        case .gone: "Shopping"
+        }
+    }
+
+    private var chosenSharedList: SharedShoppingList.ID? {
+        get { SharedShoppingList.ID(rawValue: chosenSharedListName) }
+        nonmutating set { chosenSharedListName = newValue?.rawValue ?? "" }
+    }
+
+    private var shoppingListChoices: some View {
+        ShoppingListChoices(
+            lists: sharedShoppingLists.all,
+            chosen: Binding(get: { chosenSharedList }, set: { chosenSharedList = $0 })
+        )
+    }
+
+    private var sharedShoppingRefusals: SharedShoppingRefusalList {
+        SharedShoppingRefusalList(all: sharedShoppingLists.refusals) { refusal in
+            Task {
+                for id in refusal.clientMutationIDs {
+                    try? await discardQueuedMutation(id)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var sharedShoppingPageView: some View {
+        if let list = sharedShoppingPage.list {
+            SharedShoppingListView(
+                list: list,
+                cookName: currentChefSummary?.username,
+                waitingCount: sharedShoppingLists.waitingCount,
+                hasRecipes: !contentState.recipes.isEmpty,
+                isOnScreen: navigation.route == .shoppingList,
+                pickedRecipe: $pickedShoppingRecipe,
+                actions: SharedShoppingListActions(
+                    queue: { _ = try await queueMutations($0, true) },
+                    refresh: refreshHouseholds,
+                    pickRecipe: { isPickingShoppingRecipe = true }
+                )
+            )
+            // Each list keeps its own draft and question.
+            .id(list.id)
+        } else {
+            SharedShoppingListGoneView { chosenSharedList = nil }
+        }
     }
 
     private var shoppingViewModel: ShoppingSurfaceViewModel {
@@ -2599,7 +2712,7 @@ struct PlatformNavigationView: View {
             do {
                 let plan = try shoppingViewModel.plan(action)
                 let outcome = try await performShoppingAction(plan)
-                notice = .added(recipeTitle: recipe.title, outcome: outcome)
+                notice = .added(recipeTitle: recipe.title, outcome: outcome, besideSharedLists: !sharedShoppingLists.all.isEmpty)
             } catch {
                 notice = .failed(recipeTitle: recipe.title)
             }

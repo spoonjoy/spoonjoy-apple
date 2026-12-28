@@ -5,9 +5,16 @@ extension NativeQueuedMutation {
     static let localHouseholdItemPrefix = "household_item_local_"
 
     /// Puts an item on a shared list. Space around it is taken off just as the server does, so its copy there reads the same.
-    public static func householdAddItem(_ text: String, to listID: String, in householdID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
-        householdChange(.householdAddItem, listID, householdID, ["text": .string(text.trimmingCharacters(in: UnitConversion.javaScriptWhitespace))], clientMutationID, createdAt)
+    /// `listName` stays with it, to say where it wasn't added once the list is gone.
+    public static func householdAddItem(
+        _ text: String, to listID: String, named listName: String? = nil, in householdID: String, clientMutationID: String, createdAt: String
+    ) -> NativeQueuedMutation {
+        var values: [String: JSONValue] = ["text": .string(text.trimmingCharacters(in: UnitConversion.javaScriptWhitespace))]
+        values["householdListName"] = listName.map(JSONValue.string)
+        return householdChange(.householdAddItem, listID, householdID, values, clientMutationID, createdAt)
     }
+
+    var householdListName: String? { stringValue("householdListName") }
 
     /// Checks an item on or off. The last one sent is how it stays, whoever sent it.
     public static func householdCheckItem(id: String, _ checked: Bool, on listID: String, in householdID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
@@ -84,13 +91,15 @@ extension NativeQueuedMutation {
             return nil
         }
         switch (apiError.code, apiError.details["resource"]) {
+        case ("not_allowed", _) where makesThingHere:
+            return .refused(message: "You can only see this list now.")
         case ("not_allowed", _), ("validation_error", _):
             return .refused(message: message)
         // What the cook typed is nowhere else, so it is kept until they have seen why.
         case ("not_found", .string("household")) where makesThingHere:
-            return .refused(message: "You're no longer in that household, so this wasn't added.")
+            return .refused(message: "You're no longer in that household.")
         case ("not_found", .string("household_list")) where makesThingHere:
-            return .refused(message: "That list was deleted, so this wasn't added.")
+            return .refused(message: "That list was deleted.")
         case ("not_found", .string("household")), ("not_found", .string("household_list")), ("not_found", .string("household_list_item")):
             // It is gone, so there is nothing left to change. A server without households also answers not_found, but
             // doesn't say what it didn't find.
