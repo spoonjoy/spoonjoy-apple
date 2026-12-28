@@ -482,11 +482,18 @@ struct ChangesBeforeFirstSyncTests {
         await cookServer.holdNextRead()
         phone.app.cookModeOpened(recipeID: "soup")
         await cookServer.waitUntilReadIsHeld()
-        try await phone.changeHands(to: "chef_bo").value
+        // Signing out ends with a sync. If Bo is in by then, it opens Bo's kitchen and then waits for the held read.
+        let signingOut = try await phone.changeHands(to: "chef_bo")
         async let kitchen: Void = phone.app.bootstrap()
-        try await Waiting.wait(for: "the next person's kitchen") { phone.content.trustedAccountID == "chef_bo" }
+        do {
+            try await Waiting.wait(for: "the next person's kitchen") { phone.content.trustedAccountID == "chef_bo" }
+        } catch {
+            await cookServer.releaseRead()
+            throw error
+        }
         await cookServer.releaseRead()
         await kitchen
+        try await signingOut.value
         await phone.app.waitForSync()
         #expect(phone.content.trustedAccountID == "chef_bo")
         #expect(phone.content.cookProgressByRecipeID["soup"]?.activeStepIndex == 0)
