@@ -114,13 +114,12 @@ public enum NativeIntentWriteSync {
     public static func drain(
         clientMutationIDs: [String],
         timeout: Duration = defaultTimeout,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         sync: @escaping @Sendable () async throws -> NativeSyncReport
     ) async -> NativeIntentSyncOutcome {
         guard !clientMutationIDs.isEmpty else {
             return .pending
         }
-        return await finishing(within: timeout, sleep: sleep) {
+        return await finishing(within: timeout) {
             (try? await sync()).map { outcome(clientMutationIDs: clientMutationIDs, report: $0) }
         } ?? .pending
     }
@@ -129,13 +128,14 @@ public enum NativeIntentWriteSync {
     @discardableResult
     static func finishing<Value: Sendable>(
         within timeout: Duration,
-        sleep: @escaping @Sendable (Duration) async throws -> Void,
         _ work: @escaping @Sendable () async -> Value?
     ) async -> Value? {
         await withTaskGroup(of: Value?.self) { group in
             group.addTask(operation: work)
             group.addTask {
-                try? await sleep(timeout)
+                // Sleeps directly: awaiting `drain`'s defaulted sleep closure here aborted the test process on Xcode 26.6
+                // ("freed pointer was not the last allocation"), as one did in `RefreshCoordinator`.
+                try? await Task.sleep(for: timeout)
                 return nil
             }
             let first = await group.next()
