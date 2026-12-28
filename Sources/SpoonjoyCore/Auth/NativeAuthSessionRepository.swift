@@ -429,7 +429,7 @@ public actor NativeAuthSessionRepository {
             throw TokenRefreshError.missingSession
         }
         let boundSession = try session.bindingAccountID(accountID)
-        guard try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
+        guard isChosenServer(), try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
             throw TokenRefreshError.missingSession
         }
         return boundSession
