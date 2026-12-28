@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		00A681D9568489DA7390442EFE385D81 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24204825F5815D295CB2FF1ED4110764 /* JourneyQA.swift */; };
 		00C3B7FEB2C728FA5AE5FBE9D8BF0FCA /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C18956F66B2A214D7F95B6E714586A /* JourneySelfHostedServer.swift */; };
+		00E6D1D7E7DC3935D7151FD6E12260FC /* SharedListTwoPhonesJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7115A2683AA604A3B434356DF1F04EC /* SharedListTwoPhonesJourney.swift */; };
 		018299916548CBBBAFA87381B0AE689C /* CookbooksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D28EDCBACA103308F17B011DFBF3F825 /* CookbooksView.swift */; };
 		023E220C4BDAACEA00368055115705B7 /* KitchenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1508981F11F7DC5C95A3AC0BAAD183C /* KitchenView.swift */; };
 		02888A39E375163EF93704BAC96291E2 /* MealPlanSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB80067A766BC3A8B3F4FD5DBB66EF7 /* MealPlanSheets.swift */; };
@@ -91,6 +92,7 @@
 		312EA21E24A565B53B783121185DA1A5 /* JourneyCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2546DC5DFA85C41E64A1039EBCBF356 /* JourneyCopy.swift */; };
 		3130D79293C890E94871E1DFBBD926B4 /* KitchenTypeRole.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2F5585B41BCD336BFC5FAC1713CB71C /* KitchenTypeRole.swift */; };
 		319BDAD391A92ED55B6FA9782A7F225B /* ServerPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E0FC3C12E4E7850C7C037C05CD614A /* ServerPickerSheet.swift */; };
+		32451F7EA11EC33E74B7318ECD0AB7D4 /* SharedShoppingListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05B4155A9B7619C64F1ED21EA3F7E28A /* SharedShoppingListView.swift */; };
 		326E7A3F39719D179A61D02B08E4EE7D /* JourneyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDA6C42B14E5685D97B43CCC31E7D888 /* JourneyApp.swift */; };
 		32FEC68FA1D2B6F7137A58333A865B7F /* JourneyAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF600618A60D89FE1327B185D2F33CD4 /* JourneyAccounts.swift */; };
 		33CA2FB4CD0C146D2298AE547FCD5E8D /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDF80463202AE3CD74754B33DD37FBE8 /* SearchView.swift */; };
@@ -322,6 +324,7 @@
 		C78AD71A1FF38C3CC4BCDB65A5803DDE /* CookTimerLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DEE417A9AF2EAC044FF2C236AF10221 /* CookTimerLiveActivityController.swift */; };
 		C7CD8E3AC50C7282BC04F0F7D1B6DC60 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE184220FE1096AF1FF660767C056168 /* ParityCapture.swift */; };
 		C8A6A8462094236CDF89B396A9BC5175 /* MealPlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40B0DB167F4E9C664FF8870D10DDA351 /* MealPlanView.swift */; };
+		C9F251DDE98284467F8FA5BE7E1C4047 /* SharedShoppingListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05B4155A9B7619C64F1ED21EA3F7E28A /* SharedShoppingListView.swift */; };
 		CA8376A6ECBAED73E57950937C9371AE /* SpoonjoySpotlightIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 662C1A338E99C763D56C555A553A6177 /* SpoonjoySpotlightIndexer.swift */; };
 		CAA669D1C48EFC758B61B17BF74A4259 /* RecipesJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C00054F9F686A3C17BCABEC6B9942CC /* RecipesJourney.swift */; };
 		CB2282B0933CD95C3B26F4B84D1E7782 /* JourneyRecipes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F5D36313110E9763AD53AADA271540 /* JourneyRecipes.swift */; };
@@ -501,6 +504,7 @@
 		02659822D52B0AB494E9F7500C3592F0 /* SpoonjoyAppTokenVault.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyAppTokenVault.swift; sourceTree = "<group>"; };
 		02F0D5EC4EF98A6A07F4A0F67B99B879 /* SpoonjoyRemindersStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyRemindersStore.swift; sourceTree = "<group>"; };
 		037C4727730A6E1E551F200D9AC5ACD5 /* NotificationAPNsDeviceBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationAPNsDeviceBridge.swift; sourceTree = "<group>"; };
+		05B4155A9B7619C64F1ED21EA3F7E28A /* SharedShoppingListView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedShoppingListView.swift; sourceTree = "<group>"; };
 		06954C76407402182F213926ADB7F2C3 /* SpoonDock.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonDock.swift; sourceTree = "<group>"; };
 		080CFEAE1DABD7948BA8560D63CEDF4A /* SpoonjoyAppIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyAppIntents.swift; sourceTree = "<group>"; };
 		0D544CBB59355CBBC6111ECA9FEFA9A4 /* AccountDeletionSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountDeletionSheet.swift; sourceTree = "<group>"; };
@@ -621,6 +625,7 @@
 		B3D49398BB1EDB7A06A5352C43FD3ACE /* SpoonjoyCookTimerActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookTimerActivity.swift; sourceTree = "<group>"; };
 		B4970B140A70F81AF77FA559A2FB18C6 /* Skills.skillsbundle */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder; path = Skills.skillsbundle; sourceTree = "<group>"; };
 		B5807E269F3B4B3F7DD791BF21D5E6FD /* FeelUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeelUITests.swift; sourceTree = "<group>"; };
+		B7115A2683AA604A3B434356DF1F04EC /* SharedListTwoPhonesJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedListTwoPhonesJourney.swift; sourceTree = "<group>"; };
 		B7F276B8E674B836D19EAB9DE2931B3F /* SpoonjoyCookStepEntity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookStepEntity.swift; sourceTree = "<group>"; };
 		B93B1E402706F3BB261AD816A40551C9 /* Spoonjoy.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Spoonjoy.entitlements; sourceTree = "<group>"; };
 		2D271C19AFC5B81196CFFE8D17EB178D /* AppLeavingForegroundWork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppLeavingForegroundWork.swift; sourceTree = "<group>"; };
@@ -980,6 +985,7 @@
 				36E962B70CF55C8457C1680621503925 /* RecipesView.swift */,
 				EDF80463202AE3CD74754B33DD37FBE8 /* SearchView.swift */,
 				E7A792F71B2400BA5D9DC2A1C233B258 /* SettingsView.swift */,
+				05B4155A9B7619C64F1ED21EA3F7E28A /* SharedShoppingListView.swift */,
 				4ABB693B0A8A99E2B77F8400E79C2B3B /* ShoppingListView.swift */,
 				6A79FDAE4AAE7E3F385D4D32556F9936 /* ShoppingRecipeSourcesPane.swift */,
 				01D321B3B20BAA536D3FAE376EEFA829 /* SpoonCookLogView.swift */,
@@ -1044,6 +1050,7 @@
 		5D206E4D76585FB5E145636AF2C7D1A3 /* TwoPhones */ = {
 			isa = PBXGroup;
 			children = (
+				B7115A2683AA604A3B434356DF1F04EC /* SharedListTwoPhonesJourney.swift */,
 				22D897FA019605F1CE7E871178AD76FF /* TwoPhonesJourney.swift */,
 			);
 			name = TwoPhones;
@@ -1853,6 +1860,7 @@
 				AADA2D8F9B335AC79EC4A99F9AF4667A /* ServerPickerSheet.swift in Sources */,
 				0C193A5C9BC9C314E295FBB65C6E2316 /* SettingsView.swift in Sources */,
 				3D1CCDB1F5D4D5D7597D953A7042032B /* ShareActions.swift in Sources */,
+				C9F251DDE98284467F8FA5BE7E1C4047 /* SharedShoppingListView.swift in Sources */,
 				928FE7872DB3E50F5FA936EFF0C722DD /* ShoppingListView.swift in Sources */,
 				815E79F2CB0951029BB2631128AF6D05 /* ShoppingRecipeSourcesPane.swift in Sources */,
 				10E78F511A4B2F09305D86063387B392 /* SignedOutSetupView.swift in Sources */,
@@ -1904,6 +1912,7 @@
 				4CE0A310E972F0A88EC8DD4BADF150E5 /* JourneyWindows.swift in Sources */,
 				51F4F775AF102ED5CCB199AE4B0837E8 /* LayoutAuditCollector.swift in Sources */,
 				D9225E1DFE2F6FA33396F94C19D9CFAB /* ParityCapture.swift in Sources */,
+				00E6D1D7E7DC3935D7151FD6E12260FC /* SharedListTwoPhonesJourney.swift in Sources */,
 				B7991AC1DD7438576EAFFC63CA7F95C6 /* TwoPhonesJourney.swift in Sources */,
 				9BDD4B56E1C72B5EF13EB992B2FC6798 /* VerifyAfterRelaunch.swift in Sources */,
 			);
@@ -2102,6 +2111,7 @@
 				319BDAD391A92ED55B6FA9782A7F225B /* ServerPickerSheet.swift in Sources */,
 				E7532FC38E988156D483D30989E0347B /* SettingsView.swift in Sources */,
 				535385A75881031CD7C076F891FAE8C3 /* ShareActions.swift in Sources */,
+				32451F7EA11EC33E74B7318ECD0AB7D4 /* SharedShoppingListView.swift in Sources */,
 				BDA36CEDB27291AF52B7B3741E88FFB0 /* ShoppingListView.swift in Sources */,
 				67ED8726622F445650E63FB8B2EC2F2E /* ShoppingRecipeSourcesPane.swift in Sources */,
 				2012519F669CB1881C005A0879C70672 /* SignedOutSetupView.swift in Sources */,
