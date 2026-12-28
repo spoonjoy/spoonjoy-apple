@@ -130,6 +130,7 @@ jobs:
           ruby scripts/test/release_train_builds_test.rb
           ruby scripts/test/next_app_version_test.rb
           ruby scripts/test/testflight_builds_test.rb
+          ruby scripts/test/open_mac_app_before_upload_test.rb
           ruby scripts/test/app_store_candidate_test.rb
           ruby scripts/test/app_store_workflow_test.rb
           ruby scripts/test/verify_testflight_release_candidate_test.rb
