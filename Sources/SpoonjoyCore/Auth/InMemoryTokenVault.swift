@@ -31,6 +31,14 @@ public actor InMemoryTokenVault: TokenVault {
         self.session = session
     }
 
+    public func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        guard self.session?.refreshToken == refreshToken else {
+            return false
+        }
+        self.session = session
+        return true
+    }
+
     public func clearSession() async throws {
         session = nil
     }
