@@ -17,6 +17,9 @@ import UIKit
 struct SpoonjoyRootView: View {
     @State private var navigation = AppNavigationState()
     @State private var search = SearchState()
+    /// The shared list this window's Shopping shows, or nil for the cook's own. A new window starts on the one chosen last.
+    @State private var chosenSharedList = UserDefaults.standard.string(forKey: Self.chosenSharedListKey).flatMap(SharedShoppingList.ID.init(rawValue:))
+    private static let chosenSharedListKey = "shopping.sharedList"
     @State private var hasAppliedRestoredRoute = false
     @State private var showsReauthSheet = false
     @StateObject private var liveStore: NativeLiveAppStore
@@ -197,7 +200,8 @@ struct SpoonjoyRootView: View {
                 CookModeSessionCenter.shared.setOwner(here.timerOwner)
                 // The next person to sign in here starts on their own shopping list.
                 if here.isGuest {
-                    UserDefaults.standard.removeObject(forKey: PlatformNavigationView.chosenSharedListKey)
+                    chosenSharedList = nil
+                    UserDefaults.standard.removeObject(forKey: Self.chosenSharedListKey)
                 }
                 guest.follow(
                     liveStore.bootstrapState,
@@ -205,6 +209,9 @@ struct SpoonjoyRootView: View {
                     cancelAlarm: CookModeSessionCenter.alarms.cancel
                 )
                 followAccountOnGuestPages()
+            }
+            .onChange(of: chosenSharedList) { _, chosen in
+                UserDefaults.standard.set(chosen?.rawValue, forKey: Self.chosenSharedListKey)
             }
             .onChange(of: guestPages) { old, pages in
                 guard liveStore.bootstrapState.isGuest, pages.route != old.route else {
@@ -634,6 +641,7 @@ struct SpoonjoyRootView: View {
         return PlatformNavigationView(
             navigation: $navigation,
             search: $search,
+            chosenSharedList: $chosenSharedList,
             contentState: visibleContentState,
             offlineIndicatorState: Self.screenshotAugmentedOfflineIndicatorState(
                 visibleContentState,
@@ -1004,7 +1012,7 @@ struct SpoonjoyRootView: View {
     private func openedFromOutside(_ route: AppRoute) {
         // Links and Spotlight know only the cook's own shopping list.
         if route == .shoppingList {
-            UserDefaults.standard.removeObject(forKey: PlatformNavigationView.chosenSharedListKey)
+            chosenSharedList = nil
         }
         hasAppliedRestoredRoute = true
         if liveStore.bootstrapState.isGuest {
