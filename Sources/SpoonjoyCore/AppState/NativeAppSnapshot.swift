@@ -616,7 +616,7 @@ public struct NativeAppStateStore {
     /// Forgets the work of `owners` in `environment`, and puts `signedOut` in use. A file that can't be read may be theirs,
     /// so it is replaced.
     func forget(_ owners: Set<String>, in environment: NativeCacheEnvironment, leaving signedOut: NativeAppSnapshot) throws {
-        let isTheirs = { (snapshot: NativeAppSnapshot) in snapshot.environment == environment && snapshot.accountID.map(owners.contains) ?? false }
+        let isTheirs = { (snapshot: NativeAppSnapshot) in snapshot.environment == environment && snapshot.accountID.map(owners.contains) == true }
         var file = (try? store.load())?.value ?? NativeAppStateFile(current: signedOut)
         file.setAside.removeAll(where: isTheirs)
         if isTheirs(file.current) {
