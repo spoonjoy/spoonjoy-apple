@@ -235,6 +235,8 @@ Dir.mktmpdir("spoonjoy-generator-contract") do |dir|
   %w[SpoonjoyShoppingUITests SpoonjoyJourneys SpoonjoyWideJourneys SpoonjoyDuoJourneys SpoonjoyParityJourneys SpoonjoySelfHostedJourneys SpoonjoyTwoPhonesJourneys SpoonjoyWindowJourneys].each do |test_target|
     fail_check("Spoonjoy iOS scheme TestAction does not run #{test_target}") unless test_action.include?("BlueprintName = \"#{test_target}\"")
   end
+  mac_test_action = scheme_dir.join("Spoonjoy macOS.xcscheme").read[%r{<TestAction\b.*?</TestAction>}m].to_s
+  fail_check("Spoonjoy macOS scheme TestAction does not run SpoonjoyMacJourneys") unless mac_test_action.include?('BlueprintName = "SpoonjoyMacJourneys"')
 
   {
 	    ["app.spoonjoy", "iphoneos"] => {

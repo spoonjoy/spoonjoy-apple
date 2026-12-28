@@ -11,6 +11,8 @@ struct JourneyHouseRulesTests {
         // A journey folder with a target of its own keeps its helpers in its own Support folder (Siri/Support), so
         // that only its target links what they import.
         #expect(JourneyHouseRules.kind(forRelativePath: "Siri/Support/JourneyIntents.swift") == .support)
+        #expect(JourneyHouseRules.kind(forRelativePath: "Mac/Support/MacJourneyApp.swift") == .support)
+        #expect(JourneyHouseRules.kind(forRelativePath: "Mac/MacWindowsJourney.swift") == .journey)
         #expect(JourneyHouseRules.kind(forRelativePath: "Siri/SiriJourney.swift") == .journey)
         #expect(JourneyHouseRules.kind(forRelativePath: "SupportJourney.swift") == .journey)
         // Only the Siri target's own Support folder counts; any other nested Support folder stays under the journey rules.
@@ -328,7 +330,7 @@ struct JourneyHouseRulesTests {
         ])
         #expect(found.first?.message == "`&&` after a test command stops its failure from failing the step")
         #expect(found.dropFirst(1).first?.message == "a shell loop re-runs `xcodebuild`; flaky is failing")
-        #expect(found.dropFirst(5).first?.message == "`-only-testing:SpoonjoyJourneys/SignInJourney` runs part of a target; select SpoonjoyJourneys, SpoonjoyShoppingUITests, SpoonjoyDuoJourneys, SpoonjoyParityJourneys, SpoonjoySiriJourneys, SpoonjoySelfHostedJourneys, SpoonjoyTwoPhonesJourneys or SpoonjoyWindowJourneys whole")
+        #expect(found.dropFirst(5).first?.message == "`-only-testing:SpoonjoyJourneys/SignInJourney` runs part of a target; select SpoonjoyJourneys, SpoonjoyShoppingUITests, SpoonjoyDuoJourneys, SpoonjoyParityJourneys, SpoonjoySiriJourneys, SpoonjoySelfHostedJourneys, SpoonjoyTwoPhonesJourneys, SpoonjoyWindowJourneys or SpoonjoyMacJourneys whole")
         #expect(found.dropFirst(9).first?.message == "a shell loop re-runs `scripts/run-journeys.sh`; flaky is failing")
     }
 

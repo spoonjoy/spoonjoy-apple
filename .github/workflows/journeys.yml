@@ -12,7 +12,7 @@ on:
       only:
         description: Only this job, so a check of it takes one macOS runner instead of the whole set
         type: choice
-        options: [all, live, duo, siri, parity, shopping]
+        options: [all, live, duo, siri, parity, shopping, mac]
         default: all
 
 permissions:
@@ -844,5 +844,82 @@ jobs:
             ${{ runner.temp }}/shopping/SpoonjoyShoppingUITests-retry.xcresult
             ${{ runner.temp }}/shopping/test-retry.log
             ${{ runner.temp }}/shopping/build.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  mac-journey:
+    name: Mac journey
+    if: ${{ !inputs.ax5 && contains('all mac', inputs.only || 'all') }}
+    # SpoonjoyMacJourneys drives the Mac app on the runner itself: two windows of one account, signed out from one of
+    # them. It signs ad hoc, because macOS runs no unsigned test runner.
+    runs-on: xcode-27
+    # Lane c: see the note at the top of native.yml.
+    concurrency:
+      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
+      queue: max
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-xcode
+      - name: Build the Mac journey for testing
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mac-journey"
+          log="$RUNNER_TEMP/mac-journey/build.log"
+          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy macOS" -configuration BootstrapDebug \
+            -destination "platform=macOS,arch=$(uname -m)" -only-testing:SpoonjoyMacJourneys \
+            -derivedDataPath "$RUNNER_TEMP/mac-journey/DerivedData" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= GCC_TREAT_WARNINGS_AS_ERRORS=YES 2>&1 | tee "$log"
+          ruby scripts/fail-on-warning.rb --log "$log"
+      - name: Create a disposable QA account
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/mac-journey-secrets/accounts.json"
+      - name: Run the Mac journey
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          # As in the Journeys job, the runner gets only the path of the accounts file, never a credential.
+          export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/mac-journey-secrets/accounts.json"
+          xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy macOS" -configuration BootstrapDebug \
+            -destination "platform=macOS,arch=$(uname -m)" -only-testing:SpoonjoyMacJourneys \
+            -derivedDataPath "$RUNNER_TEMP/mac-journey/DerivedData" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 900 \
+            -collect-test-diagnostics never \
+            -resultBundlePath "$RUNNER_TEMP/mac-journey/SpoonjoyMacJourneys.xcresult" 2>&1 | tee "$RUNNER_TEMP/mac-journey/test.log"
+      - name: Print app crash reports
+        if: ${{ failure() }}
+        run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
+      - name: Rotate the QA account password
+        id: rotate
+        if: ${{ always() }}
+        run: scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$RUNNER_TEMP/mac-journey-secrets/accounts.json"
+      - name: Scan the Mac journey artifacts for passwords
+        id: scan
+        if: ${{ always() }}
+        run: |
+          scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/mac-journey-secrets/accounts.json" \
+            "$RUNNER_TEMP/mac-journey/build.log" \
+            "$RUNNER_TEMP/mac-journey/test.log" \
+            "$RUNNER_TEMP/mac-journey/SpoonjoyMacJourneys.xcresult"
+      - name: Remove credentials
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/mac-journey-secrets"
+      - name: Upload the Mac journey result bundle
+        # Only after the old password is proven dead and no password was found in these files.
+        if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: mac-journey-xcresult-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mac-journey/SpoonjoyMacJourneys.xcresult
+            ${{ runner.temp }}/mac-journey/test.log
+            ${{ runner.temp }}/mac-journey/build.log
           if-no-files-found: warn
           retention-days: 30

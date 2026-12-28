@@ -26,7 +26,7 @@ struct SpoonjoyMacApp: App {
 
     var body: some Scene {
         WindowGroup {
-            SpoonjoyServerScopedRoot { SpoonjoyRootView() }
+            SpoonjoyMacWindowRoot()
                 .frame(minWidth: 900, minHeight: 620)
                 // A spoonjoy:// or spoonjoy.app link goes to the window already open. Without this, SwiftUI opens
                 // another window at the default size for every link.
@@ -50,6 +50,20 @@ struct SpoonjoyMacApp: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
         }
+    }
+}
+
+/// One Mac window's shell. SwiftUI's windows and the one AppKit opens (`SpoonjoyMacMainWindowCoordinator`) all show the
+/// same store and Cooking now list, so signing out in one signs out the others, and the kitchen syncs once.
+private struct SpoonjoyMacWindowRoot: View {
+    private static let sharedServer = SpoonjoyServerScopedStore()
+    private static let sharedCookingNow = CookingNowCenter()
+
+    @ObservedObject private var server = Self.sharedServer
+
+    var body: some View {
+        SpoonjoyRootView(liveStore: server.liveStore, cookingNow: Self.sharedCookingNow)
+            .id(server.serverBaseURL)
     }
 }
 
@@ -237,7 +251,7 @@ final class SpoonjoyMacMainWindowCoordinator {
         )
         window.title = "Spoonjoy"
         window.minSize = NSSize(width: 900, height: 620)
-        window.contentViewController = NSHostingController(rootView: SpoonjoyServerScopedRoot { SpoonjoyRootView() })
+        window.contentViewController = NSHostingController(rootView: SpoonjoyMacWindowRoot())
         window.isReleasedWhenClosed = false
         window.center()
         fallbackWindow = window
