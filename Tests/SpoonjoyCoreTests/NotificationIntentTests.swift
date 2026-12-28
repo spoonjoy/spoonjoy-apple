@@ -516,6 +516,16 @@ struct NotificationIntentTests {
         #expect(shippedStatus.route == .settings)
     }
 
+    @Test("each notification switch carries the website's explanation, and only where its name leaves something out")
+    func notificationKindsCarryTheWebsitesExplanations() {
+        #expect(NotificationKind.allCases.map(\.explanation) == [
+            nil,
+            nil,
+            "A save without a cookbook is private, so you won't hear about it.",
+            "Fellow chefs are the people whose recipes you've cooked, forked or saved to a cookbook."
+        ])
+    }
+
     @Test("notification resolver merges partial Siri updates with current preferences")
     func notificationResolverMergesPartialSiriUpdatesWithCurrentPreferences() throws {
         let resolver = NativeIntentActionResolver()
