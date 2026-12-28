@@ -7841,6 +7841,9 @@ private actor SlowReadTokenVault: TokenVault {
     func saveClientID(_ clientID: String) async throws { try await vault.saveClientID(clientID) }
     func clearClientID() async throws { try await vault.clearClientID() }
     func saveSession(_ session: AuthSession) async throws { try await vault.saveSession(session) }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        try await vault.replaceSession(withRefreshToken: refreshToken, by: session)
+    }
     func clearSession() async throws { try await vault.clearSession() }
 }
 
@@ -9301,6 +9304,58 @@ private actor LaunchNetworkGate {
     }
 }
 
+private actor SecondSyncGatedTransport: NativeSyncTransport {
+    private let gate: LaunchNetworkGate
+    private var syncs = 0
+    private let syncData: NativeSyncData
+
+    init(gate: LaunchNetworkGate, syncData: NativeSyncData) {
+        self.gate = gate
+        self.syncData = syncData
+    }
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        syncs += 1
+        if syncs == 2 { await gate.wait() }
+        return .syncData(syncData)
+    }
+
+    func send(_ mutation: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        .success(serverRevision: .updatedAt(mutation.createdAt))
+    }
+}
+
+/// A vault where something else can happen between the app reading the session and its next save.
+private actor LateSavingVault: TokenVault {
+    private var session: AuthSession?
+    private var clientID: String?
+    private var action: (@Sendable () async throws -> Void)?
+
+    func beforeNextSave(_ action: @escaping @Sendable () async throws -> Void) { self.action = action }
+
+    private func actFirst() async throws {
+        let now = action
+        action = nil
+        try await now?()
+    }
+
+    func loadSession() async throws -> AuthSession? { session }
+    func saveSession(_ session: AuthSession) async throws {
+        try await actFirst()
+        self.session = session
+    }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        try await actFirst()
+        guard self.session?.refreshToken == refreshToken else { return false }
+        self.session = session
+        return true
+    }
+    func clearSession() async throws { session = nil }
+    func loadClientID() async throws -> String? { clientID }
+    func saveClientID(_ clientID: String) async throws { self.clientID = clientID }
+    func clearClientID() async throws { clientID = nil }
+}
+
 private actor GatedLaunchSyncTransport: NativeSyncTransport {
     private let gate: LaunchNetworkGate
     private let syncData: NativeSyncData
@@ -10249,6 +10304,65 @@ extension NativeLiveStoreTests {
             }
             #expect(shown.recipes.isEmpty)
         }
+    }
+
+    @MainActor
+    @Test("a sync that starts while the server is told of a sign-out doesn't leave the old kitchen on screen")
+    func syncDuringSignOutEndsSignedOut() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let syncData = try Self.sampleSyncData(
+                recipe: Self.sampleRecipe(id: "recipe_saved", title: "Saved Lemon Pasta"),
+                shoppingItem: nil,
+                accountID: "chef_ari"
+            )
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let vault = try await Self.launchedOnce(directory: directory, syncStore: syncStore, syncData: syncData)
+            let revokeGate = LaunchNetworkGate()
+            let syncGate = LaunchNetworkGate()
+            let store = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: SecondSyncGatedTransport(gate: syncGate, syncData: syncData),
+                revoke: { _, _ in await revokeGate.wait() }
+            )
+            await store.bootstrap()
+            #expect(store.bootstrapState.contentState.recipes.count == 1)
+
+            // Sign Out is waiting for the server when the connection changes, which starts a sync.
+            let signOut = Task { @MainActor in try await store.performSettingsSessionOperation(.logout) }
+            try await Self.waitForGate(revokeGate)
+            let sync = store.requestSync(trigger: .networkRecovered)
+            try await Self.waitForGate(syncGate)
+            await revokeGate.release()
+            for _ in 0..<2_000 {
+                if try await vault.loadSession() == nil { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(try await vault.loadSession() == nil)
+            await syncGate.release()
+            await sync.value
+            try await signOut.value
+
+            #expect(store.bootstrapState.contentState.authSessionState == .signedOut)
+            #expect(store.bootstrapState.contentState.recipes.isEmpty)
+        }
+    }
+
+    @Test("naming the account after a sync doesn't sign someone back in who signed out meanwhile")
+    func namingTheAccountLeavesThemSignedOut() async throws {
+        let vault = LateSavingVault()
+        try await vault.saveSession(try #require(try await Self.signedInVault(accountID: nil).loadSession()))
+        let repository = NativeAuthSessionRepository(
+            vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
+            exchangeCode: { _, _, _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
+            exchangePasswordCredential: { _ in throw NativeAuthSessionError.missingAuthorizationCode },
+            refresh: { _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
+            revoke: { _, _ in }, now: { Self.now }
+        )
+        await vault.beforeNextSave { try await repository.revokeAndLogout() }
+        _ = try? await repository.bindAccountID("chef_ari")
+        #expect(try await vault.loadSession() == nil)
     }
 
     @MainActor
