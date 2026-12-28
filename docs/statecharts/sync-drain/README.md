@@ -43,6 +43,8 @@ stateDiagram-v2
   class s2 teal
 ```
 
+Two kinds of change have a model of their own, because an answer that never came leaves them unclear: a meal on the plan ([meal-plan-drain](../meal-plan-drain/README.md)) and an item on a shared list ([household-list-drain](../household-list-drain/README.md)). Both are marked as sent before they are sent.
+
 ## A change made before any sync has named the account
 
 `WhoseChange.tla` follows one change. Ari signs in, loses the connection before the first sync and makes it, so the app doesn't know which account is Ari's. Ari may sign out, and Bo may sign in on the same device, any number of times and also while a sync of Ari's is still out. It mirrors `NativeMutationQueueParking`, `NativeSyncStore.giveEdits`, `bootstrapAndDrain` and `RefreshCoordinator.sessionAfterRejecting`.
