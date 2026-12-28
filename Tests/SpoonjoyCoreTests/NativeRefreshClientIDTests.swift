@@ -873,6 +873,10 @@ private actor SaveCountingVault: TokenVault {
         saves += 1
         try await inner.saveSession(session)
     }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        saves += 1
+        return try await inner.replaceSession(withRefreshToken: refreshToken, by: session)
+    }
     func clearSession() async throws { try await inner.clearSession() }
 }
 
@@ -917,5 +921,10 @@ private actor OneSwapVault: TokenVault {
         return reads >= 2 ? then : first
     }
     func saveSession(_ session: AuthSession) async throws { saved = session }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        guard try await loadSession()?.refreshToken == refreshToken else { return false }
+        saved = session
+        return true
+    }
     func clearSession() async throws { saved = nil }
 }

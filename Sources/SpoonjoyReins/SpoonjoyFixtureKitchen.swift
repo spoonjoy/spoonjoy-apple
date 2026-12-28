@@ -104,5 +104,10 @@ public actor FixtureTokenVault: TokenVault {
     public func clearClientID() async throws { clientID = nil }
     public func loadSession() async throws -> AuthSession? { session }
     public func saveSession(_ session: AuthSession) async throws { self.session = session }
+    public func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        guard self.session?.refreshToken == refreshToken else { return false }
+        self.session = session
+        return true
+    }
     public func clearSession() async throws { session = nil }
 }
