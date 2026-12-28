@@ -6,6 +6,9 @@ public actor FileBackedTokenVault: TokenVault {
         var session: AuthSession?
     }
 
+    /// The app, each window and Siri make vaults of their own on the one file, so an actor alone doesn't keep them apart.
+    private static let changeLock = NSLock()
+
     private let fileURL: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -20,15 +23,11 @@ public actor FileBackedTokenVault: TokenVault {
     }
 
     public func saveClientID(_ clientID: String) async throws {
-        var snapshot = try snapshot()
-        snapshot.clientID = clientID
-        try save(snapshot)
+        try change { $0.clientID = clientID }
     }
 
     public func clearClientID() async throws {
-        var snapshot = try snapshot()
-        snapshot.clientID = nil
-        try save(snapshot)
+        try change { $0.clientID = nil }
     }
 
     public func loadSession() async throws -> AuthSession? {
@@ -36,15 +35,32 @@ public actor FileBackedTokenVault: TokenVault {
     }
 
     public func saveSession(_ session: AuthSession) async throws {
-        var snapshot = try snapshot()
-        snapshot.session = session
-        try save(snapshot)
+        try change { $0.session = session }
+    }
+
+    public func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        try Self.changeLock.withLock {
+            var stored = try snapshot()
+            guard stored.session?.refreshToken == refreshToken else {
+                return false
+            }
+            stored.session = session
+            try save(stored)
+            return true
+        }
     }
 
     public func clearSession() async throws {
-        var snapshot = try snapshot()
-        snapshot.session = nil
-        try save(snapshot)
+        try change { $0.session = nil }
+    }
+
+    /// Every change rewrites the whole file, so saving a client ID could bring back a session cleared meanwhile.
+    private func change(_ edit: (inout Snapshot) -> Void) throws {
+        try Self.changeLock.withLock {
+            var stored = try snapshot()
+            edit(&stored)
+            try save(stored)
+        }
     }
 
     private func snapshot() throws -> Snapshot {

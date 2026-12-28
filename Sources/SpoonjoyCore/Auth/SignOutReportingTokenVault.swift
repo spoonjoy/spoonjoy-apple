@@ -30,6 +30,10 @@ public struct SignOutReportingTokenVault: TokenVault {
         try await vault.saveSession(session)
     }
 
+    public func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        try await vault.replaceSession(withRefreshToken: refreshToken, by: session)
+    }
+
     public func clearSession() async throws {
         try await vault.clearSession()
         await onSignOut()
