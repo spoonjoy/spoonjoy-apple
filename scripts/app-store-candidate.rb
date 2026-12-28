@@ -45,9 +45,15 @@ class Store
   WITH_APP_REVIEW = %w[WAITING_FOR_REVIEW IN_REVIEW ACCEPTED WAITING_FOR_EXPORT_COMPLIANCE PENDING_CONTRACT PENDING_APPLE_RELEASE
                        PENDING_DEVELOPER_RELEASE PROCESSING_FOR_APP_STORE].freeze
 
-  def with_app_review?(platform)
+  # What the kit counts as a rejection.
+  REJECTED = %w[REJECTED METADATA_REJECTED INVALID_BINARY].freeze
+
+  def with_app_review?(platform) = version_in?(platform, WITH_APP_REVIEW)
+  def rejected?(platform) = version_in?(platform, REJECTED)
+
+  def version_in?(platform, states)
     @client.get("/v1/apps/#{app_id}/appStoreVersions", "filter[platform]" => platform,
-                                                       "filter[appStoreState]" => WITH_APP_REVIEW.join(","), "limit" => 1)["data"].any?
+                                                       "filter[appStoreState]" => states.join(","), "limit" => 1)["data"].any?
   end
 
   # A failed read is a warning, so it can't hold back the release that would fix the crash; the next hour asks again.

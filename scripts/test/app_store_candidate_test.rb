@@ -17,15 +17,17 @@ class AppStoreCandidateTest < Minitest::Test
   class Store
     attr_reader :asked
 
-    def initialize(live:, crashes: {}, with_app_review: [])
+    def initialize(live:, crashes: {}, with_app_review: [], rejected: [])
       @live = live
       @with_app_review = with_app_review
+      @rejected = rejected
       @crashes = crashes
       @asked = []
     end
 
     def live_build(_platform) = @live
     def with_app_review?(platform) = @with_app_review.include?(platform)
+    def rejected?(platform) = @rejected.include?(platform)
 
     def crash_reasons(_platform, build)
       @asked << build
@@ -165,9 +167,17 @@ class AppStoreCandidateTest < Minitest::Test
     assert_equal "For the phone.", listing.dig("review", "notes"), "the iPhone's own words still go"
   end
 
-  def test_the_script_asks_apple_whether_a_mac_version_is_with_app_review
-    { false => "App", true => nil }.each do |reviewing, name|
-      run_script(crashes: 0, mac_review: reviewing)
+  # Its fix may be one of the shared fields, so it waits for the Mac review rather than go back to Apple without it.
+  def test_a_rejected_iphone_version_keeps_what_both_share_during_a_mac_review
+    result = plan("IOS", Store.new(live: "10", with_app_review: ["MAC_OS"], rejected: ["IOS"]))
+    assert_empty %w[categories ageRating contentRightsDeclaration] - result.listing.keys
+    assert_equal "App", result.listing.dig("localizations", "en-US", "name")
+    refute_match(/A Mac version is with App Review/, result.warnings.join)
+  end
+
+  def test_the_script_asks_apple_whether_a_mac_version_is_with_app_review_and_the_iphones_was_rejected
+    { [false, false] => "App", [true, false] => nil, [true, true] => "App" }.each do |(reviewing, rejected), name|
+      run_script(crashes: 0, mac_review: reviewing, ios_rejected: rejected)
       words = JSON.parse(File.read(File.join(@dir, "listing.out"))).dig("localizations", "en-US")
       name ? assert_equal(name, words["name"]) : assert_nil(words["name"])
     end
@@ -251,7 +261,7 @@ class AppStoreCandidateTest < Minitest::Test
   end
 
   # crashes: what TestFlight counts on the live build 10; nil when App Store Connect can't say. Other builds have none.
-  def run_script(crashes:, mac_review: false)
+  def run_script(crashes:, mac_review: false, ios_rejected: false)
     FileUtils.cp_r(File.expand_path("../../scripts", __dir__), @dir)
     listing = JSON.parse(File.read(File.join(@dir, AppStoreCandidate::LISTING))).merge("bundleId" => "app.example")
     File.write(File.join(@dir, AppStoreCandidate::LISTING), JSON.generate(listing))
@@ -272,8 +282,9 @@ class AppStoreCandidateTest < Minitest::Test
             return { "data" => [{ "dataPoints" => [{ "values" => { "crashCount" => #{crashes.to_i} } }] }] }
           end
           return { "data" => [] } unless path.end_with?("/appStoreVersions")
+          asked = _query.fetch("filter[appStoreState]").split(",")
+          return { "data" => #{ios_rejected} ? [{ "id" => "i" }] : [] } if asked.include?("REJECTED")
           if _query["filter[platform]"] == "MAC_OS"
-            asked = _query.fetch("filter[appStoreState]").split(",")
             return { "data" => #{mac_review} && asked.include?("IN_REVIEW") ? [{ "id" => "m" }] : [] }
           end
           { "data" => [{ "attributes" => { "versionString" => "1.0" } }],

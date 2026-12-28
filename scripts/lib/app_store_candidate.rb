@@ -56,8 +56,8 @@ module AppStoreCandidate
     reasons
   end
 
-  # store answers live_build(platform) with the live build's number or nil, crash_reasons(platform, build), and
-  # with_app_review?(platform).
+  # store answers live_build(platform) with the live build's number or nil, crash_reasons(platform, build),
+  # with_app_review?(platform) and rejected?(platform).
   # root is a whole clone that holds the testflight/ tags.
   # env holds the App Review secrets of SECRETS.
   def self.plan(platform:, store:, root:, env: ENV)
@@ -83,7 +83,9 @@ module AppStoreCandidate
       git.call("tag", "--delete", "testflight/#{short}/#{build}")
     end
     head = git.call("rev-parse", chosen ? "testflight/#{short}/#{chosen}^{commit}" : "origin/main")
-    shared = platform == "IOS" && !store.with_app_review?("MAC_OS")
+    # A rejected iPhone version still names them all, because they may be its fix. The action then holds it until the Mac
+    # review ends if they differ from Apple's, where leaving them out would send it back unfixed.
+    shared = platform == "IOS" && (!store.with_app_review?("MAC_OS") || store.rejected?("IOS"))
     listing = listing_at(git, head, platform, env, shared: shared)
     return Plan.new(build: nil, sha: head, whats_new: nil, listing: listing, warnings: warnings, live_sha: base) unless chosen
 
