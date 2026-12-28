@@ -5,21 +5,21 @@ public struct ReminderQuantity: Equatable, Sendable {
     public let value: Double?
     public let unit: String?
     /// The cook judges it, so it has no number, whatever was given: a recipe stores salt to taste as 1 "to taste".
-    let isJudged: Bool
+    var isJudged: Bool { judgedWords != nil }
+    private let judgedWords: String?
 
     public init(value: Double?, unit: String?) {
         let unit = ReminderIngredientText.normalizedUnit(unit)
-        let judged = unit.flatMap(RecipeQuantityFormatter.judgedWords)
-        self.value = judged == nil ? value : nil
-        self.unit = judged ?? unit
-        isJudged = judged != nil
+        judgedWords = unit.flatMap(RecipeQuantityFormatter.judgedWords)
+        self.value = judgedWords == nil ? value : nil
+        self.unit = judgedWords ?? unit
     }
 
     /// The text shown in a reminder title and in notes, for example "1 1/2 cups" or "to taste". Empty when there is
     /// neither a number nor such words.
     public var displayText: String {
         guard let value else {
-            return isJudged ? unit ?? "" : ""
+            return judgedWords ?? ""
         }
         let number = ReminderIngredientText.formatNumber(value)
         guard let unit else {
@@ -226,6 +226,10 @@ public enum ReminderIngredientText {
     ]
 
     static func formatNumber(_ value: Double) -> String {
+        // Any reminder's bracket can hold a number, such as a parcel's, too long for an Int.
+        guard abs(value) < 1e15 else {
+            return String(format: "%.0f", value)
+        }
         let whole = value.rounded(.down)
         let remainder = value - whole
         if remainder < 0.01 {
