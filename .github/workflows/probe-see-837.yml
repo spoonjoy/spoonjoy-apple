@@ -1,0 +1,74 @@
+name: See the released shut-Duo sheet fix working (throwaway probe)
+
+# spoonjoy-apple#837, for pull request #684. No release ever carried the fault, so the old side is main's last commit
+# before the fix, which a cancelled TestFlight run would have sent. Results are read by a person: nothing gates.
+on:
+  push:
+    branches: ['probe/see-837']
+
+permissions:
+  contents: read
+
+jobs:
+  see:
+    name: iPhone build 280, and the last commit without the fix
+    runs-on: xcode-27
+    # A red probe run emails Ari and says nothing: the verdict is in the summary and the artifact.
+    continue-on-error: true
+    # The lane for runs started by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out main's last commit without the fix
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 114bc76f1a7b34516db7032aee76ee764ecae401
+          path: old
+          persist-credentials: false
+      - name: Check out build 280
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 4f3858ff2204851a3e151e06ba171e41873d8947
+          path: new
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Build the old one
+        id: build-old
+        timeout-minutes: 45
+        run: bash probe/see/see.sh build old
+      - name: Build 280
+        id: build-new
+        timeout-minutes: 45
+        run: bash probe/see/see.sh build new
+      - name: Walk the old one
+        id: walk-old
+        if: ${{ !cancelled() && steps.build-old.outcome == 'success' }}
+        timeout-minutes: 65
+        run: bash probe/see/see.sh walk old
+      - name: Walk 280
+        id: walk-new
+        if: ${{ !cancelled() && steps.build-new.outcome == 'success' }}
+        timeout-minutes: 65
+        run: bash probe/see/see.sh walk new
+      - name: Keep what was seen
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: see-837-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/see-out
+          retention-days: 30
+      - name: Say what was seen
+        if: ${{ always() }}
+        run: |
+          {
+            cat "$RUNNER_TEMP/see-out/releases.txt" "$RUNNER_TEMP/see-out/ends.txt" 2>/dev/null | sed 's/^/- /'
+            for walk in old-light old-dark new-light new-dark; do
+              echo; echo "**$walk**"; echo
+              sed 's/^/- /' "$RUNNER_TEMP/see-out/$walk/notes.txt" 2>/dev/null || echo "- no notes"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
