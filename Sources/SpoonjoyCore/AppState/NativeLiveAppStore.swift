@@ -2698,6 +2698,8 @@ public final class NativeLiveAppStore: ObservableObject {
             throw TokenRefreshError.missingSession
         }
 
+        let maker = currentContentState.authSessionState.session
+        let environment = cacheEnvironment
         do {
             let scope = currentQueueScope()
             let baseShoppingCacheRecords = try NativeShellContentState.shoppingCacheRecords(from: currentContentState.shoppingList)
@@ -2710,6 +2712,15 @@ public final class NativeLiveAppStore: ObservableObject {
                 environment: scope.environment,
                 seedingShoppingRecords: baseShoppingCacheRecords
             )
+            // They are saved for their maker and the server they were made for, and don't belong on any other's screen.
+            guard isOnScreen(maker), environment == cacheEnvironment else {
+                return NativeQueuedMutationBatchResult(
+                    submittedClientMutationIDs: submittedClientMutationIDs,
+                    drainedClientMutationIDs: [],
+                    remainingSubmittedClientMutationIDs: submittedClientMutationIDs,
+                    submittedConflicts: []
+                )
+            }
             let indicator = OfflineIndicatorState(
                 display: .queuedWork(
                     count: nextQueue.mutations.count,
@@ -2759,6 +2770,7 @@ public final class NativeLiveAppStore: ObservableObject {
             }
             return queuedMutationBatchResult(submittedClientMutationIDs: submittedClientMutationIDs)
         } catch {
+            guard isOnScreen(maker), environment == cacheEnvironment else { throw error }
             apply(.syncFailed(
                 currentContentState.copy(offlineIndicatorState: OfflineIndicatorState(display: .syncFailure(errorID: "queue", retryAfter: nil), dismissal: nil)),
                 message: String(describing: error)
