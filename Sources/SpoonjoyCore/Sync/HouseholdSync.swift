@@ -119,7 +119,7 @@ struct HouseholdSync {
     }
 
     /// Saves the copy with `change` made, if that changes anything. Queued changes that `isAbandoned` says the cook gave up
-    /// go, and so do refused checks and removals of what is no longer there: nothing is left to say about them.
+    /// go, and so do refused checks and removals: the list as it is says all there is to say about them.
     private func save(
         over now: NativeSyncSnapshot,
         dropping isAbandoned: @escaping @Sendable (HouseholdItemChange) -> Bool,
@@ -133,7 +133,7 @@ struct HouseholdSync {
                 guard let waiting = mutation.householdChange else {
                     return true
                 }
-                let isSettled = mutation.refusal != nil && !mutation.makesThingHere && !households.hasItem(of: waiting)
+                let isSettled = mutation.refusal != nil && !mutation.makesThingHere
                 return !isSettled && !isAbandoned(waiting)
             }))
         }
