@@ -3270,6 +3270,33 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("Sign Out clears Spotlight even when forgetting the client id fails after the session is gone")
+    func signOutThatFailsPartWayStillClearsSpotlight() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let spotlight = FakeSpotlight()
+            let window = SignOutWindow()
+            let vault = ClientIDStuckVault(wrapped: try await Self.signedInVault(accountID: "chef_ari"))
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(try Self.spotlightSyncData())),
+                spotlight: spotlight
+            )
+            window.store = liveStore
+            await liveStore.bootstrap()
+            await window.syncAndIndex(into: spotlight)
+
+            await #expect(throws: CocoaError.self) {
+                try await liveStore.performSettingsSessionOperation(.revokeAndLogout)
+            }
+
+            #expect(try await vault.loadSession() == nil)
+            #expect(await spotlight.titles() == [])
+        }
+    }
+
+    @MainActor
     @Test("opening the app signed out clears a previous account's shopping and cooks from Spotlight")
     func signedOutLaunchClearsPreviousShoppingAndCooks() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
@@ -7408,6 +7435,18 @@ private actor FakeSpotlight {
     }
 }
 
+/// A Keychain that drops the session but not the client id.
+private struct ClientIDStuckVault: TokenVault {
+    let wrapped: InMemoryTokenVault
+
+    func loadClientID() async throws -> String? { try await wrapped.loadClientID() }
+    func saveClientID(_ clientID: String) async throws { try await wrapped.saveClientID(clientID) }
+    func clearClientID() async throws { throw CocoaError(.fileWriteUnknown) }
+    func loadSession() async throws -> AuthSession? { try await wrapped.loadSession() }
+    func saveSession(_ session: AuthSession) async throws { try await wrapped.saveSession(session) }
+    func clearSession() async throws { try await wrapped.clearSession() }
+}
+
 /// The app's window: it syncs, then sends the kitchen it shows to Spotlight.
 @MainActor
 private final class SignOutWindow {
@@ -7843,7 +7882,7 @@ private extension NativeLiveStoreTests {
     @MainActor
     static func liveStore(
         directory: URL,
-        vault: InMemoryTokenVault,
+        vault: any TokenVault,
         cacheStore: NativeDurableCacheStore? = nil,
         syncStore: any NativeSyncStore,
         transport: any NativeSyncTransport,
@@ -7902,7 +7941,7 @@ private extension NativeLiveStoreTests {
     @MainActor
     static func liveStore(
         directory: URL,
-        vault: InMemoryTokenVault,
+        vault: any TokenVault,
         syncStore: any NativeSyncStore,
         transport: any NativeSyncTransport,
         spotlight: FakeSpotlight,
@@ -7961,7 +8000,7 @@ private extension NativeLiveStoreTests {
     }
 
     static func authRepository(
-        vault: InMemoryTokenVault,
+        vault: any TokenVault,
         revoke: @escaping NativeRevokeOperation = { _, _ in }
     ) -> NativeAuthSessionRepository {
         NativeAuthSessionRepository(
@@ -8444,7 +8483,7 @@ extension NativeLiveStoreTests {
         directory: URL,
         server: FakeCookServer,
         appStateStore: NativeAppStateStore,
-        vault: InMemoryTokenVault,
+        vault: any TokenVault,
         bootstrapMode: NativeLiveAppBootstrapMode = .liveFirst,
         killSwitches: NativeKillSwitches = .allOn
     ) throws -> NativeLiveAppStore {
@@ -9265,7 +9304,7 @@ extension NativeLiveStoreTests {
     @MainActor
     private static func phone(
         directory: URL,
-        vault: InMemoryTokenVault,
+        vault: any TokenVault,
         syncStore: InMemoryNativeSyncStore,
         api: DeviceNotificationsAPI,
         syncSends: [NativeSyncMutationResult] = []

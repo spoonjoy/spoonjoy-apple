@@ -507,11 +507,11 @@ struct ProfileSettingsIntentTests {
                     requiredTokens: [
                         "OAuthRequests.revoke",
                         "clearClientID()",
-                        "try await purgePrivateEntityIndexes(scope: scope)"
+                        "try await purgePrivateEntityIndexes(syncSnapshot: syncSnapshot, scope: scope)"
                     ],
                     forbiddenTokens: [
                         "case .logout, .revokeAndLogout:\n            try await authVault.clearSession()",
-                        "try await purgePrivateEntityIndexes(scope: scope)\n        switch operation"
+                        "try await purgePrivateEntityIndexes(syncSnapshot: syncSnapshot, scope: scope)\n        if operation"
                     ]
                 ),
                 (
@@ -519,7 +519,6 @@ struct ProfileSettingsIntentTests {
                     label: "purgePrivateEntityIndexes",
                     pattern: #"func\s+purgePrivateEntityIndexes\("#,
                     requiredTokens: [
-                        "let syncSnapshot = try await syncStore.loadSnapshot()",
                         "ShoppingEntityIndexPurgePlan.accountScopePurge",
                         "SpoonEntityIndexPurgePlan.accountScopePurge",
                         "CaptureDraftEntityIndexPurgePlan.accountScopePurge",

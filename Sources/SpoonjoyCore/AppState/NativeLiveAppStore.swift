@@ -3001,10 +3001,16 @@ public final class NativeLiveAppStore: ObservableObject {
             queueVersion += 1
             shoppingMutationCoordinator.resetScope()
             let contentLeaving = currentContentState
-            if operation == .signOutLocally {
-                try await dependencies.authSessionRepository.clearLocalSession()
-            } else {
-                try await dependencies.authSessionRepository.revokeAndLogout()
+            var failure: (any Error)?
+            do {
+                if operation == .signOutLocally {
+                    try await dependencies.authSessionRepository.clearLocalSession()
+                } else {
+                    try await dependencies.authSessionRepository.revokeAndLogout()
+                }
+            } catch {
+                // The session can be gone all the same, so the purge still runs.
+                failure = error
             }
             // The purge waits until the session is gone: a sync can finish while the server answers, and the app then
             // indexes this account again. If that sync already found nobody signed in, purge the account that was.
@@ -3012,6 +3018,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 currentContentState = contentLeaving
             }
             await purgeLocalAccountData()
+            if let failure {
+                throw failure
+            }
         }
         await bootstrap()
     }

@@ -37,10 +37,16 @@ struct SpotlightMaintenanceQueueTests {
             }
         }
 
+        // The second write is asked for while the account is signed in, and waits behind the sign-out.
+        let (signOut, letSignOut) = AsyncStream.makeStream(of: Void.self)
         await write("chef_ari", "lemons")
-        try await queue.run { try await vault.clearSession() }
+        await queue.enqueue {
+            for await _ in signOut {}
+            try? await vault.clearSession()
+        }
         await write("chef_ari", "limes")
         await write(nil, "nobody's")
+        letSignOut.finish()
         try await queue.run {}
 
         #expect(await index.titles == ["lemons", "nobody's"])
