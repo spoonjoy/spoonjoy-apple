@@ -328,6 +328,16 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent == ["chef_ari: cm_milk"])
     }
 
+    @Test("someone who signs in while a sync still finds nobody signed in is signed in when it ends")
+    func signingInDuringASignedOutSync() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        await phone.server.answer(for: "chef_ari")
+        await phone.vault.afterNextRead { [weak phone] in try await phone?.enterPassword(of: "chef_ari") }
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_ari")
+    }
+
     @Test("a new recipe's photo is never sent as someone who signed in before it, and goes to that recipe", arguments: [true, false], [true, false])
     func photoStaysWithItsMaker(someoneElseSignsIn: Bool, beforeTheAnswer: Bool) async throws {
         let phone = try Phone()
