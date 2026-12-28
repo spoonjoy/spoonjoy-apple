@@ -7,7 +7,7 @@ import XCTest
 /// what an iPad window does when its width changes. The recipe page keeps its scroll place the same way.
 ///
 /// XCTest runs the target's classes in name order, so this runs after the parity capture and before DuoJourney, which
-/// turns the Duo. All four tests share one account; each makes a recipe of its own.
+/// turns the Duo. All the tests share one account; each makes a recipe of its own.
 @MainActor
 final class DuoFoldKeepsWorkJourney: JourneyTestCase {
     override func setUpWithError() throws {
@@ -300,6 +300,79 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         }
     }
 
+    /// Cook mode is partway through instructions longer than either screen. The next step opens at its own top.
+    func testFoldKeepsTheLineInLongInstructionsJourney() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let qa = try await JourneyQAClient.signIn(account)
+        let recipeID = try await qa.createRecipe(title: "Journey \(token) Fold Words \(Int.random(in: 1000...9999))", steps: [
+            wordyStep(1, title: "Laminate the dough", word: "Fold"),
+            wordyStep(2, title: "Shape the loaves", word: "Shape"),
+        ])
+        let journey = try await signedInOnTheClosedDuo(account)
+        // The instructions on the shut Duo's page and on the open one's.
+        let shut = { (word: String) in StepWords(journey, page: JourneyID.cookPage, word: word) }
+        let opened = { (word: String) in StepWords(journey, page: JourneyID.cookSpreadStepPage, word: word) }
+
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)")))
+        journey.tap(JourneyID.recipeDetailCook)
+        journey.tap(JourneyID.cookCoverGlanceShowStep)
+        XCTAssertTrue(shut("Fold").text.waitForExistence(timeout: JourneyApp.networkTimeout), "Cook mode did not open the step. Screen: \(journey.screen)")
+        shut("Fold").page.swipeUp(velocity: .slow)
+        try capture("fold-cookwords-1-closed")
+        let read = shut("Fold").read
+        XCTAssertGreaterThan(read, 0.1, "The instructions did not scroll. Screen: \(journey.screen)")
+        XCTAssertLessThan(read, 0.7, "The instructions scrolled too far for the open Duo to reach. Screen: \(journey.screen)")
+
+        try DuoHinge.set(.open)
+        open("Fold").assertComes(to: read, "After opening the Duo")
+        try capture("fold-cookwords-2-opened")
+
+        // Shut mid-cook, the cover is the kitchen timer until Show step.
+        try DuoHinge.set(.closed)
+        journey.tap(JourneyID.cookCoverGlanceShowStep)
+        shut("Fold").assertComes(to: read, "After shutting the Duo")
+        try capture("fold-cookwords-3-closed-again")
+
+        // UI: read on with the Duo open, and the shut one follows.
+        try DuoHinge.set(.open)
+        open("Fold").assertComes(to: read, "Opened a second time")
+        open("Fold").page.swipeUp(velocity: .slow)
+        let readOn = open("Fold").read
+        XCTAssertGreaterThan(readOn, read + 0.05, "The open Duo's instructions did not scroll. Screen: \(journey.screen)")
+        try DuoHinge.set(.closed)
+        journey.tap(JourneyID.cookCoverGlanceShowStep)
+        shut("Fold").assertComes(to: readOn, "Shut after reading on")
+        try capture("fold-cookwords-4-read-on")
+
+        // UI: open again, still partway, the next step starts at its first words, and stays there when shut.
+        try DuoHinge.set(.open)
+        open("Fold").assertComes(to: readOn, "Opened a third time")
+        journey.tap(JourneyID.cookSpreadNext)
+        open("Shape").assertComes(to: 0, "On the next step")
+        try DuoHinge.set(.closed)
+        journey.tap(JourneyID.cookCoverGlanceShowStep)
+        shut("Shape").assertComes(to: 0, "After shutting the Duo on the next step")
+
+        // A cold start is a new visit: cook mode is back, at the step's top.
+        verifyAfterRelaunch(journey) {
+            journey.tap(JourneyID.cookCoverGlanceShowStep)
+            shut("Shape").assertComes(to: 0, "After a relaunch")
+        }
+    }
+
+    /// A step whose instructions are forty sentences: "Fold no. 1 of the forty, ..." and on.
+    private func wordyStep(_ number: Int, title: String, word: String) -> RecipeStepDraft {
+        RecipeStepDraft(
+            stepNum: number,
+            stepTitle: title,
+            description: (1...40).map { "\(word) no. \($0) of the forty, then let the dough rest under a damp towel." }.joined(separator: " "),
+            duration: nil,
+            ingredients: [RecipeIngredientDraft(quantity: 1, unit: "kg", name: "\(word) flour")],
+            outputStepNums: []
+        )
+    }
+
     /// A step with thirty ingredients: "spice no. 1 of the mix" and on.
     private func longStep(_ number: Int, title: String, ingredient: String) -> RecipeStepDraft {
         RecipeStepDraft(
@@ -373,5 +446,36 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+/// One step's instructions on a cook mode page.
+@MainActor
+private struct StepWords {
+    let journey: JourneyApp
+    let page: XCUIElement
+    let text: XCUIElement
+
+    init(_ journey: JourneyApp, page: String, word: String) {
+        self.journey = journey
+        self.page = journey.element(page)
+        text = journey.element(page, descendantLabelContaining: "\(word) no. 1 of")
+    }
+
+    /// How much of the text is above the top of its page, 0 to 1: the same for the same line, whatever width it wraps to.
+    var read: CGFloat {
+        guard text.exists, text.frame.height > 0 else { return -1 }
+        return max(0, (page.frame.minY - text.frame.minY) / text.frame.height)
+    }
+
+    /// Within two lines or so: the text wraps anew.
+    func assertComes(to place: CGFloat, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
+        let comes = NSPredicate { _, _ in MainActor.assumeIsolated { abs(read - place) < 0.03 } }
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: comes, object: nil)], timeout: JourneyApp.networkTimeout),
+            .completed,
+            "\(when), \(read) of the instructions is above the page's top, not \(place). Screen: \(journey.screen)",
+            file: file, line: line
+        )
     }
 }
