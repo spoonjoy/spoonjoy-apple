@@ -106,6 +106,17 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         cookStarts = cookStarts.filter { $0.value.recipeID != recipeID || $0.value.owner != owner }
     }
 
+    /// `from`'s timers became `to`'s (`CookStepTimerRegistry.takeOver`), so the cooks they were started in did too. One the
+    /// registry stopped instead, because `to` already timed that step, is dropped as `end(alarmID:now:)` does.
+    public mutating func takeOver(from: String, to: String, runningAlarmIDs: Set<UUID>, now: Date) {
+        for (id, start) in cookStarts where start.owner == from {
+            cookStarts[id] = CookStart(owner: to, recipeID: start.recipeID, cook: start.cook, at: start.at)
+            if let alarmID = UUID(uuidString: id), !runningAlarmIDs.contains(alarmID) {
+                end(alarmID: alarmID, now: now)
+            }
+        }
+    }
+
     /// Drops the timers whose alarms the system no longer has, each as `end(alarmID:now:)` does.
     public mutating func retain(activeAlarmIDs: Set<UUID>, now: Date) {
         for alarmID in records.keys.compactMap(UUID.init(uuidString:)) where !activeAlarmIDs.contains(alarmID) {

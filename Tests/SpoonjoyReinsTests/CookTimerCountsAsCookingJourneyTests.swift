@@ -141,6 +141,29 @@ struct CookTimerCountsAsCookingJourneyTests {
         }
     }
 
+    /// Someone who isn't signed in starts only a timer, then signs in from the recipe's page.
+    @Test func testAGuestsTimerIsCookingOnceTheySignInJourney() async throws {
+        try await headless {
+            var fixtures = SpoonjoyReinsFixtures(vault: .signedOut())
+            fixtures.restoresPages = true
+            fixtures.catalogTransport = URLSessionAPITransport(session: SpoonjoyFakeAPI(recipes: try Self.kitchen.recipeValues()))
+            fixtures.cookSessionClient = { _ in SpoonjoyOffCookSessionClient() }
+            fixtures.signInSession = try await FixtureTokenVault.signedIn().loadSession()
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures)
+            app.shell.openLink(URL(string: "https://spoonjoy.app/recipes/\(Self.beans)")!)
+            try await app.journey.expect("recipe")
+            try await app.journey.do("startCooking", until: { $0.focus == "cook" })
+            try await startTimer(app)
+            #expect(app.shell.content.cookProgress(for: Self.beans) == nil, "a guest's cook was saved as an account's")
+            try await app.journey.do("goBack", until: { $0.focus == "recipe" })
+            try await app.journey.do("signIn", until: { $0.focus == "signIn" })
+            try await app.journey.do("signIn", until: { $0.focus == "recipe" && !$0.actionNames.contains("signIn") })
+            app.shell.navigate(to: .kitchen)
+            try await app.journey.expect("kitchen")
+            #expect(cooking(app) == [Self.beans], "the timer came along, but not the cook it started")
+        }
+    }
+
     @Test func testAnotherChefsTimerIsNotMyCookingJourney() async throws {
         try await headless {
             let clock = SpoonjoyReinsClock()

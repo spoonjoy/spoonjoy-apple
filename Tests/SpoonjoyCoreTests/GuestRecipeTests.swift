@@ -234,10 +234,10 @@ struct GuestRecipeTests {
         let timers = CookStepTimerRegistry()
         guest.read(Self.recipe("soup"))
         let signedOut = NativeAppBootstrapState.signedOut(try state(account: nil))
-        guest.follow(signedOut, timers: timers) { _ in }
+        guest.follow(signedOut, timers: timers, clock: CookTimerClock(), updateClock: { _ in }) { _ in }
         #expect(guest.recipe("soup") != nil)
-        guest.follow(.offlineStale(try state(account: "chef")), timers: timers) { _ in }
-        guest.follow(signedOut, timers: timers) { _ in }
+        guest.follow(.offlineStale(try state(account: "chef")), timers: timers, clock: CookTimerClock(), updateClock: { _ in }) { _ in }
+        guest.follow(signedOut, timers: timers, clock: CookTimerClock(), updateClock: { _ in }) { _ in }
         #expect(guest.recipes.isEmpty)
         #expect(signedOut.whoIsHere == .init(timerOwner: GuestRecipeStore.timerOwner, isGuest: true, hasOpenedAccount: false))
     }

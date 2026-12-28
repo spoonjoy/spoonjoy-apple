@@ -137,11 +137,23 @@ public final class GuestRecipeStore {
 
     /// Follows who is signed in: signing out of an account leaves nothing of a guest's behind for the next person. A guest's
     /// running timers go to the account, by whichever door they signed in: an alarm must never ring with no one able to
-    /// stop it.
-    public func follow(_ state: NativeAppBootstrapState, timers: CookStepTimerRegistry, cancelAlarm: (UUID) throws -> Void) {
+    /// stop it. The cooks they were started in go along on the `clock`, so the kitchen still counts them as cooking.
+    public func follow(
+        _ state: NativeAppBootstrapState,
+        timers: CookStepTimerRegistry,
+        clock: CookTimerClock,
+        now: () -> Date = Date.init,
+        updateClock: (_ change: (inout CookTimerClock) -> Void) -> Void,
+        cancelAlarm: (UUID) throws -> Void
+    ) {
         if let account = state.contentState.trustedAccountID {
             signedInAccount = account
             timers.takeOver(from: Self.timerOwner, to: account, cancelAlarm: cancelAlarm)
+            if clock.cookStarts.values.contains(where: { $0.owner == Self.timerOwner }) {
+                let takenAt = now()
+                let running = Set(timers.alarmIDsByStep.values)
+                updateClock { $0.takeOver(from: Self.timerOwner, to: account, runningAlarmIDs: running, now: takenAt) }
+            }
         } else if state.isGuest, signedInAccount != nil {
             signedInAccount = nil
             clear()
@@ -150,10 +162,11 @@ public final class GuestRecipeStore {
 
     /// Whoever signed in from a recipe's page or cook mode takes the cook they were part-way through. A cook of it the account
     /// already has on this device is kept instead; one on another of its devices joins it, as any two devices of one
-    /// account do. A cook that hasn't started, or was cleared, brings only its servings. Before the account's first sync there is no account to take it, and while its own cooks are still being read
-    /// there is no telling what it has, so it waits here: call this again once
-    /// there is.
-    public func handOver(to store: NativeLiveAppStore) {
+    /// account do. A step timer starts a cook too: `clock` says which had one, whether or not `follow` has given the guest's
+    /// to the account yet. A cook that hasn't started, or was cleared, brings only its servings. Before the account's first
+    /// sync there is no account to take it, and while its own cooks are still being read there is no telling what it has, so
+    /// it waits here: call this again once there is.
+    public func handOver(to store: NativeLiveAppStore, clock: CookTimerClock) {
         let content = store.bootstrapState.contentState
         guard let recipeID = saved.signingInFrom, store.bootstrapState.hasOpenedAccount else {
             return
@@ -163,10 +176,13 @@ public final class GuestRecipeStore {
             return
         }
         let theirs = content.cookProgress(for: recipeID).flatMap { $0.isFinished ? nil : $0 }
-        if theirs?.hasStarted == true {
+        func isUnderWay(_ cook: CookModeProgress, of owner: String?) -> Bool {
+            cook.hasStarted || !CookingNowBoard.timedCooks(clock: clock, owner: owner, progress: [recipeID: cook]).isEmpty
+        }
+        if let theirs, isUnderWay(theirs, of: content.trustedAccountID) {
             return
         }
-        if progress.hasStarted {
+        if [Self.timerOwner, content.trustedAccountID].contains(where: { isUnderWay(progress, of: $0) }) {
             store.recordCookProgress(progress)
         } else if progress.scaleFactor != 1 {
             // Nothing is under way, so only the servings go. The account's step, here or on another device, stays its own.
