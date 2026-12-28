@@ -20,7 +20,7 @@
 # HOSTED_MAC_CAP hosted macOS jobs run, is cancelled and its failed jobs rerun. The optional checks on main wait hours
 # for their lane, and GitHub counts that wait in started_at, so they can't be told from stuck ones and are never
 # restarted: no merge waits on them. A stuck merge-queue run is left alone too, because cancelling it would drop its
-# pull request from the queue, unless Ari's Mac is idle and the job has waited QUEUE_STUCK_MINUTES for a hosted one, or
+# pull request from the queue, unless Ari's Mac is idle and the job still has no hosted one QUEUE_STUCK_MINUTES into the run, or
 # the job waits for Ari's Mac itself (pick-mac-runner.rb). When that Mac goes offline
 # GitHub keeps the job for it, up to a day, and never offers it to another. So a build that has waited there over
 # LOCAL_STUCK_MINUTES is stopped in the Native run of a pull request, of main's newest commit or of a live queue entry,
@@ -46,6 +46,7 @@ module RerunUnplacedMacJobs
   LOCAL_STUCK_MINUTES = 45
   # The queue builds one entry at a time, so everything behind a stuck one waits: #747's stood for over two hours on
   # 2026-12-27 with Ari's Mac idle. Its pull request goes to the back of the queue, and the next entry starts at once.
+  # Counted from the run's start, as queue-wait's one sweep is: #720's App bundle was only queued 7 minutes into its run.
   QUEUE_STUCK_MINUTES = 20
   LOCAL_MAC_LABEL = "spoonjoy-local-mac"
   REQUIRED_MAC_JOBS = ["Swift tests", "Reins journeys", "Native scenario verifier", "App bundle"].freeze
@@ -80,10 +81,10 @@ module RerunUnplacedMacJobs
   end
 
   # Returns [:cancel, :restart or :none, reason].
-  def decide_sweep(event:, attempt:, stuck:, busy_hosted_macs:, pull_request_open:, local_idle: false)
+  def decide_sweep(event:, attempt:, stuck:, busy_hosted_macs:, pull_request_open:, moves: false)
     local = stuck.any? { |job| local_mac?(job) }
-    if event == "merge_group" && local_idle && stuck.any?
-      return [:restart, "GitHub had not placed #{stuck.map { |job| job['name'] }.join(', ')} for over #{QUEUE_STUCK_MINUTES} minutes while Ari's Mac was idle"]
+    if moves && stuck.any?
+      return [:restart, "GitHub had not placed #{stuck.map { |job| job['name'] }.join(', ')} #{QUEUE_STUCK_MINUTES} minutes into the run, while Ari's Mac was idle"]
     end
     return [:none, "#{event} runs are left alone unless a build waits for Ari's Mac, or a queue run could move there"] unless event == "pull_request" || local
     return [:cancel, "its pull request is closed or has a newer commit"] unless pull_request_open
@@ -325,9 +326,10 @@ module RerunUnplacedMacJobs
     token = env["QUEUE_TOKEN"].to_s
     runs.select { |run| run["path"].to_s.start_with?(".github/workflows/native.yml") }.each do |run|
       open = run["event"] != "pull_request" || pull_request_open?(repo, run)
-      limit = run["event"] == "merge_group" && local_idle ? QUEUE_STUCK_MINUTES : STUCK_MINUTES
+      moves = run["event"] == "merge_group" && local_idle && Time.now - Time.parse(run["run_started_at"]) > QUEUE_STUCK_MINUTES * 60
+      limit = moves ? 0 : STUCK_MINUTES
       action, reason = decide_sweep(event: run["event"], attempt: run["run_attempt"], stuck: stuck_jobs(jobs[run["id"]], hosted_limit: limit),
-                                    busy_hosted_macs: busy, pull_request_open: open, local_idle: local_idle)
+                                    busy_hosted_macs: busy, pull_request_open: open, moves: moves)
       puts "run #{run['id']} (#{run['event']}, #{run['head_branch']}): #{action}: #{reason}"
       next if action == :none
 

@@ -18,6 +18,7 @@ name: Rerun unplaced macOS jobs
 # A merge-queue run also starts a sweep 21 minutes later: if GitHub still hasn't placed one of its
 # Mac jobs and Ari's Mac is idle, its pull request goes back in the queue and picks a Mac again. Nothing else runs while
 # the queue stands still: on 2026-12-27 #747's run waited over two hours, and 43 minutes went by without a sweep (#739).
+# If Ari's Mac is busy then, the pull request waits for the next sweep: usually when the run using that Mac finishes.
 on:
   merge_group:
   workflow_run:
