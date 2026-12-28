@@ -49,6 +49,22 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
+  # A git fetch that said nothing for five minutes got a required check cancelled, which kept its pull request out of the
+  # merge queue (#769). Checkout sets no time limit of its own, so the step needs one, and a second attempt after it.
+  def test_a_stalled_checkout_gets_a_second_attempt_in_every_required_check
+    required = REQUIRED_JOBS.keys.flat_map { |id| [id, *native_jobs.fetch(id)["needs"]] }.uniq
+    jobs = native_jobs.slice(*required).merge("fragment" => workflow("changelog.yml").fetch("jobs").fetch("fragment"))
+    jobs.each do |id, job|
+      first, second, *others = job.fetch("steps").select { |step| step["uses"].to_s.start_with?("actions/checkout@") }
+      assert_equal [first, second], job.fetch("steps").first(2), "#{id}: both attempts come before everything else"
+      assert_empty others, id
+      assert_equal [1, true], first.values_at("timeout-minutes", "continue-on-error"), "#{id}: the first attempt gives up after a minute"
+      assert_equal "steps.#{first.fetch('id')}.outcome == 'failure'", second["if"], "#{id}: the second runs only when the first failed"
+      refute second.key?("continue-on-error"), "#{id}: a second failure stops the job"
+      assert_equal first.values_at("uses", "with"), second.values_at("uses", "with"), "#{id}: both attempts check out the same thing"
+    end
+  end
+
   # From 24 to 26 December 2026 pull requests asked for 638 optional macOS jobs. 32 got a Mac, and the queue they made
   # kept main's own waiting for a day (#685).
   def test_a_pull_request_starts_no_macos_job_but_the_required_ones
