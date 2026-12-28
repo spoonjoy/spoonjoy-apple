@@ -479,9 +479,12 @@ jobs:
             done
             echo "$scheme $resources: ${#fonts[@]} font and licence files"
           done
-      - name: Build the shipping Release configuration (unsigned)
-        # TestFlight ships Release, so Release-only code (#if !DEBUG paths, iOS 27 minimums) must compile before release day.
+      - name: Compile the Release configuration (unsigned, not optimised)
+        # TestFlight ships Release, so Release-only code (#if !DEBUG paths, iOS 27 minimums) must compile before it merges.
+        # Built as Debug is, file by file and not optimised, because this step was most of the job (#811). TestFlight's
+        # own builds are optimised, after the merge.
         run: |
+          BUILD_FLAGS="$BUILD_FLAGS SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=singlefile"
           set -euo pipefail
           ios_release_log="$RUNNER_TEMP/xcode-ios-release-build.log"
           macos_release_log="$RUNNER_TEMP/xcode-macos-release-build.log"
