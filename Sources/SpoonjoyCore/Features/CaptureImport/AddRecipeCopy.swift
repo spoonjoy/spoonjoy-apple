@@ -28,12 +28,14 @@ public struct RecipeListAddNotice: Equatable, Sendable {
     public let isFailure: Bool
 
     /// The ingredients reached the list, or are saved to reach it when the app is back online.
-    public static func added(recipeTitle: String, outcome: ShoppingSurfaceMutationOutcome) -> RecipeListAddNotice {
-        switch outcome {
+    /// Beside shared lists it says which list: the cook's own.
+    public static func added(recipeTitle: String, outcome: ShoppingSurfaceMutationOutcome, besideSharedLists: Bool = false) -> RecipeListAddNotice {
+        let list = besideSharedLists ? "your own list" : "your list"
+        return switch outcome {
         case .synced, .recovering:
-            RecipeListAddNotice(message: "Added \(recipeTitle) to your list", isFailure: false)
+            RecipeListAddNotice(message: "Added \(recipeTitle) to \(list)", isFailure: false)
         case .queuedForSync:
-            RecipeListAddNotice(message: "\(recipeTitle) will reach your list when you're back online", isFailure: false)
+            RecipeListAddNotice(message: "\(recipeTitle) will reach \(list) when you're back online", isFailure: false)
         }
     }
 

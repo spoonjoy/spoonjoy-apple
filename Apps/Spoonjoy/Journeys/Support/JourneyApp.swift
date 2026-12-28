@@ -360,6 +360,14 @@ final class JourneyApp {
         back.tap()
     }
 
+    /// Opens the menu under the navigation bar's title. The bar reports the title differently with and without a menu, so
+    /// this taps the middle of the bar, where the title is.
+    func openTitleMenu(file: StaticString = #filePath, line: UInt = #line) {
+        let bar = app.navigationBars.firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: Self.interactionTimeout), "There is no navigation bar. Screen: \(screen)", file: file, line: line)
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
     /// Taps a stepper's plus button once. SwiftUI names the button after the stepper: "<id>-Increment".
     func increment(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let plus = element("\(id)-Increment")
