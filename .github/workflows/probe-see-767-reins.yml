@@ -1,0 +1,54 @@
+name: See spoonjoy-reins in the released commits (throwaway probe)
+
+# spoonjoy-apple#767, for #727 and #683. Each release's own commit on an Intel Mac of its own. Nothing here gates anything.
+on:
+  push:
+    branches: ['probe/see-767-fixes']
+    paths: ['.github/workflows/probe-see-767-reins.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  reins:
+    name: ${{ matrix.build }}
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: '276, with the fixes', commit: 025fb4368c8fa86f9b447020d3fd34519af1fff8 }
+          - { build: '275, without them', commit: 731450ac6f77b5862a80ce73db68e3eacbe9f4cd }
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+        continue-on-error: true
+      - name: Build
+        run: git rev-parse HEAD && swift --version && swift build --product spoonjoy-reins 2>&1 | tail -5
+      - name: Use it
+        run: |
+          R="$(swift build --show-bin-path)/spoonjoy-reins"
+          mkdir -p "$RUNNER_TEMP/out"
+          toast='do startCooking {"id":"recipe_tomato_toast"}'
+          check='do checkIngredient {"id":"ingredient_tomato_toast_tomato","checked":true}'
+          pasta='do startCooking {"id":"recipe_lemon_pantry_pasta"}'
+          "$R" --help > "$RUNNER_TEMP/out/help.txt" 2>&1 || true
+          "$R" "$toast" "$check" 'do goBack' "$pasta" 'do nextStep' 'do goBack' > "$RUNNER_TEMP/out/reported.txt" 2>&1 || true
+          "$R" "$toast" "$check" 'do goBack' "$pasta" 'do nextStep' 'do goBack' > "$RUNNER_TEMP/out/reported-again.txt" 2>&1 || true
+          "$R" "$pasta" 'do nextStep' 'do goBack' "$toast" "$check" 'do goBack' > "$RUNNER_TEMP/out/other-order.txt" 2>&1 || true
+          "$R" "$toast" "$check" 'do goBack' "$pasta" 'do nextStep' 'do goBack' "$toast" 'do nextStep' 'do goBack' > "$RUNNER_TEMP/out/toast-touched-last.txt" 2>&1 || true
+          "$R" "$toast" 'do goBack' "$pasta" 'do goBack' > "$RUNNER_TEMP/out/only-started.txt" 2>&1 || true
+          "$R" 'do openRecipe {"id":"recipe_tomato_toast"}' 'do incrementServes' 'do incrementServes' "$check" 'do toggleIngredient {"id":"ingredient_tomato_toast_tomato"}' 'do clearProgress' > "$RUNNER_TEMP/out/clear.txt" 2>&1 || true
+          "$R" "$toast" 'do nextStep' "$check" 'do goBack' 'do openRecipe {"id":"recipe_tomato_toast"}' 'do incrementServes' 'do clearProgress' "$toast" > "$RUNNER_TEMP/out/clear-step.txt" 2>&1 || true
+          cmp "$RUNNER_TEMP/out/reported.txt" "$RUNNER_TEMP/out/reported-again.txt" && echo "the same command twice prints the same thing" || true
+          for f in "$RUNNER_TEMP"/out/*.txt; do echo "===== $(basename "$f")"; tail -c 6000 "$f"; echo; done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ !cancelled() }}
+        with:
+          name: reins-${{ matrix.commit }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
