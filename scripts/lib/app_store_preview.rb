@@ -51,7 +51,7 @@ module AppStorePreview
 
   # One difference. apple and ours are the two sides, or nil for one that is only named.
   Difference = Struct.new(:what, :apple, :ours, keyword_init: true)
-  # against: the version compared with. holds: why the listing couldn't be sent now. unread: why the comparison isn't whole.
+  # against: the version compared with. holds: why apple-distribution-kit wouldn't send the listing now. unread: why the comparison isn't whole.
   Result = Struct.new(:platform, :against, :differences, :holds, :notes, :unread, keyword_init: true)
 
   # One platform's comparison. pictures is the folder that holds a folder for each set. out gets the pictures that differ.
@@ -260,7 +260,7 @@ module AppStorePreview
       lines << "## #{NAMES.fetch(result.platform)}" << ""
       lines << "Compared with Apple's #{result.against}." << "" if result.against
       result.unread.each { |reason| lines << "**Not all compared.** #{CGI.escapeHTML(reason)}" << "" }
-      result.holds.each { |reason| lines << "**The listing couldn't be sent now.** #{CGI.escapeHTML(reason)}" << "" }
+      result.holds.each { |reason| lines << "**Apple-distribution-kit wouldn't send the listing now.** #{CGI.escapeHTML(reason)}" << "" }
       lines << "Nothing differs." << "" if [result.differences, result.unread, result.holds].all?(&:empty?)
       result.differences.each do |difference|
         lines << "**#{CGI.escapeHTML(difference.what)}**" << ""
@@ -288,7 +288,7 @@ module AppStorePreview
     results.each do |result|
       log.puts "#{NAMES.fetch(result.platform)}: compared with #{result.against || 'nothing'}, #{result.differences.length} difference(s)"
       result.differences.each { |difference| log.puts "- #{difference.what}" }
-      result.holds.each { |reason| log.puts "::warning::#{NAMES.fetch(result.platform)}: the listing couldn't be sent now. #{reason}" }
+      result.holds.each { |reason| log.puts "::warning::#{NAMES.fetch(result.platform)}: apple-distribution-kit wouldn't send the listing now. #{reason}" }
       result.unread.each { |reason| log.puts "::error::#{NAMES.fetch(result.platform)}: #{reason}" }
     end
     results.all? { |result| result.unread.empty? }

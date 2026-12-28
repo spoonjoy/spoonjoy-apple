@@ -262,9 +262,9 @@ class AppStorePreviewTest < Minitest::Test
     whole, page, log = preview
     iphone = page.split("## Mac").first
     assert whole
-    assert_includes iphone, "**The listing couldn't be sent now.** #{CGI.escapeHTML(reason)}"
+    assert_includes iphone, "**Apple-distribution-kit wouldn't send the listing now.** #{CGI.escapeHTML(reason)}"
     refute_includes iphone, "Nothing differs."
-    assert_includes log, "::warning::iPhone and iPad: the listing couldn't be sent now. #{reason}"
+    assert_includes log, "::warning::iPhone and iPad: apple-distribution-kit wouldn't send the listing now. #{reason}"
   end
 
   LOCKED = "Apple can't take a change to the name, subtitle, privacy link, categories or age rating while a version of the app is with App Review."
@@ -280,7 +280,7 @@ class AppStorePreviewTest < Minitest::Test
     _, page, log = preview
     assert_includes page, "**Primary category**"
     refute_includes page + log, "with App Review"
-    refute_includes page, "couldn't be sent now"
+    refute_includes page, "wouldn't send the listing now"
   end
 
   def test_a_language_apple_lacks_would_hold_a_release
