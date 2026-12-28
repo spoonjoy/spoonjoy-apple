@@ -72,7 +72,7 @@ The app must feel native and still unmistakably Spoonjoy.
 
 - Work on agent-scoped branches like `slugger/native-apple-bootstrap`.
 - Keep commits atomic and push after each commit.
-- Required checks on `main` are `Swift tests`, `Native scenario verifier`, `App bundle`, `Contracts`, and `Reins journeys` from Native, and `Changelog fragment` from `changelog.yml`.
+- Required checks on `main` are `Swift tests`, `Native scenario verifier`, `App bundle`, `Contracts`, and `Reins journeys` from Native, `Changelog fragment` from `changelog.yml`, `Actions drift` from `actions.yml`, and `private-details / guard` from `private-details.yml`.
 - A pull request that changes what someone using the app could notice adds a changelog fragment in `changes/`: a short harrowing tale for What's New and one plain line for TestFlight ([changes/README.md](changes/README.md), voice in [docs/whats-new-voice.md](docs/whats-new-voice.md)). Every sentence must be true of the change. The `Changelog fragment` check (`changelog.yml`) fails an app change without one; label the pull request `no-user-facing-change` when nobody could notice it.
 - A pull request runs only the required macOS checks; the optional ones run on `main` after TestFlight (enforced: `scripts/test/optional_checks_wait_test.rb`). To check a branch, start the one you need, such as `gh workflow run journeys.yml --ref <branch> -f only=duo`.
 
