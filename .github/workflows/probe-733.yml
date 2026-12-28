@@ -2,13 +2,17 @@ name: Households and shared lists compile and pass (throwaway probe)
 # spoonjoy-apple#538. Gates nothing.
 on:
   push:
-    branches: [probe/households-538-3]
+    branches: [probe/households-538-4]
 permissions:
   contents: read
 jobs:
   swift:
     runs-on: macos-26-intel
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        output: [pipe, file]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -18,36 +22,54 @@ jobs:
           ruby-version: '3.3'
           bundler-cache: true
       - uses: ./.github/actions/select-swift-toolchain
-      - name: Watch memory
+      - name: Watch for a stop
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           cat > "$RUNNER_TEMP/watch.sh" <<'W'
-          while true; do
-            date -u
-            ps -axmo pid=,rss=,etime=,%cpu=,comm= | head -4
-            read -r pid rss rest < <(ps -axmo pid=,rss= | head -1)
-            if [ "$rss" -gt 8500000 ]; then
-              echo "TOO MUCH MEMORY: $pid uses $rss KB"
-              sample "$pid" 5 -file "$1/too-much-memory.txt"
-              kill -9 "$pid"
-            fi
-            sleep 15
+          out="$1"
+          while sleep 20; do
+            helper="$(pgrep -f swiftpm-testing-helper | head -1)"
+            [ -n "$helper" ] && [ -s "$out/tests.log" ] || continue
+            quiet=$(( $(date +%s) - $(stat -f %m "$out/tests.log") ))
+            echo "$(date -u) helper $helper quiet for ${quiet}s"
+            [ "$quiet" -gt 420 ] || continue
+            ps -axo pid,ppid,stat,etime,%cpu,rss,command > "$out/processes.txt"
+            for pid in $(pgrep -f swiftpm-testing-helper) $(pgrep -x swift-package) $(pgrep -x swift-test) $(pgrep -x tee); do
+              sample "$pid" 3 -file "$out/sample-$pid.txt" > /dev/null 2>&1
+              lsof -p "$pid" > "$out/files-$pid.txt" 2>&1
+            done
+            pkill -9 -f swiftpm-testing-helper
+            pkill -9 -x swift-package
+            pkill -9 -x swift-test
+            exit 0
           done
           W
-          nohup bash "$RUNNER_TEMP/watch.sh" "$RUNNER_TEMP/out" > "$RUNNER_TEMP/out/memory.log" 2>&1 &
+          nohup bash "$RUNNER_TEMP/watch.sh" "$RUNNER_TEMP/out" > "$RUNNER_TEMP/out/watch.log" 2>&1 &
       - name: Swift tests and coverage
-        timeout-minutes: 45
+        timeout-minutes: 50
+        env:
+          OUTPUT: ${{ matrix.output }}
         run: |
           set -euo pipefail
-          swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests 2>&1 | tee "$RUNNER_TEMP/out/tests.log"
-          ruby scripts/enforce-swift-coverage.rb --coverage-json "$(swift test --show-codecov-path)" --minimum 100 --include 'Sources/SpoonjoyCore' 2>&1 | tee "$RUNNER_TEMP/out/coverage.log"
+          run() {
+            swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests
+          }
+          passed=true
+          if [ "$OUTPUT" = pipe ]; then
+            run 2>&1 | tee "$RUNNER_TEMP/out/tests.log" || passed=false
+          else
+            run > "$RUNNER_TEMP/out/tests.log" 2>&1 || passed=false
+          fi
+          grep -E "recorded an issue|Test run with|error:" "$RUNNER_TEMP/out/tests.log" || true
+          ruby scripts/enforce-swift-coverage.rb --coverage-json "$(swift test --show-codecov-path)" --minimum 100 --include 'Sources/SpoonjoyCore' 2>&1 | tee "$RUNNER_TEMP/out/coverage.log" || passed=false
+          "$passed"
       - name: Keep the logs
         if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: probe-logs
+          name: probe-logs-${{ matrix.output }}
           path: ${{ runner.temp }}/out
       - name: Reins journeys
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.output == 'file' }}
         timeout-minutes: 30
         run: swift test --disable-xctest --filter SpoonjoyReinsTests -Xswiftc -warnings-as-errors
