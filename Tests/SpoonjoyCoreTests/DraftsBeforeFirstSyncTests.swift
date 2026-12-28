@@ -201,6 +201,18 @@ struct DraftsBeforeFirstSyncTests {
             return afterNextAnswer
         }
 
+        private var afterNextChange: (@Sendable () async throws -> Void)?
+
+        /// What happens once a sync has sent the next change, before the app has used the answer.
+        func afterNextChange(_ action: @escaping @Sendable () async throws -> Void) {
+            afterNextChange = action
+        }
+
+        func takeAfterNextChange() -> (@Sendable () async throws -> Void)? {
+            defer { afterNextChange = nil }
+            return afterNextChange
+        }
+
         private var signIns = 0
 
         /// The tokens of whoever signs in now. They name the account, as the server alone can tell.
@@ -280,6 +292,7 @@ struct DraftsBeforeFirstSyncTests {
 
         func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
             await server.record(mutation, token: try await tokenTaken(from: configuration, ofAChange: true))
+            try await server.takeAfterNextChange()?()
             return .success(serverRevision: .updatedAt(mutation.createdAt))
         }
     }
@@ -498,6 +511,8 @@ struct DraftsBeforeFirstSyncTests {
         }
 
         private(set) var signingOut: Task<Void, any Error>?
+        /// The account being deleted, while something else is still going on.
+        var deleting: Task<Void, any Error>?
         /// Whether a change its maker couldn't send is saved by now. The test says so.
         var hasKeptAChange = false
 
@@ -906,6 +921,165 @@ struct DraftsBeforeFirstSyncTests {
 
         try await phone.signIn(as: "chef_ari")
         #expect(phone.content.captureDraft?.id == "aris")
+    }
+
+    /// What someone can still do in the moment before the sign-in screen, and what it would leave in the app-state file.
+    enum LateWork: CaseIterable, Sendable {
+        case captureDraft, discardedDraft, importToRetry, importBlocker, cookProgress, cookLog, openedPage, shoppingList
+
+        @MainActor
+        func record(in app: NativeLiveAppStore) throws {
+            switch self {
+            case .captureDraft: app.recordCaptureDraft(DraftsBeforeFirstSyncTests.capture("late"))
+            case .discardedDraft: app.discardCaptureDraft(id: "old")
+            case .importToRetry:
+                app.recordCaptureImportRetry(.recipeImportSubmit(
+                    source: try DraftsBeforeFirstSyncTests.capture("late").importSource(), clientMutationID: "cm_late", createdAt: DraftsBeforeFirstSyncTests.stamp(0)
+                ))
+            case .importBlocker: app.recordCaptureImportBlocker(.providerSecret(retryAfterSeconds: nil))
+            case .cookProgress: app.recordCookProgress(try DraftsBeforeFirstSyncTests.cook("late_soup", done: "step_1"))
+            case .cookLog: app.recordSpoonCookLogDraft(DraftsBeforeFirstSyncTests.cookLog("soup", note: "late note"), forRecipeID: "soup")
+            case .openedPage: app.recordingOpenedRoute(.recipeDetail(id: "late_page", presentation: .detail))
+            case .shoppingList:
+                let list = try ShoppingListState.decodeFromBundle()
+                app.recordShoppingList(ShoppingListState(id: "late_list", chef: list.chef, items: [], nextCursor: list.nextCursor, updatedAt: list.updatedAt))
+            }
+        }
+
+        var trace: String {
+            switch self {
+            case .captureDraft: "text of late"
+            case .discardedDraft: "chef_ari"
+            case .importToRetry: "cm_late"
+            case .importBlocker: "recipe-import"
+            case .cookProgress: "late_soup"
+            case .cookLog: "late note"
+            case .openedPage: "late_page"
+            case .shoppingList: "late_list"
+            }
+        }
+    }
+
+    /// The person deletes their account, or it is signed out everywhere, which the next sync finds out.
+    private static func endAccount(_ phone: Phone, isDeleted: Bool) async throws {
+        if isDeleted {
+            await phone.server.answerNextDirect(with: Data(#"{"deleted": true, "reassignedRecipes": 0, "deletedRecipes": 0}"#.utf8)) {}
+            _ = try await phone.app.executeSettingsActionRequest(ModerationRequests.blocks(), responseHandling: .deleteAccountThenSignOutLocally)
+        } else {
+            await phone.server.fail(with: TokenRefreshError.sessionRevoked)
+            await phone.app.bootstrap()
+        }
+    }
+
+    private static func appState(_ phone: Phone) throws -> String {
+        try String(contentsOf: phone.appStateFile, encoding: .utf8)
+    }
+
+    @Test("what someone does while the app is removing their account isn't saved, and what they do after signing in again is", arguments: LateWork.allCases, [true, false])
+    func lateWorkGoesWithTheAccount(work: LateWork, isDeleted: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("old"))
+        var hasActed = false
+        phone.whileForgetting = { [weak phone] in
+            guard let phone else { return }
+            // An account signed out everywhere still has its older work in the file here, as its removal has only begun.
+            let before = try Self.appState(phone)
+            try work.record(in: phone.app)
+            #expect(try Self.appState(phone) == before)
+            hasActed = true
+        }
+        try await Self.endAccount(phone, isDeleted: isDeleted)
+        #expect(hasActed)
+        #expect(phone.content.authSessionState.session == nil)
+        let left = try Self.appState(phone)
+        #expect(!left.contains(work.trace) && !left.contains("chef_ari") && !left.contains("text of old"))
+
+        try await phone.signIn(as: "chef_ari")
+        #expect(phone.content.captureDraft == nil)
+        #expect(phone.content.cookProgressByRecipeID.isEmpty)
+        #expect(phone.content.spoonCookLogDraftsByRecipeID.isEmpty)
+        phone.app.recordCaptureDraft(Self.capture("old"))
+        try work.record(in: phone.app)
+        #expect(try Self.appState(phone).contains(work.trace))
+    }
+
+    @Test("cook progress the server sends while the app is removing the account isn't saved", arguments: [true, false])
+    func lateCookProgressGoesWithTheAccount(isDeleted: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        let cookServer = FakeCookServer()
+        phone.cookServers = ["chef_ari": cookServer]
+        try phone.launch()
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCookProgress(try Self.cook("soup"))
+        await phone.app.requestCookSync().value
+        // Another device has started the soup again and is a step further.
+        await cookServer.seed(recipeID: "soup", progress: CookSyncProgress(activeStepIndex: 1, scaleFactor: 1, checkedIngredientIDs: [], checkedStepOutputIDs: []), revision: 4)
+        await cookServer.holdNextRead()
+        phone.app.cookModeOpened(recipeID: "soup")
+        await cookServer.waitUntilReadIsHeld()
+        let exchange = phone.app.requestCookSync()
+        var hasActed = false
+        phone.whileForgetting = { [weak phone] in
+            guard let phone else { return }
+            let before = try Self.appState(phone)
+            await cookServer.releaseRead()
+            await exchange.value
+            #expect(try Self.appState(phone) == before)
+            hasActed = true
+        }
+        try await Self.endAccount(phone, isDeleted: isDeleted)
+        #expect(hasActed)
+        #expect(try !Self.appState(phone).contains("soup"))
+        try await phone.signIn(as: "chef_ari")
+        #expect(phone.content.cookProgressByRecipeID.isEmpty)
+    }
+
+    @Test("a sync that sent an import as its maker deleted their account leaves nothing of theirs")
+    func lateImportGoesWithTheAccount() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        let page = Self.capture("late")
+        phone.app.recordCaptureDraft(page)
+        let importing = NativeQueuedMutation.recipeImportSubmit(source: try page.importSource(), clientMutationID: "cm_late", createdAt: Self.stamp(0))
+        phone.app.recordCaptureImportRetry(importing)
+        try await phone.app.queueMutation(importing)
+        await phone.app.waitForSync()
+
+        // The deletion ends with a sync of its own, which waits for this one, so it can only be waited for afterwards.
+        await phone.server.afterNextChange { @MainActor [weak phone] in
+            guard let phone else { return }
+            phone.deleting = Task { try await Self.endAccount(phone, isDeleted: true) }
+            try await Self.wait(for: "the deleted account's session to go") { try await phone.vault.loadSession() == nil }
+        }
+        await phone.reconnect(as: "chef_ari")
+        try await #require(phone.deleting).value
+        #expect(await phone.server.sent == ["chef_ari: cm_late"])
+        #expect(phone.content.authSessionState.session == nil)
+        #expect(try !Self.appState(phone).contains("chef_ari"))
+    }
+
+    @Test("a cook opened before a launch knew whose kitchen it was goes too when that account turns out to be signed out everywhere")
+    func cookFromBeforeTheLaunchGoesWithTheAccount() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("old"))
+        try phone.launch()
+        phone.app.recordCookProgress(try Self.cook("late_soup", done: "step_1"))
+        let waiting = NativeAppStateStore(fileURL: phone.appStateFile)
+        #expect(waiting.loadPendingLaunchRecords().cookProgress.map(\.recipeID) == ["late_soup"])
+
+        try await Self.endAccount(phone, isDeleted: false)
+        #expect(phone.content.authSessionState.session == nil)
+        #expect(waiting.loadPendingLaunchRecords() == NativeLaunchPendingRecords())
+        #expect(try !Self.appState(phone).contains("late_soup"))
+        try await phone.signIn(as: "chef_ari")
+        #expect(phone.content.cookProgressByRecipeID.isEmpty)
     }
 
     @Test("a capture submitted before the first sync is gone once that sync has imported it")
