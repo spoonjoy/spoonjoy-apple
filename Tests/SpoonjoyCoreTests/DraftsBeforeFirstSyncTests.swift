@@ -3,10 +3,29 @@ import Testing
 @testable import SpoonjoyCore
 
 /// Work started after signing in, before a sync has told the app which account it is.
-@Suite("Drafts and cooks started before the first sync")
+@Suite("Drafts and cooks started before the first sync", .timeLimit(.minutes(2)))
 @MainActor
 struct DraftsBeforeFirstSyncTests {
     private nonisolated static let now = Date(timeIntervalSince1970: 1_780_010_000)
+
+    struct WaitedTooLong: Error {}
+
+    /// Waits for something another task does. It gives up with a clear message, because the time limit alone can't end a
+    /// wait inside the app's own sync, which outlives the test's cancellation.
+    nonisolated static func wait(
+        for what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation,
+        until isDone: () async throws -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while try await !isDone() {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Waited too long for \(what)", sourceLocation: sourceLocation)
+                throw WaitedTooLong()
+            }
+            await Task.yield()
+        }
+    }
 
     /// The server as this phone meets it: which account the session belongs to, or the error every sync gets.
     actor Server {
@@ -33,11 +52,29 @@ struct DraftsBeforeFirstSyncTests {
             refresh = action
         }
 
+        private(set) var isRefreshing = false
+
         func refreshToken() async throws -> OAuthTokenResponse {
+            isRefreshing = true
             let action = refresh
             refresh = nil
             try await action?()
             throw NativeAuthSessionError.missingAuthorizationCode
+        }
+
+        private var revoke: (@Sendable () async throws -> Void)?
+        private(set) var isRevoking = false
+
+        /// What happens while the server ends the session of the next person who signs out.
+        func whileRevoking(_ action: @escaping @Sendable () async throws -> Void) {
+            revoke = action
+        }
+
+        func revokeToken() async throws {
+            isRevoking = true
+            let action = revoke
+            revoke = nil
+            try await action?()
         }
 
         /// Whether it waits for a change to be sent, or takes the sync's first read.
@@ -259,7 +296,7 @@ struct DraftsBeforeFirstSyncTests {
                 exchangeCode: { _, _, _, _ in await server.tokens() },
                 exchangePasswordCredential: { _ in await server.tokens() },
                 refresh: { _, _ in try await server.refreshToken() },
-                revoke: { _, _ in },
+                revoke: { _, _ in try await server.revokeToken() },
                 now: { DraftsBeforeFirstSyncTests.now }
             )
         }
@@ -289,9 +326,7 @@ struct DraftsBeforeFirstSyncTests {
         /// request's sync to end, so the task is handed back to be waited for afterwards.
         func changeHands(to account: String) async throws -> Task<Void, any Error> {
             let signingOut = Task { try await signOut() }
-            while try await vault.loadSession() != nil {
-                await Task.yield()
-            }
+            try await DraftsBeforeFirstSyncTests.wait(for: "signing out to end the session") { try await vault.loadSession() == nil }
             await server.answer(for: account)
             try await enterPassword(of: account)
             return signingOut
@@ -322,6 +357,13 @@ struct DraftsBeforeFirstSyncTests {
 
         func signOut() async throws {
             try await app.performSettingsSessionOperation(.logout)
+        }
+
+        private(set) var signingOut: Task<Void, any Error>?
+
+        /// Taps Sign Out, while something else is still going on.
+        func startSigningOut() {
+            signingOut = Task { try await signOut() }
         }
 
         func erase() {

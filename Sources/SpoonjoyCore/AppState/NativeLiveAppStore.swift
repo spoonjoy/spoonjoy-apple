@@ -2700,31 +2700,35 @@ public final class NativeLiveAppStore: ObservableObject {
     /// be uploaded to it. `changes` is the recipe and its photo as the queue would hold them.
     public func executeRecipeCreateRequest(_ request: APIRequestBuilder, making changes: [NativeQueuedMutation] = []) async throws -> String? {
         let maker = currentContentState.authSessionState.session
-        let recipeID = RecipeCreateResponse.recipeID(from: try await send(request, decode: JSONValue.self, making: changes))
+        // Once the recipe is made its photo isn't sent yet, and whoever is on screen by then must not send it.
+        let photos = { (answer: JSONValue) in
+            changes.filter { $0.queueableKind == .coverUpload }.compactMap { photo in
+                RecipeCreateResponse.recipeID(from: answer).map { photo.replacingResourceIDs([photo.recipeID ?? "": $0]) }
+            }
+        }
+        let answer = try await send(request, decode: JSONValue.self, making: changes, thenStillToSend: photos)
         await bootstrap()
         guard isOnScreen(maker) else {
-            // The recipe is made, but its photo isn't sent yet, and whoever is on screen now must not send it.
-            let photos = changes.filter { $0.queueableKind == .coverUpload }.compactMap { photo in
-                recipeID.map { photo.replacingResourceIDs([photo.recipeID ?? "": $0]) }
-            }
-            await keep(photos, for: maker)
+            await keep(photos(answer), for: maker)
             throw TokenRefreshError.missingSession
         }
-        return recipeID
+        return RecipeCreateResponse.recipeID(from: answer)
     }
 
     /// Sends a request right away, for the person on screen and nobody else. Someone else can sign in, in this window or
     /// another, before it goes out or while the server answers. Then it isn't sent as them, its answer isn't shown to them,
     /// and it ends as `missingSession`, so nobody queues an offline copy in their name. `changes` is what the request
-    /// makes, as the queue would hold it: unless the server took it or turned it down, it waits for its maker. Before
-    /// anybody is on screen, whoever is signed in counts.
+    /// makes, as the queue would hold it: unless the server took it or turned it down, it waits for its maker. So does
+    /// `thenStillToSend`, what follows once the server took it. Before anybody is on screen, whoever is signed in counts.
     private func send<Value: Decodable & Equatable & SendableMetatype>(
         _ request: APIRequestBuilder,
         decode valueType: Value.Type,
         making changes: [NativeQueuedMutation] = [],
+        thenStillToSend: ((Value) -> [NativeQueuedMutation])? = nil,
         onceTaken: ((AuthSession) async throws -> Void)? = nil
     ) async throws -> Value {
         let maker = currentContentState.authSessionState.session
+        let generation = authGeneration
         let session: AuthSession
         let answer: Value
         do {
@@ -2740,16 +2744,21 @@ public final class NativeLiveAppStore: ObservableObject {
             ))
             answer = try await transport.send(request, configuration: configuration, decode: valueType).data
         } catch {
-            // `missingSession`: another window signed them out, or signed someone else in.
-            guard !isOnScreen(maker) || error as? TokenRefreshError == .missingSession else {
+            // Signing out ends the request while its maker is still on screen. `missingSession`: another window signed
+            // them out, or signed someone else in.
+            let isLeaving = isSigningOut || generation != authGeneration || error as? TokenRefreshError == .missingSession
+            // Nothing is kept of a change the server turned down, so its maker hears why if they are still here, or back.
+            let isRefused = (error as? APITransportError)?.turnedTheChangeDown == true
+            guard !isOnScreen(maker) || (isLeaving && !isRefused) else {
                 throw error
             }
-            await keep((error as? APITransportError)?.turnedTheChangeDown == true ? [] : changes, for: maker)
+            await keep(isRefused ? [] : changes, for: maker)
             throw TokenRefreshError.missingSession
         }
         let isStillTheirs = isOnScreen(maker)
         try await onceTaken?(session)
         guard isStillTheirs else {
+            await keep(thenStillToSend?(answer) ?? [], for: maker)
             throw TokenRefreshError.missingSession
         }
         return answer
@@ -2943,6 +2952,9 @@ public final class NativeLiveAppStore: ObservableObject {
             } else {
                 try await dependencies.authSessionRepository.revokeAndLogout()
             }
+            // A sync that began while the server was told still had the session, so it is dropped the same way.
+            authGeneration += 1
+            queueVersion += 1
         }
         await bootstrap()
     }

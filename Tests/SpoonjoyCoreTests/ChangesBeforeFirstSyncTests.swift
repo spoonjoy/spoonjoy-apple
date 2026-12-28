@@ -3,10 +3,11 @@ import Testing
 @testable import SpoonjoyCore
 
 /// Changes made after signing in, before a sync has told the app which account it is, go out as the person who made them.
-@Suite("Changes made before the first sync")
+@Suite("Changes made before the first sync", .timeLimit(.minutes(2)))
 @MainActor
 struct ChangesBeforeFirstSyncTests {
     private typealias Phone = DraftsBeforeFirstSyncTests.Phone
+    private typealias Waiting = DraftsBeforeFirstSyncTests
 
     private nonisolated static let madeAt = "2026-10-09T08:00:00.000Z"
 
@@ -201,20 +202,97 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent == ["chef_ari: cm_milk"])
     }
 
-    @Test("a change the server turned down after its maker left is over")
-    func refusedChangeIsNotSentAgain() async throws {
+    @Test("a change the server turned down after its maker left is over, but one it was still busy with is sent again", arguments: [true, false])
+    func refusedChangeIsNotSentAgain(isBusy: Bool) async throws {
         let phone = try Phone()
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
         await phone.server.answerNextDirect(with: nil) { [weak phone] in
             try await phone?.changeHands(to: "chef_bo").value
             await phone?.app.bootstrap()
-            throw APITransportError(kind: .apiError, requestID: nil, statusCode: 422, apiError: nil, retryDecision: .doNotRetry)
+            throw APITransportError(
+                kind: .apiError, requestID: nil, statusCode: isBusy ? 409 : 422, apiError: nil,
+                retryDecision: isBusy ? .retrySameRequest(afterSeconds: nil) : .doNotRetry
+            )
         }
         await #expect(throws: TokenRefreshError.missingSession) { try await DirectSend.saveRecipe.send(from: phone.app) }
         try await phone.signOut()
         try await phone.signIn(as: "chef_ari")
-        #expect(await phone.server.sent.isEmpty)
+        #expect(await phone.server.sent == (isBusy ? ["chef_ari: cm_milk"] : []))
+    }
+
+    @Test("a change waits for its maker when signing out calls off the request for a new token", arguments: [true, false])
+    func changeWaitsWhenSigningOutCancelsTheRefresh(isSavedWhileSigningOut: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        try await phone.expireToken()
+        await phone.server.whileRefreshing { [weak phone] in
+            if !isSavedWhileSigningOut { await phone?.startSigningOut() }
+            try await Waiting.wait(for: "signing out to call off the refresh") { false }
+        }
+        if isSavedWhileSigningOut {
+            await phone.server.whileRevoking { [server = phone.server] in
+                try await Waiting.wait(for: "the app to ask for a new token") { await server.isRefreshing }
+            }
+            phone.startSigningOut()
+            try await Waiting.wait(for: "signing out to reach the server") { await phone.server.isRevoking }
+        }
+        await #expect(throws: TokenRefreshError.missingSession) { try await DirectSend.saveRecipe.send(from: phone.app) }
+        try await phone.signingOut?.value
+        #expect(phone.content.authSessionState.session == nil)
+        #expect(await phone.server.sentDirectly.isEmpty)
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent == ["chef_ari: cm_milk"])
+    }
+
+    @Test("a change that fails while its maker signs out is kept, and they are still signed out")
+    func changeThatFailsWhileSigningOut() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        await phone.server.answer(for: "chef_ari")
+        // Signing out tells the server first. Meanwhile the request fails, and the kept change starts a sync.
+        await phone.server.whileRevoking { [weak phone] in
+            try await Waiting.wait(for: "the kept change to start a sync") { await phone?.server.hasAnswered != false }
+        }
+        await phone.server.afterNextAnswer { [weak phone] in
+            try await Waiting.wait(for: "signing out to end the session") { try await phone?.vault.loadSession() == nil }
+        }
+        await phone.server.answerNextDirect(with: nil) { [weak phone] in
+            await phone?.startSigningOut()
+            try await Waiting.wait(for: "signing out to reach the server") { await phone?.server.isRevoking != false }
+            throw LeavingError.serverTrouble.error
+        }
+        await #expect(throws: TokenRefreshError.missingSession) { try await DirectSend.saveRecipe.send(from: phone.app) }
+        try await phone.signingOut?.value
+        #expect(phone.content.authSessionState.session == nil)
+        // If no sync ran, the wait above must not hold up the next sign-in.
+        await phone.server.afterNextAnswer {}
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent == ["chef_ari: cm_milk"])
+    }
+
+    @Test("someone who signs straight back in while a change is sent gets it sent once, or hears why it was refused", arguments: [true, false])
+    func signingStraightBackIn(isRefused: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.answerNextDirect(with: nil) { [weak phone] in
+            try await phone?.signOut()
+            try await phone?.signIn(as: "chef_ari")
+            if isRefused {
+                throw APITransportError(kind: .apiError, requestID: nil, statusCode: 422, apiError: nil, retryDecision: .doNotRetry)
+            }
+        }
+        let error = await #expect(throws: (any Error).self) { try await DirectSend.saveRecipe.send(from: phone.app) }
+        #expect((error as? APITransportError)?.statusCode == (isRefused ? 422 : nil))
+        #expect(isRefused || error as? TokenRefreshError == .missingSession)
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(await phone.server.sent == (isRefused ? [] : ["chef_ari: cm_milk"]))
     }
 
     @Test("a change waits for its maker who leaves while the app gets a new token for it", arguments: [true, false])
@@ -244,8 +322,8 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent == ["chef_ari: cm_milk"])
     }
 
-    @Test("a new recipe's photo is never sent as someone who signed in while the recipe was synced, and goes to that recipe", arguments: [true, false])
-    func photoStaysWithItsMaker(someoneElseSignsIn: Bool) async throws {
+    @Test("a new recipe's photo is never sent as someone who signed in before it, and goes to that recipe", arguments: [true, false], [true, false])
+    func photoStaysWithItsMaker(someoneElseSignsIn: Bool, beforeTheAnswer: Bool) async throws {
         let phone = try Phone()
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
@@ -255,13 +333,24 @@ struct ChangesBeforeFirstSyncTests {
             image: NativeStagedMediaUpload(localStageID: "stage_soup", fileName: "cover.jpg", contentType: "image/jpeg", data: Data([1])),
             clientMutationID: "cm_photo", activate: true, generateEditorial: false, createdAt: Self.madeAt
         )
-        await phone.server.answerNextDirect(with: Self.taken) {}
-        await phone.server.afterNextAnswer { [weak phone] in
+        // They leave while the server makes the recipe, or during the sync after that.
+        await phone.server.answerNextDirect(with: Self.taken) { [weak phone] in
+            guard beforeTheAnswer else { return }
             if someoneElseSignsIn {
-                _ = try await phone?.changeHands(to: "chef_bo")
+                try await phone?.changeHands(to: "chef_bo").value
+                await phone?.app.bootstrap()
             } else {
-                _ = Task { try await phone?.signOut() }
-                while try await phone?.vault.loadSession() != nil { await Task.yield() }
+                try await phone?.signOut()
+            }
+        }
+        if !beforeTheAnswer {
+            await phone.server.afterNextAnswer { [weak phone] in
+                if someoneElseSignsIn {
+                    _ = try await phone?.changeHands(to: "chef_bo")
+                } else {
+                    await phone?.startSigningOut()
+                    try await Waiting.wait(for: "signing out to end the session") { try await phone?.vault.loadSession() == nil }
+                }
             }
         }
         await #expect(throws: TokenRefreshError.missingSession) {
@@ -366,9 +455,7 @@ struct ChangesBeforeFirstSyncTests {
         await cookServer.waitUntilReadIsHeld()
         try await phone.changeHands(to: "chef_bo").value
         async let kitchen: Void = phone.app.bootstrap()
-        while phone.content.trustedAccountID != "chef_bo" {
-            await Task.yield()
-        }
+        try await Waiting.wait(for: "the next person's kitchen") { phone.content.trustedAccountID == "chef_bo" }
         await cookServer.releaseRead()
         await kitchen
         await phone.app.waitForSync()
