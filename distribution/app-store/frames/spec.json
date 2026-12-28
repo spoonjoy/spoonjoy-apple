@@ -19,7 +19,7 @@
           "palette": "tomato",
           "kicker": "Cook mode",
           "headline": "Messy hands?\nSay “next”",
-          "subline": "One step fills the screen, big enough to read from the stove."
+          "subline": "One step fills the screen, easy to read from afar."
         },
         {
           "id": "02-recipe",
@@ -254,7 +254,7 @@
           "palette": "brass",
           "kicker": "Recipes",
           "headline": "Reads like a cookbook",
-          "subline": "Ingredients on the left page, the method on the right."
+          "subline": "The photo and story on one page, the method on the other."
         },
         {
           "id": "03-kitchen",
@@ -269,8 +269,8 @@
           "scene": "shopping-list",
           "palette": "bone",
           "kicker": "Shopping",
-          "headline": "Every ingredient in one click",
-          "subline": "Sorted by aisle, beside the recipes that need it."
+          "headline": "Sorted by aisle",
+          "subline": "The recipes that need each thing sit right beside the list."
         },
         {
           "id": "05-cookbooks",
