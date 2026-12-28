@@ -2,7 +2,7 @@ name: Households and shared lists compile and pass (throwaway probe)
 # spoonjoy-apple#538. Gates nothing.
 on:
   push:
-    branches: [probe/households-538-4]
+    branches: [probe/households-538-5]
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        output: [pipe, file]
+        output: [file]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -32,7 +32,7 @@ jobs:
             [ -n "$helper" ] && [ -s "$out/tests.log" ] || continue
             quiet=$(( $(date +%s) - $(stat -f %m "$out/tests.log") ))
             echo "$(date -u) helper $helper quiet for ${quiet}s"
-            [ "$quiet" -gt 420 ] || continue
+            [ "$quiet" -gt 900 ] || continue
             ps -axo pid,ppid,stat,etime,%cpu,rss,command > "$out/processes.txt"
             for pid in $(pgrep -f swiftpm-testing-helper) $(pgrep -x swift-package) $(pgrep -x swift-test) $(pgrep -x tee); do
               sample "$pid" 3 -file "$out/sample-$pid.txt" > /dev/null 2>&1
