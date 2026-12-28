@@ -9186,6 +9186,7 @@ extension NativeLiveStoreTests {
         api: DeviceNotificationsAPI,
         syncSends: [NativeSyncMutationResult] = [],
         syncs: Int = 1,
+        kitchenIsEmpty: Bool = false,
         deviceNotifications: NativeDeviceNotifications? = nil,
         serverBaseURL: URL? = nil
     ) async throws -> NativeLiveAppStore {
@@ -9199,7 +9200,9 @@ extension NativeLiveStoreTests {
             vault: vault,
             syncStore: syncStore,
             transport: ScriptedLiveStoreSyncTransport(
-                bootstraps: Array(repeating: .result(.syncData(syncData)), count: syncs),
+                bootstraps: Array(
+                    repeating: .result(kitchenIsEmpty ? .success(cursor: nil, tombstones: []) : .syncData(syncData)), count: syncs
+                ),
                 sends: syncSends
             ),
             recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) },
@@ -9890,7 +9893,8 @@ extension NativeLiveStoreTests {
             let vault = try await device.vault(Self.signedInVault(accountID: "chef_ari"))
             let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
             try await device.turnOn(in: Self.phone(
-                directory: directory, vault: vault, syncStore: syncStore, api: api, deviceNotifications: device.notifications
+                directory: directory, vault: vault, syncStore: syncStore, api: api, kitchenIsEmpty: true,
+                deviceNotifications: device.notifications
             ))
             let down = APITransportError(kind: .apiError, requestID: "req_503", statusCode: 503, apiError: nil, retryDecision: .doNotRetry)
             let store = Self.liveStore(
@@ -9903,11 +9907,16 @@ extension NativeLiveStoreTests {
             )
             await store.bootstrap()
             await store.deviceRenewal?.value
+            switch store.bootstrapState {
+            case .signedOut where expired, .syncFailed where !expired: break
+            default: Issue.record("Expected a page outside the kitchen; got \(store.bootstrapState)")
+            }
             #expect(device.isAccepting)
             if expired { await api.refuseNextRequest() }
             await api.duringNextRequest {
                 #expect(await device.isAccepting)
-                #expect((try? await vault.loadSession()) != nil)
+                let session = try? await vault.loadSession()
+                #expect(session != nil)
             }
 
             let settings = store.bootstrapState.settingsSurfaceViewModel
