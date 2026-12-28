@@ -229,7 +229,7 @@ class ParitySheetTest < Minitest::Test
     assert_includes html, "<title>Baseline</title>"
     assert_includes html, %(src="kitchen-iphone-light.jpg")
     assert_equal ParitySheet.canonical_keys.size, html.scan("<figure").size
-    assert_includes html, "1 of 166 pairs complete"
+    assert_includes html, "1 of #{ParitySheet.canonical_keys.size} pairs complete"
     assert_includes html, "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"
     assert_includes html, "native: not captured"
     assert_includes html, "product gaps: native: The app has no meal planner yet (spoonjoy/spoonjoy-apple#534)"
