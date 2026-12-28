@@ -108,7 +108,7 @@ public enum SavedRecipesRequests {
                 guard answer.changed else {
                     return .unchanged
                 }
-                return .list(SavedRecipes(version: answer.version, recipes: answer.recipes ?? []))
+                return .list(SavedRecipes(version: answer.version, recipes: answer.recipes))
             } catch let error as APITransportError where error.statusCode == 404 {
                 return .unavailable
             }
@@ -118,7 +118,19 @@ public enum SavedRecipesRequests {
     private struct Response: Decodable, Equatable {
         let changed: Bool
         let version: String
-        let recipes: [SavedRecipe]?
+        let recipes: [SavedRecipe]
+
+        private enum CodingKeys: CodingKey {
+            case changed, version, recipes
+        }
+
+        /// A changed list without its recipes is an error: read as an empty one, it would clear the cook's Saved.
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            changed = try container.decode(Bool.self, forKey: .changed)
+            version = try container.decode(String.self, forKey: .version)
+            recipes = try changed ? container.decode([SavedRecipe].self, forKey: .recipes) : []
+        }
     }
 }
 
