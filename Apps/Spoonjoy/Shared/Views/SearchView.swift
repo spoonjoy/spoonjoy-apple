@@ -92,6 +92,18 @@ struct SearchView: View {
         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { _ in
             focusRequest.end()
         }
+        // A field asked before it is in a window doesn't take the caret, and asking again changes nothing until the flag
+        // has gone back, so ask anew for a few seconds.
+        .task(id: focusRequest.isPending) {
+            for _ in 0..<10 where focusRequest.isPending {
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, focusRequest.isPending else { return }
+                (isSearchFieldFocused, isPageFieldFocused) = (false, false)
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+                focusSearchFieldIfNeeded()
+            }
+        }
 #endif
         .onSubmit(of: .search) {
             Task {
@@ -199,6 +211,11 @@ struct SearchView: View {
         // The page is laid out as one before it knows of the fold, so this field comes after the page has asked for focus.
         .onAppear {
             drawsField = true
+            if isSearchFieldFocused {
+                // The one page drawn first had the caret, or had been asked to take it.
+                isSearchFieldFocused = false
+                focusRequest.handOver()
+            }
             focusSearchFieldIfNeeded(drawsField: true)
         }
         .onDisappear {

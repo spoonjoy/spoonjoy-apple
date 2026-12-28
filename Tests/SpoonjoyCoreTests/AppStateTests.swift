@@ -117,6 +117,20 @@ struct AppStateTests {
         #expect(!request.isPending)
     }
 
+    @Test("a caret taken as the Duo opens counts as there, and one put away earlier doesn't")
+    func searchTabCaretOutlastsTheOpening() {
+        let start = Date(timeIntervalSince1970: 0)
+        var caret = SearchTabCaret()
+        #expect(!caret.wasInField(at: start))
+        caret.came()
+        #expect(caret.wasInField(at: start.addingTimeInterval(60)))
+        caret.left(at: start)
+        #expect(caret.wasInField(at: start.addingTimeInterval(0.9)))
+        #expect(!caret.wasInField(at: start.addingTimeInterval(1)))
+        caret.left(at: start.addingTimeInterval(5))
+        #expect(!caret.wasInField(at: start.addingTimeInterval(5)), "a field that never had it can't lose it")
+    }
+
     @Test("Search chosen in the sidebar gets the caret, though its search is recorded before its page appears")
     func searchChosenInTheSidebarGetsTheCaret() {
         let route = AppRoute.search(query: "", scope: .all)

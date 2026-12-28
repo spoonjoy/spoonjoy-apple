@@ -131,6 +131,7 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         drag(journey, until: row, dragsLeft: 16)
         XCTAssertTrue(row.isHittable, "The eighth recipe did not scroll into view. Screen: \(journey.screen)")
         bringNearTheTop(row, in: journey)
+        XCTAssertEqual(journey.app.state, .runningForeground, "Dragging the recipe up left Spoonjoy. Screen: \(journey.screen)")
         XCTAssertTrue(row.isHittable, "The eighth recipe left the screen. Screen: \(journey.screen)")
         try capture("fold-cookbook-1-closed")
 
@@ -239,19 +240,18 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         guard !row.isHittable, dragsLeft > 0 else {
             return
         }
-        journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(
-            forDuration: 0.05,
-            thenDragTo: journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
-            withVelocity: .default,
-            thenHoldForDuration: 0.2
-        )
+        journey.dragUpAThird()
         drag(journey, until: row, dragsLeft: dragsLeft - 1)
     }
 
-    /// What is kept is the top of the screen. A row already near it stays, as a drag that hardly moved would be a tap.
+    /// What is kept is the top of the screen. A row already near it stays, as a drag that hardly moved would be a tap. One at
+    /// the bottom is first brought higher: a drag that starts at the bottom edge goes to the Home Screen.
     private func bringNearTheTop(_ row: XCUIElement, in journey: JourneyApp) {
         guard row.frame.midY > journey.app.frame.height * 0.4 else {
             return
+        }
+        if row.frame.midY > journey.app.frame.height * 0.75 {
+            journey.dragUpAThird()
         }
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
             forDuration: 0.1,
