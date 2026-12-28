@@ -130,6 +130,58 @@ final class SiriJourney: JourneyTestCase {
         )
     }
 
+    /// Signing out empties the system's real Spotlight of the account, and so does opening the app signed out when an
+    /// earlier Sign Out never got that far (issues #770 and #776). The journey reset removes the session and the cache
+    /// but not what Spotlight holds, which is how a device looks when the app quit right after Sign Out.
+    @available(iOS 27.0, *)
+    func testSignedOutPhoneLeavesNothingInSpotlightJourney() async throws {
+        executionTimeAllowance = 1200
+        let account = try JourneyAccounts.account(1)
+        let token = try JourneyAccounts.runToken()
+        let title = "Journey \(token) Spotlight supper"
+        let item = "Journey\(token)spotlight-leeks"
+        let qa = try await JourneyQAClient.signIn(account)
+        _ = try await qa.createRecipe(
+            title: title,
+            steps: [RecipeStepDraft(stepNum: 1, stepTitle: "Cook", description: "Cook the leeks.", duration: nil, ingredients: [], outputStepNums: [])]
+        )
+        try await qa.addShoppingItem(name: item, quantity: 2, unit: "each")
+        let siri = JourneyIntents()
+
+        let journey = JourneyApp.launchFresh()
+        try await siri.waitUntilRegistered()
+        signInToKitchen(journey, as: account)
+        try await assertSpotlight(siri, holds: true, title: title, item: item, "after signing in")
+
+        journey.openSettings()
+        journey.signOut()
+        try await assertSpotlight(siri, holds: false, title: title, item: item, "after signing out")
+
+        let secondVisit = JourneyApp.launchFresh()
+        signInToKitchen(secondVisit, as: account)
+        try await assertSpotlight(siri, holds: true, title: title, item: item, "after signing in again")
+
+        let signedOutPhone = JourneyApp.launchFresh()
+        try await assertSpotlight(siri, holds: false, title: title, item: item, "after the app opened signed out with no cache")
+        signedOutPhone.attachScreenshot(named: "spotlight-signed-out", to: self)
+    }
+
+    private func signInToKitchen(_ journey: JourneyApp, as account: JourneyAccount) {
+        journey.signIn(as: account.username, password: account.password)
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Signing in did not open the kitchen. Screen: \(journey.screen)"
+        )
+    }
+
+    @available(iOS 27.0, *)
+    private func assertSpotlight(_ siri: JourneyIntents, holds expected: Bool, title: String, item: String, _ moment: String) async throws {
+        let recipes = try await siri.spotlight(.recipe, matching: title, until: { $0.isEmpty != expected })
+        XCTAssertEqual(!recipes.isEmpty, expected, "Spotlight's recipes \(moment): \(recipes)")
+        let items = try await siri.spotlight(.shoppingItem, matching: item, until: { $0.isEmpty != expected })
+        XCTAssertEqual(!items.isEmpty, expected, "Spotlight's shopping items \(moment): \(items)")
+    }
+
     private func stepMeta(_ journey: JourneyApp, _ text: String) -> XCUIElement {
         journey.element(JourneyID.cookStepMeta, labelContaining: text)
     }
