@@ -4,7 +4,10 @@
 # Checks that docs/source/spoonjoy-v2-kitchen-counter.json matches the kitchen counter contract on spoonjoy-v2's main
 # branch (test/fixtures/native-contracts/kitchen-counter.json). The web runs that file through its kitchen page and
 # KitchenCounterContractTests runs this copy through the app's own kitchen layout, so a stale copy would let the two
-# drift: a scenario the web adds fails here until the app runs it too.
+# drift: a scenario the web adds is news to bring over, and its test fails until the app runs it too.
+#
+# CI and people use scripts/v2-copies.rb, which runs this for the commit named in docs/source/spoonjoy-v2-commit.txt and
+# keeps the two together. By itself:
 #
 #   ruby scripts/check-v2-kitchen-counter.rb            # fail if the copy differs from v2 main
 #   ruby scripts/check-v2-kitchen-counter.rb --update   # replace the copy with v2 main's
@@ -41,6 +44,6 @@ if File.exist?(LOCAL) && File.read(LOCAL, encoding: "UTF-8") == remote
   exit 0
 end
 
-warn "docs/source/spoonjoy-v2-kitchen-counter.json differs from #{source_label}. Run " \
-     "ruby scripts/check-v2-kitchen-counter.rb --update, make KitchenCounterContractTests pass, and commit both."
-exit 1
+warn "docs/source/spoonjoy-v2-kitchen-counter.json differs from #{source_label}."
+# Exit 3 says it differs; a script that breaks exits 1.
+exit 3

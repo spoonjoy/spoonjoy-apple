@@ -215,6 +215,8 @@ struct ShellNavigationDriver {
             XCTAssertTrue(home().waitForExistence(timeout: 15), "\(name): the starting page did not show.", file: file, line: line)
             open()
             XCTAssertTrue(page().waitForExistence(timeout: 15), "\(name): the page did not open.", file: file, line: line)
+            // Beside a sidebar the screen's edge isn't the page's, so a swipe there did nothing (#625).
+            XCTAssertTrue(waitUntil(5) { !sidebarShows }, "\(name): the sidebar stayed beside the page.", file: file, line: line)
             if way == "the back button" {
                 XCTAssertTrue(
                     backButton.waitForExistence(timeout: 5) && backButton.isHittable,

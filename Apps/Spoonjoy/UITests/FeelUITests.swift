@@ -65,7 +65,8 @@ final class FeelUITests: XCTestCase {
         feel.expect(feel.wayBack(from: Self.everyEntry, follow: Self.follow, depth: 2, limit: 80))
     }
 
-    /// Where a walk of the whole app starts: the kitchen, each tab in the dock, Chefs, and Account and settings.
+    /// Where a walk of the whole app starts: the kitchen (where the app launches), each tab in the dock, Chefs, and
+    /// Account and settings.
     static var everyEntry: [FeelEntry] {
         [FeelEntry.launch]
             + ["Recipes", "Cookbooks", "Shopping", "Search"].map { title in
@@ -198,7 +199,7 @@ final class FeelUITests: XCTestCase {
             let feel = OuroFeel(app)
             XCTContext.runActivity(named: screen.name) { _ in
                 feel.expect(feel.look())
-                // Last, since it scrolls. One swipe each way: three took this walk to 33 of the 40 minutes it may run.
+                // Last, since it scrolls. One swipe each way: three took this walk to 33 of the 37 minutes it may run.
                 feel.expect(feel.clockStaysReadable(swipes: 1))
             }
             app.terminate()

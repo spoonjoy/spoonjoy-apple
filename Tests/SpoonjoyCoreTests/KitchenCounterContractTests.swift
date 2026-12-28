@@ -6,7 +6,7 @@ import Testing
 ///
 /// spoonjoy-v2 states the rule as scenarios in `test/fixtures/native-contracts/kitchen-counter.json` and runs them through
 /// its kitchen page; `docs/source/spoonjoy-v2-kitchen-counter.json` is a copy of it, which
-/// `scripts/check-v2-kitchen-counter.rb` holds to v2's main branch in CI. Each scenario runs through the
+/// `scripts/check-v2-kitchen-counter.rb` holds to the v2 commit it was taken from in CI. Each scenario runs through the
 /// kitchen layout as the app builds it: from a kitchen restored from the sync cache (a cold launch, and every sync,
 /// restores the same way), after a live edit reorders the recipes in memory, and from the recipes in the contract's own
 /// order. The app's Kitchen is always its signed-in owner's: a visitor meets a chef on their profile, which has no

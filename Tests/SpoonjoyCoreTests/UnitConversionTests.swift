@@ -261,6 +261,7 @@ struct UnitConversionTests {
         #expect(UnitConversion.parseFloat("1\u{0663}") == 1, "only ASCII digits count, as in JavaScript")
         #expect(UnitConversion.parseFloat("\u{FEFF}2") == 2, "the byte-order mark is trimmed, as JavaScript trims it")
         #expect(UnitConversion.parseFloat("\u{0085}2") == nil, "next line is not JavaScript white space")
+        #expect(UnitConversion.parseFloat("\u{200B}2") == nil, "nor is a zero width space")
     }
 
     @Test func writesDecimalsAsJavaScriptsStringDoes() {

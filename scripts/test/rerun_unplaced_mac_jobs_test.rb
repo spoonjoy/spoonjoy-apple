@@ -67,6 +67,19 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal :none, decide(jobs: [dead("Reins journeys"), job("Contracts", "failure", runner: "GitHub Actions 1")]).first
   end
 
+  # #711 on 2026-12-27: GitHub never placed its App bundle and the queue dropped it while Swift tests still ran. Stopping
+  # that leftover (orphan-runs.yml) must not cost it its way back.
+  def test_a_queue_run_stopped_as_a_leftover_is_judged_by_what_had_already_failed
+    stopped = job("Swift tests", "cancelled", runner: "GitHub Actions 2", messages: ["The run was canceled by @github-actions[bot]."])
+    unplaced = job("App bundle", "cancelled", runner: "", messages: [UNPLACED])
+    waiting = job("TestFlight release note", "cancelled", messages: [])
+    assert_equal :requeue, decide(event: "merge_group", jobs: [unplaced, stopped, waiting]).first
+    assert_equal :none, decide(event: "merge_group", jobs: [stopped]).first
+    assert_equal :none, decide(event: "merge_group", jobs: [unplaced, stopped, job("Contracts", "failure", runner: "GitHub Actions 1")]).first
+    by_hand = stopped.merge("messages" => ["The run was canceled by @arimendelow."])
+    assert_equal :none, decide(event: "merge_group", jobs: [unplaced, by_hand, waiting]).first, "somebody stopped it on purpose"
+  end
+
   # In 12 days of runs a step was also left open in 5 jobs somebody or a newer commit cancelled, and 6 ordinary timeouts
   # had the same message; only the 14 whose machine died had both.
   def test_an_ordinary_timeout_or_a_cancelled_job_is_not_a_dead_machine
@@ -286,6 +299,14 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     reran = ->(calls) { calls.any? { |call| call.first(2) == %w[run rerun] } }
     assert reran.(run_main(jobs: [unplaced_job], run: run, head: "abc").last)
     refute reran.(run_main(jobs: [unplaced_job], run: run, head: "newer").last), "it would cancel the newer commit's checks"
+  end
+
+  # Two of main's old runs, rerun at 19:03Z on 2026-12-27, held places in the xcode-27 line TestFlight was waiting in.
+  def test_reruns_mains_run_only_for_its_newest_commit
+    run = { "event" => "push", "run_attempt" => 1, "head_sha" => "abc", "head_branch" => "main" }
+    reran = ->(calls) { calls.any? { |call| call.first(2) == %w[run rerun] } }
+    assert reran.(run_main(jobs: [unplaced_job], run: run, head: "abc").last)
+    refute reran.(run_main(jobs: [unplaced_job], run: run, head: "newer").last), "nothing ships from it now"
   end
 
   def test_counts_earlier_requeues_toward_the_attempt_limit

@@ -242,7 +242,7 @@ final class JourneyApp {
         tap(JourneyID.kitchenAccount, file: file, line: line)
     }
 
-    /// Leaves the standalone (signed-out) Settings screen through its "Kitchen" button.
+    /// Leaves the standalone (signed-out) Settings screen through its Back button.
     func closeSettings(file: StaticString = #filePath, line: UInt = #line) {
         tap(JourneyID.settingsClose, file: file, line: line)
     }

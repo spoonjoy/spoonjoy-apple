@@ -70,7 +70,9 @@ struct PlatformNavigationView: View {
 #if os(iOS)
     @State private var shellWindowSize: CGSize = .zero
     @State private var shellHingeDivision: SpreadDivision?
-    @State private var spreadSidebarHiddenAt: Date?
+    /// The sidebar as it was before a page took the whole window, to put back when that page is left.
+    @State private var sidebarBeforePage: NavigationSplitViewVisibility?
+    @State private var sidebarHiddenAt: Date?
 #endif
 
     private let contentState: NativeShellContentState
@@ -432,29 +434,46 @@ struct PlatformNavigationView: View {
         // ⌘[ goes back a page, as the toolbar's back button does.
         .focusedSceneValue(\.spoonjoyGoBack, splitGoBackAction)
 #if os(iOS)
-        // An open recipe on a wide landscape screen becomes a two-page spread. The library sidebar steps aside so
-        // the spread gets the whole screen and its gutter lands on the middle, where the iPhone Duo folds. The
-        // sidebar button brings the library back; leaving the recipe restores the sidebar.
+        // A page opened from another gets the whole window: the screen's left edge is then its own, so a swipe there goes
+        // back (beside an open sidebar it did nothing, #625), and an open recipe's two-page spread has its gutter in the
+        // middle, where the iPhone Duo folds. The sidebar button brings the library back; so does leaving the page.
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { size in
             // A sidebar put away in a narrow window comes back beside the page when the window grows wide.
             let growsWide = shellWindowSize.width < Self.sidebarBesidePageMinimumWidth && size.width >= Self.sidebarBesidePageMinimumWidth
             shellWindowSize = size
-            if growsWide && splitColumnVisibility == .detailOnly && !hidesLibrarySidebarForSpread {
+            guard growsWide else { return }
+            if pageTakesWholeWindow {
+                sidebarBeforePage = .automatic
+            } else if splitColumnVisibility == .detailOnly {
                 splitColumnVisibility = .automatic
             }
         }
         .readingHingeDivision($shellHingeDivision)
-        .onChange(of: hidesLibrarySidebarForSpread, initial: true) { _, hides in
-            spreadSidebarHiddenAt = hides ? Date() : nil
-            splitColumnVisibility = hides ? .detailOnly : .automatic
+        // Each page, not only the first: the sidebar may have been brought back beside the page this one opened from.
+        .onChange(of: wholeWindowPage, initial: true) { _, page in
+            sidebarHiddenAt = page == nil ? nil : Date()
+            if page != nil {
+                // Kept while cook mode, which has a shell of its own, covers the page.
+                sidebarBeforePage = sidebarBeforePage ?? splitColumnVisibility
+                // Rewriting a hidden one resets the page stack mid-push.
+                if splitColumnVisibility != .detailOnly {
+                    splitColumnVisibility = .detailOnly
+                }
+            } else {
+                // Somebody who had put the sidebar away finds it still away. One squeezing the page never comes back.
+                if let before = sidebarBeforePage, before != .detailOnly, splitColumnVisibility == .detailOnly {
+                    splitColumnVisibility = sidebarSqueezesPage ? .automatic : before
+                }
+                sidebarBeforePage = nil
+            }
         }
         .onChange(of: splitColumnVisibility) { _, visibility in
             // The split view settles its own columns on first layout and can show the sidebar again right after
-            // we hide it. Hold the spread for that settling moment only; after it, the sidebar button wins.
-            guard visibility != .detailOnly, let hiddenAt = spreadSidebarHiddenAt,
-                  Date().timeIntervalSince(hiddenAt) < Self.spreadSidebarSettleInterval else {
+            // we hide it. Hold the page for that settling moment only; after it, the sidebar button wins.
+            guard visibility != .detailOnly, let hiddenAt = sidebarHiddenAt,
+                  Date().timeIntervalSince(hiddenAt) < Self.sidebarSettleInterval else {
                 return
             }
             splitColumnVisibility = .detailOnly
@@ -463,11 +482,15 @@ struct PlatformNavigationView: View {
     }
 
 #if os(iOS)
-    private static var spreadSidebarSettleInterval: TimeInterval { 1 }
+    private static var sidebarSettleInterval: TimeInterval { 1 }
 
-    /// The recipe opens a spread on an upright iPad too (`allowsTallSpread`), so there the sidebar steps aside as it
-    /// does in landscape: beside the page it would leave the recipe too narrow for two pages.
-    private var hidesLibrarySidebarForSpread: Bool {
+    private var wholeWindowPage: AppRoute? {
+        pageTakesWholeWindow ? splitDetail.route : nil
+    }
+
+    /// A pushed page, and a recipe opened as a spread wherever it sits: on an upright iPad too (`allowsTallSpread`),
+    /// where a sidebar beside it would leave it too narrow for two pages.
+    private var pageTakesWholeWindow: Bool {
         let windowLayout = BookSpreadLayout.resolve(
             width: shellWindowSize.width,
             height: shellWindowSize.height,
@@ -475,7 +498,7 @@ struct PlatformNavigationView: View {
             division: shellHingeDivision,
             allowsTallSpread: true
         )
-        return BookSpreadLayout.hidesLibrarySidebar(route: navigation.route, windowLayout: windowLayout)
+        return splitDetail.canGoBack || BookSpreadLayout.hidesLibrarySidebar(route: navigation.route, windowLayout: windowLayout)
     }
 #endif
 
@@ -1704,12 +1727,8 @@ struct PlatformNavigationView: View {
                 settingsSurfaceViewModel: contentState.settingsSurfaceViewModel,
                 notificationAPNsSurfaceViewModel: contentState.notificationAPNsSurfaceViewModel,
                 performSettingsAction: performSettingsAction,
-                performNotificationAPNsAction: performNotificationAPNsAction,
-                checkNotificationPermission: checkNotificationPermission,
-                requestNotificationPermission: requestNotificationPermission,
-                requestDeviceRegistrationAction: requestDeviceRegistrationAction,
-                openNotificationSettings: openNotificationSettings,
                 notificationAPNsSettingsContent: { AnyView(notificationAPNsSettingsView($0)) },
+                openSignIn: nil,
                 shellOfflineIndicatorState: offlineIndicatorState,
                 onRetrySync: retrySync,
                 onDismissOfflineIndicator: dismissOfflineIndicator

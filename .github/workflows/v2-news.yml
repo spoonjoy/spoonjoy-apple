@@ -1,0 +1,46 @@
+name: News from spoonjoy-v2
+
+# Looks for API recordings or contracts on spoonjoy-v2's main that this app doesn't have yet. When there are some, it opens
+# one issue saying what to bring over, and closes it once the copies on main match. Finding some is not a failure.
+# scripts/v2-copies.rb does the work.
+
+on:
+  schedule:
+    - cron: "41 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-news
+
+jobs:
+  look:
+    name: Look for something newer
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out spoonjoy-v2's recordings and contracts
+        id: v2
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: spoonjoy/spoonjoy-v2
+          ref: main
+          path: spoonjoy-v2
+          sparse-checkout: |
+            test/fixtures/native-api-recordings
+            test/fixtures/native-contracts
+          persist-credentials: false
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V2_COMMIT: ${{ steps.v2.outputs.commit }}
+        run: ruby scripts/v2-copies.rb news --source spoonjoy-v2

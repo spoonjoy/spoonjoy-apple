@@ -32,6 +32,8 @@ struct SpoonjoyRootView: View {
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
 #endif
 
+    @Environment(\.openURL) private var openURL
+
     private let router: DeepLinkRouter
     /// The page this window was opened for with "Open in New Window"; nil for a window the chef opened from Home.
     private let windowValue: WindowRoute?
@@ -392,7 +394,12 @@ struct SpoonjoyRootView: View {
         NavigationStack {
             SettingsView(
                 viewModel: contentState.settingsViewModel,
-                settingsSurfaceViewModel: contentState.settingsSurfaceViewModel,
+                settingsSurfaceViewModel: liveStore.bootstrapState.settingsSurfaceViewModel,
+                performSettingsAction: { plan in
+                    try await liveStore.performSettingsAction(plan) { openURL($0) }
+                },
+                notificationAPNsSettingsContent: nil,
+                openSignIn: { openKitchenFromStandaloneSettings() },
                 shellOfflineIndicatorState: contentState.offlineIndicatorState,
                 syncFailureDiagnosticText: syncFailureMessage.flatMap(syncFailureDiagnosticText),
                 onRetrySync: {
@@ -412,18 +419,22 @@ struct SpoonjoyRootView: View {
                     Button {
                         openKitchenFromStandaloneSettings()
                     } label: {
-                        Label("Kitchen", systemImage: "chevron.left")
+                        // With nobody signed in, the page behind this one is the sign-in screen.
+                        Label(syncFailureMessage == nil ? "Back" : "Kitchen", systemImage: "chevron.left")
                     }
                     .accessibilityIdentifier("settings.close")
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task {
-                            await liveStore.bootstrap()
-                            applyRestoredRouteIfNeeded()
+                // On the sign-in screen there is no sync to retry.
+                if syncFailureMessage != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            Task {
+                                await liveStore.bootstrap()
+                                applyRestoredRouteIfNeeded()
+                            }
+                        } label: {
+                            Label("Retry", systemImage: "arrow.clockwise")
                         }
-                    } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
                     }
                 }
             }

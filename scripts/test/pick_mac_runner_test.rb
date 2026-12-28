@@ -50,7 +50,7 @@ class PickMacRunnerTest < Minitest::Test
       job = native.fetch("jobs").fetch(id)
       assert_equal "${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}", job.fetch("runs-on"), id
       assert_equal "swift-runner", job.fetch("needs"), id
-      assert_equal "${{ !cancelled() }}", job.fetch("if"), "#{id} runs even when Swift runner fails"
+      assert_equal "${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}", job.fetch("if"), "#{id} runs even when Swift runner fails"
       ruby = job.fetch("steps").find { |step| step["uses"].to_s.start_with?("ruby/setup-ruby@") }
       assert_equal "runner.environment == 'github-hosted'", ruby["if"], id if ruby
     end
@@ -67,11 +67,11 @@ class PickMacRunnerTest < Minitest::Test
   end
 
   # A skipped job skips every job downstream whose if has no status function, and TestFlight needs the
-  # release note behind App bundle.
+  # required checks behind these two.
   def test_the_jobs_that_pick_never_skip
     { "mac-runner" => "", "swift-runner" => " swift" }.each do |id, argument|
       job = native.fetch("jobs").fetch(id)
-      refute job.key?("if"), "#{id} must not skip, or the release note TestFlight needs skips with it"
+      refute job.key?("if"), "#{id} must not skip, or the required checks TestFlight needs skip with it"
       assert_equal "ubuntu-24.04", job.fetch("runs-on")
       assert_equal true, job.fetch("steps").last.fetch("continue-on-error"), "a failed pick falls back to hosted"
       assert_equal "ruby scripts/pick-mac-runner.rb#{argument}", job.fetch("steps").last.fetch("run")
@@ -89,6 +89,8 @@ class PickMacRunnerTest < Minitest::Test
     calls = steps.scan(/xcodebuild -project[^\n]*/)
     refute_empty calls
     calls.each { |call| assert_includes call, "-derivedDataPath \"$RUNNER_TEMP/DerivedData\"" }
+    assert calls.any? { |call| call.include?("$BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys 2>&1") },
+           "the merge queue may be the only build before merging, so it compiles the live journeys too"
   end
 
   def trusted?(event, ref = "refs/pull/1/merge", head: "o/r", author: "arimendelow", sender: "arimendelow", action: "synchronize")
@@ -129,6 +131,15 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal "hosted", pick(heartbeat: "garbage")
   end
 
+  # #747's merge-queue run on 2026-12-27 left for a hosted Mac over a 433s-old heartbeat, though the local Mac was up.
+  def test_a_merge_queue_run_stays_through_a_gap_in_the_heartbeat
+    gap = ->(age) { "v1 #{NOW - age} busy 58 511" }
+    assert_equal "local", pick(merge_queue: true, heartbeat: gap.(433))
+    assert_equal "local", pick(merge_queue: true, heartbeat: gap.(1800))
+    assert_equal "hosted", pick(merge_queue: true, heartbeat: gap.(1801))
+    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 433} busy 40 5"), "a pull request or a push"
+  end
+
   # #578's merge-queue run on 2026-12-23 went back to the hosted runners that never place it, because #580's App bundle
   # had started here 5 minutes before. In the day to 2026-12-25 15:50Z, 8 pull request and main builds did the same.
   def test_a_run_waits_behind_one_run_on_the_local_mac_and_the_merge_queue_behind_two
@@ -145,27 +156,29 @@ class PickMacRunnerTest < Minitest::Test
     [false, true].each do |merge_queue|
       assert_equal "local", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 20 60", active: 1)
       assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 19 5", active: 1)
-      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 40 #{merge_queue ? 121 : 61}", active: 1), "a build here would crawl"
-      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} busy 40", active: 1), "the load is unknown"
+      ["busy 40", "busy 60", "loaded 40 x", "busy 40 -1"].each { |rest| assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} #{rest}", active: 1), rest }
       %w[low-disk offline unknown].each { |state| assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 10} #{state} 40 5"), state }
-      assert_equal "hosted", pick(merge_queue: merge_queue, heartbeat: "v1 #{NOW - 301} busy 40 5", active: 1)
       assert_equal "hosted", pick(merge_queue: merge_queue, active: nil)
     end
+  end
+
+  def test_a_pull_request_or_push_waits_for_no_heavily_loaded_mac
+    assert_equal "hosted", pick(heartbeat: "v1 #{NOW - 10} busy 40 61", active: 1)
   end
 
   # On 2026-12-24 a load of 31 sent #599's merge-queue App bundle to a hosted runner that GitHub never gave it.
   def test_only_the_merge_queue_uses_an_idle_mac_that_is_loaded
     loaded = ->(load, free: 40) { "v1 #{NOW - 10} loaded #{free} #{load}" }
-    assert_equal "local", pick(merge_queue: true, heartbeat: loaded.(120))
-    assert_equal "local", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40 120", active: 1), "the run before it raised the load"
-    assert_equal "hosted", pick(merge_queue: true, heartbeat: loaded.(121))
+    # #695's on 2026-12-27 went the same way at 140, which #698's run just before it had left behind (#739).
+    assert_equal "local", pick(merge_queue: true, heartbeat: loaded.(140))
+    assert_equal "local", pick(merge_queue: true, heartbeat: "v1 #{NOW - 10} busy 40 218", active: 1), "the run before it raised the load"
     assert_equal "hosted", pick(merge_queue: true, heartbeat: loaded.(31, free: 19))
     assert_equal "hosted", pick(heartbeat: loaded.(31)), "a pull request or a push"
     assert_equal "local", pick(heartbeat: "v1 #{NOW - 10} ready 40 30"), "a pull request or a push"
   end
 
   def test_main_lets_only_the_merge_queue_use_a_loaded_mac
-    { "merge_group" => "local", "push" => "hosted", "pull_request" => "hosted" }.each do |event, expected|
+    { "merge_group" => "local", "push" => "hosted", "pull_request" => "queue" }.each do |event, expected|
       Dir.mktmpdir do |dir|
         payload = File.join(dir, "event.json")
         File.write(payload, JSON.generate("action" => "synchronize", "sender" => { "login" => "arimendelow" },
@@ -177,7 +190,7 @@ class PickMacRunnerTest < Minitest::Test
         PickMacRunner.stub(:active_local_runs, 0) do
           PickMacRunner.stub(:attempt_started, nil) { assert_equal expected, PickMacRunner.main(env, out: out), event }
         end
-        assert_includes out.string, "the local Mac is loaded (40 GiB free, load 31)", event if expected == "hosted"
+        assert_includes out.string, "the local Mac is loaded (40 GiB free, load 31)", event unless expected == "local"
       end
     end
   end
@@ -195,7 +208,7 @@ class PickMacRunnerTest < Minitest::Test
   # Only a merge-queue run that has the Mac to itself: the three jobs would hold up a build already waiting there.
   def test_main_sends_the_swift_jobs_there_only_for_a_queue_run_with_none_ahead
     [["merge_group", 0, "ready", "local"], ["merge_group", 1, "ready", "hosted"], ["merge_group", 0, "low-disk", "hosted"],
-     ["merge_group", nil, "ready", "hosted"], ["push", 0, "ready", "hosted"]].each do |event, ahead, state, expected|
+     ["merge_group", nil, "ready", "hosted"], ["push", 0, "ready", "hosted"], ["pull_request", 0, "ready", "hosted"]].each do |event, ahead, state, expected|
       Dir.mktmpdir do |dir|
         env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r",
                 "GITHUB_OUTPUT" => File.join(dir, "out"), "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} #{state} 40 5" }
@@ -205,6 +218,39 @@ class PickMacRunnerTest < Minitest::Test
         assert_equal "mac=#{expected}", File.readlines(env["GITHUB_OUTPUT"], chomp: true).last, [event, ahead, state].inspect
       end
     end
+  end
+
+  # What the two picks write for this commit when the queue's run ended its Mac checks this way.
+  def picks_after(event, conclusion, sha: "a" * 40, fail: false)
+    checks = GreenCommit::REQUIRED_CHECKS.map { |name| { "name" => name, "status" => "completed", "conclusion" => "success" } }
+    checks.last["conclusion"] = conclusion
+    github = lambda do |path|
+      raise "gh api #{path} failed: Server Error (HTTP 502)" if fail
+      next [{ "jobs" => checks }] if path.include?("/runs/5/jobs")
+
+      [{ "workflow_runs" => [{ "id" => 5, "event" => "merge_group", "head_sha" => sha, "path" => ".github/workflows/native.yml" }] }]
+    end
+    [false, true].map do |swift|
+      Dir.mktmpdir do |dir|
+        env = { "GITHUB_EVENT_NAME" => event, "GITHUB_REF" => "refs/heads/main", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "a" * 40,
+                "GITHUB_OUTPUT" => File.join(dir, "out"), "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} offline 40 5" }
+        PickMacRunner.stub(:gh_json, github) do
+          PickMacRunner.stub(:active_local_runs, 0) do
+            PickMacRunner.stub(:attempt_started, nil) { PickMacRunner.main(env, out: StringIO.new, swift: swift) }
+          end
+        end
+        File.read(env["GITHUB_OUTPUT"])
+      end
+    end.uniq
+  end
+
+  def test_a_push_repeats_no_mac_check_the_queue_passed_on_the_same_commit
+    assert_equal ["mac=tested\n"], picks_after("push", "success")
+    assert_equal ["mac=hosted\n"], picks_after("push", "failure")
+    assert_equal ["mac=hosted\n"], picks_after("push", "cancelled"), "it never got a Mac"
+    assert_equal ["mac=hosted\n"], picks_after("push", "success", sha: "b" * 40), "another commit"
+    assert_equal ["mac=hosted\n"], picks_after("push", "success", fail: true), "GitHub didn't say"
+    assert_equal ["mac=hosted\n"], picks_after("merge_group", "success"), "a queue run always tests"
   end
 
   # On 2026-12-25 three picks met a run seconds old, and one sent a merge-queue run to the hosted Macs past the idle Mac.
@@ -272,12 +318,12 @@ class PickMacRunnerTest < Minitest::Test
     end
   end
 
-  def test_main_writes_hosted_for_an_untrusted_pull_request_without_calling_github
+  def test_main_leaves_an_untrusted_pull_requests_app_bundle_to_the_merge_queue_without_calling_github
     Dir.mktmpdir do |dir|
       output = File.join(dir, "out")
       env = { "GITHUB_EVENT_NAME" => "pull_request", "GITHUB_REF" => "refs/pull/1/merge", "GITHUB_OUTPUT" => output }
-      assert_equal "hosted", PickMacRunner.main(env, out: StringIO.new)
-      assert_equal "mac=hosted\n", File.read(output)
+      assert_equal "queue", PickMacRunner.main(env, out: StringIO.new)
+      assert_equal "mac=queue\n", File.read(output)
     end
   end
 end

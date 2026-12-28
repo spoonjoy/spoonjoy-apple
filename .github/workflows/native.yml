@@ -2,9 +2,8 @@ name: Native
 
 on:
   pull_request:
-    # ready_for_review starts a full run on the same commit: a draft skips App bundle (see app-bundle below), so
-    # marking it ready is what builds App bundle.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Not ready_for_review: a draft's checks already ran on its commit, and the merge queue builds the App bundle it skipped.
+    types: [opened, synchronize, reopened]
   # main has a merge queue (ruleset "main merge queue"); branch protection is not strict, the queue keeps main current.
   # The merge queue tests each entry on top of main plus the entries ahead of it. Required checks report here
   # and TestFlight ignores these branches.
@@ -24,9 +23,13 @@ concurrency:
 # with no other macOS job of ours running, and cancels it (#333). So every job that doesn't need the iOS 27 SDK runs on
 # macos-26-intel, a separate pool. App bundle needs Xcode 27, which has no Intel image, so it runs on Ari's Mac
 # (spoonjoy-local-mac) when the Mac runner job picks it (it waits behind one run there, a merge-queue run behind two),
-# and on hosted xcode-27 otherwise. A merge-queue run that finds no run ahead of it there sends its Swift jobs too. This repository is public: the pick sends only the merge queue, main
+# and on hosted xcode-27 otherwise, except that a pull request's skips instead and leaves the build to the merge queue: those
+# builds took the Macs TestFlight needs (#739). A merge-queue run that finds no run ahead of it there sends its Swift jobs too. This repository is public: the pick sends only the merge queue, main
 # pushes and Ari's own pull requests to his Mac. What keeps a fork that edits runs-on off it is the approval every
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
+#
+# A push to main skips the four Mac jobs when the merge queue already passed them on the same commit, and the release
+# gate then reads the queue's results (scripts/lib/green_commit.rb).
 #
 # Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main, one
 # at a time (lane c, spoonjoy-macos-lane-c3), so they leave the org's 5 macOS slots to the required checks; one started by
@@ -130,6 +133,7 @@ jobs:
           ruby scripts/test/ouro_ui_pin_test.rb
           ruby scripts/test/live_journey_failure_test.rb
           ruby scripts/test/v2_file_test.rb
+          ruby scripts/test/v2_copies_test.rb
           ruby scripts/test/journey_time_allowance_test.rb
           ruby scripts/test/parity_sheet_test.rb
           ruby scripts/test/release_workflow_test.rb
@@ -137,6 +141,7 @@ jobs:
           ruby scripts/test/local_actions_exist_test.rb
           ruby scripts/test/daily_walks_test.rb
           ruby scripts/test/push_environment_test.rb
+          ruby scripts/test/released_self_hosted_server_test.rb
           ruby scripts/test/draft_runs_lane_b_test.rb
           ruby scripts/test/no_design_hex_test.rb
           ruby scripts/test/siri_journey_isolation_test.rb
@@ -155,7 +160,7 @@ jobs:
     # One job runs the whole suite once, with coverage. It is the required "Swift tests" check.
     name: Swift tests
     needs: swift-runner
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
@@ -185,7 +190,7 @@ jobs:
     # refused (ReinsNetworkGuard), so no simulator, QA server or account is involved. It is the required "Reins journeys" check.
     name: Reins journeys
     needs: swift-runner
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
@@ -224,9 +229,9 @@ jobs:
   native-scenario-verifier:
     name: Native scenario verifier
     needs: swift-runner
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.swift-runner.outputs.mac != 'tested' }}
     runs-on: ${{ needs.swift-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'macos-26-intel' }}
-    timeout-minutes: 30
+    timeout-minutes: 15 # 9 minutes at the slowest; a hung Mac holds the queue until this ends (#558)
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -268,7 +273,7 @@ jobs:
 
   mac-runner:
     # Picks where App bundle runs (see the note at the top). It never skips: a skipped job skips every job downstream
-    # whose if has no status function, and TestFlight needs the release note behind App bundle.
+    # whose if has no status function, and TestFlight needs App bundle.
     name: Mac runner
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -281,7 +286,9 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-          sparse-checkout: scripts/pick-mac-runner.rb
+          sparse-checkout: |
+            scripts/pick-mac-runner.rb
+            scripts/lib/green_commit.rb
           sparse-checkout-cone-mode: false
       - name: Pick the local Mac or a hosted runner
         id: pick
@@ -307,7 +314,9 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-          sparse-checkout: scripts/pick-mac-runner.rb
+          sparse-checkout: |
+            scripts/pick-mac-runner.rb
+            scripts/lib/green_commit.rb
           sparse-checkout-cone-mode: false
       - name: Pick the local Mac or a hosted runner
         id: pick
@@ -320,11 +329,10 @@ jobs:
   app-bundle:
     name: App bundle
     needs: mac-runner
-    # A draft pull request skips App bundle, so drafts never
-    # hold a Mac for the 15-20 min App bundle. A skipped check can't merge a draft, and ready_for_review
-    # reruns Native on the same commit with App bundle. Re-running an old draft run replays draft: true, so it skips again.
+    # A draft pull request skips App bundle, so drafts never hold a Mac for it. So does one with no room on the local Mac
+    # ('queue'). A skipped check passes, and the merge queue builds the commit that merges.
     # !cancelled(): App bundle still runs when the Mac runner job it needs fails (then it runs hosted).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && !contains(fromJSON('["tested", "queue"]'), needs.mac-runner.outputs.mac) && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ needs.mac-runner.outputs.mac == 'local' && 'spoonjoy-local-mac' || 'xcode-27' }}
     timeout-minutes: 45 # 32 minutes once, on Ari's Mac at a load of 85 to 190
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
@@ -356,11 +364,9 @@ jobs:
           set -euo pipefail
           ios_build_log="$RUNNER_TEMP/xcode-ios-build.log"
           macos_build_log="$RUNNER_TEMP/xcode-macos-build.log"
-          # On a pull request the same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise
-          # build only in the Journeys job on main (#532). The merge queue and main keep `build`.
-          ios_action="build"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then ios_action="build-for-testing -only-testing:SpoonjoyJourneys"; fi
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS $ios_action 2>&1 | tee "$ios_build_log"
+          # The same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise build only in the
+          # Journeys job on main (#532).
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys 2>&1 | tee "$ios_build_log"
           ruby scripts/fail-on-warning.rb --log "$ios_build_log"
           xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_build_log"
           ruby scripts/fail-on-warning.rb --log "$macos_build_log"
@@ -409,64 +415,3 @@ jobs:
           ruby scripts/fail-on-warning.rb --log "$ios_release_log"
           xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration Release -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_release_log"
           ruby scripts/fail-on-warning.rb --log "$macos_release_log"
-
-  testflight-release-note:
-    name: TestFlight release note
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs:
-      - ruby-advisory-scan
-      - contracts
-      - swift-tests
-      - native-scenario-verifier
-      - app-bundle
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Check out exact Native source
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          ref: ${{ github.sha }}
-          # The parent tells the changelog which fragments this commit added.
-          fetch-depth: 2
-          persist-credentials: false
-
-      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
-        with:
-          ruby-version: '3.3'
-
-      # What to Test comes from the changelog fragments (changes/README.md): the lines this commit added, then the
-      # rest of the version's. A commit with no fragment says so and names its subject.
-      - name: Create exact-SHA TestFlight release note
-        run: |
-          set -euo pipefail
-          note_dir="$RUNNER_TEMP/testflight-release-note"
-          mkdir -p "$note_dir"
-          notes="$(ruby scripts/changelog.rb testflight-notes --since "$GITHUB_SHA^")"
-          [[ -n "${notes//[[:space:]]/}" ]] || {
-            echo "The changelog gave empty TestFlight notes for $GITHUB_SHA." >&2
-            exit 1
-          }
-          generated_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          jq -n \
-            --arg sourceSha "$GITHUB_SHA" \
-            --argjson nativeRunId "$GITHUB_RUN_ID" \
-            --argjson nativeRunAttempt "$GITHUB_RUN_ATTEMPT" \
-            --arg generatedAt "$generated_at" \
-            --arg notes "$notes" \
-            '{
-              schemaVersion: 1,
-              sourceSha: $sourceSha,
-              nativeRunId: $nativeRunId,
-              nativeRunAttempt: $nativeRunAttempt,
-              generatedAt: $generatedAt,
-              notes: $notes
-            }' > "$note_dir/testflight-release-notes.json"
-
-      - name: Upload exact-SHA TestFlight release note
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: testflight-release-notes-${{ github.sha }}
-          path: ${{ runner.temp }}/testflight-release-note/testflight-release-notes.json
-          if-no-files-found: error
-          retention-days: 90

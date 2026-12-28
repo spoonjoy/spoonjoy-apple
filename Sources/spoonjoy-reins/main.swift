@@ -12,5 +12,5 @@ import OuroReins
 import SpoonjoyReins
 
 await ReinsCommandLine.run(settle: .seconds(1)) {
-    ReinsSession(try await SpoonjoyReinsLaunch.launch(in: try SpoonjoyReinsLaunch.freshDirectory()))
+    try await SpoonjoyReinsLaunch.commandLineSession()
 }

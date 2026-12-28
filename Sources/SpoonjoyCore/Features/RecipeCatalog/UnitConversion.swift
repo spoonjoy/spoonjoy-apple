@@ -316,8 +316,8 @@ public enum UnitConversion {
     }
 
     /// The characters JavaScript's `trim()` strips: Unicode white space and line terminators and the byte-order mark,
-    /// but not U+0085 (next line), which Foundation counts as a newline and JavaScript doesn't.
+    /// but not U+0085 (next line) or U+200B (zero width space), which Foundation counts and JavaScript doesn't.
     static let javaScriptWhitespace = CharacterSet.whitespacesAndNewlines
         .union(CharacterSet(charactersIn: "\u{FEFF}"))
-        .subtracting(CharacterSet(charactersIn: "\u{0085}"))
+        .subtracting(CharacterSet(charactersIn: "\u{0085}\u{200B}"))
 }

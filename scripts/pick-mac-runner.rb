@@ -7,9 +7,17 @@
 # In the day to 2026-12-25 15:50Z no build here took over 10 minutes, and 8 sent to hosted runners because this Mac was
 # busy were never placed.
 #
+# A pull request's App bundle that would need a hosted Mac answers "queue" and skips: the merge queue builds the exact
+# commit that merges. On 2026-12-27 pull requests took 12 of the 22 xcode-27 Macs GitHub gave this repository and
+# TestFlight got 3, so merged changes didn't reach testers (#739).
+#
 # Swift tests, Reins journeys and Native scenario verifier go there only from a merge-queue run with no run ahead of it.
 # On 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle; all four jobs took
 # 15 minutes here (run 52056359957), so the next run's App bundle can still wait.
+#
+# On a push to main it first asks whether the merge queue already passed every required check on this very commit, as it had
+# for all 74 pushes from 24 to 27 December 2026. Then it answers "tested" and the Mac jobs skip: repeating them took 15 hours of
+# hosted Macs a day and held each TestFlight build back 53 minutes at the median. Any doubt runs them.
 #
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
 # <5-minute load>", written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted
@@ -20,6 +28,7 @@
 require "json"
 require "open3"
 require "time"
+require_relative "lib/green_commit"
 
 module PickMacRunner
   LABEL = "spoonjoy-local-mac"
@@ -32,9 +41,9 @@ module PickMacRunner
   # certain timeout: at 85 to 190 the four builds once took 32 minutes, past the job's timeout then, but others finished in
   # about 7 while the load reached 89 and 125. A build alone reaches 56.
   MAX_BUSY_LOAD = 60
-  # A merge-queue run accepts more, on an idle Mac ("loaded") too: the load is mostly the run before it, whose four jobs
-  # reached 111 and still took 15 minutes (run 52056359957), and a hosted Mac can take an hour or never come (#599).
-  MAX_LOAD_OF_MERGE_QUEUE = 120
+  # A merge-queue run accepts any load, on an idle Mac ("loaded") too: the run before it can leave a high one behind.
+  # Four jobs took 14 minutes at 122 to 140 (run 52121250102), and a hosted Mac can take an hour or never come (#599, #739).
+
   # Unfinished runs an App bundle may wait behind there.
   MAX_AHEAD = 1
   MAX_AHEAD_OF_MERGE_QUEUE = 2
@@ -64,7 +73,7 @@ module PickMacRunner
   # vars.SPOONJOY_LOCAL_MAC is read when the run attempt starts (run_started), not when this job runs, so the heartbeat's
   # age is measured from then. A heartbeat read more than MAX_RUN_WAIT_SECONDS ago says too little about the Mac now.
   # A run may wait for a job ahead of it, so a busy Mac with disk and load to spare is fine. A merge-queue run may also
-  # use an idle one the heartbeat calls loaded, up to MAX_LOAD_OF_MERGE_QUEUE.
+  # use an idle one the heartbeat calls loaded.
   def choose(trusted:, heartbeat:, now:, active_local_runs:, run_started: nil, merge_queue: false)
     return ["hosted", "this run may not use the local Mac"] unless trusted
 
@@ -77,11 +86,10 @@ module PickMacRunner
     end
 
     age = read_at - at.to_i
-    return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > MAX_AGE_SECONDS
-    max_load = if %w[loaded busy].include?(state) && merge_queue then MAX_LOAD_OF_MERGE_QUEUE
-               elsif state == "busy" then MAX_BUSY_LOAD
-               end
-    has_room = max_load && free.to_i >= MIN_FREE_GIB && load.to_s.match?(/\A\d+\z/) && load.to_i <= max_load
+    # A merge-queue run stays through a gap: this Mac was up when its 433s-old heartbeat sent #747's to a hosted Mac (#739).
+    return ["hosted", "the local Mac's heartbeat is #{age}s old"] if age > (merge_queue ? MAX_RUN_WAIT_SECONDS : MAX_AGE_SECONDS)
+    load_fits = merge_queue ? %w[loaded busy].include?(state) : state == "busy" && load.to_i <= MAX_BUSY_LOAD
+    has_room = load_fits && load.to_s.match?(/\A\d+\z/) && free.to_i >= MIN_FREE_GIB
     usable = state == "ready" || has_room
     return ["hosted", "the local Mac is #{state} (#{free} GiB free, load #{load || 'unknown'})"] unless usable
     return ["hosted", "the local Mac's state is unknown"] if active_local_runs.nil?
@@ -116,6 +124,18 @@ module PickMacRunner
     end
   end
 
+  # Whether the merge queue passed every required check on this commit; false when GitHub can't say.
+  def queue_tested?(env, out)
+    repo, sha = env.values_at("GITHUB_REPOSITORY", "GITHUB_SHA")
+    runs = gh_json("repos/#{repo}/actions/workflows/native.yml/runs?event=merge_group&head_sha=#{sha}&per_page=100")
+    !GreenCommit.queue_checks(runs.flat_map { |page| page.fetch("workflow_runs") }, sha: sha) do |id|
+      gh_json("repos/#{repo}/actions/runs/#{id}/jobs?per_page=100").flat_map { |page| page.fetch("jobs") }
+    end.nil?
+  rescue StandardError => e
+    out.puts "Couldn't read the merge queue's result (#{e.message}); testing this commit again."
+    false
+  end
+
   # When this run attempt started, which is when it read vars.SPOONJOY_LOCAL_MAC; nil (age from now) if GitHub can't say.
   def attempt_started(env, out)
     path = "repos/#{env.fetch('GITHUB_REPOSITORY')}/actions/runs/#{env.fetch('GITHUB_RUN_ID')}/attempts/#{env.fetch('GITHUB_RUN_ATTEMPT')}"
@@ -129,6 +149,11 @@ module PickMacRunner
   def main(env = ENV, out: $stdout, swift: false)
     event = env.fetch("GITHUB_EVENT_NAME", "")
     ref = env.fetch("GITHUB_REF", "")
+    jobs = swift ? "Swift jobs" : "App bundle"
+    if event == "push" && queue_tested?(env, out)
+      return answer("tested", "#{jobs}: skipped, because the merge queue already passed every required check on this commit.", env, out)
+    end
+
     active = nil
     run_started = nil
     payload = env["GITHUB_EVENT_PATH"] ? JSON.parse(File.read(env["GITHUB_EVENT_PATH"])) : {}
@@ -145,13 +170,18 @@ module PickMacRunner
     runner, reason = choose(trusted: trusted, heartbeat: env["SPOONJOY_LOCAL_MAC"], now: Time.now.to_i,
                             active_local_runs: active, run_started: run_started, merge_queue: event == "merge_group")
     runner, reason = "hosted", "#{active} run(s) ahead of it on the local Mac" if swift && runner == "local" && active.positive?
-    jobs = swift ? "Swift jobs" : "App bundle"
-    out.puts "#{jobs}: #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}, #{reason}."
-    File.open(env["GITHUB_OUTPUT"], "a") { |file| file.puts "mac=#{runner}" } if env["GITHUB_OUTPUT"]
-    if env["GITHUB_STEP_SUMMARY"]
-      File.open(env["GITHUB_STEP_SUMMARY"], "a") { |file| file.puts "#{jobs}: **#{runner}**, #{reason}." }
+    if event == "pull_request" && runner == "hosted" && !swift
+      return answer("queue", "App bundle: skipped, because the merge queue builds it before this merges (#{reason}).", env, out)
     end
-    runner
+
+    answer(runner, "#{jobs}: #{runner == 'local' ? 'the local Mac' : 'a hosted runner'}, #{reason}.", env, out)
+  end
+
+  def answer(mac, line, env, out)
+    out.puts line
+    File.write(env["GITHUB_OUTPUT"], "mac=#{mac}\n", mode: "a") if env["GITHUB_OUTPUT"]
+    File.write(env["GITHUB_STEP_SUMMARY"], "#{line}\n", mode: "a") if env["GITHUB_STEP_SUMMARY"]
+    mac
   end
 end
 

@@ -85,7 +85,6 @@ public struct SettingsSurfaceConflictBanner: Equatable, Sendable {
 }
 
 public enum SettingsSecureHandoffTarget: Equatable, Sendable {
-    case login
     case logout
     case passkeys
     case password
@@ -119,8 +118,6 @@ public struct SettingsSecureHandoffRoutes: Equatable, Sendable {
 
     private func url(for target: SettingsSecureHandoffTarget) -> URL {
         switch target {
-        case .login:
-            return baseURL.appending(path: "login")
         case .logout:
             return baseURL.appending(path: "logout")
         case .passkeys:
@@ -537,8 +534,29 @@ public struct SettingsProfilePhotoStagingPolicy: Equatable, Sendable {
     }
 }
 
+/// Whose account Settings is about, which decides what it can offer.
+public enum SettingsAccountStatus: Equatable, Sendable {
+    /// Signed in, with the account's details on this device.
+    case loaded
+    /// Signed in, but no sync has brought the account's details yet.
+    case notLoaded
+    /// The server refused the stored session for good. The account is still on this device until the person signs out.
+    case sessionEnded
+    case signedOut
+
+    /// There is an account on this device to sign out of.
+    public var offersSignOut: Bool { self != .signedOut }
+
+    /// The person has to sign in before Spoonjoy can sync.
+    public var needsSignIn: Bool { self == .signedOut || self == .sessionEnded }
+
+    /// What "Sign out?" says will happen.
+    public static let signOutConfirmation = "Spoonjoy will sign out on this device, then open the website so you can sign out there too."
+}
+
 public struct SettingsSurfaceViewModel: Sendable {
     public let data: SettingsSurfaceData
+    public let accountStatus: SettingsAccountStatus
     public let sections: [SettingsSurfaceSection]
     public let profileDraft: SettingsProfileDraft?
     public let notificationDraft: SettingsNotificationPreferences?
@@ -549,7 +567,6 @@ public struct SettingsSurfaceViewModel: Sendable {
     public let queuedWorkSummary: String?
     public let conflictBanner: SettingsSurfaceConflictBanner?
     public let offlineIndicator: OfflineIndicatorState
-    public let primaryAuthAction: SettingsSecureHandoff?
     /// Where the person changes their email: Account settings on the web.
     public let accountSettingsHandoff: SettingsSecureHandoff
     /// Delete account on the web, for an account the app can't confirm (no password, no Apple ID).
@@ -572,10 +589,20 @@ public struct SettingsSurfaceViewModel: Sendable {
         connectivity: SettingsSurfaceConnectivity,
         secureHandoffRoutes: SettingsSecureHandoffRoutes,
         now: @escaping @Sendable () -> Date,
-        showsPrimaryAuthActionWhenSignedOut: Bool = true
+        accountNotLoaded: Bool = false,
+        sessionEnded: Bool = false
     ) {
         self.data = data
         let hasAccount = data.account != nil
+        accountStatus = if sessionEnded {
+            .sessionEnded
+        } else if hasAccount {
+            .loaded
+        } else if accountNotLoaded {
+            .notLoaded
+        } else {
+            .signedOut
+        }
         let tokenManagementSections = data.tokenManagementAvailability == .available ? [
             SettingsSurfaceSection(id: .apiTokens, title: "Agent access"),
             SettingsSurfaceSection(id: .connections, title: "Connections")
@@ -588,11 +615,11 @@ public struct SettingsSurfaceViewModel: Sendable {
             SettingsSurfaceSection(id: .yourData, title: "Your data"),
             SettingsSurfaceSection(id: .environment, title: "Environment"),
             SettingsSurfaceSection(id: .offline, title: "Offline")
-        ] : showsPrimaryAuthActionWhenSignedOut ? [
-            SettingsSurfaceSection(id: .session, title: "Session"),
+        ] : accountNotLoaded ? [
             SettingsSurfaceSection(id: .environment, title: "Environment"),
             SettingsSurfaceSection(id: .offline, title: "Offline")
         ] : [
+            SettingsSurfaceSection(id: .session, title: "Session"),
             SettingsSurfaceSection(id: .environment, title: "Environment"),
             SettingsSurfaceSection(id: .offline, title: "Offline")
         ]
@@ -642,7 +669,6 @@ public struct SettingsSurfaceViewModel: Sendable {
         } else {
             offlineIndicator = Self.offlineIndicator(source: data.source, now: now())
         }
-        primaryAuthAction = hasAccount || !showsPrimaryAuthActionWhenSignedOut ? nil : secureHandoffRoutes.handoff(target: .login)
         accountSettingsHandoff = secureHandoffRoutes.handoff(target: .accountSettings)
         accountDeletionWebHandoff = secureHandoffRoutes.handoff(target: .deleteAccount)
         accountDeletionReauthentication = data.account.map {

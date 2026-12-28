@@ -44,7 +44,9 @@ jobs:
           tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/feel-each-build.yml/runs?per_page=100" \
             --jq "[.workflow_runs[] | select(.display_title == \"Feel of TestFlight $sha\" and .id != $GITHUB_RUN_ID and .conclusion != \"cancelled\") | .html_url][0] // empty")"
           if [[ "$published" == 0 || -n "$tested" ]]; then
-            echo "::notice::Not tested: ${tested:-that TestFlight run published no iPhone build.}${tested:+ has this build.}"
+            # The title is what the org's list of waits goes by (ourostack/.github tools/waiting/waiting.mjs). Not "Already
+            # answered", even for a build that has a run: a newer build may be waiting for its own.
+            echo "::notice title=Nothing to do::Not tested: ${tested:-that TestFlight run published no iPhone build.}${tested:+ has this build.}"
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 240
             exit 1
@@ -59,9 +61,9 @@ jobs:
     concurrency:
       group: spoonjoy-phones-each-build
     # Package.swift's commit of the kit, for the workflow and the scripts it runs.
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@8652d1c41e0d7f4c648b95fb42396132f8afa054
     with:
-      tooling-ref: 9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+      tooling-ref: 8652d1c41e0d7f4c648b95fb42396132f8afa054
       app-ref: ${{ needs.build.outputs.sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj

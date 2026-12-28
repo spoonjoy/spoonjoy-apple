@@ -26,7 +26,7 @@ on:
         required: false
         type: string
       rollback_notes:
-        description: Fresh TestFlight notes for a rollback whose evidence predates note artifacts
+        description: What to Test for a rollback to an older commit, which needs one. Say what the build goes back to
         required: false
         type: string
       build_number:
@@ -38,9 +38,13 @@ permissions:
   actions: read
   checks: read
   contents: read
+  # The last build of each platform, which What to Test counts from.
+  deployments: read
 
 concurrency:
-  group: spoonjoy-testflight-internal
+  # GitHub keeps one run waiting and cancels it for a newer one. A Native run that didn't pass also starts a run here, which
+  # publishes nothing, so it stays out of the line: on 2026-12-27 two of them cancelled main's newest waiting build (#739).
+  group: spoonjoy-testflight-internal${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && format('-nothing-to-publish-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 # apple-distribution-kit asks who wanted each action that other people see, and logs the answer.
@@ -108,6 +112,11 @@ jobs:
             echo "rollback_reason is required when allow_rollback is true." >&2
             exit 1
           fi
+          # Said here, before Feel and a wait for a Mac.
+          if [[ "$ALLOW_ROLLBACK" == "true" && -z "${ROLLBACK_NOTES//[[:space:]]/}" ]]; then
+            echo "rollback_notes is required when allow_rollback is true: tell testers what the build goes back to." >&2
+            exit 1
+          fi
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
@@ -117,9 +126,9 @@ jobs:
     name: Ouro Feel
     needs: release-gate
     if: needs.release-gate.outputs.publish == 'true'
-    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@8652d1c41e0d7f4c648b95fb42396132f8afa054
     with:
-      tooling-ref: 9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+      tooling-ref: 8652d1c41e0d7f4c648b95fb42396132f8afa054
       app-ref: ${{ needs.release-gate.outputs.source_sha }}
       name: Spoonjoy
       project: Spoonjoy.xcodeproj
@@ -178,6 +187,7 @@ jobs:
           ../scripts/verify-testflight-release-candidate.rb \
             --source-sha "$SOURCE_SHA" \
             --repository "$GITHUB_REPOSITORY" \
+            --platform ios \
             --allow-rollback "$ALLOW_ROLLBACK" \
             --superseded-ok "$SUPERSEDED_OK" \
             --rollback-reason "$ROLLBACK_REASON" \
@@ -444,6 +454,7 @@ jobs:
           ../scripts/verify-testflight-release-candidate.rb \
             --source-sha "$SOURCE_SHA" \
             --repository "$GITHUB_REPOSITORY" \
+            --platform mac \
             --allow-rollback "$ALLOW_ROLLBACK" \
             --superseded-ok "$SUPERSEDED_OK" \
             --rollback-reason "$ROLLBACK_REASON" \

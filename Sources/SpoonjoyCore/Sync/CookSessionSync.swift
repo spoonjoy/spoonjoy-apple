@@ -8,7 +8,8 @@ import Foundation
 // "base") and treats everything that differs from the base as its own pending changes. When the server has
 // moved on, the pending changes are replayed on top of the server's state: a changed step or scale wins
 // over the server's, and checks and unchecks are applied item by item, so two devices checking different
-// ingredients both keep their checks. A step is matched by its id when both sides have one: the server keeps the
+// ingredients both keep their checks. A cook finished or cleared elsewhere stays ended: a step changed here alone does
+// not start it again. A step is matched by its id when both sides have one: the server keeps the
 // step by id, so another device's copy of an edited recipe can have the same step at another index.
 
 /// The part of cook progress the server can represent. Completed steps stay on the device.
@@ -134,21 +135,32 @@ public struct CookSyncProgress: Codable, Equatable, Sendable {
         local: CookSyncProgress,
         remote: CookSyncProgress
     ) -> CookSyncProgress {
-        let step = local.isOnSameStep(as: base) ? remote : local
+        let checkedIngredientIDs = mergeIDs(
+            base: base.checkedIngredientIDs,
+            local: local.checkedIngredientIDs,
+            remote: remote.checkedIngredientIDs
+        )
+        let checkedStepOutputIDs = mergeIDs(
+            base: base.checkedStepOutputIDs,
+            local: local.checkedStepOutputIDs,
+            remote: remote.checkedStepOutputIDs
+        )
+        // The cook had checks, and the server is at the first step with none: it was finished or cleared on another
+        // device. A page turned here belonged to that cook, and would put the recipe back in Cooking now. Checking
+        // something starts it again, on the step it was checked at. This is spoonjoy-v2's mergeCookProgress rule.
+        let hadChecks = !base.checkedIngredientIDs.isEmpty || !base.checkedStepOutputIDs.isEmpty
+        let remoteHasChecks = !remote.checkedIngredientIDs.isEmpty || !remote.checkedStepOutputIDs.isEmpty
+        let ended = hadChecks && remote.activeStepIndex == 0 && !remoteHasChecks
+        let keepsLocalStep = ended
+            ? !checkedIngredientIDs.isEmpty || !checkedStepOutputIDs.isEmpty
+            : !local.isOnSameStep(as: base)
+        let step = keepsLocalStep ? local : remote
         return CookSyncProgress(
             activeStepIndex: step.activeStepIndex,
             activeStepID: step.activeStepID,
             scaleFactor: local.scaleFactor != base.scaleFactor ? local.scaleFactor : remote.scaleFactor,
-            checkedIngredientIDs: mergeIDs(
-                base: base.checkedIngredientIDs,
-                local: local.checkedIngredientIDs,
-                remote: remote.checkedIngredientIDs
-            ),
-            checkedStepOutputIDs: mergeIDs(
-                base: base.checkedStepOutputIDs,
-                local: local.checkedStepOutputIDs,
-                remote: remote.checkedStepOutputIDs
-            )
+            checkedIngredientIDs: checkedIngredientIDs,
+            checkedStepOutputIDs: checkedStepOutputIDs
         )
     }
 

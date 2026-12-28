@@ -34,6 +34,8 @@ require "time"
 module RerunUnplacedMacJobs
   UNPLACED = "was not acquired by Runner"
   TIMED_OUT = "exceeded the maximum execution time"
+  # orphan-runs.yml stops what is left of a run once its entry has left the queue, so that says nothing about the job.
+  ORPHANED = "The run was canceled by @github-actions[bot]"
   LAST_ATTEMPT = 3
   # Reins journeys waited 96 minutes for a Mac on 2026-12-22 and then passed (run 51002920856).
   STUCK_MINUTES = 100
@@ -93,6 +95,11 @@ module RerunUnplacedMacJobs
       job["messages"].any? { |message| message.include?(TIMED_OUT) }
   end
 
+  # A job still waiting on others when its run is stopped ends cancelled too, with no message.
+  def stopped_as_leftover?(job)
+    job["conclusion"] == "cancelled" && (job["messages"].empty? || job["messages"].any? { |message| message.include?(ORPHANED) })
+  end
+
   def step_failed?(job)
     Array(job["steps"]).any? { |step| step["conclusion"] == "failure" }
   end
@@ -114,6 +121,7 @@ module RerunUnplacedMacJobs
     return [:none, "#{event} runs of #{branch} are not rerun: nothing waits on them"] unless waited_on?(event, branch)
 
     failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
+    failed.reject! { |job| stopped_as_leftover?(job) } if event == "merge_group"
     unplaced, rest = failed.partition { |job| unplaced?(job) }
     died, other = rest.partition { |job| machine_died?(job) && !step_failed?(job) && !PUBLISHERS.include?(job["name"]) }
     names = ->(list) { list.map { |job| job["name"] }.join(", ") }
@@ -229,7 +237,7 @@ module RerunUnplacedMacJobs
     puts "#{action}: #{reason}"
     if action == :rerun
       # Rerunning an old commit's run would cancel the checks of a newer one.
-      return puts("not rerun: its pull request closed or has a newer commit") if run["event"] == "pull_request" && !pull_request_open?(repo, run)
+      return puts("not rerun: its pull request closed, or there is a newer commit") if %w[pull_request push].include?(run["event"]) && !newest?(repo, run)
 
       return puts("not rerun: main has a newer commit, or another TestFlight run is waiting") if run["display_title"].to_s.start_with?("TestFlight ") && !testflight_turn?(repo, run)
 

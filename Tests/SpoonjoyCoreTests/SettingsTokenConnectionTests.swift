@@ -137,10 +137,9 @@ struct SettingsTokenConnectionTests {
         #expect(signedOut.profileDraft == nil)
         #expect(signedOut.apiTokenRows.isEmpty)
         #expect(signedOut.oauthConnectionRows.isEmpty)
-        #expect(signedOut.primaryAuthAction == SettingsSecureHandoff(
-            target: .login,
-            url: URL(string: "https://spoonjoy.app/login")!
-        ))
+        #expect(signedOut.accountStatus == .signedOut)
+        #expect(signedOut.accountStatus.needsSignIn)
+        #expect(!signedOut.accountStatus.offersSignOut)
     }
 
     @Test("settings view model covers queued offline signed-in empty and fresh cache states")
@@ -261,10 +260,10 @@ struct SettingsTokenConnectionTests {
             connectivity: .online,
             secureHandoffRoutes: .spoonjoyApp,
             now: { Self.now },
-            showsPrimaryAuthActionWhenSignedOut: false
+            accountNotLoaded: true
         )
         #expect(signedInEmpty.sections.map(\.id) == [.environment, .offline])
-        #expect(signedInEmpty.primaryAuthAction == nil)
+        #expect(signedInEmpty.accountStatus == .notLoaded)
     }
 
     @Test("live and snapshot repositories read the same account settings API surface")

@@ -2593,7 +2593,7 @@ struct NativeLiveStoreTests {
             #expect(content.settingsSurfaceViewModel.profileDraft?.username == "settingscapture")
             #expect(content.settingsSurfaceViewModel.apiTokenRows.map(\.name) == ["Capture validation key"])
             #expect(content.settingsSurfaceViewModel.oauthConnectionRows.map(\.clientName) == ["Capture OAuth App"])
-            #expect(content.settingsSurfaceViewModel.primaryAuthAction == nil)
+            #expect(content.settingsSurfaceViewModel.accountStatus == .loaded)
             #expect(content.settingsSurfaceViewModel.connectivity == .offline)
             #expect(await syncTransport.capturedBearerTokens().isEmpty)
         }
@@ -2795,7 +2795,7 @@ struct NativeLiveStoreTests {
             #expect(content.authSessionState == .refreshRequired(expiredSession))
             #expect(content.configuration.bearerToken == "sj_access_expired_cache")
             #expect(content.settingsSurfaceViewModel.profileDraft?.username == "expiredcache")
-            #expect(content.settingsSurfaceViewModel.primaryAuthAction == nil)
+            #expect(content.settingsSurfaceViewModel.accountStatus == .loaded)
             #expect(await syncTransport.capturedBearerTokens().isEmpty)
         }
     }
@@ -2842,7 +2842,7 @@ struct NativeLiveStoreTests {
             #expect(content.authSessionState == .signedOut)
             #expect(content.offlineIndicatorState.display == .offline)
             #expect(content.settingsSurfaceViewModel.profileDraft == nil)
-            #expect(content.settingsSurfaceViewModel.primaryAuthAction != nil)
+            #expect(content.settingsSurfaceViewModel.accountStatus == .signedOut)
             #expect(await syncTransport.capturedBearerTokens().isEmpty)
         }
     }
@@ -5112,7 +5112,7 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
-    @Test("live store resets mismatched app snapshots before recording local state")
+    @Test("live store resets mismatched app snapshots before recording local work, but not for a page opened before the account is known")
     func liveStoreResetsMismatchedAppSnapshotsBeforeRecordingLocalState() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
             func mismatchedStore(_ name: String) throws -> NativeAppStateStore {
@@ -5134,7 +5134,7 @@ struct NativeLiveStoreTests {
                 transport: ScriptedLiveStoreSyncTransport(),
                 appStateStoreProvider: { routeStore }
             )
-            // Once the launch restore has run, a snapshot from another scope is replaced.
+            // A page opened with nobody signed in is not worth another account's saved drafts.
             await routeLiveStore.bootstrap()
             routeLiveStore.recordingOpenedRoute(.settings)
             #expect(try routeStore.loadOrCreate(fallback: .bootstrap(
@@ -5142,8 +5142,28 @@ struct NativeLiveStoreTests {
                 accountID: "signed-out",
                 environment: .production,
                 savedAt: Self.isoString(Self.now)
-            )).value.isScoped(accountID: "signed-out", environment: .production))
+            )).value.isScoped(accountID: "other-account", environment: .local))
 
+            // With the account known, its page does replace a snapshot from another scope.
+            let signedInRouteStore = try mismatchedStore("signed-in-route")
+            let signedInLiveStore = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: ScriptedLiveStoreSyncTransport(),
+                appStateStoreProvider: { signedInRouteStore }
+            )
+            await signedInLiveStore.bootstrap()
+            #expect(signedInLiveStore.bootstrapState.contentState.trustedAccountID == "chef_ari")
+            signedInLiveStore.recordingOpenedRoute(.settings)
+            #expect(try signedInRouteStore.loadOrCreate(fallback: .bootstrap(
+                shoppingList: nil,
+                accountID: "chef_ari",
+                environment: .production,
+                savedAt: Self.isoString(Self.now)
+            )).value.isScoped(accountID: "chef_ari", environment: .production))
+
+            // Once the launch restore has run, work recorded on this device replaces a snapshot from another scope.
             let progressStore = try mismatchedStore("progress")
             let progressLiveStore = Self.liveStore(
                 directory: directory,
@@ -5823,7 +5843,7 @@ struct NativeLiveStoreTests {
             offlineIndicatorState: OfflineIndicatorState(display: .synced, dismissal: nil)
         )
         #expect(signedOut.settingsSurfaceViewModel.sections.map(\.id) == [.session, .environment, .offline])
-        #expect(signedOut.settingsSurfaceViewModel.primaryAuthAction?.target == .login)
+        #expect(signedOut.settingsSurfaceViewModel.accountStatus == .signedOut)
         #expect(signedOut.notificationAPNsSurfaceViewModel == nil)
         #expect(try signedOut.settingsSurfaceViewModel.actionPlanner.plan(.updateProfile(
             email: "signed-out@example.com",
@@ -5847,7 +5867,7 @@ struct NativeLiveStoreTests {
             offlineIndicatorState: OfflineIndicatorState(display: .offline, dismissal: nil)
         )
         #expect(signedInWithoutSettings.settingsSurfaceViewModel.sections.map(\.id) == [.environment, .offline])
-        #expect(signedInWithoutSettings.settingsSurfaceViewModel.primaryAuthAction == nil)
+        #expect(signedInWithoutSettings.settingsSurfaceViewModel.accountStatus == .notLoaded)
         #expect(signedInWithoutSettings.settingsSurfaceViewModel.offlineIndicator.display == .offline)
         #expect(try signedInWithoutSettings.settingsSurfaceViewModel.actionPlanner.plan(.updateProfile(
             email: "signed-in@example.com",
@@ -6578,7 +6598,6 @@ struct NativeLiveStoreTests {
                 "settingsContent(contentState: contentState, syncFailureMessage: message)",
                 "NavigationStack",
                 "openKitchenFromStandaloneSettings",
-                "Label(\"Kitchen\", systemImage: \"chevron.left\")",
                 "Label(\"Retry\", systemImage: \"arrow.clockwise\")",
                 "onRetrySync:",
                 "navigation.navigate(to: .settings)",
@@ -6994,9 +7013,8 @@ struct NativeLiveStoreTests {
             settingsViewSource,
             in: "Apps/Spoonjoy/Shared/Views/SettingsView.swift",
             contains: [
-                "var onDismissOfflineIndicator: @MainActor @Sendable () -> Void = {}",
-                "NotificationAPNsSettingsView(",
-                "onDismissOfflineIndicator: onDismissOfflineIndicator"
+                "var onDismissOfflineIndicator: @MainActor @Sendable () -> Void\n",
+                "onDismissOfflineIndicator()"
             ]
         )
     }
@@ -9335,6 +9353,49 @@ extension NativeLiveStoreTests {
                 api: api
             )
             #expect(!Self.notificationsAreOn(signedInAgain))
+        }
+    }
+
+    @MainActor
+    @Test("Sign Out in Settings after a failed sync tells the server to stop notifications before the session goes")
+    func signingOutAfterAFailedSyncStopsDeviceNotifications() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let api = DeviceNotificationsAPI()
+            let down = APITransportError(kind: .apiError, requestID: "req_503", statusCode: 503, apiError: nil, retryDecision: .doNotRetry)
+            @MainActor func launch(_ sync: LiveStoreBootstrapResponse) async -> NativeLiveAppStore {
+                let store = Self.liveStore(
+                    directory: directory,
+                    vault: vault,
+                    syncStore: syncStore,
+                    transport: ScriptedLiveStoreSyncTransport(bootstraps: [sync]),
+                    recipeEditorAPITransport: { _ in DeviceNotificationsAPITransport(api: api) }
+                )
+                await store.bootstrap()
+                return store
+            }
+            let firstLaunch = await launch(.result(.success(cursor: nil, tombstones: [])))
+            try await firstLaunch.changeDeviceNotifications(NotificationAPNsActionPlanner(connectivity: .online).plan(Self.turnOn))
+
+            let store = await launch(.failure(down))
+            guard case .syncFailed = store.bootstrapState else {
+                Issue.record("Expected the failed sync's screen; got \(store.bootstrapState)")
+                return
+            }
+            let settings = store.bootstrapState.settingsSurfaceViewModel
+            #expect(settings.accountStatus == .notLoaded)
+            await api.duringNextRequest {
+                let session = try? await vault.loadSession()
+                #expect(session != nil, "the server is told while the account is still signed in")
+            }
+
+            _ = try await store.performSettingsAction(try settings.actionPlanner.plan(.logout)) { _ in }
+
+            #expect(await api.requests == [Self.register, Self.revokeDevice])
+            #expect(try await vault.loadSession() == nil)
+            #expect(store.bootstrapState.settingsSurfaceViewModel.accountStatus == .signedOut)
+            #expect(!Self.notificationsAreOn(store))
         }
     }
 
