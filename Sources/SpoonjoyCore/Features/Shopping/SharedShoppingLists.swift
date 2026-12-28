@@ -188,3 +188,30 @@ public struct SharedShoppingRefresh: Equatable, Sendable {
         failures = succeeded ? 0 : failures + 1
     }
 }
+
+/// When an open shared list sends again what didn't get through, never sooner than the queue itself would.
+struct SharedShoppingRetry {
+    private var tries = 0
+    private var notBefore: Date?
+
+    /// Whether to sync now for a change to a shared list. A change the server didn't answer says when it goes next. One
+    /// whose sync failed before reaching it doesn't, so those syncs are spaced here as the queue spaces its own tries.
+    mutating func isDue(_ queue: [NativeQueuedMutation], at now: Date) -> Bool {
+        // What waits behind an earlier change to the same item goes when that one does.
+        var items = Set<String>()
+        let due = queue.filter { change in
+            items.insert(change.dependencyKey).inserted && change.householdChange != nil && change.refusal == nil && change.conflict == nil
+                && change.nextRetryAt.flatMap(NativeSyncClockFormatting.date(from:)).map { $0 <= now } ?? true
+        }
+        guard !due.isEmpty else {
+            self = SharedShoppingRetry()
+            return false
+        }
+        let isDue = notBefore.map { $0 <= now } ?? due.contains { $0.nextRetryAt != nil }
+        if isDue || notBefore == nil {
+            notBefore = now.addingTimeInterval(TimeInterval(NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: tries)))
+            tries += 1
+        }
+        return isDue
+    }
+}
