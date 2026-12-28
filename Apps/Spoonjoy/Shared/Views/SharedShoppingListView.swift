@@ -5,7 +5,7 @@ import SwiftUI
 /// What a shared list's page can do. The shell keeps the queue and the households.
 struct SharedShoppingListActions {
     let queue: @MainActor ([NativeQueuedMutation]) async throws -> Void
-    /// Reads what others changed.
+    /// Sends again what didn't get through, once its wait has passed, and reads what others changed.
     let refresh: @MainActor () async throws -> Void
     let pickRecipe: () -> Void
 }
