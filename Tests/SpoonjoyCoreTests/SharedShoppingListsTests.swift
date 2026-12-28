@@ -92,6 +92,37 @@ struct SharedShoppingListsTests {
         #expect(SharedShoppingLists(households: nil, queue: refused + [eggs, check("eggs")]).waitingCount == 2)
     }
 
+    @Test("a change is sent again no sooner than the queue would, however far its sync got")
+    func retrying() throws {
+        let start = Date(timeIntervalSince1970: 1_798_000_000)
+        let later = { (seconds: Double) in start.addingTimeInterval(seconds) }
+        let milk = NativeQueuedMutation.householdAddItem("milk", to: "list_home", in: "home", clientMutationID: "cm_milk", createdAt: Self.createdAt)
+        let failed = milk.recordingRetry(message: "No.", nextRetryAt: NativeSyncClockFormatting.isoString(later(30)))
+        let check = NativeQueuedMutation.householdCheckItem(
+            id: NativeQueuedMutation.localHouseholdItemID(addedBy: "cm_milk"), true, on: "list_home", in: "home", clientMutationID: "cm_check", createdAt: Self.createdAt
+        )
+
+        /// The seconds at which it says to send, of those it is asked at.
+        func sends(_ turns: [(Double, [NativeQueuedMutation])]) -> [Double] {
+            var retry = SharedShoppingRetry()
+            return turns.filter { retry.isDue($0.1, at: later($0.0)) }.map(\.0)
+        }
+        #expect(sends([(0, []), (29, [failed, check]), (30, [failed, check])]) == [30])
+
+        // No sync gets as far as the change, so nothing says when it goes next.
+        let turns: [Double] = [0, 4, 5, 34, 35, 334, 335, 2_134, 2_135]
+        #expect(sends(turns.map { ($0, [milk]) }) == [5, 35, 335, 2_135])
+        // Once it is through, the next change starts over.
+        #expect(sends([(0, [milk]), (5, [milk]), (6, []), (7, [milk]), (11, [milk]), (12, [milk])]) == [5, 12])
+
+        // Nothing is sent again for what the server turned down, or for another page's change.
+        let held = milk.recording(NativeSyncConflict(clientMutationID: "cm_milk", kind: .validation, serverRevision: nil, message: "No."))
+        let shop = NativeQueuedMutation.planShop(for: MealPlanDay("2026-12-28")!.week(startingOn: 1), clientMutationID: "cm_shop", createdAt: Self.createdAt)
+        for settled in [try [Self.refused("milk", because: "Gone."), check], [held, check], [shop]] {
+            #expect(sends([(0, settled), (60, settled)]).isEmpty)
+        }
+    }
+
     @Test("an item is added as it was typed, up to what the server takes")
     func adding() throws {
         let list = try Self.groceries()
