@@ -12,7 +12,7 @@ public enum RecipeQuantityFormatter {
 
     /// Unit words a cook reads in the plural past one ("2 cups", "3 cloves"). Abbreviations such as "tsp", "g" or
     /// "oz", and units already written in the plural, are shown as written.
-    private static let pluralUnits: [String: String] = [
+    static let pluralUnits: [String: String] = [
         "bag": "bags", "bottle": "bottles", "box": "boxes", "bunch": "bunches", "can": "cans", "clove": "cloves",
         "cup": "cups", "dash": "dashes", "drop": "drops", "ear": "ears", "fillet": "fillets", "gram": "grams",
         "handful": "handfuls", "head": "heads", "inch": "inches", "jar": "jars", "kilogram": "kilograms",
