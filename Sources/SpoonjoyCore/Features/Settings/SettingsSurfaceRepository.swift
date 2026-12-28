@@ -259,6 +259,7 @@ public enum SettingsTokenManagementAvailability: Equatable, Sendable {
 
 public enum SettingsSurfaceComponent: String, Equatable, Hashable, Sendable {
     case notificationPreferences = "notification_preferences"
+    case newRecipeVisibility = "new_recipe_visibility"
     case apiTokens = "api_tokens"
     case oauthConnections = "oauth_connections"
 
@@ -266,6 +267,8 @@ public enum SettingsSurfaceComponent: String, Equatable, Hashable, Sendable {
         switch self {
         case .notificationPreferences:
             "Notifications"
+        case .newRecipeVisibility:
+            "New recipes"
         case .apiTokens:
             "Agent access"
         case .oauthConnections:
@@ -351,6 +354,8 @@ public struct SettingsSurfaceData: Equatable, Sendable {
     public let source: SettingsSurfaceDataSource
     public let tokenManagementAvailability: SettingsTokenManagementAvailability
     public let partialFailures: [SettingsSurfacePartialFailure]
+    /// Who can see the account's new recipes, or `nil` when it isn't known.
+    public let newRecipeVisibility: RecipeVisibility?
 
     public init(
         account: SettingsAccountProfile?,
@@ -361,7 +366,8 @@ public struct SettingsSurfaceData: Equatable, Sendable {
         offline: OfflineState,
         source: SettingsSurfaceDataSource,
         tokenManagementAvailability: SettingsTokenManagementAvailability = .available,
-        partialFailures: [SettingsSurfacePartialFailure] = []
+        partialFailures: [SettingsSurfacePartialFailure] = [],
+        newRecipeVisibility: RecipeVisibility? = nil
     ) {
         self.account = account
         self.notifications = notifications
@@ -372,6 +378,7 @@ public struct SettingsSurfaceData: Equatable, Sendable {
         self.source = source
         self.tokenManagementAvailability = tokenManagementAvailability
         self.partialFailures = partialFailures
+        self.newRecipeVisibility = newRecipeVisibility
     }
 }
 
@@ -397,9 +404,19 @@ public struct SettingsTransportEnvelope<Value: Equatable & Sendable>: Equatable,
     }
 }
 
+/// What `/api/v1/me/new-recipe-visibility` answers.
+public struct NewRecipeVisibilityResponse: Codable, Equatable, Sendable {
+    public let visibility: RecipeVisibility
+
+    public init(visibility: RecipeVisibility) {
+        self.visibility = visibility
+    }
+}
+
 public protocol SettingsSurfaceTransport: Sendable {
     func fetchAccount(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<SettingsAccountProfile>
     func fetchNotificationPreferences(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<SettingsNotificationPreferences>
+    func fetchNewRecipeVisibility(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<RecipeVisibility>
     func fetchAPITokens(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<[SettingsAPITokenSummary]>
     func fetchOAuthConnections(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<[SettingsOAuthConnectionSummary]>
 }
@@ -424,6 +441,11 @@ public struct URLSessionSettingsSurfaceTransport: SettingsSurfaceTransport {
     public func fetchNotificationPreferences(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<SettingsNotificationPreferences> {
         let envelope = try await transport.send(request, configuration: configuration, decode: SettingsNotificationPreferences.self)
         return SettingsTransportEnvelope(requestID: envelope.requestID, data: envelope.data, validatedAt: now())
+    }
+
+    public func fetchNewRecipeVisibility(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<RecipeVisibility> {
+        let envelope = try await transport.send(request, configuration: configuration, decode: NewRecipeVisibilityResponse.self)
+        return SettingsTransportEnvelope(requestID: envelope.requestID, data: envelope.data.visibility, validatedAt: now())
     }
 
     public func fetchAPITokens(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<[SettingsAPITokenSummary]> {
@@ -471,6 +493,11 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
         let notifications = try await optionalFetch(.notificationPreferences) {
             try await transport.fetchNotificationPreferences(PrivateAccountRequests.notificationPreferences(), configuration: configuration)
         }
+        let newRecipeVisibility = try await optionalFetch(.newRecipeVisibility) {
+            try await transport.fetchNewRecipeVisibility(PrivateAccountRequests.newRecipeVisibility(), configuration: configuration)
+        }
+        // A server older than this setting answers 404. It has nothing to show, so nothing failed.
+        let newRecipeVisibilityFailure = newRecipeVisibility.failure.flatMap { $0.diagnostic.status == 404 ? nil : $0 }
         let canReadTokenManagement = grantedScopes.contains("tokens:read")
         let tokens = canReadTokenManagement
             ? try await optionalFetch(.apiTokens) {
@@ -484,11 +511,13 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
             : nil
         let partialFailures = [
             notifications.failure,
+            newRecipeVisibilityFailure,
             tokens?.failure,
             connections?.failure
         ].compactMap { $0 }
         let validatedAt = [
             notifications.value?.validatedAt,
+            newRecipeVisibility.value?.validatedAt,
             tokens?.value?.validatedAt,
             connections?.value?.validatedAt
         ]
@@ -507,7 +536,8 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
             offline: .available(snapshotCount: max(1, cache.records.count), lastRestoredAt: nil),
             source: .live(requestID: "req_settings_surface", validatedAt: validatedAt),
             tokenManagementAvailability: tokenManagementAvailability,
-            partialFailures: partialFailures
+            partialFailures: partialFailures,
+            newRecipeVisibility: newRecipeVisibility.value?.data
         )
 
         return SettingsSurfaceResult(
@@ -515,6 +545,7 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
             persistedRecords: try Self.persistedRecords(
                 account: account.data,
                 notifications: notifications.value?.data,
+                newRecipeVisibility: newRecipeVisibility.value?.data,
                 apiTokens: tokens?.value?.data,
                 oauthConnections: connections?.value?.data,
                 accountID: accountID,
@@ -541,6 +572,7 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
     private static func persistedRecords(
         account: SettingsAccountProfile,
         notifications: SettingsNotificationPreferences?,
+        newRecipeVisibility: RecipeVisibility?,
         apiTokens: [SettingsAPITokenSummary]?,
         oauthConnections: [SettingsOAuthConnectionSummary]?,
         accountID: String,
@@ -565,6 +597,16 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
                 sourceEndpoint: "/api/v1/me/notification-preferences",
                 fetchedAt: fetchedAt,
                 payload: .notificationPreferenceState(notifications)
+            ))
+        }
+        if let newRecipeVisibility {
+            records.append(try record(
+                accountID: accountID,
+                environment: environment,
+                domain: NativeCacheDomain.newRecipeVisibility,
+                sourceEndpoint: "/api/v1/me/new-recipe-visibility",
+                fetchedAt: fetchedAt,
+                payload: .newRecipeVisibility(newRecipeVisibility)
             ))
         }
         if let apiTokens {
@@ -654,6 +696,10 @@ public struct SnapshotSettingsSurfaceRepository: SettingsSurfaceRepository {
                 return nil
             }
         }.first
+        let newRecipeVisibility = snapshot.records.compactMap { record -> RecipeVisibility? in
+            guard case .newRecipeVisibility(let visibility) = record.payload else { return nil }
+            return visibility
+        }.first
         let tokens = snapshot.records.flatMap { record -> [SettingsAPITokenSummary] in
             guard case .tokenMetadata(let credentials) = record.payload else { return [] }
             return credentials.map(SettingsAPITokenSummary.init(nativeToken:))
@@ -670,7 +716,8 @@ public struct SnapshotSettingsSurfaceRepository: SettingsSurfaceRepository {
             oauthConnections: connections,
             environment: snapshot.environment,
             offline: .available(snapshotCount: snapshot.records.count, lastRestoredAt: nil),
-            source: .cache(lastValidatedAt: lastValidatedAt)
+            source: .cache(lastValidatedAt: lastValidatedAt),
+            newRecipeVisibility: newRecipeVisibility
         )
         return SettingsSurfaceResult(data: data, persistedRecords: snapshot.records)
     }

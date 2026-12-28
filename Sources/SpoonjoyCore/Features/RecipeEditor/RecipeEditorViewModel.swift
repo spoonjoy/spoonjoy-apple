@@ -133,6 +133,8 @@ public struct RecipeEditorViewModel {
     public let connectivity: RecipeEditorConnectivity
     public private(set) var conflict: RecipeEditorConflict?
     public let queuedRecipeMutations: [NativeQueuedMutation]
+    /// Who can see the cook's new recipes unless they pick a level, or `nil` when it isn't known.
+    public let newRecipeVisibility: RecipeVisibility?
     private let now: () -> String
     private let ownerChefID: String?
     private let ownerUsername: String?
@@ -142,12 +144,14 @@ public struct RecipeEditorViewModel {
         connectivity: RecipeEditorConnectivity,
         conflict: RecipeEditorConflict? = nil,
         queuedRecipeMutations: [NativeQueuedMutation] = [],
+        newRecipeVisibility: RecipeVisibility? = nil,
         now: @escaping () -> String
     ) {
         self.mode = mode
         self.connectivity = connectivity
         self.conflict = conflict
         self.queuedRecipeMutations = queuedRecipeMutations
+        self.newRecipeVisibility = newRecipeVisibility
         self.now = now
 
         switch mode {
@@ -164,6 +168,11 @@ public struct RecipeEditorViewModel {
 
     public var route: AppRoute {
         .recipeEditor(id: draft.recipeID)
+    }
+
+    /// The level to show for `draft`: its own, or on a new recipe the cook's default. `nil` when neither is known.
+    public func shownVisibility(of draft: RecipeEditorDraft) -> RecipeVisibility? {
+        draft.visibility ?? (draft.recipeID == nil ? newRecipeVisibility : nil)
     }
 
     public var isOwner: Bool {
@@ -256,6 +265,7 @@ public struct RecipeEditorViewModel {
             connectivity: connectivity,
             conflict: conflict,
             queuedRecipeMutations: queuedRecipeMutations,
+            newRecipeVisibility: newRecipeVisibility,
             now: now
         )
     }

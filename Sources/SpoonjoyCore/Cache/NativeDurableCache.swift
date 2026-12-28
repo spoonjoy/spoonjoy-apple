@@ -76,6 +76,7 @@ public enum NativeCacheDomain: Codable, Equatable, Hashable, Sendable {
     case captureDraft(id: String)
     case profile(id: String)
     case notificationPreferences
+    case newRecipeVisibility
     case tokenMetadata
     case connectionStatus
     case apnsStatus
@@ -108,6 +109,8 @@ public enum NativeCacheDomain: Codable, Equatable, Hashable, Sendable {
             "profile:\(id)"
         case .notificationPreferences:
             "notification-preferences"
+        case .newRecipeVisibility:
+            "new-recipe-visibility"
         case .tokenMetadata:
             "token-metadata"
         case .connectionStatus:
@@ -245,6 +248,7 @@ public enum NativeCachePayload: Codable, Equatable, Hashable, Sendable {
     case profile(id: String, username: String)
     case notificationPreferences(marketingEnabled: Bool, cookingRemindersEnabled: Bool)
     case notificationPreferenceState(SettingsNotificationPreferences)
+    case newRecipeVisibility(RecipeVisibility)
     case tokenMetadata(credentials: [NativeTokenMetadata])
     case connectionStatus(connections: [NativeConnectionStatus])
     case apnsStatus(deviceID: String, registrationState: NativeAPNSRegistrationState)
@@ -347,6 +351,8 @@ private extension NativeCachePayload {
             .notificationPreferences
         case .notificationPreferenceState:
             .notificationPreferences
+        case .newRecipeVisibility:
+            .newRecipeVisibility
         case .tokenMetadata:
             .tokenMetadata
         case .connectionStatus:

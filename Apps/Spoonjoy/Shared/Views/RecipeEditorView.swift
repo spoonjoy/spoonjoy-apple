@@ -204,6 +204,18 @@ struct RecipeEditorView: View {
                 TextField("e.g., 4 servings", text: servingsText)
                     .accessibilityIdentifier("editor.servings")
             }
+
+            EditorField("Who can see this recipe", boxed: false) {
+                RecipeVisibilityControl(
+                    "Who can see this recipe",
+                    selection: Binding(
+                        get: { activeViewModel.shownVisibility(of: draft) },
+                        set: { draft.visibility = $0 }
+                    ),
+                    unknownNote: draft.recipeID == nil ? "Follows your setting for new recipes." : nil
+                )
+                .accessibilityIdentifier("editor.visibility")
+            }
         }
     }
 

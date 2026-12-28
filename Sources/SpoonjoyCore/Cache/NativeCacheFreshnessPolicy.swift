@@ -43,7 +43,7 @@ public struct NativeCacheFreshnessPolicy: Equatable, Sendable {
             .minutes(15)
         case .recipeDetail, .cookbookDetail, .spoonList, .profile, .cookModeBackingData:
             .hours(6)
-        case .recipeCatalog, .cookbookList, .searchResults, .notificationPreferences, .tokenMetadata, .connectionStatus, .apnsStatus:
+        case .recipeCatalog, .cookbookList, .searchResults, .notificationPreferences, .newRecipeVisibility, .tokenMetadata, .connectionStatus, .apnsStatus:
             .hours(24)
         case .cookProgress, .captureDraft, .stagedMedia:
             .locallyAuthoritative

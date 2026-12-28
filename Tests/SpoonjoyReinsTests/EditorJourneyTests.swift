@@ -155,6 +155,43 @@ struct EditorJourney {
             #expect(reopened.state["heldChange"] == .null, "the banner did not come back after a relaunch")
         }
     }
+
+    // MARK: Who can see it
+
+    @Test("a cook makes a recipe theirs alone in the editor, and changes who can see new ones in Settings")
+    func testRecipeVisibilityJourney() async throws {
+        try await headless {
+            let api = SpoonjoyFakeAPI(recipes: try Self.conflictKitchen.recipeValues())
+            var base = SpoonjoyReinsFixtures()
+            base.settingsSurfaceFetch = { _, environment, _, _, _ in
+                SettingsSurfaceResult(data: SettingsSurfaceData(
+                    account: SpoonjoyReinsFixtures.kitchenAccount,
+                    notifications: nil,
+                    apiTokens: [],
+                    oauthConnections: [],
+                    environment: environment,
+                    offline: .unavailable,
+                    source: .live(requestID: "req_reins_settings", validatedAt: Date(timeIntervalSince1970: 1_793_000_000)),
+                    newRecipeVisibility: await api.newRecipeVisibility
+                ), persistedRecords: [])
+            }
+            let app = try await HeadlessApp.launch(Self.conflictKitchen, fixtures: .online(api, base: base))
+            let journey = app.journey
+
+            try await journey.do("selectTab", ["tab": "recipes"], until: { $0.focus == "recipes" })
+            try await journey.do("openRecipe", ["id": .string(Self.soup)], until: { $0.focus == "recipe" })
+            try await journey.do("edit", until: { $0.focus == "editor" && $0.state["connectivity"] == "online" })
+            try await journey.do("setVisibility", ["level": "private"], until: { $0.state["visibility"] == "private" })
+            try await journey.do("save", until: { $0.focus == "recipe" })
+            #expect(await api.version(of: Self.soup)?.visibility == .private)
+            #expect(await api.version(of: Self.soup)?.title == Self.original, "nothing else changed")
+
+            try await journey.do("openSettings", until: { $0.focus == "settings" && $0.state["newRecipeVisibility"] == "public" })
+            try await journey.do("setNewRecipeVisibility", ["level": "household"], until: { $0.state["newRecipeVisibility"] == "household" })
+            #expect(await api.newRecipeVisibility == .household)
+            #expect(await api.unexpected.isEmpty)
+        }
+    }
 }
 
 fileprivate extension ReinsValue {

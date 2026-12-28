@@ -111,6 +111,7 @@ extension NativeShellContentState {
                 connectivity: connectivity,
                 conflict: nil,
                 queuedRecipeMutations: queuedMutations,
+                newRecipeVisibility: settingsSurfaceData?.newRecipeVisibility,
                 now: now
             )
         }

@@ -85,6 +85,40 @@ struct RecipeEditorSessionTests {
         #expect(edit.draft.currentChefID == "chef_ari")
     }
 
+    @Test("a new recipe shows the cook's default level and sends a level only once they pick one")
+    func newRecipeVisibility() throws {
+        let settings = SettingsSurfaceData(
+            account: nil,
+            notifications: nil,
+            apiTokens: [],
+            oauthConnections: [],
+            environment: .production,
+            offline: .unavailable,
+            source: .cache(lastValidatedAt: .distantPast),
+            newRecipeVisibility: .household
+        )
+        let content = Self.content(auth: .authenticated(try Self.session(accountID: "chef_ari"))).copy(settingsSurfaceData: .some(settings))
+        let editor = try #require(content.recipeEditorViewModel(id: nil, connectivity: .online, now: Self.now))
+        #expect(editor.shownVisibility(of: editor.draft) == .household)
+        #expect(editor.keepingRecipe(of: editor).newRecipeVisibility == .household)
+
+        func sentLevel(_ draft: RecipeEditorDraft) throws -> String? {
+            let request = try #require(try editor.updatingDraft(draft).plan(.save(clientMutationID: "cm_create")).remoteRequestBuilder)
+            let body = try #require(try JSONSerialization.jsonObject(with: try #require(request.body)) as? [String: Any])
+            return body["visibility"] as? String
+        }
+        var draft = editor.draft
+        draft.title = "Soup"
+        draft.steps = Self.editor().draft.steps
+        #expect(try sentLevel(draft) == nil)
+        draft.visibility = .private
+        #expect(editor.shownVisibility(of: draft) == .private)
+        #expect(try sentLevel(draft) == "private")
+
+        // An existing recipe whose level isn't known never borrows the default.
+        #expect(editor.shownVisibility(of: Self.editor().draft) == nil)
+    }
+
     // MARK: Submission
 
     @Test("a save is blocked, sends nothing, sends one change, or queues a batch that drains only online")

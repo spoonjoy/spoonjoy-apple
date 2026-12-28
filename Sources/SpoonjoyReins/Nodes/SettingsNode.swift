@@ -17,6 +17,12 @@ extension SpoonjoyReinsShell {
             rows = ["Blocked chefs", "Download my data", "Delete account…"]
             actions.append(ReinsAction("openBlockedChefs", "Blocked chefs") { [unowned self] in try await self.openBlockedChefs() })
         }
+        if !disabled, account != nil, surface.data.newRecipeVisibility != nil {
+            actions.append(ReinsAction("setNewRecipeVisibility", "Change who can see your new recipes", input: VisibilityLevel.self) { [unowned self] input in
+                guard let level = RecipeVisibility(rawValue: input.level) else { return }
+                await self.runSettingsAction(.updateNewRecipeVisibility(level), surface: surface)
+            }.narrowed(VisibilityLevel.schema))
+        }
         if !disabled, let username = account?.username {
             actions.append(ReinsAction("downloadData", "Download my data") { [unowned self] in
                 await self.runSettingsAction(.exportAccountData(username: username), surface: surface)
@@ -43,6 +49,7 @@ extension SpoonjoyReinsShell {
             "account": account.map { ["username": .string($0.username), "email": .string($0.email)] } ?? .null,
             "accountStatus": .string(String(describing: surface.accountStatus)),
             "environment": .string(surface.data.environment.rawValue),
+            "newRecipeVisibility": surface.data.newRecipeVisibility.map { .string($0.rawValue) } ?? .null,
             "connectivity": .string(disabled ? "offline" : "online"),
             "rows": .array(rows.map(ReinsValue.string)),
             "disabled": .array(disabled ? ["Download my data", "Delete account…", "Sign Out"].filter(rows.contains).map(ReinsValue.string) : []),
@@ -94,6 +101,8 @@ extension SpoonjoyReinsShell {
             let outcome = try await store.performSettingsAction(plan) { [unowned self] in self.page.openedURLs.append($0) }
             if case .exportedAccountData? = outcome {
                 page.settingsMessage = "Your data is ready to save or share."
+            } else if case .updateNewRecipeVisibility = action, plan.onlineOnlyReason == nil {
+                page.settingsMessage = "Saved."
             }
         } catch {
             page.settingsMessage = SettingsActionFailureMessage.serverMessage(for: error)

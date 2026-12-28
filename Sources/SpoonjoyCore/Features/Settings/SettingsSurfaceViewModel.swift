@@ -139,6 +139,7 @@ public enum SettingsAction: Equatable, Sendable {
     case uploadProfilePhoto(photo: NativeStagedMediaUpload, clientMutationID: String)
     case removeProfilePhoto(clientMutationID: String)
     case updateNotificationPreferences(SettingsNotificationPreferences, clientMutationID: String)
+    case updateNewRecipeVisibility(RecipeVisibility)
     case createAPIToken(name: String, scopes: [String])
     case revokeAPIToken(credentialID: String)
     case disconnectOAuthConnection(connectionID: String)
@@ -152,6 +153,7 @@ public enum SettingsAction: Equatable, Sendable {
 }
 
 public enum SettingsOnlineOnlyReason: Equatable, Sendable {
+    case newRecipeVisibility
     case apiTokenCreate
     case apiTokenRevoke
     case oauthConnectionDisconnect
@@ -163,6 +165,8 @@ public enum SettingsOnlineOnlyReason: Equatable, Sendable {
 
     public var message: String {
         switch self {
+        case .newRecipeVisibility:
+            "Connect to the internet to change who can see new recipes."
         case .apiTokenCreate:
             "Connect to the internet to create an access key."
         case .apiTokenRevoke:
@@ -366,6 +370,12 @@ public struct SettingsActionPlanner: Sendable {
                     clientMutationID: clientMutationID
                 ),
                 mutation: mutation
+            )
+        case .updateNewRecipeVisibility(let visibility):
+            return try onlineOnlyPlan(
+                reason: .newRecipeVisibility,
+                offlineAction: .newRecipeVisibilityChange,
+                request: PrivateAccountRequests.updateNewRecipeVisibility(visibility)
             )
         case .createAPIToken(let name, let scopes):
             return try onlineOnlyPlan(

@@ -1613,7 +1613,7 @@ public struct NativeShellContentState {
     private static func restoredSettingsSurfaceData(cacheSnapshot: NativeDurableCacheSnapshot) -> SettingsSurfaceData? {
         let settingsRecords = cacheSnapshot.records.filter { record in
             switch record.metadata.domain {
-            case .settings, .notificationPreferences, .tokenMetadata, .connectionStatus:
+            case .settings, .notificationPreferences, .newRecipeVisibility, .tokenMetadata, .connectionStatus:
                 return true
             default:
                 return false

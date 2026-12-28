@@ -5,6 +5,12 @@ import OuroHX
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// What saving who can see new recipes did.
+private enum NewRecipeVisibilityResult: Equatable {
+    case saved
+    case failed(String)
+}
+
 struct SettingsView: View {
     private enum ScreenshotSettingsFocus: String {
         case profile
@@ -47,6 +53,10 @@ struct SettingsView: View {
     @OuroKeptState private var notifyCookbookSaveOfMine = false
     @OuroKeptState private var notifyFellowChefOriginCook = false
     @OuroKeptState private var notificationDraftID: String? = nil
+    @OuroKeptState private var newRecipeVisibility: RecipeVisibility? = nil
+    @OuroKeptState private var newRecipeVisibilityDraftID: String? = nil
+    @OuroKeptState private var newRecipeVisibilityResult: NewRecipeVisibilityResult? = nil
+    @OuroKeptState private var isSavingNewRecipeVisibility = false
     @OuroKeptState private var settingsActionMessage: String? = nil
     @OuroKeptState private var settingsActionError: String? = nil
     @OuroKeptState private var createdCredentialValue: String? = nil
@@ -313,6 +323,10 @@ struct SettingsView: View {
                 hydrateProfileDraft(profile)
             }
 
+            if let saved = surface.data.newRecipeVisibility {
+                newRecipesSection(saved: saved, surface: surface)
+            }
+
             if let notificationAPNsSurfaceViewModel, let notificationAPNsSettingsContent {
                 notificationAPNsSettingsContent(notificationAPNsSurfaceViewModel)
             } else if let notifications = surface.notificationDraft {
@@ -479,6 +493,78 @@ struct SettingsView: View {
                     .foregroundStyle(KitchenTableTheme.ink2)
             }
         }
+    }
+
+    /// Who can see the cook's new recipes, as the web's "New recipes" card. What Save did is said beside it.
+    private func newRecipesSection(saved: RecipeVisibility, surface: SettingsSurfaceViewModel) -> some View {
+        KitchenTableSection(title: "New recipes") {
+            OuroCard {
+                Text("Who can see your new recipes")
+                    .font(KitchenTableTheme.bodyNote.weight(.semibold))
+                    .foregroundStyle(KitchenTableTheme.ink)
+                    .accessibilityHidden(true)
+                RecipeVisibilityControl("Who can see your new recipes", selection: Binding(
+                    get: { newRecipeVisibility ?? saved },
+                    set: {
+                        newRecipeVisibility = $0
+                        newRecipeVisibilityResult = nil
+                    }
+                ))
+                .disabled(onlineOnlyActionsDisabled(surface) || isSavingNewRecipeVisibility)
+                .accessibilityIdentifier("settings.newRecipeVisibility")
+
+                Text(onlineOnlyActionsDisabled(surface)
+                    ? SettingsOnlineOnlyReason.newRecipeVisibility.message
+                    : "You can still change it on each recipe.")
+                    .font(KitchenTableTheme.bodyNote)
+                    .foregroundStyle(KitchenTableTheme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let newRecipeVisibility, newRecipeVisibility != saved {
+                    Button {
+                        Task { await saveNewRecipeVisibility(newRecipeVisibility, using: surface.actionPlanner) }
+                    } label: {
+                        settingsRowLabel(isSavingNewRecipeVisibility ? "Saving…" : "Save", systemImage: "checkmark.circle", prominence: .primary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onlineOnlyActionsDisabled(surface) || isSavingNewRecipeVisibility)
+                    .accessibilityIdentifier("settings.newRecipeVisibility.save")
+                }
+
+                switch newRecipeVisibilityResult {
+                case .saved:
+                    Label("Saved.", systemImage: "checkmark.circle")
+                        .font(KitchenTableTheme.bodyNote)
+                        .foregroundStyle(KitchenTableTheme.herb)
+                        .accessibilityIdentifier("settings.newRecipeVisibility.status")
+                case .failed(let message):
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(KitchenTableTheme.bodyNote)
+                        .foregroundStyle(KitchenTableTheme.tomato)
+                        .accessibilityIdentifier("settings.newRecipeVisibility.status")
+                case nil:
+                    EmptyView()
+                }
+            }
+            .settingsCardText()
+        }
+        .task(id: saved) {
+            guard newRecipeVisibilityDraftID != saved.rawValue else { return }
+            newRecipeVisibility = saved
+            newRecipeVisibilityDraftID = saved.rawValue
+        }
+    }
+
+    @MainActor private func saveNewRecipeVisibility(_ level: RecipeVisibility, using planner: SettingsActionPlanner) async {
+        isSavingNewRecipeVisibility = true
+        newRecipeVisibilityResult = nil
+        do {
+            _ = try await performSettingsAction(try planner.plan(.updateNewRecipeVisibility(level)))
+            newRecipeVisibilityResult = .saved
+        } catch {
+            newRecipeVisibilityResult = .failed(settingsActionErrorMessage(for: error))
+        }
+        isSavingNewRecipeVisibility = false
     }
 
     private func signOutRow(surface: SettingsSurfaceViewModel) -> some View {

@@ -324,6 +324,7 @@ struct SettingsTokenConnectionTests {
         let expectedRequestPaths = [
             "/api/v1/me",
             "/api/v1/me/notification-preferences",
+            "/api/v1/me/new-recipe-visibility",
             "/api/v1/tokens",
             "/api/v1/me/connections"
         ]
@@ -336,6 +337,7 @@ struct SettingsTokenConnectionTests {
         #expect(live.persistedRecords.map(\.metadata.domain) == [
             .settings,
             .notificationPreferences,
+            .newRecipeVisibility,
             .tokenMetadata,
             .connectionStatus
         ])
@@ -348,6 +350,8 @@ struct SettingsTokenConnectionTests {
         let cached = try SnapshotSettingsSurfaceRepository(snapshot: snapshot).fetchSettingsSurface()
         #expect(cached.data.account?.email == "ari@example.com")
         #expect(cached.data.notifications?.notifyForkOfMyRecipe == true)
+        #expect(live.data.newRecipeVisibility == .household)
+        #expect(cached.data.newRecipeVisibility == .household)
         #expect(cached.data.apiTokens.map(\.id) == ["cred_cli"])
         #expect(cached.data.oauthConnections.map(\.id) == ["conn_cli"])
         #expect(cached.data.source == .cache(lastValidatedAt: transport.validatedAt))
@@ -401,7 +405,8 @@ struct SettingsTokenConnectionTests {
         )
         #expect(coreScopeTransport.requestPaths == [
             "/api/v1/me",
-            "/api/v1/me/notification-preferences"
+            "/api/v1/me/notification-preferences",
+            "/api/v1/me/new-recipe-visibility"
         ])
         #expect(coreScope.data.tokenManagementAvailability == .unavailableMissingScope)
         #expect(coreScope.data.apiTokens.isEmpty)
@@ -519,6 +524,25 @@ struct SettingsTokenConnectionTests {
         #expect(viewModel.offlineIndicator.display == .syncFailure(errorID: "settings.notification_preferences", retryAfter: nil))
     }
 
+    @Test("a server without the new-recipe setting leaves it unknown, and any other failure is reported", arguments: [404, 503])
+    func newRecipeVisibilityFailures(status: Int) async throws {
+        let repository = LiveSettingsSurfaceRepository(
+            transport: RecordingSettingsSurfaceTransport(
+                account: SettingsAccountProfile(id: "chef_ari", email: "ari@example.com", username: "ari", photoURL: nil, hasPassword: true, linkedProviders: [], passkeys: []),
+                notifications: .disabled,
+                tokens: [],
+                connections: [],
+                newRecipeVisibilityError: APITransportError(kind: .apiError, requestID: nil, statusCode: status, apiError: nil, retryDecision: .doNotRetry)
+            ),
+            cache: NativeDurableCache(records: []),
+            configuration: Self.configuration
+        )
+        let result = try await repository.fetchSettingsSurface(accountID: "chef_ari", environment: .production)
+        #expect(result.data.newRecipeVisibility == nil)
+        #expect(!result.persistedRecords.map(\.metadata.domain).contains(.newRecipeVisibility))
+        #expect(result.data.partialFailures.map(\.component) == (status == 404 ? [] : [.newRecipeVisibility]))
+    }
+
     @Test("settings surface diagnostics cover non-transport errors and cancellation passthrough")
     func settingsSurfaceDiagnosticsCoverFallbacksAndCancellation() async throws {
         let plainDiagnostic = SettingsSurfaceFailureDiagnostic(error: SettingsSurfaceProbeError())
@@ -573,17 +597,20 @@ struct SettingsTokenConnectionTests {
 
         let account = try await transport.fetchAccount(PrivateAccountRequests.currentAccount(), configuration: Self.configuration)
         let notifications = try await transport.fetchNotificationPreferences(PrivateAccountRequests.notificationPreferences(), configuration: Self.configuration)
+        let newRecipeVisibility = try await transport.fetchNewRecipeVisibility(PrivateAccountRequests.newRecipeVisibility(), configuration: Self.configuration)
         let tokens = try await transport.fetchAPITokens(TokenCredentialRequests.listTokens(), configuration: Self.configuration)
         let connections = try await transport.fetchOAuthConnections(PrivateAccountRequests.connections(), configuration: Self.configuration)
 
         #expect(account.data.username == "transport")
         #expect(notifications.data.notifySpoonOnMyRecipe == true)
+        #expect(newRecipeVisibility.data == .private)
         #expect(tokens.data.map(\.id) == ["cred_transport"])
         #expect(connections.data.map(\.clientID) == ["client_transport"])
         #expect(account.validatedAt == Self.now)
         #expect(apiTransport.requests == [
             RecordedSettingsAPIRequest(method: .get, path: "/api/v1/me", bearerToken: "sj_private_token"),
             RecordedSettingsAPIRequest(method: .get, path: "/api/v1/me/notification-preferences", bearerToken: "sj_private_token"),
+            RecordedSettingsAPIRequest(method: .get, path: "/api/v1/me/new-recipe-visibility", bearerToken: "sj_private_token"),
             RecordedSettingsAPIRequest(method: .get, path: "/api/v1/tokens", bearerToken: "sj_private_token"),
             RecordedSettingsAPIRequest(method: .get, path: "/api/v1/me/connections", bearerToken: "sj_private_token")
         ])
@@ -1066,6 +1093,7 @@ struct SettingsTokenConnectionTests {
             now: { Self.createdAt }
         )
         let onlineOnlyCases: [(SettingsAction, SettingsOnlineOnlyReason)] = [
+            (.updateNewRecipeVisibility(.private), .newRecipeVisibility),
             (.createAPIToken(name: "Offline Script", scopes: ["tokens:read"]), .apiTokenCreate),
             (.revokeAPIToken(credentialID: "cred_cli"), .apiTokenRevoke),
             (.disconnectOAuthConnection(connectionID: "conn_cli"), .oauthConnectionDisconnect),
@@ -1465,6 +1493,9 @@ private final class RecordingSettingsAPITransport: SpoonjoyAPITransport, @unchec
            ) as? Value {
             return APIEnvelope(requestID: "req_transport_notifications", data: data)
         }
+        if Value.self == NewRecipeVisibilityResponse.self, let data = NewRecipeVisibilityResponse(visibility: .private) as? Value {
+            return APIEnvelope(requestID: "req_transport_new_recipe_visibility", data: data)
+        }
         if Value.self == SettingsAPITokenListResponse.self,
            let data = SettingsAPITokenListResponse(tokens: [
             SettingsAPITokenSummary(
@@ -1514,6 +1545,7 @@ private final class RecordingSettingsSurfaceTransport: SettingsSurfaceTransport,
     private let notificationError: Error?
     private let tokenError: Error?
     private let connectionError: Error?
+    private let newRecipeVisibilityError: Error?
 
     init(
         account: SettingsAccountProfile,
@@ -1522,7 +1554,8 @@ private final class RecordingSettingsSurfaceTransport: SettingsSurfaceTransport,
         connections: [SettingsOAuthConnectionSummary],
         notificationError: Error? = nil,
         tokenError: Error? = nil,
-        connectionError: Error? = nil
+        connectionError: Error? = nil,
+        newRecipeVisibilityError: Error? = nil
     ) {
         self.account = account
         self.notifications = notifications
@@ -1531,6 +1564,15 @@ private final class RecordingSettingsSurfaceTransport: SettingsSurfaceTransport,
         self.notificationError = notificationError
         self.tokenError = tokenError
         self.connectionError = connectionError
+        self.newRecipeVisibilityError = newRecipeVisibilityError
+    }
+
+    func fetchNewRecipeVisibility(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<RecipeVisibility> {
+        requestPaths.append(try request.urlRequest(configuration: configuration).url.path)
+        if let newRecipeVisibilityError {
+            throw newRecipeVisibilityError
+        }
+        return SettingsTransportEnvelope(requestID: "req_new_recipe_visibility", data: .household, validatedAt: validatedAt)
     }
 
     func fetchAccount(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<SettingsAccountProfile> {

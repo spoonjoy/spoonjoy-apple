@@ -29,12 +29,15 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         public var title: String
         public var description: String?
         public var servings: String?
+        public var visibility: RecipeVisibility?
         public var updatedAt: String
     }
 
     private var recipes: [Recipe]
     private var versions: [String: RecipeVersion]
     private let accountID: String
+    /// Who can see the account's new recipes.
+    public private(set) var newRecipeVisibility = RecipeVisibility.public
     private var revision = 0
     /// Recipes the server won't show the reader: deleted, or private. It answers 404 for both.
     private var hidden: Set<String> = []
@@ -47,7 +50,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         self.recipes = recipes
         self.accountID = accountID
         versions = Dictionary(uniqueKeysWithValues: recipes.map {
-            ($0.id, RecipeVersion(title: $0.title, description: $0.description, servings: $0.servings, updatedAt: $0.updatedAt))
+            ($0.id, RecipeVersion(title: $0.title, description: $0.description, servings: $0.servings, visibility: $0.visibility, updatedAt: $0.updatedAt))
         })
     }
 
@@ -125,6 +128,14 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
                 "nextCursor": NSNull(),
                 "hasMore": false,
             ])
+        case ("GET", ["api", "v1", "me", "new-recipe-visibility"]):
+            return try ok(url, ["visibility": newRecipeVisibility.rawValue])
+        case ("PATCH", ["api", "v1", "me", "new-recipe-visibility"]):
+            guard let level = (request.json?["visibility"] as? String).flatMap(RecipeVisibility.init(rawValue:)) else {
+                return try respond(url, 400, ["ok": false, "requestId": "req_fake_400", "error": ["code": "validation_error", "message": "visibility is not a level", "status": 400]])
+            }
+            newRecipeVisibility = level
+            return try ok(url, ["visibility": level.rawValue])
         case ("GET", ["api", "v1", "recipes"]):
             let summaries = try JSONSerialization.jsonObject(with: JSONEncoder().encode(recipes))
             return try ok(url, ["query": NSNull(), "limit": 48, "cursor": NSNull(), "nextCursor": NSNull(), "hasMore": false, "recipes": summaries])
@@ -188,6 +199,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
                             "title": version.title,
                             "description": version.description ?? NSNull(),
                             "servings": version.servings ?? NSNull(),
+                            "visibility": version.visibility?.rawValue ?? NSNull(),
                             "updatedAt": version.updatedAt,
                         ] as [String: Any],
                     ] as [String: Any],
@@ -197,6 +209,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         if let title = body["title"] as? String { version.title = title }
         if body.keys.contains("description") { version.description = body["description"] as? String }
         if body.keys.contains("servings") { version.servings = body["servings"] as? String }
+        if let level = body["visibility"] as? String { version.visibility = RecipeVisibility(rawValue: level) }
         version.updatedAt = nextUpdatedAt()
         versions[recipeID] = version
         return try ok(url, ["recipe": ["id": recipeID, "title": version.title, "updatedAt": version.updatedAt]])

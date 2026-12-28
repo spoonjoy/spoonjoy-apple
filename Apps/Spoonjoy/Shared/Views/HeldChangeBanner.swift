@@ -110,8 +110,8 @@ private struct ConflictFieldComparison: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(field.field.label)
                 .font(KitchenTableTheme.uiLabel)
-            version("Yours", value: field.mine, identifier: "mine")
-            version("Saved elsewhere", value: field.theirs, identifier: "theirs")
+            version("Yours", value: field.field.display(field.mine), identifier: "mine")
+            version("Saved elsewhere", value: field.field.display(field.theirs), identifier: "theirs")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
