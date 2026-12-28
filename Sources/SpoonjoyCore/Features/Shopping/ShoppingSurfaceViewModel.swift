@@ -685,6 +685,7 @@ public final class ShoppingMutationCoordinator {
         if pendingRecovery.requiresReplay, let request = plan.remoteRequestBuilder {
             try await executeRemote(request)
             guard epoch == scopeEpoch else { throw CancellationError() }
+            // Another retry, or another change's read of the list, or an add being saved, may have settled this one meanwhile.
             guard let index = pendingRecoveries.firstIndex(where: { $0.generation == pendingRecovery.generation }) else { return .synced }
             pendingRecoveries[index].requiresReplay = false
             pendingRecoveries[index].feedback = ShoppingMutationFeedback(
