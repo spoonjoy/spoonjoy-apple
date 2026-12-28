@@ -50,6 +50,10 @@ concurrency:
 # apple-distribution-kit asks who wanted each action that other people see, and logs the answer.
 env:
   KIT_WHY: "Ari asked for continuous delivery instead of hand-run TestFlight releases (2026-10-02: 'shouldnt CD do this?'). This run comes from spoonjoy-apple's release workflows."
+  # git gives up on a server that says nothing for 30 seconds, and actions/checkout then tries again, up to three times.
+  # Without this a silent GitHub holds a checkout until its job's time limit (#801).
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
 
 jobs:
   reject-untrusted-dispatch:
@@ -72,6 +76,7 @@ jobs:
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       source_sha: ${{ steps.select.outputs.source_sha }}
       publish: ${{ steps.select.outputs.publish }}
