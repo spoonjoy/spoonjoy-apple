@@ -9426,7 +9426,7 @@ extension NativeLiveStoreTests {
                 )
                 #expect(outcome == nil)
             }
-            func expectShownAndSaved(_ level: RecipeVisibility?, offered: Bool = true, sourceLocation: SourceLocation = #_sourceLocation) throws {
+            @MainActor func expectShownAndSaved(_ level: RecipeVisibility?, offered: Bool = true, sourceLocation: SourceLocation = #_sourceLocation) throws {
                 let shown = store.bootstrapState.contentState.settingsSurfaceData
                 #expect(shown?.newRecipeVisibility == level, sourceLocation: sourceLocation)
                 #expect(shown?.offersRecipeVisibility == offered, sourceLocation: sourceLocation)
@@ -9506,7 +9506,7 @@ extension NativeLiveStoreTests {
             let shown = try #require(store.bootstrapState.contentState.recipe(id: saved.id))
             #expect(shown.visibility == .household)
             #expect(shown.updatedAt == saved.updatedAt)
-            let snapshot = try await syncStore.loadSnapshot()
+            let snapshot = await syncStore.loadSnapshot()
             let kept = try #require(snapshot.cachedRecords.first { $0.cacheKey == "recipe:recipe_saved" }).payload.decoded(Recipe.self)
             #expect(kept.visibility == .household)
             #expect(kept.updatedAt == saved.updatedAt)

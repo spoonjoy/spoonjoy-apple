@@ -141,7 +141,8 @@ struct RecipeEditorSessionTests {
             var draft = live.draft
             change(&draft)
             let request = try #require(try live.updatingDraft(draft).plan(.save(clientMutationID: "cm_edit")).remoteRequestBuilder)
-            let body = try #require(try JSONSerialization.jsonObject(with: #require(request.body)) as? [String: Any])
+            let data = try #require(request.body)
+            let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
             return body.compactMapValues { $0 as? String }.filter { ["title", "visibility"].contains($0.key) }
         }
         #expect(try sent { $0.title = "Soup" } == ["title": "Soup"])
