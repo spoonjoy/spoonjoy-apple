@@ -130,7 +130,7 @@ test("a set outside the frames spec is the checked-in pictures of that commit", 
 });
 
 test("a set whose scenes are missing gets no folder and is named, and a failure leaves no folder at all", () => {
-  const { tmp, commit, spec, state, run, listing, key } = setup();
+  const { tmp, git, commit, spec, state, run, listing, key } = setup();
   const first = commit("first");
   state.runs = [{ id: 10, head_sha: first }];
   state.artifacts = { 10: [{ id: 71, name: key(first), expired: false }] };
@@ -141,6 +141,12 @@ test("a set whose scenes are missing gets no folder and is named, and a failure 
   assert.equal(make(out).status, 0);
   assert.deepEqual(readdirSync(out).sort(), ["duo", "missing.txt"]);
   assert.equal(readFileSync(join(out, "missing.txt"), "utf8"), "phone: kitchen\n");
+
+  git("rm", "-q", "distribution/app-store/frames/scenes/duo/open.png");
+  const lost = run("make", "--rev", commit("a checked-in scene is gone"), "--listing", listing("phone", "duo"), "--run", "10", "--out", join(tmp, "out/lost"));
+  assert.notEqual(lost.status, 0, "Store scenes can't photograph a checked-in scene");
+  assert.match(lost.stderr, /has no distribution\/app-store\/frames\/scenes\/duo\/open\.png\./);
+  assert.equal(existsSync(join(tmp, "out/lost")), false);
 
   writeFileSync(join(tmp, "offline"), "");
   assert.notEqual(make(join(tmp, "out/again")).status, 0);
