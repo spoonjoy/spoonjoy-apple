@@ -2271,6 +2271,9 @@ public final class NativeLiveAppStore: ObservableObject {
     /// account deletion). Unlike an expiry, the device forgets the account: search indexes, the cached kitchen
     /// and its drafts, and the Keychain session. Someone who signs in meanwhile stays signed in, and a sync runs for them.
     private func applySessionRevoked(restoredAuthState: NativeAuthSessionState) async {
+        // What waited for the launch restore was the last person's, so it goes with the rest, whoever is signed in by the end.
+        // Last, because the screen is still theirs until then. A guest's cooks and pages are kept in `GuestRecipeStore`.
+        defer { forgetPendingLaunchRecords() }
         let revokedRefreshToken = await dependencies.authSessionRepository.revokedRefreshToken()
         sessionExpired = false
         let scope = restoredAuthState.keepingStoredScope
@@ -2300,8 +2303,6 @@ public final class NativeLiveAppStore: ObservableObject {
         guard let next = try? await dependencies.authSessionRepository.storedSession(), next.refreshToken != revokedRefreshToken else {
             return false
         }
-        // What waited for the launch restore was the last person's, so it goes with the rest.
-        forgetPendingLaunchRecords()
         // The wipe forgot the saved notifications setting. When the same person signs back in, the device looks set up already.
         dependencies.deviceNotifications?.needsSettingUp()
         apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
