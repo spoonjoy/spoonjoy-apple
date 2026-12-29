@@ -2430,7 +2430,7 @@ struct ShoppingMutationCoordinatorTests {
         var savedIDs: [String] = []
         var syncRequests = 0
         var feedback: ShoppingMutationFeedback?
-        let sends = ShoppingMutationTestGate(firstResult: .failure(Self.lostAnswer))
+        let sends = ShoppingMutationTestGate(firstResult: .failure(Self.cancelled))
         let coordinator = ShoppingMutationCoordinator(
             persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
             executeRemote: { _ in try await sends.wait() },
@@ -2499,7 +2499,7 @@ struct ShoppingMutationCoordinatorTests {
         var syncRequests = 0
         let sends = ShoppingMutationTestGate(firstResult: .failure(refused
             ? ShoppingMutationCoordinatorTestError.rejected
-            : Self.lostAnswer))
+            : Self.cancelled))
         let reads = ShoppingMutationTestGate()
         let deadline = ShoppingAddTestDeadline()
         let coordinator = ShoppingMutationCoordinator(
@@ -2551,7 +2551,7 @@ struct ShoppingMutationCoordinatorTests {
                 await deadline.pass()
                 switch ending {
                 case "refused": throw ShoppingMutationCoordinatorTestError.rejected
-                case "lost": throw Self.lostAnswer
+                case "lost": throw Self.cancelled
                 default: break
                 }
             },
@@ -2584,7 +2584,7 @@ struct ShoppingMutationCoordinatorTests {
         var messages: [ShoppingMutationFeedback?] = []
         let sendResult: Result<Void, Error> = switch ending {
         case "refused": .failure(ShoppingMutationCoordinatorTestError.rejected)
-        case "lost": .failure(Self.lostAnswer)
+        case "lost": .failure(Self.cancelled)
         default: .success(())
         }
         let sends = ShoppingMutationTestGate(firstResult: sendResult)
@@ -2670,7 +2670,156 @@ struct ShoppingMutationCoordinatorTests {
         }
     }
 
-    private static let lostAnswer = APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+    @MainActor
+    @Test("a change made while Retry runs is saved after the ones Retry holds", arguments: [false, true])
+    func savesKeepTheirOrder(signsOut: Bool) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let signedIn = SignedInCoordinator()
+        var visible = baseline
+        var saves = 0
+        var saved: [String] = []
+        var later: Task<ShoppingSurfaceMutationOutcome, Error>?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { batch in
+                saves += 1
+                if saves == 2 {
+                    let uncheck = try self.viewModel(visible).plan(.setItemChecked(itemID: "item_lemons", checked: false, clientMutationID: "cm_uncheck"))
+                    later = Task { try await signedIn.coordinator!.submit(uncheck) }
+                    for _ in 0..<20 { await Task.yield() }
+                    if signsOut { signedIn.coordinator?.resetScope() }
+                }
+                if saves <= 2 { throw ShoppingMutationCoordinatorTestError.persistenceFailed }
+                saved += batch.map(\.clientMutationID)
+            },
+            executeRemote: { _ in throw Self.offline },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 }
+        )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
+        signedIn.coordinator = coordinator
+        let check = try viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_check"))
+        await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await coordinator.submit(check) }
+        await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await coordinator.retryCurrentRecovery() }
+        if signsOut {
+            // Nothing the last account left waiting reaches the next one's queue.
+            await #expect(throws: CancellationError.self) { try await later?.value }
+            for _ in 0..<20 { await Task.yield() }
+            #expect(saves == 2)
+        } else {
+            #expect(try await later?.value == .queuedForSync)
+            #expect(try await coordinator.retryCurrentRecovery() == .synced)
+            #expect(saved == ["cm_check", "cm_uncheck"])
+            #expect(visible.item(id: "item_lemons")?.isEffectivelyChecked == false)
+        }
+    }
+
+    @MainActor
+    @Test("the next person's changes don't wait for a save of the last person's")
+    func nextPersonDoesNotWait() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate()
+        var saved: [String] = []
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { batch in
+                if saved.isEmpty {
+                    saved = ["last"]
+                    try await gate.wait()
+                } else {
+                    saved += batch.map(\.clientMutationID)
+                }
+            },
+            executeRemote: { _ in throw Self.offline },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { _ in },
+            sleep: ShoppingAddTestDeadline().sleep
+        )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
+        let mint = try addPlan("mint", to: baseline)
+        let last = Task { try await coordinator.submit(mint) }
+        await gate.waitUntilEntered(count: 1)
+        coordinator.resetScope()
+        #expect(try await coordinator.submit(addPlan("sage", to: baseline)) == .queuedForSync)
+        #expect(saved == ["last", "cm_sage"])
+        await gate.resumeNext()
+        await #expect(throws: CancellationError.self) { try await last.value }
+    }
+
+    @MainActor
+    @Test("changes that couldn't be saved are kept, in order, until a save holds all of them")
+    func unsavedChangesAreSavedTogether() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var attempts: [[String]] = []
+        var failures = 2
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { batch in
+                attempts.append(batch.map(\.clientMutationID))
+                failures -= 1
+                if failures >= 0 { throw ShoppingMutationCoordinatorTestError.persistenceFailed }
+            },
+            executeRemote: { _ in },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { _ in },
+            recordFeedback: { feedback = $0 }
+        )
+        let offline = ShoppingSurfaceViewModel(shoppingList: baseline, queuedMutations: [], conflicts: [], connectivity: .offline, now: { "2026-08-21T20:00:00.000Z" })
+        func submit(_ name: String) async throws -> ShoppingSurfaceMutationOutcome {
+            try await coordinator.submit(offline.plan(.addItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: name)))
+        }
+        for name in ["mint", "sage"] {
+            await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await submit(name) }
+        }
+        #expect(feedback?.retryIntent == .persistAlreadyAppliedBatch(["mint", "sage"]))
+        #expect(try await submit("dill") == .queuedForSync)
+        #expect(attempts == [["mint"], ["mint", "sage"], ["mint", "sage", "dill"]])
+        #expect(feedback == nil)
+    }
+
+    @MainActor
+    @Test("saving again what couldn't be saved stops at a reset too")
+    func resetOvertakesSavingAgain() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate(firstResult: .failure(ShoppingMutationCoordinatorTestError.persistenceFailed))
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { _ in try await gate.wait() },
+            executeRemote: { _ in throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry) },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { _ in }
+        )
+        let plan = try viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_save_again"))
+        let change = Task { try await coordinator.submit(plan) }
+        await gate.waitUntilEntered(count: 1)
+        await gate.resumeNext()
+        await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await change.value }
+        let retry = Task { try await coordinator.retryPendingPersistence() }
+        await gate.waitUntilEntered(count: 2)
+        coordinator.resetScope()
+        await gate.resumeNext()
+        await #expect(throws: CancellationError.self) { try await retry.value }
+        #expect(try await coordinator.retryPendingPersistence() == .synced)
+    }
+
+    /// Ends every change still waiting after 5 minutes. One that is never finished would otherwise hang the test run: its
+    /// wait ignores cancellation, so a time limit on the test couldn't end it. The whole run shares the main actor, so a
+    /// test that takes no time by itself can take a minute there.
+    @MainActor
+    private func endLongWaits(in coordinator: ShoppingMutationCoordinator, sourceLocation: SourceLocation = #_sourceLocation) -> Task<Void, Never> {
+        Task {
+            guard (try? await Task.sleep(for: .seconds(300))) != nil, !Task.isCancelled else { return }
+            Issue.record("A change was still waiting after 5 minutes", sourceLocation: sourceLocation)
+            coordinator.resetScope()
+        }
+    }
+
+    private static let offline = APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil))
+    private static let cancelled = APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+
+    @MainActor
+    private func addPlan(_ name: String, to list: ShoppingListState) throws -> ShoppingSurfaceMutationPlan {
+        try viewModel(list).plan(.addItem(name: name, quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_\(name)"))
+    }
 
     @MainActor
     private func addItem(_ name: String, to list: ShoppingListState, id: String) throws -> ShoppingSurfaceMutationPlan {
@@ -2710,15 +2859,21 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
-    private func viewModel(_ shoppingList: ShoppingListState) -> ShoppingSurfaceViewModel {
+    private func viewModel(_ shoppingList: ShoppingListState, connectivity: ShoppingSurfaceConnectivity = .online) -> ShoppingSurfaceViewModel {
         ShoppingSurfaceViewModel(
             shoppingList: shoppingList,
             queuedMutations: [],
             conflicts: [],
-            connectivity: .online,
+            connectivity: connectivity,
             now: { "2026-08-21T20:00:00.000Z" }
         )
     }
+}
+
+/// Lets a request in flight sign its own account out.
+@MainActor
+private final class SignedInCoordinator {
+    weak var coordinator: ShoppingMutationCoordinator?
 }
 
 private enum ShoppingMutationCoordinatorTestError: Error {

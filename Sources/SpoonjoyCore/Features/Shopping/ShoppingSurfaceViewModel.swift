@@ -369,6 +369,8 @@ public final class ShoppingMutationCoordinator {
     private var drainTask: Task<Void, Never>?
     private var pendingPersistenceBatch: [NativeQueuedMutation] = []
     private var pendingPersistenceIdentity: ShoppingSurfaceMutationIdentity?
+    private var isSaving = false
+    private var saveWaiters: [CheckedContinuation<Void, Never>] = []
     private var pendingRecoveries: [PendingRecovery] = []
     private var retainedFeedback: ShoppingMutationFeedback?
     private var recoveryWaiters: [CheckedContinuation<Void, Never>] = []
@@ -456,6 +458,7 @@ public final class ShoppingMutationCoordinator {
         baselineShoppingList = nil
         pendingPersistenceBatch = []
         pendingPersistenceIdentity = nil
+        endSaving()
         pendingRecoveries = []
         signalRecoveryChange()
         retainedFeedback = nil
@@ -616,12 +619,43 @@ public final class ShoppingMutationCoordinator {
 
     public func retryPendingPersistence() async throws -> ShoppingSurfaceMutationOutcome {
         guard !pendingPersistenceBatch.isEmpty else { return .synced }
-        let batch = pendingPersistenceBatch
-        try await persistAlreadyAppliedBatch(batch)
-        pendingPersistenceBatch = []
-        clearRetainedFeedback(matching: pendingPersistenceIdentity)
-        pendingPersistenceIdentity = nil
+        try await save([])
         return .queuedForSync
+    }
+
+    /// Saves `batch` after the changes that couldn't be saved before it. One save runs at a time, so changes are kept in
+    /// the order they were made.
+    private func save(_ batch: [NativeQueuedMutation]) async throws {
+        let epoch = scopeEpoch
+        while isSaving, epoch == scopeEpoch {
+            await withCheckedContinuation { saveWaiters.append($0) }
+        }
+        guard epoch == scopeEpoch else { throw CancellationError() }
+        let unsaved = pendingPersistenceBatch + batch
+        guard !unsaved.isEmpty else { return }
+        isSaving = true
+        defer {
+            if epoch == scopeEpoch { endSaving() }
+        }
+        do {
+            try await persistAlreadyAppliedBatch(unsaved)
+            guard epoch == scopeEpoch else { throw CancellationError() }
+            if !pendingPersistenceBatch.isEmpty {
+                pendingPersistenceBatch = []
+                clearRetainedFeedback(matching: pendingPersistenceIdentity)
+                pendingPersistenceIdentity = nil
+            }
+        } catch {
+            if epoch == scopeEpoch { pendingPersistenceBatch = unsaved }
+            throw error
+        }
+    }
+
+    private func endSaving() {
+        isSaving = false
+        let waiters = saveWaiters
+        saveWaiters = []
+        waiters.forEach { $0.resume() }
     }
 
     public func retryCurrentRecovery() async throws -> ShoppingSurfaceMutationOutcome {
@@ -680,7 +714,7 @@ public final class ShoppingMutationCoordinator {
         let epoch = scopeEpoch
         var failure: Error?
         do {
-            try await persistAlreadyAppliedBatch(batch)
+            try await save(batch)
         } catch {
             failure = error
         }
@@ -693,14 +727,16 @@ public final class ShoppingMutationCoordinator {
             persistedEntries.forEach { $0.answer.give(.success(.queuedForSync)) }
             return
         }
-        pendingPersistenceBatch = batch
-        pendingPersistenceIdentity = persistedEntries.first?.plan.identity
         reprojectVisibleState()
+        if retainedFeedback?.identity == pendingPersistenceIdentity {
+            retainedFeedback = nil
+        }
+        pendingPersistenceIdentity = pendingPersistenceIdentity ?? persistedEntries.first?.plan.identity
         retain(ShoppingMutationFeedback(
-            identity: persistedEntries.first?.plan.identity,
+            identity: pendingPersistenceIdentity,
             state: .failed,
             message: "Couldn't save queued shopping changes. Try again.",
-            retryIntent: .persistAlreadyAppliedBatch(batch.map(\.clientMutationID))
+            retryIntent: .persistAlreadyAppliedBatch(pendingPersistenceBatch.map(\.clientMutationID))
         ))
         persistedEntries.forEach { $0.answer.give(.failure(failure)) }
     }
