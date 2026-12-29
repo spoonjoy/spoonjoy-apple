@@ -1,0 +1,55 @@
+name: See Mac 193's fixes (throwaway probe)
+# spoonjoy-apple#869. Each release is built from its exact commit on a clean Mac of its own. A person reads the results.
+on:
+  push:
+    branches: ['probe/see-869-in-mac-193']
+permissions:
+  contents: read
+jobs:
+  see:
+    name: Mac ${{ matrix.build }}
+    runs-on: xcode-27
+    # The lane for runs started by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: 193, commit: 180b7400b74d160095faed8302decf59d3825d04 }
+          - { build: 192, commit: 7dfcf91a1f74bf03322167b49a71608bc8d6a79d }
+    env:
+      BUILD: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        # Read when the Mac is given, so the scripts can still be mended while this waits.
+        with: { ref: probe/see-869-scripts, path: probe-src, persist-credentials: false }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { ref: '${{ matrix.commit }}', path: app, persist-credentials: false }
+      - uses: ./app/.github/actions/select-xcode
+      - name: Build the release from its commit
+        run: bash probe-src/probe/see.sh build
+      - name: Give the Mac a display wide enough for two pages
+        run: |
+          clang -fobjc-arc -undefined dynamic_lookup -framework Foundation -framework CoreGraphics probe-src/.github/scripts/retina-display.m -o "$RUNNER_TEMP/retina-display"
+          nohup "$RUNNER_TEMP/retina-display" 1920 1200 > "$RUNNER_TEMP/display.log" 2>&1 &
+          sleep 15; cat "$RUNNER_TEMP/display.log"
+      - name: Make a disposable QA account
+        run: mkdir -p "$RUNNER_TEMP/private" && bash probe-src/scripts/journey-qa-accounts.sh create --base-url https://spoonjoy-v2-qa.mendelow-studio.workers.dev --count 1 --out "$RUNNER_TEMP/private/accounts.json"
+      - name: Try the faults
+        timeout-minutes: 45
+        run: bash probe-src/probe/see.sh walk
+      - name: Copy app crash reports
+        if: always()
+        run: cp "$HOME/Library/Logs/DiagnosticReports"/Spoonjoy* "$RUNNER_TEMP/out/" 2>/dev/null || echo "No Spoonjoy crash reports"
+      - name: Retire the account
+        if: always()
+        run: test ! -f "$RUNNER_TEMP/private/accounts.json" || bash probe-src/scripts/journey-qa-accounts.sh rotate --base-url https://spoonjoy-v2-qa.mendelow-studio.workers.dev --accounts "$RUNNER_TEMP/private/accounts.json"
+      - name: Check no password is in the results
+        if: always()
+        run: test ! -f "$RUNNER_TEMP/private/accounts.json" || bash probe-src/scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/private/accounts.json" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: success() || failure()
+        with: { name: 'see-869-mac-${{ matrix.build }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/out', retention-days: 30 }
