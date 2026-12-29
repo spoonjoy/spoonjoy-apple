@@ -1,0 +1,26 @@
+name: Prove the planner probe's driver (throwaway probe)
+on:
+  push:
+    branches: ['probe/see-857-driver']
+permissions:
+  contents: read
+jobs:
+  driver:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { path: probe-src, persist-credentials: false }
+      - run: bash probe-src/probe/see.sh driver
+      - run: |
+          c="$RUNNER_TEMP/Spoonjoy.app/Contents"; mkdir -p "$c/MacOS" "$RUNNER_TEMP/out"; see="$RUNNER_TEMP/see"; o="$RUNNER_TEMP/out"
+          swiftc -parse-as-library probe-src/fake.swift -o "$c/MacOS/Spoonjoy"
+          printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>probe.fake</string><key>CFBundleExecutable</key><string>Spoonjoy</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' > "$c/Info.plist"
+          codesign --force -s - "$RUNNER_TEMP/Spoonjoy.app"; open -a "$RUNNER_TEMP/Spoonjoy.app"; sleep 6
+          "$see" press Plan; sleep 1; "$see" look "$o" 1
+          "$see" press plan.add; sleep 2; "$see" look "$o" 2; "$see" press plan.pickRecipe "Bean Stew"; "$see" step plan.serves 1; "$see" date plan.day "$(date -v+2d +%F)"; "$see" menu plan.mealType Lunch; sleep 1; "$see" look "$o" 3; "$see" press plan.save; sleep 2; "$see" look "$o" 4
+          "$see" press plan.add; sleep 2; "$see" press Note; sleep 1; printf 'Quokka leftovers' > w; "$see" type plan.note.title w; "$see" look "$o" 5; "$see" press plan.save; sleep 2; "$see" look "$o" 6
+          "$see" menu plan.meal.more "Plan this meal" "Bean Stew"; "$see" menu plan.meal.more Remove "Bean Stew"; sleep 2; "$see" look "$o" 7; "$see" confirm Remove; sleep 2; "$see" look "$o" 8
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with: { name: driver, path: "${{ runner.temp }}/out" }
