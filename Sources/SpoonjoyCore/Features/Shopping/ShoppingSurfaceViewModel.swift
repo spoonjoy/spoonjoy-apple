@@ -570,6 +570,8 @@ public final class ShoppingMutationCoordinator {
             let answer = Answer(continuation)
             let task = Task { @MainActor in
                 do {
+                    // Called off before it began, as when its maker signs out: it would be sent as whoever is next.
+                    try Task.checkCancellation()
                     answer.give(.success(try await request()))
                 } catch {
                     answer.give(.failure(error))
