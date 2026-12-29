@@ -392,6 +392,9 @@ public final class ShoppingMutationCoordinator {
     private var finishing: (entry: Entry, outcome: Outcome)?
     private var pendingPersistenceBatch: [Unsent] = []
     private var pendingPersistenceIdentity: ShoppingSurfaceMutationIdentity?
+    /// Changes in the queue, for the next sync to send, that couldn't be written: closing the app loses them.
+    private var notWritten: [String] = []
+    private var hasUnsavedChanges: Bool { !pendingPersistenceBatch.isEmpty || !notWritten.isEmpty }
     /// The newest change made by the time the last save finished. Up to it, changes follow that save into the queue.
     private var savedThroughGeneration: UInt64 = 0
     private var isSaving = false
@@ -492,6 +495,8 @@ public final class ShoppingMutationCoordinator {
         finishing = nil
         pendingPersistenceBatch = []
         pendingPersistenceIdentity = nil
+        // The queue keeps these for their maker.
+        notWritten = []
         // The next person's changes don't wait for a save of the last person's.
         endSaving()
         pendingRecoveries = []
@@ -635,7 +640,7 @@ public final class ShoppingMutationCoordinator {
     /// Whether `entry` is saved to go out with the next sync. Sent right away, it would overtake the changes made before
     /// it that are in the queue, or that couldn't be saved.
     private func goesToTheQueue(_ entry: Entry) -> Bool {
-        let followsASave = !pendingPersistenceBatch.isEmpty || entry.generation <= savedThroughGeneration
+        let followsASave = hasUnsavedChanges || entry.generation <= savedThroughGeneration
         return (entry.plan.queuedMutation != nil || followsASave) && canBeSaved(entry)
     }
 
@@ -711,22 +716,29 @@ public final class ShoppingMutationCoordinator {
     }
 
     public func retryPendingPersistence() async throws -> ShoppingSurfaceMutationOutcome {
-        guard !pendingPersistenceBatch.isEmpty else { return .synced }
+        guard hasUnsavedChanges else { return .synced }
         try await save([])
         publishCurrentFeedback()
         return .queuedForSync
     }
 
+    /// After a sync: tries again to write what it left in the queue, and stops asking for a retry once nothing is left.
+    func checkUnwrittenChanges() async {
+        guard !notWritten.isEmpty else { return }
+        try? await save([], asksForSync: false)
+        publishCurrentFeedback()
+    }
+
     /// Saves `batch` after the changes that couldn't be saved before it. One save runs at a time, so changes are kept in
     /// the order they were made.
-    private func save(_ batch: [Unsent]) async throws {
+    private func save(_ batch: [Unsent], asksForSync: Bool = true) async throws {
         let epoch = scopeEpoch
         while isSaving, epoch == scopeEpoch {
             await withCheckedContinuation { saveWaiters.append($0) }
         }
         guard epoch == scopeEpoch else { throw CancellationError() }
         let unsaved = pendingPersistenceBatch + batch
-        guard !unsaved.isEmpty else { return }
+        guard !unsaved.isEmpty || !notWritten.isEmpty else { return }
         isSaving = true
         defer {
             if epoch == scopeEpoch { endSaving() }
@@ -735,9 +747,17 @@ public final class ShoppingMutationCoordinator {
             try await persistAlreadyAppliedBatch(unsaved.map(\.change))
             guard epoch == scopeEpoch else { throw CancellationError() }
             pendingPersistenceBatch = []
+            notWritten = []
             savedThroughGeneration = nextGeneration
             // Asked for once a save, so a sync that finds no connection starts no other.
-            requestSync?()
+            if asksForSync { requestSync?() }
+        } catch let error as ShoppingChangesNotWritten where epoch == scopeEpoch {
+            // The queue has them, so they go out with the next sync, and a sync can have sent the earlier ones by now.
+            pendingPersistenceBatch = []
+            notWritten = (notWritten + unsaved.map(\.change.clientMutationID)).filter(error.queued.contains)
+            savedThroughGeneration = nextGeneration
+            if asksForSync { requestSync?() }
+            if !notWritten.isEmpty { throw error }
         } catch {
             if epoch == scopeEpoch { pendingPersistenceBatch = unsaved }
             throw error
@@ -752,7 +772,7 @@ public final class ShoppingMutationCoordinator {
     }
 
     public func retryCurrentRecovery() async throws -> ShoppingSurfaceMutationOutcome {
-        if !pendingPersistenceBatch.isEmpty {
+        if hasUnsavedChanges {
             return try await retryPendingPersistence()
         }
         guard let pendingRecovery = pendingRecoveries.first else { return .synced }
@@ -1055,13 +1075,13 @@ public final class ShoppingMutationCoordinator {
     }
 
     private var unsavedFeedback: ShoppingMutationFeedback? {
-        guard !pendingPersistenceBatch.isEmpty else { return nil }
+        guard hasUnsavedChanges else { return nil }
         return ShoppingMutationFeedback(
             identity: pendingPersistenceIdentity,
             state: .failed,
             title: "Couldn't save your shopping changes",
             message: "They're on this list but not saved yet. Retry before you close Spoonjoy.",
-            retryIntent: .persistAlreadyAppliedBatch(pendingPersistenceBatch.map(\.change.clientMutationID))
+            retryIntent: .persistAlreadyAppliedBatch(notWritten + pendingPersistenceBatch.map(\.change.clientMutationID))
         )
     }
 
@@ -1511,6 +1531,12 @@ public final class ShoppingMutationCoordinator {
             updatedAt: deletedAt
         )
     }
+}
+
+/// The changes are in the queue, so a sync sends them, but its file couldn't be written.
+struct ShoppingChangesNotWritten: Error {
+    /// Every change in the queue.
+    let queued: Set<String>
 }
 
 public enum ShoppingMutationCoordinatorError: Error, Equatable, Sendable {
