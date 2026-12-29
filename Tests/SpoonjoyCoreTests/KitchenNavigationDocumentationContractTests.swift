@@ -14,7 +14,8 @@ struct KitchenNavigationDocumentationContractTests {
             contains: [
                 "Main Kitchen Navigation",
                 "`Kitchen` -> `/`",
-                "`My Recipes` -> `/recipes`",
+                "`My Recipes` -> `/my-recipes`",
+                "`Everyone` -> `/recipes`",
                 "`Saved Recipes` -> `/saved-recipes`",
                 "`Cookbooks` -> `/cookbooks`",
                 "`Plan` -> `/plan`",

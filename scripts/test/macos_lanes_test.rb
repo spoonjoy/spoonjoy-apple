@@ -21,7 +21,7 @@ class MacosLanesTest < Minitest::Test
   STUCK_GROUPS = ["spoonjoy-macos-lane-c'", "spoonjoy-macos-lane-c2"].freeze
   # Tied to shipping, so never laned: they share the slots outside the lanes with the merge queue and main.
   UNLANED = %w[testflight.yml testflight-signing-dry-run.yml review-demo-launch.yml].freeze
-  REQUIRED = %w[app-bundle swift-tests reins-journeys native-scenario-verifier].freeze
+  REQUIRED = %w[app-bundle swift-tests].freeze
 
   def workflow(name)
     YAML.safe_load(File.read(File.join(WORKFLOWS, name)), aliases: true)

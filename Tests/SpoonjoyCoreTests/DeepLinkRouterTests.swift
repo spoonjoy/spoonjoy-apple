@@ -8,7 +8,9 @@ struct DeepLinkRouterTests {
     func routesEveryAcceptedWebAndSchemeURL() throws {
         let cases: [(String, AppRoute)] = [
             ("https://spoonjoy.app/", .kitchen),
-            ("https://spoonjoy.app/recipes", .recipes),
+            // The web split them on 13 July: /recipes is everyone's public recipes and /my-recipes the person's own.
+            ("https://spoonjoy.app/recipes", .everyoneRecipes),
+            ("https://spoonjoy.app/my-recipes", .recipes),
             ("https://spoonjoy.app/saved-recipes", .savedRecipes),
             ("https://spoonjoy.app/recipes/recipe_lemon_pantry_pasta", .recipeDetail(id: "recipe_lemon_pantry_pasta", presentation: .detail)),
             ("https://spoonjoy.app/recipes/recipe_lemon_pantry_pasta/edit", .recipeEditor(id: "recipe_lemon_pantry_pasta")),

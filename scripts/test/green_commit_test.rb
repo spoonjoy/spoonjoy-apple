@@ -67,20 +67,21 @@ class GreenCommitTest < Minitest::Test
     assert_raises(GreenCommit::NotGreen) { check.(green_jobs, run: run_for(id: 5, event: "pull_request")) }
   end
 
+  # Reins journeys and Native scenario verifier were jobs of their own until #811, and a rollback may pick such a commit.
+  def test_an_older_commits_queue_run_counts_only_when_its_reins_and_verifier_jobs_passed
+    ["Reins journeys", "Native scenario verifier"].each do |name|
+      { "success" => true, "skipped" => true, "failure" => false, "cancelled" => false, nil => false }.each do |conclusion, counts|
+        jobs = green_jobs + [{ "name" => name, "status" => "completed", "conclusion" => conclusion }]
+        checks = GreenCommit.queue_checks([run_for(event: "merge_group")], sha: SHA) { jobs }
+        assert_equal counts, !checks.nil?, "#{name} #{conclusion.inspect}"
+      end
+    end
+  end
+
   def test_the_queues_pass_never_hides_a_check_that_failed_on_main
     failed = green_jobs.map { |job| job["name"] == "App bundle" ? job.merge("conclusion" => "failure") : job }
     queue = [run_for(id: 5, event: "merge_group")]
     assert_equal failed, GreenCommit.with_queue_checks(failed, queue, sha: SHA) { green_jobs }
-  end
-
-  # An explicit TestFlight rollback may select a main commit from before Reins journeys (#212).
-  def test_an_explicit_rollback_may_lack_reins_journeys_but_never_fail_it
-    old = green_jobs(GreenCommit::REQUIRED_CHECKS - ["Reins journeys"])
-    assert_equal GreenCommit::REQUIRED_CHECKS - ["Reins journeys"], GreenCommit.required_for(old, rollback: true)
-    assert_equal GreenCommit::REQUIRED_CHECKS, GreenCommit.required_for(old)
-    assert_raises(GreenCommit::NotGreen) { GreenCommit.require_green!(run_for, old) }
-    failed = old + [{ "name" => "Reins journeys", "status" => "completed", "conclusion" => "failure" }]
-    assert_includes GreenCommit.required_for(failed, rollback: true), "Reins journeys"
   end
 
   def test_required_checks_match_natives_job_names

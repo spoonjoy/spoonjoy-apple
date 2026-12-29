@@ -27,13 +27,6 @@ struct MealPlanActions {
     }
 }
 
-extension MealPlanDay {
-    /// Today where the cook is.
-    static var current: MealPlanDay {
-        MealPlanDay(.now, in: .current)
-    }
-}
-
 /// The Plan tab: a week's meals by day, planned, moved and taken off here, with the week's ingredients one button away
 /// from the shopping list.
 struct MealPlanView: View {

@@ -174,10 +174,8 @@ this lane.
 For an ordinary release, `source_sha` must equal the current `main` head. The
 verifier checks out that exact SHA and requires a successful `Native` push run
 whose head is that exact SHA. All protected jobs must be present and successful, there or, for the Mac jobs that run
-skips, in the merge queue's run of the same SHA: `Swift
-tests`, `Native scenario verifier`, `App bundle`, `Contracts` and `Reins journeys`
-(`scripts/lib/green_commit.rb` holds the list; an explicit rollback to a commit from before `Reins
-journeys` existed may lack that one job, but never fail it).
+skips, in the merge queue's run of the same SHA: `Swift tests`, `App bundle` and `Contracts`
+(`scripts/lib/green_commit.rb` holds the list).
 
 What to Test is worked out at publish time, for each platform on its own: the changelog lines added or
 changed since that platform's last recorded build, then, under "Not on the App Store yet", the others
@@ -247,8 +245,7 @@ main ancestor in `source_sha`, set `allow_rollback=true`, and provide a concrete
 what you write there. The same successful Native run and required-job checks still apply; unrelated
 commits, and rollbacks without a reason or notes, are rejected.
 
-A rollback to a commit from before `Reins journeys` existed (#212, 2026-11-06) passes without that job,
-but never with it failed, or skipped without the merge queue's pass. `rollback_notes` is rejected without `allow_rollback`, and
+`rollback_notes` is rejected without `allow_rollback`, and
 not used when `source_sha` is main's newest commit, which is an ordinary release. It cannot bypass a missing, failed, or superseded Native run.
 
 ```bash

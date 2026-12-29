@@ -137,9 +137,13 @@ public struct MealPlanShopAnswer: Equatable, Sendable {
         guard missing > 0 else {
             return "\(done)."
         }
-        let isOne = missing == 1
-        let names = gone.count == missing ? gone.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) : "\(missing) \(isOne ? "meal" : "meals")"
-        return "\(done). \(names) \(isOne ? "isn't" : "aren't") on it: \(isOne ? "its recipe is" : "their recipes are") gone."
+        return "\(done). \(leftOut(gone: gone))"
+    }
+
+    /// "Lasagne isn't on it: its recipe is gone."
+    func leftOut(gone: [String]) -> String {
+        let names = gone.count == missing ? gone.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) : "\(missing) \(missing == 1 ? "meal" : "meals")"
+        return missing == 1 ? "\(names) isn't on it: its recipe is gone." : "\(names) aren't on it: their recipes are gone."
     }
 }
 
