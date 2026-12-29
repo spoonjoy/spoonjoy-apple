@@ -175,6 +175,8 @@ public struct NativeLiveAppStoreDependencies {
     public static let standardCookSessionPushDelay: Duration = .milliseconds(800)
     /// Makes the transport that reads the meal plan, with a refresher for an expired session. Nil reads no plan.
     public let mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
+    /// Makes the transport that reads and saves the cook's layout choices. Nil keeps them on this device.
+    public let recipeLayoutTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
     /// The features the server has switched off (`NativeKillSwitchCenter.current`), read each time a feature starts.
     public let killSwitches: @Sendable () -> NativeKillSwitches
     /// This device's registration with Apple, shared by every store in the app. Nil where there is no device to register.
@@ -210,6 +212,7 @@ public struct NativeLiveAppStoreDependencies {
         },
         cookSessionPushDelay: Duration = NativeLiveAppStoreDependencies.standardCookSessionPushDelay,
         mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
+        recipeLayoutTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
         killSwitches: @escaping @Sendable () -> NativeKillSwitches = { .allOn },
         deviceNotifications: NativeDeviceNotifications? = nil,
         now: @escaping @Sendable () -> Date
@@ -238,6 +241,7 @@ public struct NativeLiveAppStoreDependencies {
         self.cookSessionClient = cookSessionClient
         self.cookSessionPushDelay = cookSessionPushDelay
         self.mealPlanTransport = mealPlanTransport
+        self.recipeLayoutTransport = recipeLayoutTransport
         self.killSwitches = killSwitches
         self.deviceNotifications = deviceNotifications
         self.now = now
@@ -1878,6 +1882,11 @@ public final class NativeLiveAppStore: ObservableObject {
     /// False once the server has said it has no meal planner, until it answers with a plan. Every sync asks again. A
     /// store has one server for life, so on another server nothing is known yet.
     @Published public private(set) var serverHasMealPlanner = true
+    /// The Print and layout choices on show, for every recipe: the signed-in cook's own, on this device and their account.
+    /// Someone signed out has theirs while the app is open.
+    @Published public private(set) var recipeLayout = RecipeLayout.standard
+    /// Whose choices those are.
+    private var recipeLayoutOwner: String?
 
     private let dependencies: NativeLiveAppStoreDependencies
     private var configuration: APIClientConfiguration
@@ -1994,6 +2003,10 @@ public final class NativeLiveAppStore: ObservableObject {
     /// The plan was asked for while they waited. Whatever came of it, the next sync sends them.
     private var hasTriedReadingPlan = false
     private var planShopAnswers: [String: MealPlanShopAnswer] = [:]
+    /// The one task that sends the layout choices and reads them back.
+    private var activeLayoutSync: Task<Void, Never>?
+    /// Counts what asked for that; it goes again only when this changed while it was running.
+    private var layoutSyncVersion = 0
 
     /// Asks the store to sync and drain the queue. If a sync is already running, this request joins it. The run
     /// goes once more if an edit was queued while it ran, so that edit is still sent. Views call this
@@ -2740,6 +2753,109 @@ public final class NativeLiveAppStore: ObservableObject {
                 requestSync()
             }
             newMealsWaitForPlanRead = false
+        }
+    }
+
+    /// The cook changed their layout. It shows at once, and is sent to their account when there is a connection.
+    public func chooseRecipeLayout(_ layout: RecipeLayout) {
+        guard let owner = recipeLayoutOwner else {
+            recipeLayout = layout
+            return
+        }
+        let now = dependencies.now()
+        guard updateRecipeLayout(of: owner, { $0.choosing(layout, at: now) }) else {
+            // It couldn't be kept on this device, so it lasts until the next answer from the account.
+            recipeLayout = layout
+            return
+        }
+        requestRecipeLayoutSync()
+    }
+
+    /// Someone signed in or out, or the launch found out who is here: show their choices, never the last cook's.
+    private func showRecipeLayoutOfWhoIsHere() {
+        let owner = currentContentState.trustedAccountID
+        guard owner != recipeLayoutOwner else {
+            return
+        }
+        recipeLayoutOwner = owner
+        recipeLayout = owner.flatMap { _ in
+            loadAppSnapshot(
+                authSessionState: currentContentState.authSessionState,
+                savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())
+            )?.recipeLayout?.layout
+        } ?? .standard
+    }
+
+    /// Changes what is kept of this account's choices, and shows the result. False if they are no longer here or it
+    /// couldn't be kept.
+    private func updateRecipeLayout(of owner: String, _ change: (RecipeLayoutRecord) -> RecipeLayoutRecord) -> Bool {
+        guard !isStaleSyncPass, owner == recipeLayoutOwner,
+              let appStateStore = dependencies.appStateStoreProvider(),
+              let snapshot = try? scopedAppSnapshot(appStateStore) else {
+            return false
+        }
+        let record = change(snapshot.recipeLayout ?? RecipeLayoutRecord())
+        if record != snapshot.recipeLayout {
+            let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
+            do {
+                try appStateStore.save(snapshot.completingFirstRun(savedAt: savedAt).updatingRecipeLayout(record, savedAt: savedAt))
+            } catch {
+                return false
+            }
+        }
+        if recipeLayout != record.layout {
+            recipeLayout = record.layout
+        }
+        return true
+    }
+
+    /// Sends the layout changes made here, then takes what the account holds. Runs on its own after each sync and each
+    /// change; what fails goes with the next one.
+    @discardableResult
+    func requestRecipeLayoutSync() -> Task<Void, Never>? {
+        layoutSyncVersion += 1
+        guard activeLayoutSync == nil else {
+            return activeLayoutSync
+        }
+        guard dependencies.bootstrapMode == .liveFirst, let makeTransport = dependencies.recipeLayoutTransport else {
+            return nil
+        }
+        let task = Task { @MainActor [self] in
+            var versionAtStart: Int
+            repeat {
+                versionAtStart = layoutSyncVersion
+                await Self.$syncPassAuthGeneration.withValue(authGeneration) {
+                    try? await syncRecipeLayout(over: makeTransport(NativeAuthSessionAPIRefresher(
+                        authSessionRepository: dependencies.authSessionRepository,
+                        baseURL: dependencies.configuration.baseURL
+                    )))
+                }
+            } while layoutSyncVersion != versionAtStart
+            activeLayoutSync = nil
+        }
+        activeLayoutSync = task
+        return task
+    }
+
+    private func syncRecipeLayout(over transport: any SpoonjoyAPITransport) async throws {
+        guard let owner = recipeLayoutOwner, let appStateStore = dependencies.appStateStoreProvider() else {
+            return
+        }
+        let session = try await dependencies.authSessionRepository.validSession()
+        let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken)
+        var hasAnswer = false
+        // Someone else may have signed in while the token or an answer was on its way.
+        while !isStaleSyncPass, owner == recipeLayoutOwner {
+            let sent = try scopedAppSnapshot(appStateStore).recipeLayout?.nextToSend ?? [:]
+            if sent.isEmpty, hasAnswer {
+                return
+            }
+            let request = sent.isEmpty ? RecipeLayoutRequests.read() : try RecipeLayoutRequests.save(sent, at: dependencies.now())
+            let answer = try await transport.send(request, configuration: configuration, decode: RecipeLayoutData.self).data.layout
+            guard updateRecipeLayout(of: owner, { $0.answered(answer, to: sent) }) else {
+                return
+            }
+            hasAnswer = true
         }
     }
 
@@ -4395,6 +4511,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         requestPlanRead()
+        requestRecipeLayoutSync()
         // The kitchen is on screen. Cook progress and the settings page refresh now, side by side, and each
         // updates what is shown when it answers; a settings failure still surfaces as a sync failure.
         let cookExchange = Task { @MainActor [self] in
@@ -4620,6 +4737,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         currentContentState = state.contentState
         bootstrapState = state
+        showRecipeLayoutOfWhoIsHere()
     }
 
     private func stateMatchingCurrentSeverity(with content: NativeShellContentState) -> NativeAppBootstrapState {
