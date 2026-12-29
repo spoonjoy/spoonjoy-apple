@@ -2,7 +2,7 @@ name: Households and shared lists compile and pass (throwaway probe)
 # spoonjoy-apple#538. Gates nothing.
 on:
   push:
-    branches: [probe/households-538-7]
+    branches: [probe/households-538-8]
 permissions:
   contents: read
 jobs:
