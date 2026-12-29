@@ -397,6 +397,9 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
     public let records: [NativeCacheRecord]
     public let dismissedIndicators: [NativeIndicatorDismissal]
     public let pendingMutationQueue: MutationQueue
+    /// The accounts, other than this cache's own, that still have notifications on for this device: each one's
+    /// `apnsStatus` record, kept here because the cache holds one account at a time.
+    public let otherAccountsDeviceNotifications: [NativeCacheRecord]
     public let secretMaterial: NativeCacheSecretMaterial?
 
     public init(
@@ -407,6 +410,7 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
         records: [NativeCacheRecord],
         dismissedIndicators: [NativeIndicatorDismissal],
         pendingMutationQueue: MutationQueue = MutationQueue(),
+        otherAccountsDeviceNotifications: [NativeCacheRecord] = [],
         secretMaterial: NativeCacheSecretMaterial? = nil
     ) throws {
         self.schemaVersion = schemaVersion
@@ -416,6 +420,7 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
         self.records = records
         self.dismissedIndicators = dismissedIndicators
         self.pendingMutationQueue = pendingMutationQueue
+        self.otherAccountsDeviceNotifications = otherAccountsDeviceNotifications
         self.secretMaterial = secretMaterial
     }
 
@@ -436,6 +441,23 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
         try copy(records: records.filter { $0.metadata.domain != .apnsStatus })
     }
 
+    /// An empty cache for another account, which carries over only who has notifications on for this device.
+    public func switchingAccount(to accountID: String, environment: NativeCacheEnvironment, at date: Date) throws -> NativeDurableCacheSnapshot {
+        let turnedOn = otherAccountsDeviceNotifications + records.filter { $0.metadata.domain == .apnsStatus }
+        func isOwn(_ record: NativeCacheRecord) -> Bool {
+            record.metadata.accountID == accountID && record.metadata.environment == environment
+        }
+        return try NativeDurableCacheSnapshot(
+            schemaVersion: Self.currentSchemaVersion,
+            accountID: accountID,
+            environment: environment,
+            createdAt: date,
+            records: turnedOn.filter(isOwn),
+            dismissedIndicators: [],
+            otherAccountsDeviceNotifications: turnedOn.filter { !isOwn($0) }
+        )
+    }
+
     public func copy(
         schemaVersion: Int? = nil,
         records: [NativeCacheRecord]? = nil,
@@ -451,6 +473,7 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
             records: records ?? self.records,
             dismissedIndicators: dismissedIndicators ?? self.dismissedIndicators,
             pendingMutationQueue: pendingMutationQueue ?? self.pendingMutationQueue,
+            otherAccountsDeviceNotifications: otherAccountsDeviceNotifications,
             secretMaterial: secretMaterial ?? self.secretMaterial
         )
     }
@@ -544,6 +567,7 @@ extension NativeDurableCacheSnapshot {
         case records
         case dismissedIndicators
         case pendingMutationQueue
+        case otherAccountsDeviceNotifications
     }
 
     public init(from decoder: Decoder) throws {
@@ -555,6 +579,8 @@ extension NativeDurableCacheSnapshot {
         self.records = try container.decode([NativeCacheRecord].self, forKey: .records)
         self.dismissedIndicators = try container.decode([NativeIndicatorDismissal].self, forKey: .dismissedIndicators)
         self.pendingMutationQueue = try container.decodeIfPresent(MutationQueue.self, forKey: .pendingMutationQueue) ?? MutationQueue()
+        // Missing from a cache an earlier version of the app saved.
+        self.otherAccountsDeviceNotifications = try container.decodeIfPresent([NativeCacheRecord].self, forKey: .otherAccountsDeviceNotifications) ?? []
         self.secretMaterial = nil
     }
 
@@ -567,5 +593,6 @@ extension NativeDurableCacheSnapshot {
         try container.encode(records, forKey: .records)
         try container.encode(dismissedIndicators, forKey: .dismissedIndicators)
         try container.encode(pendingMutationQueue, forKey: .pendingMutationQueue)
+        try container.encode(otherAccountsDeviceNotifications, forKey: .otherAccountsDeviceNotifications)
     }
 }

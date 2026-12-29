@@ -43,8 +43,20 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "No commit in the TestFlight run's name: $TITLE" >&2; exit 1; }
           published="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '[.jobs[] | select(.name == "Publish internal TestFlight") | .steps[]? | select(.name == "Publish exact candidate to Spoonjoy Internal" and .conclusion == "success")] | length')"
-          tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/feel-each-build.yml/runs?per_page=100" \
-            --jq "[.workflow_runs[] | select(.display_title == \"Feel of TestFlight $sha\" and .id != $GITHUB_RUN_ID and .conclusion != \"cancelled\") | .html_url][0] // empty")"
+          # A cancelled run may have lost only its pages, so its phones say whether it tested the build.
+          tested=""
+          earlier="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/feel-each-build.yml/runs?per_page=100" \
+            --jq ".workflow_runs[] | select(.display_title == \"Feel of TestFlight $sha\" and .id != $GITHUB_RUN_ID) | \"\(.id) \(.conclusion) \(.html_url)\"")"
+          while read -r id conclusion url; do
+            [[ -n "$id" ]] || continue
+            if [[ "$conclusion" == cancelled ]]; then
+              phones="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name | startswith("Feel / "))] | any(.[]; (.name | contains(" on ")) and (.conclusion == "success" or .conclusion == "failure")) and all(.[]; .conclusion != "cancelled")' < /dev/null)"
+              [[ "$phones" == true ]] || continue
+            fi
+            tested="$url"
+            break
+          done <<< "$earlier"
           if [[ "$published" == 0 || -n "$tested" ]]; then
             # The title is what the org's list of waits goes by (ourostack/.github tools/waiting/waiting.mjs). Not "Already
             # answered", even for a build that has a run: a newer build may be waiting for its own.
@@ -96,6 +108,36 @@ jobs:
       runner: xcode-27
       at-once: 1
       # The fixture kitchen: a signed-in account with recipes and cookbooks, from the app's cache, with no network.
+      before-tests: |
+        mkdir -p "$RUNNER_TEMP/dd/Build" && ln -sfn "$PRODUCTS" "$RUNNER_TEMP/dd/Build/Products"
+        scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only
+        for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done
+
+  # The main pages, saved and compared with the last ones: length, buttons, and taps to start cooking. What grew goes in
+  # this run's summary (ourostack/ouro-ui-apple#578). It judges nothing, and a page that won't save doesn't
+  # fail this run. A Mac GitHub never gives it does, and the rerun script looks past that.
+  pages:
+    name: Pages
+    needs: build
+    # Not in the phones' lane, where it would push out a build waiting there. So it can take a second Mac beside them.
+    concurrency:
+      group: spoonjoy-pages-each-build
+    # More than the phones get: actions, to fetch the last build's pages, and issues, to say on one of ours what grew.
+    permissions: { contents: read, actions: read, issues: write }
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    with:
+      tooling-ref: ${{ needs.build.outputs.kit }}
+      app-ref: ${{ needs.build.outputs.sha }}
+      name: Spoonjoy pages
+      pages-only: true
+      project: Spoonjoy.xcodeproj
+      scheme: Spoonjoy iOS
+      only-testing: SpoonjoyShoppingUITests/FeelUITests/testSaveThePages
+      phones: '["iPhone 17"]'
+      build-arguments: |
+        -configuration
+        BootstrapDebug
+      runner: xcode-27
       before-tests: |
         mkdir -p "$RUNNER_TEMP/dd/Build" && ln -sfn "$PRODUCTS" "$RUNNER_TEMP/dd/Build/Products"
         scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only

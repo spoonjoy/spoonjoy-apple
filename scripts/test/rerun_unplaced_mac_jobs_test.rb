@@ -46,6 +46,15 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal :none, decide(jobs: jobs).first
   end
 
+  def test_a_builds_unsaved_pages_leave_its_phones_to_be_rerun
+    phone = job("Feel / Spoonjoy on iPhone 17 at abc", "cancelled", runner: "", messages: [UNPLACED])
+    pages = job("Pages / Spoonjoy pages from iPhone 17 at abc", "failure", runner: "GitHub Actions 1")
+    assert_equal :rerun, decide(event: "workflow_run", branch: "main", jobs: [phone, pages]).first
+    assert_equal :none, decide(event: "workflow_run", branch: "main", jobs: [pages]).first
+    # A call cancelled before it starts is listed by its own name alone.
+    assert_equal :rerun, decide(event: "workflow_run", branch: "main", jobs: [phone, job("Pages", "cancelled", runner: "", messages: [])]).first
+  end
+
   def test_leaves_a_job_cancelled_for_another_reason_alone
     assert_equal :none, decide(jobs: [job("Swift tests", "cancelled", runner: "", messages: [])]).first
     assert_equal :none, decide(jobs: [job("Swift tests", "cancelled", runner: "GitHub Actions 1", messages: [UNPLACED])]).first
@@ -718,7 +727,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     # Stopping a stuck queue run starts the next one, which must not end the sweep before the pull request is put back.
     refute job.dig("concurrency", "cancel-in-progress")
     wait = wf["jobs"].fetch("queue-wait")
-    assert_equal({ "group" => "rerun-unplaced-mac-jobs-queue-wait", "cancel-in-progress" => true }, wait["concurrency"], "only the newest queue run waits")
+    refute wait.key?("concurrency"), "the queue's second entry must not end the first one's wait"
     assert_operator wait["steps"].first["run"][/\Asleep (\d+)\z/, 1].to_i, :>, RerunUnplacedMacJobs::QUEUE_STUCK_MINUTES * 60
     assert_includes wait["steps"].last["run"], "gh workflow run rerun-unplaced-mac-jobs.yml"
     assert_equal "${{ vars.SPOONJOY_LOCAL_MAC }}", job["steps"].last.dig("env", "SPOONJOY_LOCAL_MAC"), "without it no Mac ever reads as idle"

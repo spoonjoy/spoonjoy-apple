@@ -346,7 +346,7 @@ final class JourneyApp {
         assertValue(of: field, equals: text, "\(id) does not hold exactly the typed text.", file: file, line: line)
     }
 
-    /// Picks Mine, Saved or Everyone on the Recipes tab.
+    /// Picks Mine, Saved, Everyone or Cookbooks on the Recipes tab.
     func chooseRecipesScope(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
         let scope = app.segmentedControls[JourneyID.recipesPicker].buttons[title]
         XCTAssertTrue(scope.waitForExistence(timeout: Self.interactionTimeout), "The Recipes tab has no \(title) scope. Screen: \(screen)", file: file, line: line)

@@ -187,7 +187,7 @@ struct SpoonEntityTests {
                     label: "bootstrapFromLiveAPI consumes spoon sync purge report",
                     pattern: #"func\s+bootstrapFromLiveAPI\(\s*session: AuthSession,\s*trigger: NativeSyncTriggerEvent\s*\)"#,
                     requiredTokens: [
-                        "let report = try await syncTriggerCoordinator.handle(trigger)",
+                        "let report = try await syncTriggerCoordinator(holdingNewMeals: holdsNewMeals).handle(trigger)",
                         "report.spoonEntityPurgeRequests"
                     ],
                     forbiddenTokens: []

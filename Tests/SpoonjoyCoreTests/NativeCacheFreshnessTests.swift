@@ -357,6 +357,46 @@ struct NativeCacheFreshnessTests {
         )
     }
 
+    @Test("a cache keeps other accounts' notifications setting, and one saved before it did still opens")
+    func cacheKeepsOtherAccountsDeviceNotifications() throws {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let ari = try NativeCacheRecord(
+            id: NativeCacheDomain.apnsStatus.stableRecordID,
+            metadata: NativeCacheRecordMetadata(
+                accountID: "chef_ari",
+                environment: .production,
+                schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
+                domain: .apnsStatus,
+                fetchedAt: now,
+                lastValidatedAt: now,
+                sourceEndpoint: "/api/v1/me/apns-devices",
+                serverRevision: nil
+            ),
+            payload: .apnsStatus(deviceID: "phone_1", registrationState: .registered)
+        )
+        let aris = try NativeDurableCacheSnapshot(
+            schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
+            accountID: "chef_ari",
+            environment: .production,
+            createdAt: now,
+            records: [ari],
+            dismissedIndicators: []
+        )
+        let sams = try aris.switchingAccount(to: "chef_sam", environment: .production, at: now)
+        #expect(sams.records.isEmpty)
+        let data = try JSONEncoder().encode(sams)
+        let reopened = try JSONDecoder().decode(NativeDurableCacheSnapshot.self, from: data)
+        // The same account on another server is someone else.
+        #expect(try reopened.switchingAccount(to: "chef_ari", environment: .local, at: now).records.isEmpty)
+        #expect(try reopened.switchingAccount(to: "chef_ari", environment: .production, at: now) == aris)
+
+        var older = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(older.removeValue(forKey: "otherAccountsDeviceNotifications") != nil)
+        let upgraded = try JSONDecoder().decode(NativeDurableCacheSnapshot.self, from: JSONSerialization.data(withJSONObject: older))
+        #expect(upgraded.accountID == "chef_sam")
+        #expect(upgraded.otherAccountsDeviceNotifications.isEmpty)
+    }
+
     @Test("freshness policy uses exact Offline Product Contract thresholds without wall clock flake")
     func freshnessPolicyUsesExactOfflineProductContractThresholds() throws {
         let content = try readRepoFile("Sources/SpoonjoyCore/Cache/NativeCacheFreshnessPolicy.swift")

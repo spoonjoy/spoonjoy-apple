@@ -36,6 +36,17 @@ class ReleaseWorkflowTest < Minitest::Test
            "iPhone and Mac are sent separately, so their versions and states differ all the time"
   end
 
+  # Checkout tries a failed fetch again, but git waits for good on a server that says nothing, so a release could sit
+  # until its job's limit (#801). A called workflow doesn't get its caller's env, so each of ours sets this
+  # itself; Ouro Feel's, also called, is ouro-ui-apple's to set.
+  def test_a_release_checkout_gives_up_on_a_silent_server
+    called = workflow("testflight.yml").fetch("jobs").values.filter_map { |job| job["uses"] }.grep(%r{\A\./})
+    ["testflight.yml", "app-store.yml", *called.map { |uses| File.basename(uses) }].each do |name|
+      env = workflow(name).fetch("env", {})
+      assert_equal [1000, 30], env.values_at("GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME"), name
+    end
+  end
+
   # A rollback to a main commit from before the Mac App Store target (#154) has no Mac export options. Its dispatch
   # publishes iOS and skips the Mac upload with a notice instead of failing the run (#255).
   def test_mac_job_skips_a_source_without_a_mac_app_store_target
@@ -105,6 +116,16 @@ class ReleaseWorkflowTest < Minitest::Test
     assert_equal [MAIN_VERSION] * 2, generator.scan(/"MARKETING_VERSION"\] = "([^"]+)"/).flatten
     project = File.read(File.join(ROOT, "Spoonjoy.xcodeproj/project.pbxproj"))
     assert_equal [MAIN_VERSION], project.scan(/MARKETING_VERSION = ([^;]+);/).flatten.uniq
+  end
+
+  # The shared reporter finds a release's commit and its publish step by name, so a rename here would silence it.
+  def test_failed_release_report_names_what_testflight_uses
+    given = workflow("release-report.yml").fetch("jobs").fetch("report").fetch("with")
+    testflight = workflow(given.fetch("workflow"))
+    assert_equal [testflight.fetch("name")], workflow("release-report.yml").fetch(true).fetch("workflow_run").fetch("workflows")
+    assert testflight.fetch("run-name").start_with?("#{given.fetch("run-name-prefix")}${{"), "run-name must be the prefix, then the commit"
+    names = testflight.fetch("jobs").values.flat_map { |job| job.fetch("steps", []) }.map { |step| step["name"] }
+    assert_includes names, given.fetch("publish-step")
   end
 
   def test_distribution_check_ties_listing_to_marketing_version

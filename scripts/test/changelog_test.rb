@@ -140,6 +140,8 @@ class ChangelogTest < Minitest::Test
                    "• Titles use the display serif. (iPhone and iPad only)", notes
       quiet = Changelog.testflight_notes(fragments, added_slugs: [], subject: "Faster CI (#1)")
       assert quiet.start_with?("No change you can see in this build: Faster CI (#1)\n\nNot on the App Store yet:")
+      assert_equal "No change you can see in this build: Faster CI (#1)",
+                   Changelog.testflight_notes(fragments, added_slugs: [], subject: "Faster CI (#1)", not_live_slugs: [])
     end
   end
 

@@ -1228,6 +1228,143 @@ struct AddRecipeIngredientsToShoppingListIntent: AppIntent {
 }
 
 @available(iOS 27.0, macOS 27.0, *)
+enum SpoonjoyMealOption: String, AppEnum {
+    case breakfast
+    case lunch
+    case dinner
+    case side
+    case snack
+    case drink
+    case dessert
+
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Meal")
+    static let caseDisplayRepresentations: [SpoonjoyMealOption: DisplayRepresentation] = [
+        .breakfast: "Breakfast",
+        .lunch: "Lunch",
+        .dinner: "Dinner",
+        .side: "Side",
+        .snack: "Snack",
+        .drink: "Drink",
+        .dessert: "Dessert"
+    ]
+
+    var mealType: MealType {
+        switch self {
+        case .breakfast: .breakfast
+        case .lunch: .lunch
+        case .dinner: .dinner
+        case .side: .side
+        case .snack: .snack
+        case .drink: .drink
+        case .dessert: .dessert
+        }
+    }
+}
+
+@available(iOS 27.0, macOS 27.0, *)
+enum SpoonjoyPlanWeekOption: String, AppEnum {
+    case thisWeek
+    case nextWeek
+
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Week")
+    static let caseDisplayRepresentations: [SpoonjoyPlanWeekOption: DisplayRepresentation] = [
+        .thisWeek: "This Week",
+        .nextWeek: "Next Week"
+    ]
+
+    var day: MealPlanDay {
+        self == .thisWeek ? .current : MealPlanDay.current.adding(days: 7)
+    }
+}
+
+@available(iOS 27.0, macOS 27.0, *)
+struct ReadMealPlanIntent: AppIntent {
+    static let title: LocalizedStringResource = "Read Meal Plan"
+    static let description = IntentDescription("Read what you planned to eat on a day.")
+
+    @Parameter(title: "Day", description: "The day to read. Leave empty for today.", kind: .date)
+    var day: Date?
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        do {
+            let day = day.map { MealPlanDay($0, in: .current) } ?? .current
+            let plan = try await SpoonjoyIntentStateWriter().mealPlan(of: day)
+            let message = try NativeIntentDialog.plannedMeals(on: day, in: plan)
+            await SpoonjoyInteractionDonor().donateBestEffort(self)
+            return .result(value: message, dialog: IntentDialog(stringLiteral: message))
+        } catch {
+            // An error, never the action's text: a shortcut would pass that on as the plan.
+            throw MealPlanReadFailure(error) ?? error
+        }
+    }
+}
+
+@available(iOS 27.0, macOS 27.0, *)
+struct PlanRecipeIntent: AppIntent {
+    static let title: LocalizedStringResource = "Plan Recipe"
+    static let description = IntentDescription("Plan a Spoonjoy recipe for a meal on a day.")
+
+    @Parameter(title: "Recipe", description: "The recipe to plan, by its name.", requestValueDialog: "Which Spoonjoy recipe?")
+    var recipe: SpoonjoyRecipeEntity
+
+    @Parameter(title: "Day", description: "The day to plan it for.", kind: .date, requestValueDialog: "Which day?")
+    var day: Date
+
+    @Parameter(title: "Meal", description: "The meal to plan it for. It's dinner unless you say otherwise.", default: .dinner)
+    var meal: SpoonjoyMealOption
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        do {
+            let createdAt = SpoonjoyIntentClock.timestamp()
+            let day = MealPlanDay(day, in: .current)
+            let (descriptor, mealType) = (recipe.descriptor, meal.mealType)
+            let plan = try await SpoonjoyIntentStateWriter().mealPlan(of: day)
+            let step = try await SpoonjoyIntentStateWriter().changeMealPlan(plan, on: day) {
+                try NativeIntentActionResolver().planRecipe(recipe: descriptor, on: day, mealType, in: $0, createdAt: createdAt)
+            }
+            let sent = try await SpoonjoyIntentOutcome.sent(step)
+            await SpoonjoyInteractionDonor().donateBestEffort(self)
+            guard let sent else {
+                return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.alreadyPlannedRecipe(recipeTitle: descriptor.title, on: day, mealType, in: plan)))
+            }
+            return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.plannedRecipe(
+                recipeTitle: descriptor.title, on: day, mealType, in: plan, wasWaiting: sent.wasWaiting, sync: sent.sync
+            )))
+        } catch {
+            return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
+        }
+    }
+}
+
+@available(iOS 27.0, macOS 27.0, *)
+struct ShopForWeekIntent: AppIntent {
+    static let title: LocalizedStringResource = "Shop for the Week"
+    static let description = IntentDescription("Add the ingredients for the meals you planned to the Spoonjoy shopping list. This week's start from today.")
+
+    @Parameter(title: "Week", description: "The week to shop for: this one, from today on, or the next.", default: .thisWeek)
+    var week: SpoonjoyPlanWeekOption
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        do {
+            let createdAt = SpoonjoyIntentClock.timestamp()
+            let day = week.day
+            let plan = try await SpoonjoyIntentStateWriter().mealPlan(of: day)
+            let step = try await SpoonjoyIntentStateWriter().changeMealPlan(plan, on: day) {
+                try NativeIntentActionResolver().shopForWeek($0, createdAt: createdAt)
+            }
+            let sent = try await SpoonjoyIntentOutcome.sent(step)
+            await SpoonjoyInteractionDonor().donateBestEffort(self)
+            guard let sent else {
+                return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.nothingToShopFor(plan.week)))
+            }
+            return .result(dialog: IntentDialog(stringLiteral: NativeIntentDialog.shoppedForWeek(plan, wasWaiting: sent.wasWaiting, sync: sent.sync)))
+        } catch {
+            return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
+        }
+    }
+}
+
+@available(iOS 27.0, macOS 27.0, *)
 struct ClearCompletedShoppingItemsIntent: AppIntent {
     static let title: LocalizedStringResource = "Clear Completed Shopping Items"
     static let description = IntentDescription("Remove completed items from the Spoonjoy shopping list.")
@@ -1711,6 +1848,9 @@ private enum SpoonjoyIntentShortcutBudget {
             String(describing: SetShoppingListItemCheckedIntent()),
             String(describing: RemoveShoppingListItemIntent()),
             String(describing: AddRecipeIngredientsToShoppingListIntent()),
+            String(describing: ReadMealPlanIntent()),
+            String(describing: PlanRecipeIntent()),
+            String(describing: ShopForWeekIntent()),
             String(describing: ClearCompletedShoppingItemsIntent()),
             String(describing: ClearShoppingListIntent()),
             String(describing: ForkRecipeIntent()),
@@ -2027,6 +2167,20 @@ private enum SpoonjoyIntentOutcome {
         return IntentDialog(stringLiteral: NativeIntentDialog.confirmation(message, sync: sync))
     }
 
+    /// Sends the change to the meal plan just queued, or the one still waiting from before. Nil when there is nothing to
+    /// change.
+    static func sent(_ step: MealPlanIntentStep) async throws -> (wasWaiting: Bool, sync: NativeIntentSyncOutcome)? {
+        let writer = try SpoonjoyIntentStateWriter()
+        switch step {
+        case .queue(let queued):
+            return (false, await writer.syncQueued([queued.clientMutationID]))
+        case .send(let waiting):
+            return (true, await writer.syncQueued(waiting))
+        case .nothing:
+            return nil
+        }
+    }
+
     /// The dialog for a failed write. A cancelled intent ends without one.
     static func failed(_ error: any Error) throws -> IntentDialog {
         guard let message = NativeIntentDialog.failureMessage(for: error) else {
@@ -2130,7 +2284,10 @@ private struct SpoonjoyIntentStateWriter {
             store: syncStore,
             transport: URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(authenticationRefresher: refresher))
         )
-        let executionScope = NativeSyncExecutionScope(expectedAccountID: scope.accountID, environment: scope.environment)
+        let executionScope = NativeSyncExecutionScope(
+            expectedAccountID: scope.accountID, environment: scope.environment,
+            holdsNewMeals: (try? await syncStore.loadSnapshot())?.holdsNewMeals ?? false
+        )
         return await NativeIntentWriteSync.drain(clientMutationIDs: clientMutationIDs) {
             try await engine.bootstrapAndDrain(
                 configuration: try await refresher.validConfiguration(),
@@ -2138,6 +2295,34 @@ private struct SpoonjoyIntentStateWriter {
                 scope: executionScope
             )
         }
+    }
+
+    /// The week `day` is in, as the Plan page would show it.
+    func mealPlan(of day: MealPlanDay) async throws -> MealPlanIntentPlan {
+        let (reader, refresher) = try await mealPlanReader()
+        return try await reader.plan(of: day, today: .current) { try await refresher.validConfiguration() }
+    }
+
+    /// Queues the change `decide` comes to. A `plan` read for a cook who has signed out since is refused.
+    func changeMealPlan(
+        _ plan: MealPlanIntentPlan, on day: MealPlanDay,
+        decide: @escaping @Sendable (MealPlanIntentPlan) throws -> MealPlanIntentStep
+    ) async throws -> MealPlanIntentStep {
+        try await mealPlanReader().reader.change(plan, on: day, decide: decide)
+    }
+
+    private func mealPlanReader() async throws -> (reader: MealPlanIntentReader, refresher: SpoonjoyIntentAPIRefresher) {
+        guard let authVault else {
+            throw NativeIntentActionError.authRequired
+        }
+        let scope = try await currentIntentScope()
+        let refresher = SpoonjoyIntentAPIRefresher(vault: authVault)
+        return (MealPlanIntentReader(
+            store: syncStore,
+            transport: URLSessionAPITransport(authenticationRefresher: refresher),
+            accountID: scope.accountID,
+            environment: scope.environment
+        ), refresher)
     }
 
     func currentAccountID() async throws -> String {

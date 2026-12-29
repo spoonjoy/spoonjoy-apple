@@ -46,7 +46,12 @@ public struct DeepLinkRouter: Equatable, Sendable {
             return .kitchen
         }
 
+        // As on the web: /recipes is everyone's public recipes, /my-recipes the person's own.
         if segments == ["recipes"] {
+            return .everyoneRecipes
+        }
+
+        if segments == ["my-recipes"] {
             return .recipes
         }
 
@@ -103,6 +108,10 @@ public struct DeepLinkRouter: Equatable, Sendable {
                 return .unknownLink
             }
             return .profileGraph(identifier: identifier, direction: direction, page: graphPage(components))
+        }
+
+        if segments == ["plan"] {
+            return planRoute(components)
         }
 
         if segments == ["shopping-list"] {
@@ -213,6 +222,10 @@ public struct DeepLinkRouter: Equatable, Sendable {
             return .profileGraph(identifier: identifier, direction: direction, page: graphPage(components))
         }
 
+        if segments == ["plan"] {
+            return planRoute(components)
+        }
+
         if segments == ["shopping-list"] {
             return .shoppingList
         }
@@ -253,6 +266,11 @@ public struct DeepLinkRouter: Equatable, Sendable {
         }
 
         return .search(query: rawQuery, scope: scope)
+    }
+
+    /// The plan on the week a link names, or on this week when it names none that exists.
+    private func planRoute(_ components: URLComponents) -> AppRoute {
+        .plan(week: components.queryItems?.first { $0.name == "week" }?.value.flatMap { MealPlanDay($0) })
     }
 
     private func graphPage(_ components: URLComponents) -> Int {

@@ -8,14 +8,11 @@ module GreenCommit
   # Native's jobs for the required checks on main, by name. Keep in step with the branch protection and AGENTS.md.
   REQUIRED_CHECKS = [
     "Swift tests",
-    "Native scenario verifier",
     "App bundle",
-    "Contracts",
-    "Reins journeys"
+    "Contracts"
   ].freeze
-  # A main commit from before Reins journeys (#212, 2026-11-06) that an explicit TestFlight rollback selects has no
-  # such job; there it may be absent, never failed. Everything else on main needs every check.
-  ADDED_LATER = ["Reins journeys"].freeze
+  # Jobs of their own until #811 made them steps of Swift tests. An older commit's queue run still has them.
+  NOW_IN_SWIFT_TESTS = ["Reins journeys", "Native scenario verifier"].freeze
   NATIVE_WORKFLOW_PATH = ".github/workflows/native.yml"
   SHA = /\A[0-9a-f]{40}\z/.freeze
 
@@ -37,7 +34,10 @@ module GreenCommit
     Array(runs).each do |run|
       next unless run["head_sha"] == sha && run["event"] == "merge_group" && run["path"] == NATIVE_WORKFLOW_PATH
 
-      checks = Array(yield(run["id"])).select { |job| REQUIRED_CHECKS.include?(job["name"]) }
+      jobs = Array(yield(run["id"]))
+      next if jobs.any? { |job| NOW_IN_SWIFT_TESTS.include?(job["name"]) && !%w[success skipped].include?(job["conclusion"]) }
+
+      checks = jobs.select { |job| REQUIRED_CHECKS.include?(job["name"]) }
       next unless checks.map { |job| job["name"] }.sort == REQUIRED_CHECKS.sort
       return checks.to_h { |job| [job["name"], job] } if checks.all? { |job| job["status"] == "completed" && job["conclusion"] == "success" }
     end
@@ -49,14 +49,6 @@ module GreenCommit
     skipped = Array(jobs).select { |job| job["conclusion"] == "skipped" && REQUIRED_CHECKS.include?(job["name"]) }
     checks = (queue_checks(runs, sha: sha, &jobs_of) if skipped.any?) || {}
     Array(jobs).map { |job| skipped.include?(job) ? checks.fetch(job["name"], job) : job }
-  end
-
-  # The checks a commit's Native run must carry. rollback: an explicit, reasoned rollback to an older main commit.
-  def self.required_for(jobs, rollback: false)
-    return REQUIRED_CHECKS unless rollback
-
-    names = Array(jobs).map { |job| job["name"] }
-    REQUIRED_CHECKS.reject { |name| ADDED_LATER.include?(name) && !names.include?(name) }
   end
 
   # Raises NotGreen unless the run finished green and every required check in it passed.

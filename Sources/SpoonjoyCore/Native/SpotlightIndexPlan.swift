@@ -71,7 +71,7 @@ public struct SpotlightIndexScope: Equatable, Sendable {
     }
 
     public var domainPrefix: String {
-        "app.spoonjoy.schema\(schemaVersion).\(environment.rawValue).\(accountScopeComponent)"
+        "\(SpotlightIndexPlan.rootDomainIdentifier).schema\(schemaVersion).\(environment.rawValue).\(accountScopeComponent)"
     }
 
     private var accountScopeComponent: String {
@@ -98,6 +98,10 @@ public struct SpotlightIndexScope: Equatable, Sendable {
 }
 
 public enum SpotlightIndexPlan {
+    /// The domain every document sits under, whichever account, server or schema wrote it. Spotlight removes a domain
+    /// together with everything beneath it, so removing this one leaves nothing.
+    public static let rootDomainIdentifier = "app.spoonjoy"
+
     public static let searchableTypes: [SpotlightIndexType] = [
         .recipe,
         .cookbook,
