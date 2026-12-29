@@ -8,6 +8,7 @@ import SpoonjoyCore
 /// It serves what the recipe journeys need: the public recipe list (Everyone), a public recipe, search over the recipes by title and
 /// ingredient, the sync feed (empty, for the signed-in kitchen), and recipe edits, which it applies only to the version
 /// they were based on and otherwise answers `409 edit_conflict` with its own version, as the real server does.
+/// It also keeps the account's recipe layout.
 /// Any other request is answered 404 and recorded under `unexpected`.
 public actor SpoonjoyFakeAPI: URLSessionPerforming {
     public struct Request: Sendable, Equatable {
@@ -38,12 +39,22 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private var revision = 0
     /// Recipes the server won't show the reader: deleted, or private. It answers 404 for both.
     private var hidden: Set<String> = []
+    /// The account's layout choices, and when each was last changed.
+    private var layout: [String: Bool] = ["miseEnPlace": true, "stepAmounts": true, "notes": true, "largeText": false]
+    private var layoutMadeAt: [String: Double] = [:]
+    private let now: @Sendable () -> Date
     private var isOffline = false
     private var isSyncFailing = false
     public private(set) var requests: [Request] = []
     public private(set) var unexpected: [Request] = []
 
-    public init(recipes: [Recipe], accountID: String = SpoonjoyFixtureKitchen.accountID) {
+    /// `now` is the server's clock; give it the app's when a journey lets time pass.
+    public init(
+        recipes: [Recipe],
+        accountID: String = SpoonjoyFixtureKitchen.accountID,
+        now: @escaping @Sendable () -> Date = SpoonjoyReinsFixtures().now
+    ) {
+        self.now = now
         self.recipes = recipes
         self.accountID = accountID
         versions = Dictionary(uniqueKeysWithValues: recipes.map {
@@ -68,6 +79,15 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
 
     public func hide(_ recipeID: String) {
         hidden.insert(recipeID)
+    }
+
+    /// The layout choices on the account.
+    public var recipeLayout: [String: Bool] { layout }
+
+    /// Another device, or the website, changes a layout choice.
+    public func chooseLayout(_ choice: String, _ on: Bool) {
+        layout[choice] = on
+        layoutMadeAt[choice] = now().timeIntervalSince1970
     }
 
     /// While true, every request fails as it does with no connection.
@@ -125,6 +145,10 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
                 "nextCursor": NSNull(),
                 "hasMore": false,
             ])
+        case ("GET", ["api", "v1", "me", "recipe-layout"]):
+            return try ok(url, ["layout": layout])
+        case ("PATCH", ["api", "v1", "me", "recipe-layout"]):
+            return try saveLayout(url, request.json ?? [:])
         case ("GET", ["api", "v1", "recipes"]):
             let summaries = try JSONSerialization.jsonObject(with: JSONEncoder().encode(recipes))
             return try ok(url, ["query": NSNull(), "limit": 48, "cursor": NSNull(), "nextCursor": NSNull(), "hasMore": false, "recipes": summaries])
@@ -134,6 +158,20 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
             unexpected.append(request)
             return try respond(url, 404, ["ok": false, "requestId": "req_fake_404", "error": ["code": "not_found", "message": "Not in the fake Spoonjoy API: \(request.method) \(url.path)", "status": 404]])
         }
+    }
+
+    /// As the real route: each choice keeps its newest change, whatever order they arrive in.
+    private func saveLayout(_ url: URL, _ body: [String: Any]) throws -> (Data, URLResponse) {
+        var choices = body
+        let madeAt = now().timeIntervalSince1970 - max(0, choices.removeValue(forKey: "changedSecondsAgo") as? Double ?? 0)
+        guard !choices.isEmpty, choices.allSatisfy({ layout[$0.key] != nil && $0.value is Bool }) else {
+            return try respond(url, 400, ["ok": false, "requestId": "req_fake_400", "error": ["code": "validation_error", "message": "Send at least one of miseEnPlace, stepAmounts, notes, largeText", "status": 400]])
+        }
+        for (choice, on) in choices where madeAt >= layoutMadeAt[choice] ?? -.infinity {
+            layout[choice] = on as? Bool
+            layoutMadeAt[choice] = madeAt
+        }
+        return try ok(url, ["layout": layout])
     }
 
     private func search(_ url: URL, query: String, scope: String, limit: Int) throws -> (Data, URLResponse) {
