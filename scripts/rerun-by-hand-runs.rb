@@ -3,7 +3,8 @@
 # Reruns a run somebody started by hand on a branch when all that failed in it is jobs GitHub never gave a Mac. Such a
 # run waits hours for its turn in the by-hand lane (journeys.yml), so on 2026-12-29 three in a row were dropped with
 # nothing tested, and each stood still until somebody noticed. It goes to the back of the lane, up to attempt 10.
-# A run whose branch has moved on or is gone, or that has any other failure, is left for whoever started it.
+# A run whose branch has moved on or is gone, that was started again since, or that has any other failure, is left for
+# whoever started it.
 #
 # Run: ruby scripts/rerun-by-hand-runs.rb (in rerun-unplaced-mac-jobs.yml's sweep; tests in
 # scripts/test/rerun_by_hand_runs_test.rb)
@@ -26,7 +27,13 @@ module RerunByHandRuns
 
   # Whether the run failed only for want of a Mac. A publisher is never rerun from here: TestFlight has rules of its own.
   def only_unplaced?(jobs)
+    passed = jobs.select { |job| job["conclusion"] == "success" }.map { |job| job["name"] }
     failed = jobs.reject { |job| %w[success skipped neutral].include?(job["conclusion"]) }
+    # ouro-ui-apple's feel-phones.yml gives a dropped phone a second job, so a pass there has already tested it.
+    failed.reject! { |job| passed.include?("#{job['name']}, on a fresh runner") }
+    # journeys.yml's Parity sheet fails for want of the pictures a dropped job would have taken, and reruns with it.
+    pictures = failed.any? { |job| job["name"].match?(/Parity capture|Duo journeys/) && RerunUnplacedMacJobs.unplaced?(job) }
+    failed.reject! { |job| job["name"].end_with?("Parity sheet") } if pictures
     failed.any? && failed.all? { |job| RerunUnplacedMacJobs.unplaced?(job) } &&
       jobs.none? { |job| RerunUnplacedMacJobs::PUBLISHERS.include?(job["name"]) }
   end
@@ -44,6 +51,11 @@ module RerunByHandRuns
     refs.any? { |ref| ref["ref"] == "refs/heads/#{run['head_branch']}" && ref.dig("object", "sha") == run["head_sha"] }
   end
 
+  def newest?(repo, run)
+    path = "repos/#{repo}/actions/workflows/#{run['workflow_id']}/runs?head_sha=#{run['head_sha']}&per_page=100"
+    JSON.parse(gh("api", path))["workflow_runs"].none? { |other| other["head_branch"] == run["head_branch"] && other["id"] > run["id"] }
+  end
+
   def main(env = ENV)
     repo = env.fetch("GITHUB_REPOSITORY")
     failed = []
@@ -53,6 +65,8 @@ module RerunByHandRuns
 
       name = "run #{run['id']} (#{run['name']}, #{run['head_branch']})"
       next puts("#{name}: not rerun: attempt #{run['run_attempt']} was the last") if run["run_attempt"] >= LAST_ATTEMPT
+
+      next puts("#{name}: not rerun: it was started again since") unless newest?(repo, run)
 
       gh("run", "rerun", run["id"].to_s, "--failed", "--repo", repo)
       puts "#{name}: rerun: GitHub never gave it a Mac on attempt #{run['run_attempt']}"
