@@ -550,6 +550,7 @@ struct SettingsTokenConnectionTests {
         #expect(cached.data.newRecipeVisibility == nil)
         #expect(cached.data.offersRecipeVisibility == (status != 404))
         #expect(result.data.partialFailures.map(\.component) == (status == 404 ? [] : [.newRecipeVisibility]))
+        #expect(result.data.partialFailures.map(\.component.userFacingName) == (status == 404 ? [] : ["New recipes"]))
     }
 
     @Test("settings surface diagnostics cover non-transport errors and cancellation passthrough")
