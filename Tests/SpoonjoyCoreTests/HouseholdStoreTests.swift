@@ -142,6 +142,30 @@ struct HouseholdStoreTests {
         }
     }
 
+    @Test("a household whose answer was lost is started once when its page tries again")
+    func startAgain() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSync()
+            var form = HouseholdForm()
+            form.startName = "The Lees"
+            let start = try #require(form.start)
+            await app.server.loseAnswer(to: form.begin(start))
+            do {
+                try await app.store.changeHousehold(start, clientMutationID: form.begin(start))
+                Issue.record("its answer was lost")
+            } catch {
+                form.fail(start, error, in: nil)
+            }
+            #expect(form.failure?.message.contains("needs a connection") == true)
+
+            let answer = try await app.store.changeHousehold(start, clientMutationID: form.begin(start))
+            form.finish(start)
+            #expect(answer.household?.name == "The Lees")
+            #expect(app.households?.all.map(\.name).sorted() == ["Home home", "The Lees"])
+        }
+    }
+
     @Test("taken out of a household, the app stops showing it and says which item wasn't sent")
     func takenOut() async throws {
         try await Self.withApp { app in

@@ -39,6 +39,7 @@ struct NativeEntityWebLinkTests {
             (.profile(identifier: "ari"), "/users/ari"),
             (.profileGraph(identifier: "ari", direction: .fellowChefs, page: 2), "/users/ari"),
             (.shoppingList, "/shopping-list"),
+            (.household(id: "home_1"), "/households/home_1"),
             (.search(query: "pasta", scope: .recipes), "/search"),
             (.settings, "/account/settings")
         ]

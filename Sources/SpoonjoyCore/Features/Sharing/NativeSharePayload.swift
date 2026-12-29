@@ -360,6 +360,7 @@ public enum NativePublicShareRoutePolicy {
              .profile,
              .profileGraph,
              .shoppingList,
+             .household,
              .search,
              .capture,
              .settings,

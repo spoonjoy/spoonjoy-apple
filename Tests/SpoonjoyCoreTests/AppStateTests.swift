@@ -940,6 +940,7 @@ struct AppStateTests {
             (.profileGraph(identifier: "ari", direction: .fellowChefs, page: 2), "profile-graph:ari:fellow-chefs:2", "spoonjoy://users/ari/fellow-chefs?page=2"),
             (.profileGraph(identifier: "ari/space", direction: .fellowChefs, page: 2), "profile-graph:ari%2Fspace:fellow-chefs:2", "spoonjoy://users/ari%2Fspace/fellow-chefs?page=2"),
             (.shoppingList, "shopping-list", "spoonjoy://shopping-list"),
+            (.household(id: "home_1"), "household:home_1", "spoonjoy://households/home_1"),
             (.search(query: "", scope: .all), "search:all:", "spoonjoy://search"),
             (.search(query: "", scope: .recipes), "search:recipes:", "spoonjoy://search?scope=recipes"),
             (.search(query: "lemon pasta", scope: .shoppingList), "search:shopping-list:lemon pasta", "spoonjoy://search?q=lemon%20pasta&scope=shopping-list"),
@@ -958,6 +959,7 @@ struct AppStateTests {
         #expect(AppRoute(stateIdentifier: colonSearchRoute.stateIdentifier) == colonSearchRoute)
         #expect(AppRoute(stateIdentifier: "recipe:../secret") == nil)
         #expect(AppRoute(stateIdentifier: "recipe: padded ") == nil)
+        #expect(AppRoute(stateIdentifier: "household:../secret") == nil)
         #expect(AppRoute(stateIdentifier: "recipe-covers:../secret") == nil)
         #expect(AppRoute(stateIdentifier: "profile:../secret") == nil)
         #expect(AppRoute(stateIdentifier: "profile-graph:ari:not-real:1") == nil)

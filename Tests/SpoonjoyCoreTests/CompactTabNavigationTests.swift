@@ -45,7 +45,7 @@ struct CompactTabNavigationTests {
         ] {
             #expect(CompactTabNavigation.placement(for: route) == .pushedOnSelectedTab)
         }
-        for route: AppRoute in [.chefs, .capture, .settings, .unknownLink] {
+        for route: AppRoute in [.household(id: "home"), .chefs, .capture, .settings, .unknownLink] {
             #expect(CompactTabNavigation.placement(for: route) == .pushed(onto: .kitchen))
         }
     }

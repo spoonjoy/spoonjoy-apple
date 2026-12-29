@@ -68,7 +68,7 @@ struct SceneRouteBookTests {
         let remembered: [AppRoute] = [
             .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .recipeDetail(id: "r", presentation: .cook),
             .recipeDetail(id: "r", presentation: .detail), .cookbooks, .cookbookDetail(id: "c"), .chefs,
-            .profile(identifier: "ari"), .shoppingList
+            .profile(identifier: "ari"), .shoppingList, .household(id: "home")
         ]
         let forgotten: [AppRoute] = [
             .recipeEditor(id: nil), .recipeEditor(id: "r"), .recipeCoverControls(id: "r"),
