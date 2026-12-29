@@ -372,16 +372,18 @@ struct V2APIRecordingContractTests {
         case "plan-entry-add-recipe-unavailable": try failure(code: "recipe_unavailable", data)
         case "plan-entry-move": try envelope(PlanEntryAnswer.self, data)
         case "plan-entry-remove", "plan-entry-remove-already-gone", "plan-shopping-list": try envelope(JSONValue.self, data)
-        // The app has no household models yet (#538), so these check only that each answer arrives as the app reads answers.
-        case "households-read-empty", "household-create", "household-rename",
-             "household-invite-create", "household-invite-create-again", "household-invite-preview",
-             "household-invite-accept", "household-invite-accept-already-in", "household-invite-preview-already-in",
-             "household-invite-preview-used", "household-list-create", "household-list-item-add",
-             "household-list-item-add-again", "household-list-item-check", "households-read",
-             "households-read-unchanged", "household-invite-turn-off", "household-invite-preview-turned-off",
-             "household-list-item-remove", "household-list-item-add-again-after-removal", "household-list-item-remove-already-gone",
-             "household-list-delete", "household-member-role-update", "household-member-remove",
-             "household-leave", "household-invite-preview-expired":
+        case "households-read-empty", "households-read", "households-read-unchanged": try envelope(HouseholdsReadData.self, data)
+        case "household-create", "household-rename",
+             "household-invite-create", "household-invite-create-again", "household-invite-turn-off",
+             "household-invite-accept", "household-invite-accept-already-in",
+             "household-list-create", "household-list-delete",
+             "household-list-item-add", "household-list-item-add-again", "household-list-item-add-again-after-removal",
+             "household-list-item-check", "household-list-item-remove", "household-list-item-remove-already-gone",
+             "household-member-role-update", "household-member-remove", "household-leave":
+            try envelope(HouseholdAnswer.self, data)
+        // The app doesn't show what an invite is for yet, so it has no model of that answer.
+        case "household-invite-preview", "household-invite-preview-already-in", "household-invite-preview-used",
+             "household-invite-preview-turned-off", "household-invite-preview-expired":
             try envelope(JSONValue.self, data)
         case "household-rename-edit-conflict",
              "household-list-delete-edit-conflict":
