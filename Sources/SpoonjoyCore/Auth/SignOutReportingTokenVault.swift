@@ -34,4 +34,12 @@ public struct SignOutReportingTokenVault: TokenVault {
         try await vault.clearSession()
         await onSignOut()
     }
+
+    public func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+        guard try await vault.clearSession(withRefreshToken: refreshToken) else {
+            return false
+        }
+        await onSignOut()
+        return true
+    }
 }

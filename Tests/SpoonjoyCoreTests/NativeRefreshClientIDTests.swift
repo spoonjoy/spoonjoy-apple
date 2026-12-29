@@ -874,6 +874,7 @@ private actor SaveCountingVault: TokenVault {
         try await inner.saveSession(session)
     }
     func clearSession() async throws { try await inner.clearSession() }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool { try await inner.clearSession(withRefreshToken: refreshToken) }
 }
 
 private actor CallCounter {
@@ -918,4 +919,9 @@ private actor OneSwapVault: TokenVault {
     }
     func saveSession(_ session: AuthSession) async throws { saved = session }
     func clearSession() async throws { saved = nil }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+        guard saved?.refreshToken == refreshToken else { return false }
+        saved = nil
+        return true
+    }
 }

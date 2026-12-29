@@ -2,6 +2,12 @@ import Foundation
 import Testing
 @testable import SpoonjoyCore
 
+/// When someone else signs in while a revoked session is being wiped.
+enum WipeMoment: CaseIterable, Sendable {
+    case beforeTheSessionIsCleared
+    case duringThePurge
+}
+
 @Suite("Native live store session expiry")
 struct NativeSessionExpiryStoreTests {
     private static let now = Date(timeIntervalSince1970: 1_780_010_000)
@@ -187,6 +193,53 @@ struct NativeSessionExpiryStoreTests {
         let syncStore: any NativeSyncStore
         let failure: FailureSwitch
         let cacheStore: NativeDurableCacheStore
+        let meanwhile: Meanwhile
+    }
+
+    /// Runs a test's step at a moment while the store forgets an account, and keeps the accounts it purged.
+    private actor Meanwhile {
+        private var step: (moment: WipeMoment, run: @Sendable () async throws -> Void)?
+        private(set) var purgedAccountIDs: Set<String> = []
+
+        func at(_ moment: WipeMoment, run: @escaping @Sendable () async throws -> Void) {
+            step = (moment, run)
+        }
+
+        func reached(_ moment: WipeMoment) async throws {
+            guard let step, step.moment == moment else {
+                return
+            }
+            self.step = nil
+            try await step.run()
+        }
+
+        func purge(accountID: String) async {
+            purgedAccountIDs.insert(accountID)
+            do {
+                try await reached(.duringThePurge)
+            } catch {
+                Issue.record(error)
+            }
+        }
+    }
+
+    private struct MeanwhileVault: TokenVault {
+        let vault: InMemoryTokenVault
+        let meanwhile: Meanwhile
+
+        func loadClientID() async throws -> String? { try await vault.loadClientID() }
+        func saveClientID(_ clientID: String) async throws { try await vault.saveClientID(clientID) }
+        func clearClientID() async throws { try await vault.clearClientID() }
+        func loadSession() async throws -> AuthSession? { try await vault.loadSession() }
+        func saveSession(_ session: AuthSession) async throws { try await vault.saveSession(session) }
+        func clearSession() async throws {
+            try await meanwhile.reached(.beforeTheSessionIsCleared)
+            try await vault.clearSession()
+        }
+        func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+            try await meanwhile.reached(.beforeTheSessionIsCleared)
+            return try await vault.clearSession(withRefreshToken: refreshToken)
+        }
     }
 
     @MainActor
@@ -215,10 +268,11 @@ struct NativeSessionExpiryStoreTests {
             accountID: "chef_ari"
         ))
         let script = RefreshScript(outcomes)
+        let meanwhile = Meanwhile()
         let fixedNow = Self.now
         let clock: @Sendable () -> Date = { fixedNow }
         let repository = NativeAuthSessionRepository(
-            vault: vault,
+            vault: MeanwhileVault(vault: vault, meanwhile: meanwhile),
             clientName: "Spoonjoy Apple Tests",
             registerClient: { _, _ in "client_live" },
             exchangeCode: { _, _, _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
@@ -303,6 +357,7 @@ struct NativeSessionExpiryStoreTests {
             appStateStoreProvider: { appStateStore },
             configuration: configuration,
             cacheEnvironment: .production,
+            shoppingEntityIndexPurge: { await meanwhile.purge(accountID: $0.accountID ?? "none") },
             bootstrapMode: bootstrapMode,
             // Cook sessions stay off: these tests are about the session expiring, and a real client would call the
             // production server from a unit test.
@@ -317,7 +372,8 @@ struct NativeSessionExpiryStoreTests {
             appStateStore: appStateStore,
             syncStore: syncStore,
             failure: failure,
-            cacheStore: cacheStore
+            cacheStore: cacheStore,
+            meanwhile: meanwhile
         )
     }
 
@@ -838,6 +894,90 @@ struct NativeSessionExpiryStoreTests {
         #expect(restored.queuedMutations.isEmpty)
         #expect(!restored.recipes.map(\.id).contains("recipe_cached"))
         #expect(try await signedBackIn.syncStore.loadQueue().mutations.isEmpty)
+    }
+
+    @MainActor
+    @Test("a session the server refuses to refresh as revoked is cleared, and the sign-in screen shows")
+    func refusedRefreshAsRevokedClearsTheSession() async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+
+        await fixture.store.bootstrap()
+
+        guard case .signedOut(let content) = fixture.store.bootstrapState else {
+            Issue.record("Expected the sign-in screen, got \(fixture.store.bootstrapState)")
+            return
+        }
+        #expect(content.recipes.isEmpty)
+        #expect(try await fixture.vault.loadSession() == nil)
+        #expect(try await fixture.vault.loadClientID() == nil)
+        #expect(await fixture.meanwhile.purgedAccountIDs == ["chef_ari"])
+    }
+
+    private static func nextSignIn() throws -> AuthSession {
+        try AuthSession(
+            clientID: NativeAuthSession.nativeAppClientID,
+            accessToken: "sj_access_next",
+            refreshToken: "sj_refresh_next",
+            tokenType: "Bearer",
+            expiresAt: now.addingTimeInterval(3_600),
+            scope: NativeAuthSession.defaultScope,
+            accountID: "chef_sam"
+        )
+    }
+
+    @MainActor
+    private static func expectSignedIn(_ next: AuthSession, in fixture: Fixture) async throws {
+        #expect(try await fixture.vault.loadSession() == next)
+        guard case .liveSynced(let content) = fixture.store.bootstrapState else {
+            Issue.record("Expected the new sign-in to sync, got \(fixture.store.bootstrapState)")
+            return
+        }
+        #expect(content.authSessionState == .authenticated(next))
+        #expect(content.recipes.isEmpty)
+        #expect(await fixture.meanwhile.purgedAccountIDs == ["chef_ari"])
+    }
+
+    @MainActor
+    @Test("someone who signs in while a revoked session is wiped stays signed in and syncs", arguments: WipeMoment.allCases)
+    func signInDuringTheWipeStays(moment: WipeMoment) async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let next = try Self.nextSignIn()
+        let (vault, store) = (fixture.vault, fixture.store)
+        await fixture.meanwhile.at(moment) {
+            // As the sign-in screen does: save the session, then ask for a sync, which joins the one that is wiping.
+            try await vault.saveClientID(next.clientID)
+            try await vault.saveSession(next)
+            await store.requestSync(trigger: .launch)
+        }
+
+        await store.bootstrap()
+
+        try await Self.expectSignedIn(next, in: fixture)
+        #expect(try await vault.loadClientID() == next.clientID)
+    }
+
+    @MainActor
+    @Test("someone who signs in while an environment switch wipes a revoked session stays signed in and syncs", arguments: WipeMoment.allCases)
+    func signInDuringAnEnvironmentSwitchWipeStays(moment: WipeMoment) async throws {
+        let fixture = try await Self.fixture(outcomes: [.success])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let next = try Self.nextSignIn()
+        let (vault, store, failure) = (fixture.vault, fixture.store, fixture.failure)
+        await store.bootstrap()
+        await fixture.meanwhile.at(moment) {
+            failure.set(nil)
+            try await vault.saveSession(next)
+            // No sync is running, so theirs finishes before the wipe does.
+            await store.bootstrap()
+        }
+
+        failure.set(TokenRefreshError.sessionRevoked)
+        await store.switchEnvironment(.production)
+        await store.waitForSync()
+
+        try await Self.expectSignedIn(next, in: fixture)
     }
 
     @MainActor

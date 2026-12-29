@@ -5,4 +5,7 @@ public protocol TokenVault: Sendable {
     func loadSession() async throws -> AuthSession?
     func saveSession(_ session: AuthSession) async throws
     func clearSession() async throws
+    /// Clears the session only while the stored one still has `refreshToken`, and says whether it did. The check and the
+    /// clear are one step: nothing may be awaited between them, or a sign-in in that moment would be lost.
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool
 }

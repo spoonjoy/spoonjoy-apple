@@ -7510,6 +7510,7 @@ private struct ClientIDStuckVault: TokenVault {
     func loadSession() async throws -> AuthSession? { try await wrapped.loadSession() }
     func saveSession(_ session: AuthSession) async throws { try await wrapped.saveSession(session) }
     func clearSession() async throws { try await wrapped.clearSession() }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool { try await wrapped.clearSession(withRefreshToken: refreshToken) }
 }
 
 private actor SpotlightClearCounter {
@@ -7528,6 +7529,7 @@ private struct LockedVault: TokenVault {
     func loadSession() async throws -> AuthSession? { throw CocoaError(.fileReadNoPermission) }
     func saveSession(_ session: AuthSession) async throws { throw CocoaError(.fileWriteNoPermission) }
     func clearSession() async throws { throw CocoaError(.fileWriteNoPermission) }
+    func clearSession(withRefreshToken _: String) async throws -> Bool { throw CocoaError(.fileWriteNoPermission) }
 }
 
 /// The app's window: it syncs, then sends the kitchen it shows to Spotlight.
@@ -7943,6 +7945,7 @@ private actor SlowReadTokenVault: TokenVault {
     func clearClientID() async throws { try await vault.clearClientID() }
     func saveSession(_ session: AuthSession) async throws { try await vault.saveSession(session) }
     func clearSession() async throws { try await vault.clearSession() }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool { try await vault.clearSession(withRefreshToken: refreshToken) }
 }
 
 private struct DeviceNotificationsAPITransport: SpoonjoyAPITransport {

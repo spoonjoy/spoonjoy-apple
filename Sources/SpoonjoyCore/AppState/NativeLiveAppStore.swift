@@ -2248,19 +2248,32 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// The server said the chef revoked this session on purpose ("sign out everywhere", a password change,
     /// account deletion). Unlike an expiry, the device forgets the account: search indexes, the cached kitchen
-    /// and its drafts, and the Keychain session.
+    /// and its drafts, and the Keychain session. Someone who signs in meanwhile stays signed in, and a sync runs for them.
     private func applySessionRevoked(restoredAuthState: NativeAuthSessionState) async {
+        let revokedRefreshToken = await dependencies.authSessionRepository.revokedRefreshToken()
         sessionExpired = false
         let scope = restoredAuthState.keepingStoredScope
         if let cached = try? await restoreFromCache(authSessionState: scope) {
             currentContentState = cached
         }
+        let contentLeaving = currentContentState
         await wipeLocalAccountStores()
-        try? await dependencies.authSessionRepository.clearLocalSession()
-        // After the session is gone, when nothing can index this account again.
+        try? await dependencies.authSessionRepository.clearLocalSession(withRefreshToken: revokedRefreshToken)
+        // After the session is gone, when nothing can index this account again. A new sign-in can be on screen by now,
+        // and only the account that left is purged.
+        currentContentState = contentLeaving
         await purgeLocalAccountData()
         configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
-        apply(.signedOut(await signedOutContent()))
+        let content = await signedOutContent()
+        // Asked last, so a sign-in during the purge counts too.
+        if let next = try? await dependencies.authSessionRepository.storedSession(), next.refreshToken != revokedRefreshToken {
+            apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
+            // Their sign-in joined the sync that is ending here, so that sync goes once more, or a new one starts.
+            queueVersion += 1
+            requestSync()
+            return
+        }
+        apply(.signedOut(content))
     }
 
     /// The sign-in screen needs nothing saved, so data that can't be read must not keep anyone from it. Changes an
