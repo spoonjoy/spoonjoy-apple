@@ -3322,15 +3322,14 @@ struct ShoppingMutationCoordinatorTests {
         let baseline = try ShoppingListState.decodeFromBundle()
         let lemonsTicked = try #require(try checkLemons(in: baseline, id: "cm_before").updatedShoppingList)
         let start = lost == .clearCompleted ? lemonsTicked : baseline
-        var server = start
+        let server = ShoppingTestServer(list: start)
         var visible = start
-        var plans: [ShoppingSurfaceMutationPlan] = []
         var sends = 0
         var saved: [String] = []
         var feedback: ShoppingMutationFeedback?
         func make(_ plan: ShoppingSurfaceMutationPlan?) throws {
             let action = try #require(plan?.action)
-            server = try #require(try viewModel(server).plan(action).updatedShoppingList)
+            server.list = try #require(try viewModel(server.list).plan(action).updatedShoppingList)
         }
         func shown(_ list: ShoppingListState) -> [String] {
             list.receiptItems.map { $0.name + ($0.isEffectivelyChecked ? "*" : "") }.sorted()
@@ -3340,9 +3339,9 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { request in
                 sends += 1
                 if sends == 1 { throw Self.cancelled }
-                try make(plans.first { $0.remoteRequestBuilder == request })
+                try make(server.plans.first { $0.remoteRequestBuilder == request })
             },
-            fetchShoppingList: { server },
+            fetchShoppingList: { server.list },
             recordShoppingList: { visible = $0 },
             recordFeedback: { feedback = $0 },
             sleep: ShoppingAddTestDeadline().sleep
@@ -3356,7 +3355,7 @@ struct ShoppingMutationCoordinatorTests {
         case .tick: try checkLemons(in: visible, id: "cm_lost")
         case .recipe: try recipePlan("lost", to: visible)
         }
-        plans.append(first)
+        server.plans.append(first)
         #expect(try await coordinator.submit(first) == (lost.isSavedAtOnce ? .queuedForSync : .recovering))
         #expect(saved == (lost.isSavedAtOnce ? ["cm_lost"] : []))
 
@@ -3366,16 +3365,16 @@ struct ShoppingMutationCoordinatorTests {
         case .tick: try viewModel(visible).plan(.setItemChecked(itemID: "item_lemons", checked: false, clientMutationID: "cm_later"))
         case .recipe: try viewModel(visible).plan(.clearAll(clientMutationID: "cm_later", confirmation: .confirmed))
         }
-        plans.append(later)
+        server.plans.append(later)
         _ = try await coordinator.submit(later)
         _ = try await coordinator.retryCurrentRecovery()
         for id in saved {
-            try make(plans.first { $0.savedForLater?.clientMutationID == id })
+            try make(server.plans.first { $0.savedForLater?.clientMutationID == id })
         }
 
         #expect(saved == ["cm_lost", "cm_later"])
         #expect(sends == 1)
-        #expect(shown(server) == lost.bothMade)
+        #expect(shown(server.list) == lost.bothMade)
         #expect(shown(visible) == lost.bothMade)
         #expect(feedback == nil)
     }
@@ -4175,6 +4174,17 @@ struct ShoppingMutationCoordinatorTests {
             connectivity: connectivity,
             now: { "2026-08-21T20:00:00.000Z" }
         )
+    }
+}
+
+/// The list on the server, and the changes it can be sent.
+@MainActor
+private final class ShoppingTestServer {
+    var list: ShoppingListState
+    var plans: [ShoppingSurfaceMutationPlan] = []
+
+    init(list: ShoppingListState) {
+        self.list = list
     }
 }
 
