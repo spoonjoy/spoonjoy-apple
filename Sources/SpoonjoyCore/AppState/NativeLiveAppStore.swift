@@ -2279,6 +2279,8 @@ public final class NativeLiveAppStore: ObservableObject {
         guard let next = try? await dependencies.authSessionRepository.storedSession(), next.refreshToken != revokedRefreshToken else {
             return false
         }
+        // What waited for the launch restore was the last person's, so it goes with the rest.
+        forgetPendingLaunchRecords()
         // The wipe forgot the saved notifications setting. When the same person signs back in, the device looks set up already.
         dependencies.deviceNotifications?.needsSettingUp()
         apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
@@ -3537,14 +3539,18 @@ public final class NativeLiveAppStore: ObservableObject {
         )
         let progress = pending.progressToReplay(over: currentContentState.cookProgressByRecipeID, at: dependencies.now())
         let route = routeAwaitingLaunchRestore ?? persisted.routeStateIdentifier.flatMap(AppRoute.init(stateIdentifier:))
-        cookProgressAwaitingLaunchRestore = []
-        routeAwaitingLaunchRestore = nil
         // If this clear fails, the next launch's replay skips what this one stores (or what has gone stale).
-        try? appStateStore?.clearPendingLaunchRecords()
+        forgetPendingLaunchRecords()
         progress.forEach(recordCookProgress)
         if let route {
             recordingOpenedRoute(route)
         }
+    }
+
+    private func forgetPendingLaunchRecords() {
+        cookProgressAwaitingLaunchRestore = []
+        routeAwaitingLaunchRestore = nil
+        try? dependencies.appStateStoreProvider()?.clearPendingLaunchRecords()
     }
 
     private func persistPendingLaunchRecords(_ appStateStore: NativeAppStateStore, update: (inout NativeLaunchPendingRecords) -> Void) {
