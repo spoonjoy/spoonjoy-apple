@@ -84,47 +84,53 @@ struct JourneyApp {
         click(element(JourneyID.passwordSignIn), "Sign In")
     }
 
-    /// SwiftUI numbers its windows in the order they open: "main-AppWindow-1" is the one from launch.
-    var launchWindow: XCUIElement {
-        window(1)
+    /// The app's windows, the one in front first. A journey tells them apart by what they show, never by name: SwiftUI
+    /// names the windows it opens, and the one AppKit opens when a launch brings none has no name.
+    var frontWindow: XCUIElement { app.windows.firstMatch }
+
+    private func windows(showing identifier: String?) -> XCUIElementQuery {
+        identifier.map { app.windows.containing(.any, identifier: $0) } ?? app.windows
     }
 
-    /// The ones New Window opened.
-    var secondWindow: XCUIElement { window(2) }
-    var thirdWindow: XCUIElement { window(3) }
-
-    private func window(_ number: Int) -> XCUIElement {
-        app.windows.matching(NSPredicate(format: "identifier ENDSWITH %@", "AppWindow-\(number)")).firstMatch
+    /// Waits until this many windows show `identifier`, or are open at all.
+    func waitForWindows(
+        _ count: Int,
+        showing identifier: String? = nil,
+        timeout: TimeInterval,
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let query = windows(showing: identifier)
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in query.count == count }, object: nil)
+        _ = XCTWaiter().wait(for: [reached], timeout: timeout)
+        XCTAssertEqual(query.count, count, "\(message)\n\(app.debugDescription)", file: file, line: line)
     }
 
     /// Opens a second window over the first, which stays on its kitchen.
     func openSecondWindow() {
-        waitFor(launchWindow, timeout: Self.interactionTimeout, "The launch window is missing.")
-        XCTAssertFalse(secondWindow.exists, "A second window was open before New Window.")
+        waitForWindows(1, timeout: Self.interactionTimeout, "The app did not start with one window.")
         app.typeKey("n", modifierFlags: [.command, .shift])
-        waitFor(secondWindow, timeout: Self.launchTimeout, "New Window opened no second window.")
-        waitFor(element(JourneyID.kitchenRoot, in: secondWindow), timeout: Self.networkTimeout, "The second window does not show the kitchen.")
+        waitForWindows(2, timeout: Self.launchTimeout, "New Window opened no second window.")
+        waitForWindows(2, showing: JourneyID.kitchenRoot, timeout: Self.networkTimeout, "The two windows do not both show the kitchen.")
     }
 
     /// Opens Settings with ⌘, which must leave the window behind on its kitchen.
-    func openSettingsInSecondWindow() {
+    func openSettingsInFrontWindow() {
         app.typeKey(",", modifierFlags: .command)
-        waitFor(element(JourneyID.settingsSignOut, in: secondWindow), timeout: Self.launchTimeout, "The second window's Settings has no Sign Out.")
-        XCTAssertTrue(element(JourneyID.kitchenRoot, in: launchWindow).exists, "Opening Settings in the second window moved the first off its kitchen.")
+        waitFor(element(JourneyID.settingsSignOut, in: frontWindow), timeout: Self.launchTimeout, "The front window's Settings has no Sign Out.")
+        waitForWindows(1, showing: JourneyID.kitchenRoot, timeout: Self.interactionTimeout, "Opening Settings in the front window moved the other off its kitchen.")
     }
 
-    /// Signs out from the second window's Settings. That also opens the web's sign-out page in the browser.
-    func signOutInSecondWindow() {
-        click(element(JourneyID.settingsSignOut, in: secondWindow), "Sign Out")
+    /// Signs out from the front window's Settings. That also opens the web's sign-out page in the browser.
+    func signOutInFrontWindow() {
+        click(element(JourneyID.settingsSignOut, in: frontWindow), "Sign Out")
         let confirm = app.buttons.matching(NSPredicate(
             format: "(label == %@ OR title == %@) AND identifier != %@",
             JourneyCopy.signOutConfirm, JourneyCopy.signOutConfirm, JourneyID.settingsSignOut
         )).firstMatch
         click(confirm, "The confirmation's Sign Out")
-        XCTAssertTrue(
-            element(JourneyID.settingsSignOut, in: secondWindow).waitForNonExistence(timeout: Self.networkTimeout),
-            "The second window still offers Sign Out after signing out.\n\(app.debugDescription)"
-        )
+        waitForWindows(0, showing: JourneyID.settingsSignOut, timeout: Self.networkTimeout, "Settings still offers Sign Out after signing out.")
     }
 
     func attachScreenshot(named name: String, to test: XCTestCase) {

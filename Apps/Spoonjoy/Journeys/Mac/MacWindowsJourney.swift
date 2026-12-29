@@ -11,19 +11,24 @@ final class MacWindowsJourney: JourneyTestCase {
         journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
 
         journey.openSecondWindow()
-        journey.openSettingsInSecondWindow()
+        journey.openSettingsInFrontWindow()
         journey.attachScreenshot(named: "mac-windows-1-both-signed-in", to: self)
-        journey.signOutInSecondWindow()
+        journey.signOutInFrontWindow()
 
         // The browser is in front with the web's sign-out page and Spoonjoy is not brought back, because coming back
         // syncs every window: a window that only noticed then would pass too.
-        journey.waitFor(
-            journey.element(JourneyID.passwordSignIn, in: journey.launchWindow),
+        journey.waitForWindows(
+            0,
+            showing: JourneyID.kitchenRoot,
             timeout: JourneyApp.interactionTimeout,
-            "Signing out in the second window did not bring the first to the sign-in screen."
+            "Signing out in one window left the other on the signed-out account's kitchen."
+        )
+        journey.waitFor(
+            journey.element(JourneyID.passwordSignIn),
+            timeout: JourneyApp.interactionTimeout,
+            "Signing out in one window did not bring the other to the sign-in screen."
         )
         journey.app.activate()
-        XCTAssertFalse(journey.element(JourneyID.kitchenRoot).exists, "A window still shows the signed-out account's kitchen.")
         journey.attachScreenshot(named: "mac-windows-2-both-signed-out", to: self)
 
         verifyAfterRelaunch(journey) {
@@ -39,19 +44,12 @@ final class MacWindowsJourney: JourneyTestCase {
         journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
 
         journey.openSecondWindow()
-        journey.click(journey.secondWindow.staticTexts[JourneyMacCopy.shoppingList].firstMatch, "Shopping in the second window's sidebar")
-        XCTAssertTrue(
-            journey.element(JourneyID.kitchenRoot, in: journey.secondWindow).waitForNonExistence(timeout: JourneyApp.interactionTimeout),
-            "The second window did not leave its kitchen for Shopping."
-        )
+        journey.click(journey.frontWindow.staticTexts[JourneyMacCopy.shoppingList].firstMatch, "Shopping in the front window's sidebar")
+        journey.waitForWindows(1, showing: JourneyID.kitchenRoot, timeout: JourneyApp.interactionTimeout, "The front window did not leave its kitchen for Shopping.")
         journey.app.typeKey("`", modifierFlags: .command)
         journey.app.typeKey("n", modifierFlags: [.command, .shift])
-        journey.waitFor(journey.thirdWindow, timeout: JourneyApp.launchTimeout, "New Window opened no third window.")
-        journey.waitFor(
-            journey.element(JourneyID.kitchenRoot, in: journey.thirdWindow),
-            timeout: JourneyApp.interactionTimeout,
-            "The third window did not open on the first window's kitchen."
-        )
+        journey.waitForWindows(3, timeout: JourneyApp.launchTimeout, "New Window opened no third window.")
+        journey.waitForWindows(2, showing: JourneyID.kitchenRoot, timeout: JourneyApp.interactionTimeout, "The third window did not open on the kitchen of the window in front.")
         journey.attachScreenshot(named: "mac-windows-3-front-page", to: self)
 
         verifyAfterRelaunch(journey) {
