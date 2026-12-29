@@ -50,6 +50,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private var organizers: [Organizer] = []
     private var organized: [String: [String]] = [:]
     private var households: SpoonjoyFakeHouseholds
+    private var duringNextHouseholdChange: (@MainActor @Sendable () -> Void)?
     /// A name the server turns down, as it does an objectionable one.
     public static let refusedOrganizerName = "refused"
     public private(set) var requests: [Request] = []
@@ -142,6 +143,11 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         households.loseNextAnswer()
     }
 
+    /// What the cook does while the next household change waits for its answer.
+    public func duringNextHouseholdChange(_ act: @escaping @MainActor @Sendable () -> Void) {
+        duringNextHouseholdChange = act
+    }
+
     private var kitchenOrganizers: KitchenOrganizers {
         KitchenOrganizers(
             version: "v\(organizers.map { "\($0.id)\($0.slug)" }.joined())\(organized.keys.sorted().map { "\($0)\(recipeOrganizerVersion($0))" }.joined())",
@@ -204,7 +210,15 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     }
 
     public nonisolated func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await answer(request)
+        if request.httpMethod != "GET", request.url?.path.hasPrefix("/api/v1/households") == true, let act = await takeHouseholdInterlude() {
+            await act()
+        }
+        return try await answer(request)
+    }
+
+    private func takeHouseholdInterlude() -> (@MainActor @Sendable () -> Void)? {
+        defer { duringNextHouseholdChange = nil }
+        return duringNextHouseholdChange
     }
 
     private func answer(_ urlRequest: URLRequest) throws -> (Data, URLResponse) {
