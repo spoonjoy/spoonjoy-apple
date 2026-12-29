@@ -3252,7 +3252,7 @@ struct ShoppingMutationCoordinatorTests {
         let server = ShoppingTestServer(list: start)
         var visible = start
         var sends = 0
-        var saved: [String] = []
+        var saved: [NativeQueuedMutation] = []
         var feedback: ShoppingMutationFeedback?
         func make(_ plan: ShoppingSurfaceMutationPlan?) throws {
             let action = try #require(plan?.action)
@@ -3262,7 +3262,7 @@ struct ShoppingMutationCoordinatorTests {
             list.receiptItems.map { $0.name + ($0.isEffectivelyChecked ? "*" : "") }.sorted()
         }
         let coordinator = ShoppingMutationCoordinator(
-            persistAlreadyAppliedBatch: { saved += $0.map(\.clientMutationID) },
+            persistAlreadyAppliedBatch: { saved += $0 },
             executeRemote: { request in
                 sends += 1
                 if sends == 1 { throw Self.cancelled }
@@ -3284,22 +3284,24 @@ struct ShoppingMutationCoordinatorTests {
         }
         server.plans.append(first)
         #expect(try await coordinator.submit(first) == (lost.isSavedAtOnce ? .queuedForSync : .recovering))
-        #expect(saved == (lost.isSavedAtOnce ? ["cm_lost"] : []))
+        #expect(saved.map(\.clientMutationID) == (lost.isSavedAtOnce ? ["cm_lost"] : []))
 
+        // The screen knows what is in the queue by now, as the app shows it there.
+        let screen = viewModel(visible, queued: saved)
         let later = switch lost {
-        case .clearAll: try addMint(to: visible, id: "cm_later")
-        case .clearCompleted: try viewModel(visible).plan(.setItemChecked(itemID: "item_spaghetti", checked: true, clientMutationID: "cm_later"))
-        case .tick: try viewModel(visible).plan(.setItemChecked(itemID: "item_lemons", checked: false, clientMutationID: "cm_later"))
-        case .recipe: try viewModel(visible).plan(.clearAll(clientMutationID: "cm_later", confirmation: .confirmed))
+        case .clearAll: try screen.plan(.addItem(name: "mint", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_later"))
+        case .clearCompleted: try screen.plan(.setItemChecked(itemID: "item_spaghetti", checked: true, clientMutationID: "cm_later"))
+        case .tick: try screen.plan(.setItemChecked(itemID: "item_lemons", checked: false, clientMutationID: "cm_later"))
+        case .recipe: try screen.plan(.clearAll(clientMutationID: "cm_later", confirmation: .confirmed))
         }
         server.plans.append(later)
         _ = try await coordinator.submit(later)
         _ = try await coordinator.retryCurrentRecovery()
-        for id in saved {
-            try make(server.plans.first { $0.savedForLater?.clientMutationID == id })
+        for change in saved {
+            try make(server.plans.first { $0.savedForLater?.clientMutationID == change.clientMutationID })
         }
 
-        #expect(saved == ["cm_lost", "cm_later"])
+        #expect(saved.map(\.clientMutationID) == ["cm_lost", "cm_later"])
         #expect(sends == 1)
         #expect(shown(server.list) == lost.bothMade)
         #expect(shown(visible) == lost.bothMade)
@@ -4093,10 +4095,10 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
-    private func viewModel(_ shoppingList: ShoppingListState, connectivity: ShoppingSurfaceConnectivity = .online) -> ShoppingSurfaceViewModel {
+    private func viewModel(_ shoppingList: ShoppingListState, queued: [NativeQueuedMutation] = [], connectivity: ShoppingSurfaceConnectivity = .online) -> ShoppingSurfaceViewModel {
         ShoppingSurfaceViewModel(
             shoppingList: shoppingList,
-            queuedMutations: [],
+            queuedMutations: queued,
             conflicts: [],
             connectivity: connectivity,
             now: { "2026-08-21T20:00:00.000Z" }
