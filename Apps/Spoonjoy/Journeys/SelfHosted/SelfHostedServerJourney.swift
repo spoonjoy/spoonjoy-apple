@@ -14,6 +14,7 @@ final class SelfHostedServerJourney: JourneyTestCase {
         let server = try SpoonjoyServerAddress.parse(address)
         let original = "Self-hosted \(token) Lentil Soup"
         let renamed = "Self-hosted \(token) Lentil Soup, Smoky"
+        let afterRelaunch = "Self-hosted \(token) Lentil Soup, Smoked"
         let kitchen = try await JourneyQAClient.signIn(account, on: server.baseURL)
         let recipeID = try await kitchen.createRecipe(
             title: original,
@@ -94,15 +95,20 @@ final class SelfHostedServerJourney: JourneyTestCase {
         XCTAssertEqual(saved, renamed, "\(server.displayName) does not hold the title saved in the app.")
         journey.attachScreenshot(named: "self-hosted-recipe-renamed", to: self)
 
-        // After a relaunch the app is still on the self-hosted server, signed in, and lists the renamed recipe.
+        // The last recipe reopens after a relaunch; another edit proves the session still works on this server.
         verifyAfterRelaunch(journey) {
             XCTAssertTrue(
-                journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
-                "After a relaunch the app is not signed in on \(server.displayName). Screen: \(journey.screen)"
+                journey.element(JourneyID.recipeDetailTitle, labelContaining: renamed).waitForExistence(timeout: JourneyApp.networkTimeout),
+                "After a relaunch the renamed recipe did not reopen. Screen: \(journey.screen)"
             )
-            journey.openTab(JourneyCopy.recipesTab)
-            journey.openRecipe(titled: renamed, from: JourneyID.recipesRow)
+            journey.tap(JourneyID.recipeDetailActions)
+            journey.tap(JourneyID.recipeDetailEdit)
+            journey.assertFieldValue(JourneyID.editorTitle, equals: renamed)
+            journey.replaceText(in: JourneyID.editorTitle, with: afterRelaunch)
+            journey.saveOpenRecipeEditor()
             journey.attachScreenshot(named: "self-hosted-after-relaunch", to: self)
         }
+        let savedAfterRelaunch = try await kitchen.recipeTitle(recipeID, waitingFor: afterRelaunch)
+        XCTAssertEqual(savedAfterRelaunch, afterRelaunch, "The edit after relaunch did not reach \(server.displayName).")
     }
 }
