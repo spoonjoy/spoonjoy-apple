@@ -56,6 +56,7 @@ struct NativeScenarioTests {
     private let expectedDeepLinkRoutes = [
         "https://spoonjoy.app/",
         "https://spoonjoy.app/recipes",
+        "https://spoonjoy.app/my-recipes",
         "https://spoonjoy.app/saved-recipes",
         "https://spoonjoy.app/recipes/{id}",
         "https://spoonjoy.app/recipes/{id}/edit",
@@ -1093,16 +1094,16 @@ struct NativeScenarioTests {
             let script = repoURL.appendingPathComponent("scripts/validate-aasa.rb")
 
             try """
-            {"applinks":{"apps":[],"details":[{"appIDs":["743GT2AJ24.app.spoonjoy","743GT2AJ24.app.spoonjoy.mac"],"components":[{"/":"/"},{"/":"/recipes"},{"/":"/saved-recipes"},{"/":"/recipes/*"},{"/":"/cookbooks"},{"/":"/cookbooks/*"},{"/":"/chefs"},{"/":"/users/*"},{"/":"/plan"},{"/":"/shopping-list"},{"/":"/search"},{"/":"/search","?":{"*":"*"}},{"/":"/recipes/new"},{"/":"/account/settings"}]}]}}
+            {"applinks":{"apps":[],"details":[{"appIDs":["743GT2AJ24.app.spoonjoy","743GT2AJ24.app.spoonjoy.mac"],"components":[{"/":"/"},{"/":"/recipes"},{"/":"/my-recipes"},{"/":"/saved-recipes"},{"/":"/recipes/*"},{"/":"/cookbooks"},{"/":"/cookbooks/*"},{"/":"/chefs"},{"/":"/users/*"},{"/":"/plan"},{"/":"/shopping-list"},{"/":"/search"},{"/":"/search","?":{"*":"*"}},{"/":"/recipes/new"},{"/":"/account/settings"}]}]}}
             """.write(to: completeFixture, atomically: true, encoding: .utf8)
             try """
-            {"applinks":{"apps":[],"details":[{"appIDs":["743GT2AJ24.app.spoonjoy","743GT2AJ24.app.spoonjoy.mac"],"components":[{"/":"/"},{"/":"/recipes"},{"/":"/saved-recipes"},{"/":"/recipes/*"},{"/":"/cookbooks"},{"/":"/cookbooks/*"},{"/":"/chefs"},{"/":"/users/*"},{"/":"/plan"},{"/":"/shopping-list"},{"/":"/search"},{"/":"/search","?":{"*":"*"}},{"/":"/recipes/new"}]}]}}
+            {"applinks":{"apps":[],"details":[{"appIDs":["743GT2AJ24.app.spoonjoy","743GT2AJ24.app.spoonjoy.mac"],"components":[{"/":"/"},{"/":"/recipes"},{"/":"/my-recipes"},{"/":"/saved-recipes"},{"/":"/recipes/*"},{"/":"/cookbooks"},{"/":"/cookbooks/*"},{"/":"/chefs"},{"/":"/users/*"},{"/":"/plan"},{"/":"/shopping-list"},{"/":"/search"},{"/":"/search","?":{"*":"*"}},{"/":"/recipes/new"}]}]}}
             """.write(to: missingComponentFixture, atomically: true, encoding: .utf8)
             try """
-            {"applinks":{"apps":[],"details":[{"appIDs":["TEAMID.app.spoonjoy","TEAMID.app.spoonjoy.mac"],"components":[{"/":"/"},{"/":"/recipes"},{"/":"/saved-recipes"},{"/":"/recipes/*"},{"/":"/cookbooks"},{"/":"/cookbooks/*"},{"/":"/chefs"},{"/":"/users/*"},{"/":"/plan"},{"/":"/shopping-list"},{"/":"/search"},{"/":"/search","?":{"*":"*"}},{"/":"/recipes/new"},{"/":"/account/settings"}]}]}}
+            {"applinks":{"apps":[],"details":[{"appIDs":["TEAMID.app.spoonjoy","TEAMID.app.spoonjoy.mac"],"components":[{"/":"/"},{"/":"/recipes"},{"/":"/my-recipes"},{"/":"/saved-recipes"},{"/":"/recipes/*"},{"/":"/cookbooks"},{"/":"/cookbooks/*"},{"/":"/chefs"},{"/":"/users/*"},{"/":"/plan"},{"/":"/shopping-list"},{"/":"/search"},{"/":"/search","?":{"*":"*"}},{"/":"/recipes/new"},{"/":"/account/settings"}]}]}}
             """.write(to: placeholderAppIDFixture, atomically: true, encoding: .utf8)
             try """
-            {"applinks":{"apps":[],"details":[{"appIDs":["A123456789.app.spoonjoy","A123456789.app.spoonjoy.mac","B123456789.app.spoonjoy","B123456789.app.spoonjoy.mac"],"components":[{"/":"/"},{"/":"/recipes"},{"/":"/saved-recipes"},{"/":"/recipes/*"},{"/":"/cookbooks"},{"/":"/cookbooks/*"},{"/":"/chefs"},{"/":"/users/*"},{"/":"/plan"},{"/":"/shopping-list"},{"/":"/search"},{"/":"/search","?":{"*":"*"}},{"/":"/recipes/new"},{"/":"/account/settings"}]}]}}
+            {"applinks":{"apps":[],"details":[{"appIDs":["A123456789.app.spoonjoy","A123456789.app.spoonjoy.mac","B123456789.app.spoonjoy","B123456789.app.spoonjoy.mac"],"components":[{"/":"/"},{"/":"/recipes"},{"/":"/my-recipes"},{"/":"/saved-recipes"},{"/":"/recipes/*"},{"/":"/cookbooks"},{"/":"/cookbooks/*"},{"/":"/chefs"},{"/":"/users/*"},{"/":"/plan"},{"/":"/shopping-list"},{"/":"/search"},{"/":"/search","?":{"*":"*"}},{"/":"/recipes/new"},{"/":"/account/settings"}]}]}}
             """.write(to: ambiguousTeamFixture, atomically: true, encoding: .utf8)
 
             let valid = try runProcess(
