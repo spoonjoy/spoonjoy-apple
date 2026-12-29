@@ -18,7 +18,12 @@ struct KitchenView: View {
     let importRecipe: () -> Void
     let seeAllRecipes: () -> Void
     let seeAllCookbooks: () -> Void
+    /// Who the cook cooks with; nil until it is known.
+    let households: Households?
+    let householdActions: HouseholdActions
+    let openHousehold: (String) -> Void
 
+    @State private var householdReading = HouseholdReading.answered
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     /// What the chef is part-way through on every device; absent in previews and fixtures.
@@ -40,6 +45,12 @@ struct KitchenView: View {
             .task {
                 await cookingNow?.refresh()
             }
+            .task(id: households == nil) {
+                // Each sync reads them too, but doesn't say when it couldn't.
+                if households == nil {
+                    await readHouseholds()
+                }
+            }
             .task {
                 await ScreenshotAccessibilityProofWriter.writeIfNeeded(
                     route: "kitchen",
@@ -53,6 +64,12 @@ struct KitchenView: View {
     private var content: some View {
         KitchenTablePage(maxContentWidth: pageMaxContentWidth, bottomReserve: pageBottomReserve) {
             KitchenMasthead(kitchen: kitchen, chef: chef)
+            CookTogetherSection(
+                shown: CookTogether(households: households, reading: householdReading),
+                actions: householdActions,
+                retry: readHouseholds,
+                open: openHousehold
+            )
             if recipes.isEmpty && cookbooks.isEmpty {
                 KitchenEmptyHero(createRecipe: createRecipe, importRecipe: importRecipe)
             } else {
@@ -71,6 +88,15 @@ struct KitchenView: View {
         // The page's own "My Kitchen" is the title; the bar keeps only its buttons.
         .toolbar(removing: .title)
 #endif
+    }
+
+    private func readHouseholds() async {
+        do {
+            try await householdActions.refresh()
+            householdReading.record(nil, isCancelled: Task.isCancelled)
+        } catch {
+            householdReading.record(error, isCancelled: Task.isCancelled)
+        }
     }
 
     @ViewBuilder private var kitchenSections: some View {
