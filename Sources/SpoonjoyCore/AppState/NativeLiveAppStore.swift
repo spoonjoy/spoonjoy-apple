@@ -2005,8 +2005,9 @@ public final class NativeLiveAppStore: ObservableObject {
     private var queueVersion = 0
     /// Counts requests that joined a sync already running.
     private var joinedSyncRequests = 0
-    /// True when the latest sync pass read that nobody was signed in.
-    private var foundNobodySignedIn = false
+    /// The stored sign-in the latest sync pass couldn't sync for: nobody was signed in, their session had run out, or it
+    /// was no longer theirs. Nil when the pass had one it could use.
+    private var unusableSignIn: NativeAuthSessionState?
     /// Goes up on every sign-out. Each sync pass runs under the generation it started with, and a pass that
     /// started before a sign-out cannot put anything on screen, so the old account's kitchen never comes back.
     private var authGeneration = 0
@@ -2073,16 +2074,17 @@ public final class NativeLiveAppStore: ObservableObject {
             var versionAtStart: Int
             repeat {
                 versionAtStart = queueVersion
-                foundNobodySignedIn = false
+                unusableSignIn = nil
                 await Self.$syncPassAuthGeneration.withValue(authGeneration) {
                     await performSync(trigger: trigger)
                 }
                 // Someone who signed in while this ran joined this sync, so it goes once more for them. They can also
                 // sign in during this read, after it had its answer, so it reads again if anyone joined meanwhile.
                 var joinedAtRead = joinedSyncRequests
-                while foundNobodySignedIn {
+                while let unusable = unusableSignIn {
                     // A read that fails goes again too: the next pass shows what went wrong.
-                    if (try? await dependencies.authSessionRepository.restoreState()) != .signedOut {
+                    guard let stored = try? await dependencies.authSessionRepository.restoreState(),
+                          stored.session?.refreshToken == unusable.session?.refreshToken else {
                         queueVersion += 1
                         break
                     }
@@ -2210,7 +2212,7 @@ public final class NativeLiveAppStore: ObservableObject {
             let authState = try await authorizedAuthState(from: restoredAuthState)
             guard case .authenticated(let session) = authState else {
                 apply(.signedOut(await signedOutContent()))
-                foundNobodySignedIn = restoredAuthState == .signedOut
+                unusableSignIn = restoredAuthState
                 return
             }
 
@@ -2242,10 +2244,14 @@ public final class NativeLiveAppStore: ObservableObject {
                 ?? currentContentState.copy(authSessionState: restoredForRecovery)
             apply(.offlineStale(offlineContent.copy(offlineIndicatorState: OfflineIndicatorState(display: .offline, dismissal: nil))))
         } catch TokenRefreshError.sessionExpired {
+            unusableSignIn = restoredForRecovery
             await applySessionExpired(restoredAuthState: restoredForRecovery)
         } catch TokenRefreshError.sessionRevoked {
             await applySessionRevoked(restoredAuthState: restoredForRecovery)
         } catch {
+            if error as? TokenRefreshError == .missingSession {
+                unusableSignIn = restoredForRecovery
+            }
             NativeLiveAppStoreTelemetry.bootstrapFailed(
                 stage: "launch",
                 error: error,
