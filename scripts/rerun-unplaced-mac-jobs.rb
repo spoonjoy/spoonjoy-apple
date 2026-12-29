@@ -132,6 +132,13 @@ module RerunUnplacedMacJobs
   REQUEUE_MARKER = "<!-- rerun-unplaced-mac-jobs:requeued -->"
   QUEUE_BRANCH = %r{\Agh-readonly-queue/[^/]+/pr-(\d+)-}
 
+  # Leaves out each phone that Ouro Feel's own second go passed on a fresh runner. Running it again would take a Mac for
+  # nothing, and in a TestFlight run upload the same build twice (#836).
+  def without_recovered(jobs)
+    passed = jobs.select { |job| job["conclusion"] == "success" }.map { |job| job["name"] }
+    jobs.reject { |job| job["conclusion"] != "success" && passed.include?(job["name"].sub(/( at \S+)?\z/, ', on a fresh runner\1')) }
+  end
+
   # A check waits on a pull request's run and a merge-queue entry's, and TestFlight on a push to main.
   # Native starts main's TestFlight run, and that one a build's Feel run, so their own event is workflow_run.
   def waited_on?(event, branch)
@@ -144,7 +151,7 @@ module RerunUnplacedMacJobs
     return [:none, "#{event} runs of #{branch} are not rerun: nothing waits on them"] unless waited_on?(event, branch)
 
     # Saving a build's pages (feel-each-build.yml) checks nothing, so its failure is no reason to leave the phones out.
-    failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) && !job["name"].match?(%r{\APages(?: /|\z)}) }
+    failed = without_recovered(jobs).select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) && !job["name"].match?(%r{\APages(?: /|\z)}) }
     failed.reject! { |job| stopped_as_leftover?(job) } if event == "merge_group"
     unplaced, rest = failed.partition { |job| unplaced?(job) }
     died, other = rest.partition { |job| machine_died?(job) && !step_failed?(job) && !PUBLISHERS.include?(job["name"]) }
@@ -170,9 +177,14 @@ module RerunUnplacedMacJobs
   # placed it on all five attempts of #553. Rerunning Mac runner picks again, and App bundle, which needs it, follows, but
   # no other job does: when another job failed too, the whole run is rerun.
   def rerun_elsewhere(repo, run_id, jobs)
-    failed = jobs.reject { |job| %w[success skipped].include?(job["conclusion"]) }.map { |job| job["name"] }
+    left = without_recovered(jobs)
+    unfinished = left.reject { |job| %w[success skipped].include?(job["conclusion"]) }
+    failed = unfinished.map { |job| job["name"] }
     pick = jobs.find { |job| job["name"] == "Mac runner" }
-    how = if !pick || !failed.include?("App bundle") then [run_id.to_s, "--failed"]
+    # --failed would run a recovered phone again, and what follows it. So one job at a time: this script looks again when that attempt ends.
+    sent = jobs.any? { |job| job["name"] == PUBLISHERS.first && job["conclusion"] == "success" }
+    how = if left.size < jobs.size && (sent || failed.size == 1) then ["--job", unfinished.first["id"].to_s]
+          elsif !pick || !failed.include?("App bundle") then [run_id.to_s, "--failed"]
           elsif failed == ["App bundle"] then ["--job", pick["id"].to_s]
           else [run_id.to_s]
           end
