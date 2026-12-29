@@ -748,12 +748,13 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     refute job.dig("concurrency", "cancel-in-progress")
     wait = wf["jobs"].fetch("queue-wait")
     refute wait.key?("concurrency"), "the queue's second entry must not end the first one's wait"
-    first, sweep, second, sweep_again = wait["steps"].map { |step| step["run"] }
-    first, second = [first, second].map { |run| run[/\Asleep (\d+)\z/, 1].to_i }
+    first = wait["steps"].first["run"][/\Asleep (\d+)\z/, 1].to_i
     assert_operator first, :>, RerunUnplacedMacJobs::QUEUE_STUCK_MINUTES * 60
-    assert_operator first + second, :>, RerunUnplacedMacJobs::QUEUE_WORKING_MINUTES * 60, "a run left at work is looked at again"
-    assert_operator wait["timeout-minutes"] * 60, :>, first + second
-    assert_equal [true, true], [sweep, sweep_again].map { |run| run.include?("gh workflow run rerun-unplaced-mac-jobs.yml") }
+    assert_includes wait["steps"].last["run"], "gh workflow run rerun-unplaced-mac-jobs.yml"
+    gaps = wait["steps"].last["run"][/for wait in ([\d ]+);/, 1].split.map(&:to_i)
+    assert_operator gaps.max, :<=, 600, "a run's last job at work can finish between two sweeps and leave it stuck"
+    assert_operator first + gaps.sum, :>, RerunUnplacedMacJobs::QUEUE_WORKING_MINUTES * 60, "a run left at work is looked at again"
+    assert_operator wait["timeout-minutes"] * 60, :>, first + gaps.sum
     assert_equal "${{ vars.SPOONJOY_LOCAL_MAC }}", job["steps"].last.dig("env", "SPOONJOY_LOCAL_MAC"), "without it no Mac ever reads as idle"
     assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
     assert_equal true, job["steps"].find { |step| step["id"] == "app-token" }["continue-on-error"], "the sweep does the rest without it"

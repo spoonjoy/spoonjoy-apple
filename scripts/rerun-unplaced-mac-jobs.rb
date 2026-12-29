@@ -20,7 +20,8 @@
 # HOSTED_MAC_CAP hosted macOS jobs run, is cancelled and its failed jobs rerun. The optional checks on main wait hours
 # for their lane, and GitHub counts that wait in started_at, so they can't be told from stuck ones and are never
 # restarted: no merge waits on them. A stuck merge-queue run is left alone too, because cancelling it would drop its
-# pull request from the queue, unless Ari's Mac is idle and the job still has no hosted one QUEUE_STUCK_MINUTES into the run, or
+# pull request from the queue, unless Ari's Mac is idle and the job still has no hosted one QUEUE_STUCK_MINUTES into the run
+# (QUEUE_WORKING_MINUTES while a hosted Mac works on another of its required jobs), or
 # the job waits for Ari's Mac itself (pick-mac-runner.rb). When that Mac goes offline
 # GitHub keeps the job for it, up to a day, and never offers it to another. So a build that has waited there over
 # LOCAL_STUCK_MINUTES, with that Mac at work on nothing of ours meanwhile, is stopped in the Native run of a pull
@@ -364,7 +365,7 @@ module RerunUnplacedMacJobs
       next puts("run #{run['id']}: not stopped: main has a newer commit") if run["event"] == "push" && !newest?(repo, run)
       if action == :restart
         latest = gh_jobs(repo, run["id"])
-        limit = STUCK_MINUTES if moves && !queue_run_overdue?(latest, run["run_started_at"])
+        next puts("run #{run['id']}: not stopped: a hosted Mac works on another of its jobs now") if moves && !queue_run_overdue?(latest, run["run_started_at"])
         next puts("run #{run['id']}: not stopped: its job has a Mac now") if stuck_jobs(latest, hosted_limit: limit).empty?
       end
 
