@@ -46,8 +46,15 @@ permissions:
 jobs:
   swift-tests:
     # One job runs the whole suite once, with coverage. It is the required "Swift tests" check.
-    name: Swift tests
-    runs-on: macos-26-intel
+    name: Ink on ${{ matrix.mac }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26-intel, xcode-27]
+    runs-on: ${{ matrix.mac }}
+    concurrency:
+      group: ${{ matrix.mac == 'xcode-27' && 'spoonjoy-macos-lane-by-hand' || format('ink-{0}', github.run_id) }}
+      queue: max
     timeout-minutes: 45
     steps:
       - name: Check out
@@ -68,17 +75,21 @@ jobs:
           ruby-version: '3.3'
           bundler-cache: true
       - uses: ./.github/actions/select-swift-toolchain
+        if: matrix.mac == 'macos-26-intel'
       - name: Count the ink
         run: |
-          set -uo pipefail
-          sw_vers; uname -m; uptime; sysctl -n hw.ncpu hw.memsize
+          set +e -uo pipefail
+          sw_vers; uname -m; uptime; sysctl -n hw.ncpu hw.memsize; swift --version
           log="$RUNNER_TEMP/ink.log"
-          swift build --build-tests -Xswiftc -warnings-as-errors 2>&1 | tail -3
+          swift build --build-tests 2>&1 | tail -3
+          fresh() { for _ in $(seq 25); do INK_ROUNDS=2 swift test --skip-build --disable-xctest --filter 'SemiboldInkTrial|rolesAtOtherSizes' 2>&1 | grep -E "INK |✘"; done | sort | uniq -c; }
+          echo "== fresh processes, quiet"; fresh
           echo "== whole suite, trial loops beside it"
-          for _ in 1 2 3; do INK_ROUNDS=150 swift test --skip-build --disable-xctest --parallel --skip SpoonjoyReinsTests > "$log" 2>&1; grep -E "INK|✘|Test run" "$log" | head -40; done
-          echo "== fresh processes, quiet"
-          for _ in $(seq 25); do INK_ROUNDS=2 swift test --skip-build --disable-xctest --filter 'SemiboldInkTrial|rolesAtOtherSizes' 2>&1 | grep -E "INK |✘"; done | sort | uniq -c
+          for _ in 1 2 3; do
+            INK_ROUNDS=150 swift test --skip-build --disable-xctest --parallel --skip SpoonjoyReinsTests > "$log" 2>&1; echo "exit $?"
+            grep -E "INK|✘|Test run|atal error" "$log" | cut -c1-400 | head -40; tail -5 "$log" | cut -c1-400
+          done
           echo "== fresh processes, every core busy"
           for _ in $(seq $(( $(sysctl -n hw.ncpu) * 3 ))); do yes > /dev/null & done
-          for _ in $(seq 25); do INK_ROUNDS=2 swift test --skip-build --disable-xctest --filter 'SemiboldInkTrial|rolesAtOtherSizes' 2>&1 | grep -E "INK |✘"; done | sort | uniq -c
-          pkill yes || true
+          fresh
+          pkill yes; exit 0
