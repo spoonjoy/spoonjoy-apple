@@ -2879,8 +2879,12 @@ public final class NativeLiveAppStore: ObservableObject {
                 keepRecipeLayout(recipeLayoutRecord.answered(answer, to: sent))
                 hasAnswer = true
             } else {
+                // If the cook has changed the same choice again since, that one is still to be answered.
+                let stands = sent.contains { recipeLayoutRecord.changes[$0.key] == $0.value }
                 keepRecipeLayout(recipeLayoutRecord.refused(sent))
-                recipeLayoutRefusal = refusal
+                if stands {
+                    recipeLayoutRefusal = refusal
+                }
             }
         }
     }
