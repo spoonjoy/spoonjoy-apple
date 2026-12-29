@@ -55,6 +55,30 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal :rerun, decide(event: "workflow_run", branch: "main", jobs: [phone, job("Pages", "cancelled", runner: "", messages: [])]).first
   end
 
+  def test_a_phone_that_passed_on_a_fresh_runner_is_not_run_again
+    phone = job("Ouro Feel / Spoonjoy on iPhone Duo at abc", "cancelled", runner: "", messages: [UNPLACED])
+    again = ->(conclusion, **more) { job("Ouro Feel / Spoonjoy on iPhone Duo, on a fresh runner at abc", conclusion, **more) }
+    mac = job("Upload Mac App Store build", "cancelled", runner: "", messages: [UNPLACED]).merge("id" => 6)
+    main = { event: "workflow_run", branch: "main" }
+    assert_equal :none, decide(**main, jobs: [phone, again.("success")]).first
+    assert_equal :rerun, decide(**main, jobs: [phone, again.("cancelled", runner: "", messages: [UNPLACED])]).first
+    assert_equal :none, decide(**main, jobs: [phone, again.("failure", runner: "GitHub Actions 1")]).first
+
+    # --failed would run the phone again, and the iPhone upload after it.
+    action, reason = decide(**main, jobs: [phone, again.("success"), mac])
+    assert_equal :rerun, action
+    refute_includes reason, "iPhone Duo"
+    smoke = job("Launch smoke", "cancelled", runner: "", messages: [UNPLACED]).merge("id" => 7)
+    sent = job("Publish internal TestFlight", "success", runner: "GitHub Actions 1")
+    [[[mac], %w[--job 6]], [[mac, smoke, sent], %w[--job 6]], [[mac, smoke], %w[9 --failed]]].each do |others, how|
+      calls = []
+      RerunUnplacedMacJobs.stub(:gh, ->(*args, **) { calls << args }) do
+        RerunUnplacedMacJobs.rerun_elsewhere("o/r", 9, [phone, again.("success"), *others])
+      end
+      assert_equal [["run", "rerun", *how, "--repo", "o/r"]], calls
+    end
+  end
+
   def test_leaves_a_job_cancelled_for_another_reason_alone
     assert_equal :none, decide(jobs: [job("Swift tests", "cancelled", runner: "", messages: [])]).first
     assert_equal :none, decide(jobs: [job("Swift tests", "cancelled", runner: "GitHub Actions 1", messages: [UNPLACED])]).first
