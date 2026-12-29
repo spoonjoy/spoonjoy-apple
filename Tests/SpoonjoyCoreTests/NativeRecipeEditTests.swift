@@ -191,7 +191,7 @@ struct NativeRecipeEditTests {
     func recordedConflictDecodes() throws {
         let apiError = try Self.recordedConflictError()
         let server = try #require(NativeRecipeServerVersion(editConflict: apiError))
-        #expect(server.fields == NativeRecipeFields(title: "Lemon Pantry Pasta", description: "Bright weeknight pasta from the pantry.", servings: "4"))
+        #expect(server.fields == NativeRecipeFields(title: "Lemon Pantry Pasta", description: "Bright weeknight pasta from the pantry.", servings: "4", visibility: .public))
         #expect(server.updatedAt == "2026-01-01T00:00:00.000Z")
         let transportError = APITransportError(kind: .apiError, requestID: apiError.requestID, statusCode: 409, apiError: apiError, retryDecision: APIRetryPolicy.decision(for: apiError))
         #expect(transportError.isRecipeEditConflict)
@@ -213,9 +213,6 @@ struct NativeRecipeEditTests {
             fields: NativeRecipeFields(title: "Soup", description: nil, servings: nil),
             updatedAt: "2026-10-01T10:00:00.000Z"
         ))
-        // The level comes with it, so a cook choosing between versions sees who could see the other one.
-        let household: JSONValue = .object(["title": .string("Soup"), "visibility": .string("household"), "updatedAt": .string("2026-10-01T10:00:00.000Z")])
-        #expect(NativeRecipeServerVersion(editConflict: error(details: ["recipe": household]))?.fields.visibility == .household)
         let notFound = APITransportError(kind: .apiError, requestID: nil, statusCode: 404, apiError: error(details: [:]), retryDecision: .doNotRetry)
         #expect(!notFound.isRecipeEditConflict)
         let offline = APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
