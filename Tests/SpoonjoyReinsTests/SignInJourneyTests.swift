@@ -11,6 +11,27 @@ import Testing
 @MainActor
 @Suite("SignInJourney", .serialized)
 struct SignInJourney {
+    @Test("a signed-in cook returns to the open recipe after a relaunch")
+    func recipeAfterRelaunch() async throws {
+        let recipeID = "recipe_relaunch"
+        let title = "Reopened soup"
+        let kitchen = SpoonjoyJourneyKitchen(recipes: [
+            .init(recipeID, title, servings: nil, steps: [.init("step_relaunch", title: "Simmer", "Simmer.")])
+        ])
+        var fixtures = SpoonjoyReinsFixtures.online(vault: try FixtureTokenVault.signedIn())
+        fixtures.restoresPages = true
+        try await headless {
+            let app = try await HeadlessApp.launch(kitchen, fixtures: fixtures)
+            try await app.journey.do("openRecipe", ["id": .string(recipeID)], until: { $0.focus == "recipe" })
+            try await app.relaunch()
+            try await app.journey.expect("recipe", describing: "the open recipe survived the relaunch") {
+                $0.state["title"] == .string(title)
+            }
+            #expect(app.shell.content.trustedAccountID == SpoonjoyFixtureKitchen.accountID)
+            #expect(!app.screen.path.contains("signIn"))
+        }
+    }
+
     @Test("testSignInOutJourney")
     func testSignInOutJourney() async throws {
         let fixtures = SpoonjoyReinsFixtures.online(vault: try FixtureTokenVault.signedIn())
