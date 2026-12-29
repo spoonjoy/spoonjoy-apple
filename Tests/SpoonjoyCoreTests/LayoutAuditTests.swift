@@ -430,6 +430,22 @@ struct LayoutAuditTests {
         #expect(report.textProblems.map(\.drawnText) == ["Saved copy...", "Worcester…", "Pasta…"])
     }
 
+    @Test("leaving out a bar's lines keeps every cut line on the page, one that reaches into the bar included")
+    func linesOutsideABar() {
+        let bar = LayoutAuditRect(x: 20, y: 700, width: 360, height: 40)
+        let lines = [
+            drawn("A cookbook…", .init(x: 40, y: 100, width: 160, height: 20)),
+            drawn("A row at the bar…", .init(x: 40, y: 670, width: 160, height: 40)),
+            drawn("A recipe being cooked…", .init(x: 60, y: 698, width: 160, height: 44))
+        ]
+        let cut = { (lines: [LayoutAuditDrawnText]) in
+            LayoutAudit.audit([], drawnText: lines, screen: screen).textProblems.map(\.drawnText)
+        }
+
+        #expect(cut(lines.outside(bar)) == ["A cookbook…", "A row at the bar…"])
+        #expect(cut(lines.outside(nil)) == ["A cookbook…", "A row at the bar…", "A recipe being cooked…"])
+    }
+
     @Test("an ellipsis that is an icon, or that the label itself ends with, is not truncation")
     func intendedEllipsesAreNotTruncation() {
         let report = LayoutAudit.audit(

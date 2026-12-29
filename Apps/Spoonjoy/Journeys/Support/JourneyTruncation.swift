@@ -5,12 +5,23 @@ import XCTest
 /// cook step and kitchen are held to this at the default and the largest accessibility text size.
 @MainActor
 enum JourneyTruncation {
-    /// Fails when a line on the screen is drawn cut short with an ellipsis, read from a screenshot by the layout audit
-    /// (`LayoutAuditCollector`), naming each cut line, or when the audit can't read the screen.
+    /// Fails when a line on the page is drawn cut short with an ellipsis, read from a screenshot by the layout audit
+    /// (`LayoutAuditCollector`), naming each cut line, or when the audit can't read the page. The bar for a recipe being
+    /// cooked is left out: it belongs to the app, not the page, and shortens a long recipe name to one line on purpose.
     static func assertNone(
         _ journey: JourneyApp, on screen: String, file: StaticString = #filePath, line: UInt = #line
     ) {
-        let report = try? LayoutAuditCollector.measure(journey.app).report
+        let bar = journey.element(JourneyID.cookingNowAccessoryBar)
+        let barFrame = bar.exists ? bar.frame : nil
+        let report = (try? LayoutAuditCollector.measure(journey.app)).map { measured in
+            LayoutAudit.audit(
+                measured.elements,
+                drawnText: measured.drawnText.outside(barFrame.map {
+                    LayoutAuditRect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height)
+                }),
+                screen: measured.screen
+            )
+        }
         let cut = report?.textProblems.filter { $0.kind == .truncated } ?? []
         XCTAssertNotNil(report, "\(screen): the layout audit could not measure the screen.", file: file, line: line)
         XCTAssertGreaterThan(report?.drawnTextCount ?? 0, 0, "\(screen): the audit read no drawn text.", file: file, line: line)
