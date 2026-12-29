@@ -8,7 +8,7 @@ public actor KeychainTokenVault: TokenVault {
     }
 
     /// The app, each window and Siri make vaults of their own on the one Keychain, so an actor alone doesn't keep another
-    /// vault's change out of the middle of `replaceSession`.
+    /// vault's change out of the middle of `replaceSession` or `clearSession(withRefreshToken:)`.
     private static let sessionLock = NSLock()
 
     private let accessGroup: String?
@@ -92,6 +92,16 @@ public actor KeychainTokenVault: TokenVault {
     public func clearSession() async throws {
         try Self.sessionLock.withLock {
             try deleteData(for: .session)
+        }
+    }
+
+    public func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+        try Self.sessionLock.withLock {
+            guard try storedSession()?.refreshToken == refreshToken else {
+                return false
+            }
+            try deleteData(for: .session)
+            return true
         }
     }
 
