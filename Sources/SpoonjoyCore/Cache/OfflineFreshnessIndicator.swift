@@ -10,6 +10,8 @@ public enum OfflineIndicatorBlocker: Codable, Equatable, Hashable, Sendable {
     /// The server refused a queued edit because the sign-in expired. The edit waits in the queue until the chef
     /// signs in again.
     case signInRequired
+    /// Queued edits wait because the device has no room to save that they were sent.
+    case storageFull
 }
 
 public enum OfflineIndicatorDismissalReason: String, Codable, Equatable, Hashable, Sendable {
