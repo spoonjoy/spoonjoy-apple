@@ -994,6 +994,30 @@ struct NativeSessionExpiryStoreTests {
     }
 
     @MainActor
+    @Test("a cook and a page waiting for the first sync go with a revoked session, not to whoever signs in during the wipe")
+    func pendingLaunchRecordsGoWithTheRevokedSession() async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked], lastOpenedRoute: .kitchen)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let next = try Self.nextSignIn()
+        let vault = fixture.vault
+        await fixture.meanwhile.at(.beforeTheSessionIsCleared) { try await vault.saveSession(next) }
+        let stamp = ISO8601DateFormatter().string(from: Self.now)
+        fixture.store.recordCookProgress(CookModeProgress(recipeID: "recipe_cached", stepIDs: ["step_recipe_cached"], startedAt: stamp))
+        let cookRoute = AppRoute.recipeDetail(id: "recipe_cached", presentation: .cook)
+        fixture.store.recordingOpenedRoute(cookRoute)
+        #expect(fixture.appStateStore.loadPendingLaunchRecords().cookProgress.count == 1)
+
+        await fixture.store.bootstrap()
+
+        try await Self.expectSignedIn(next, in: fixture)
+        #expect(fixture.store.bootstrapState.contentState.cookProgress(for: "recipe_cached") == nil)
+        let saved = try Self.appSnapshot(fixture)
+        #expect(saved.cookProgress(for: "recipe_cached") == nil)
+        #expect(saved.lastOpenedRoute != cookRoute.stateIdentifier)
+        #expect(fixture.appStateStore.loadPendingLaunchRecords() == NativeLaunchPendingRecords())
+    }
+
+    @MainActor
     @Test("someone who signs in while an environment switch wipes a revoked session stays signed in and syncs", arguments: WipeMoment.allCases)
     func signInDuringAnEnvironmentSwitchWipeStays(moment: WipeMoment) async throws {
         let fixture = try await Self.fixture(outcomes: [.success])
