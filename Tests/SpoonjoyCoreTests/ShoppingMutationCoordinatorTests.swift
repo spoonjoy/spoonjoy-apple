@@ -2630,7 +2630,8 @@ struct ShoppingMutationCoordinatorTests {
         await held.resumeNext()
         if let retry { #expect(try await retry.value == .synced) }
         #expect(try await coordinator.retryCurrentRecovery() == .synced)
-        #expect(savedIDs == ["cm_lost_clear", "cm_late_add"])
+        // By its last read, Retry has had the server's answer to the clear, so the clear isn't asked for again.
+        #expect(savedIDs == (step == .lastRead ? [] : ["cm_lost_clear"]) + ["cm_late_add"])
         #expect(clears == (step == .send || step == .lastRead ? 2 : 1))
         #expect(visible.receiptItems.map(\.name) == ["mint"])
         #expect(feedback == nil)
