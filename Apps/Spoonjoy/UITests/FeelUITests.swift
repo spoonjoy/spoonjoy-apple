@@ -206,6 +206,61 @@ final class FeelUITests: XCTestCase {
         }
     }
 
+    /// The same with the keyboard up, wherever a cook types on a main screen, and the page before signing in: a Duo folded
+    /// shut keeps little room above the keys. Nothing is sent or saved. The walk above is near its time limit, so this is
+    /// a test of its own.
+    func testTypingIsClearAndWhole() {
+        XCTExpectFailure("A trial run: what it catches is read from the log", options: { let o = XCTExpectedFailure.Options(); o.isStrict = false; return o }())
+        func look(_ name: String) {
+            Thread.sleep(forTimeInterval: 1.5)
+            Self.keepScreenshot(app, named: name)
+            let feel = OuroFeel(app)
+            XCTContext.runActivity(named: name) { _ in feel.expect(feel.look()) }
+        }
+        /// Types into `field`, then looks while the keyboard is still up.
+        func look(_ name: String, typing words: String, into field: XCUIElement) {
+            guard field.waitForExistence(timeout: 30) else { return XCTFail("\(name): its field was not on screen, so it was not checked") }
+            field.tap()
+            guard app.keyboards.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("\(name): no keyboard, so it was not checked") }
+            field.typeText(words)
+            look(name)
+            XCTAssertTrue(app.keyboards.firstMatch.exists, "\(name): the keyboard left before the look")
+        }
+        func field(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+        openApp()
+        Self.open(Self.tab("Search"), in: app)
+        look("Search, typing", typing: "toast", into: app.searchFields.firstMatch)
+        app.terminate()
+
+        openApp()
+        Self.open(Self.tab("Shopping"), in: app)
+        look("Shopping List, typing", typing: "lemons", into: app.textFields["Add an item"].firstMatch)
+        app.terminate()
+
+        openApp()
+        Self.open(Self.button("kitchen.addRecipe"), in: app)
+        look("Add a recipe, typing", typing: "https://example.com/toast", into: field("addRecipe.link"))
+        app.terminate()
+
+        openApp()
+        Self.open(Self.button("kitchen.recipe.open"), in: app)
+        Self.open({ $0.descendants(matching: .any)["recipeDetail.actions"].firstMatch }, in: app)
+        Self.open({ $0.descendants(matching: .any)["recipeDetail.edit"].firstMatch }, in: app)
+        look("Recipe editor, typing", typing: " again", into: field("editor.title"))
+        app.terminate()
+
+        // Without the fixture kitchen's account, so it opens signed out.
+        app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        guard field("native password sign-in").waitForExistence(timeout: 60) else {
+            return XCTFail("the signed-out page never came up, so it was not checked")
+        }
+        look("Signed out")
+        look("Signed out, typing", typing: "chef@example.com", into: field("native sign-in email or username"))
+    }
+
     /// A recipe's ingredients are the same distance apart all the way down: a name that wraps takes the room it needs
     /// rather than eating the space around it. scripts/check-feel.sh gives the fixture recipe a step with one that wraps.
     func testARecipesIngredientsKeepOneRhythm() {
