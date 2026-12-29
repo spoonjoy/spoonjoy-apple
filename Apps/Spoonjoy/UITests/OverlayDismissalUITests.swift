@@ -54,7 +54,8 @@ final class OverlayDismissalUITests: XCTestCase {
         // Start somewhere else, so the app reopening on Chefs cannot pass the check without a choice.
         shell.showSidebar()
         shell.sidebarRow("My Recipes").tap()
-        XCTAssertTrue(app.navigationBars["My Recipes"].waitForExistence(timeout: 15), "Choosing My Recipes did not open it.")
+        // Sideways the page draws its own title and the bar's shows only once that has scrolled away.
+        XCTAssertTrue(shell.element("recipes.row").waitForExistence(timeout: 15), "Choosing My Recipes did not open it.")
         shell.showSidebar()
         shell.sidebarRow("Chefs").tap()
         XCTAssertTrue(shell.element("chefs.chef.row").waitForExistence(timeout: 15), "Choosing Chefs did not open it.")

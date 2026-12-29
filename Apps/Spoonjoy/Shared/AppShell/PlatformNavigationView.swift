@@ -70,6 +70,8 @@ struct PlatformNavigationView: View {
     @State private var pickedShoppingRecipe: Recipe?
 #if os(iOS)
     @State private var shellWindowSize: CGSize = .zero
+    /// Nil until the first layout.
+    @State private var windowIsLandscape: Bool?
     @State private var shellHingeDivision: SpreadDivision?
     /// The sidebar as it was before a page took the whole window, to put back when that page is left.
     @State private var sidebarBeforePage: NavigationSplitViewVisibility?
@@ -469,6 +471,11 @@ struct PlatformNavigationView: View {
                 splitColumnVisibility = .automatic
             }
         }
+        // The keyboard is a bottom inset, so an upright window doesn't turn landscape while it is up.
+        .onGeometryChange(for: Bool.self) { proxy in
+            let insets = proxy.safeAreaInsets
+            return proxy.size.width + insets.leading + insets.trailing > proxy.size.height + insets.top + insets.bottom
+        } action: { windowIsLandscape = $0 }
         .readingHingeDivision($shellHingeDivision)
         // Each page, not only the first: the sidebar may have been brought back beside the page this one opened from.
         .onChange(of: wholeWindowPage, initial: true) { _, page in
@@ -616,6 +623,7 @@ struct PlatformNavigationView: View {
         // Only where the bar shows the title large does the page's own heading step aside; the Kitchen's inline
         // "Kitchen" and a masthead page's quiet bar leave the heading in place.
         .environment(\.spoonjoyBarShowsPageTitle, barShowsLargeTitle(for: route))
+        .modifier(HeadingStandsInForBarTitle(isActive: headingStandsInForBarTitle(for: route)))
 #endif
     }
 
@@ -650,15 +658,15 @@ struct PlatformNavigationView: View {
     private var sidebarSqueezesPage: Bool {
         // Before the first layout reports a size, the window scene's width stands in, so a restored or linked page
         // that lands first still puts away a sidebar squeezing it.
-        let width = shellWindowSize.width > 0 ? shellWindowSize.width : Self.windowSceneWidth
+        let width = shellWindowSize.width > 0 ? shellWindowSize.width : Self.windowSceneSize.width
         return width > 0 && width < Self.sidebarBesidePageMinimumWidth
     }
 
-    @MainActor private static var windowSceneWidth: CGFloat {
+    @MainActor private static var windowSceneSize: CGSize {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }?
-            .effectiveGeometry.coordinateSpace.bounds.width ?? 0
+            .effectiveGeometry.coordinateSpace.bounds.size ?? .zero
     }
 
     /// Below this window width, a sidebar beside the page squeezes it into a narrow column, so it steps aside once
@@ -904,7 +912,25 @@ struct PlatformNavigationView: View {
     /// Whether the iPad's bar shows the page's title large, which then stands in for the page's own heading.
     private func barShowsLargeTitle(for route: AppRoute) -> Bool {
         !routeLeadsWithPhoto(route) && !routeIsCookMode(route) && !regularBarTitle(for: route).isEmpty
-            && !dynamicTypeSize.isAccessibilitySize
+            && !dynamicTypeSize.isAccessibilitySize && !headingStandsInForBarTitle(for: route)
+    }
+
+    /// On a landscape iPad these pages are capped and centred, so a large title at the bar's edge would start well to
+    /// the left of them; their own heading is the title instead. Search keeps the bar's: its field spans the window
+    /// under it.
+    private func headingStandsInForBarTitle(for route: AppRoute) -> Bool {
+        let scene = Self.windowSceneSize
+        guard UIDevice.current.userInterfaceIdiom == .pad, !dynamicTypeSize.isAccessibilitySize,
+              windowIsLandscape ?? (scene.width > scene.height)
+        else {
+            return false
+        }
+        switch route {
+        case .recipes, .savedRecipes, .everyoneRecipes, .cookbooks, .plan, .shoppingList:
+            return true
+        default:
+            return false
+        }
     }
 #endif
 

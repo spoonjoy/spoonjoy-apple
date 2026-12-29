@@ -284,10 +284,16 @@ struct KitchenTablePage<Content: View>: View {
             .frame(maxWidth: maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .coordinateSpace(.named(KitchenTablePageSpace.name))
         .ouroKeepsScroll("page")
         .background(KitchenTableTheme.page.ignoresSafeArea())
         .paperTopEdge()
     }
+}
+
+/// The visible part of a `KitchenTablePage`: its top edge is where the page goes under the navigation bar.
+private enum KitchenTablePageSpace {
+    static let name = "kitchenTablePage"
 }
 
 extension View {
@@ -337,6 +343,7 @@ private struct PaperTopEdge: ViewModifier {
 struct KitchenTableHeader<Trailing: View>: View {
     @Environment(\.spoonjoyCompactNavigation) private var usesCompactNavigation
     @Environment(\.spoonjoyBarShowsPageTitle) private var barShowsPageTitle
+    @Environment(\.spoonjoyHeadingIsUnderBar) private var headingIsUnderBar
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let eyebrow: String
@@ -404,6 +411,11 @@ struct KitchenTableHeader<Trailing: View>: View {
                     .truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(titleIsHandle ? "@\(title)" : title)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("page.title")
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .named(KitchenTablePageSpace.name)).maxY <= 0 } action: {
+                        headingIsUnderBar?.wrappedValue = $0
+                    }
             }
             if let subtitle, !subtitle.isEmpty {
                 // A byline's handle ("By codex_native_r42 · 3 recipes") breaks after its separators, never mid-word.
@@ -611,6 +623,10 @@ private struct SpoonjoyBarShowsPageTitleEnvironmentKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct SpoonjoyHeadingIsUnderBarEnvironmentKey: EnvironmentKey {
+    static let defaultValue: Binding<Bool>? = nil
+}
+
 extension EnvironmentValues {
     var spoonjoyCompactNavigation: Bool {
         get { self[SpoonjoyCompactNavigationEnvironmentKey.self] }
@@ -623,7 +639,31 @@ extension EnvironmentValues {
         get { self[SpoonjoyBarShowsPageTitleEnvironmentKey.self] }
         set { self[SpoonjoyBarShowsPageTitleEnvironmentKey.self] = newValue }
     }
+
+    /// Where the page's heading reports that it has scrolled under the bar. Nil unless `HeadingStandsInForBarTitle`
+    /// is active.
+    var spoonjoyHeadingIsUnderBar: Binding<Bool>? {
+        get { self[SpoonjoyHeadingIsUnderBarEnvironmentKey.self] }
+        set { self[SpoonjoyHeadingIsUnderBarEnvironmentKey.self] = newValue }
+    }
 }
+
+#if os(iOS) && !SPOONJOY_WIDGET_EXTENSION
+/// The page's own heading is its title at rest, in line with the content under it, and the bar shows the title once the
+/// heading has scrolled under it, as a large title collapses. The system's large title can't do this on a page with a
+/// width cap: it always starts at the bar's leading edge. The page keeps its `navigationTitle`, which names the back
+/// button of a page opened from it.
+struct HeadingStandsInForBarTitle: ViewModifier {
+    let isActive: Bool
+    @State private var headingIsUnderBar = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.spoonjoyHeadingIsUnderBar, isActive ? $headingIsUnderBar : nil)
+            .toolbar(removing: isActive && !headingIsUnderBar ? .title : nil)
+    }
+}
+#endif
 
 #if !SPOONJOY_WIDGET_EXTENSION
 // The app's sections; the widget draws none, and the shared header lives with the app's components.
