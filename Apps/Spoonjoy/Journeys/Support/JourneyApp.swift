@@ -357,17 +357,17 @@ final class JourneyApp {
     func chooseVisibility(_ title: String, in id: String, file: StaticString = #filePath, line: UInt = #line) {
         let level = visibilityLevel(title, in: id)
         XCTAssertTrue(level.waitForExistence(timeout: Self.networkTimeout), "\(id) has no \(title). Screen: \(screen)", file: file, line: line)
-        swipeUpUntilHittable(level)
+        scrollClearOfBars(level)
         level.tap()
         assertVisibility(id, is: title, file: file, line: line)
     }
 
-    /// Asserts which of Public, Household and Only me is chosen, and brings it on screen.
+    /// Asserts which of Public, Household and Only me is chosen, and brings it and its explanation on screen.
     func assertVisibility(_ id: String, is title: String, file: StaticString = #filePath, line: UInt = #line) {
         let level = visibilityLevel(title, in: id)
         let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND isSelected == true"), object: level)
         XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: Self.networkTimeout), .completed, "\(id) does not show \(title) as chosen. Screen: \(screen)", file: file, line: line)
-        swipeUpUntilHittable(level)
+        scrollClearOfBars(element(id))
     }
 
     private func visibilityLevel(_ title: String, in id: String) -> XCUIElement {
