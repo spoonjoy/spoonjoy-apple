@@ -793,6 +793,78 @@ struct ChangesBeforeFirstSyncTests {
         await Self.expectMilkTickedAndCleared(phone)
     }
 
+    /// Adds milk to the list on screen, with whatever is queued before it.
+    private static func addMilk(on phone: Phone) async throws -> ShoppingSurfaceMutationOutcome {
+        let list = try phone.content.shoppingList ?? .decodeFromBundle()
+        let plan = try ShoppingSurfaceViewModel(
+            shoppingList: list, queuedMutations: phone.content.queuedMutations, conflicts: [], connectivity: .online, now: { madeAt }
+        ).plan(.addItem(name: "milk", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_milk"))
+        return try await phone.app.performShoppingMutation(plan)
+    }
+
+    /// The list was cleared and then milk was added, once each, and a relaunch leaves it so.
+    private static func expectMilkOutlivesTheClear(_ phone: Phone) async throws {
+        try await Waiting.wait(for: "the milk to be sent") { await phone.server.sent.count >= 2 }
+        await phone.app.waitForSync()
+        try phone.launch()
+        await phone.app.bootstrap()
+        await phone.app.waitForSync()
+        #expect(await phone.server.sent == ["chef_ari: cm_clear", "chef_ari: cm_milk"])
+        #expect(await phone.server.sentDirectly.isEmpty)
+        #expect(phone.content.shoppingList?.items.contains { $0.name == "milk" && $0.deletedAt == nil } == true)
+    }
+
+    @Test("a saved clear waits while the phone is full, and an item added after it isn't sent first or cleared by it")
+    func savedClearWaitsForRoom() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        _ = try await phone.app.queueMutations([.shoppingClearAll(clientMutationID: "cm_clear", createdAt: Self.madeAt)])
+        await phone.app.waitForSync()
+        try Self.setRoom(false, in: phone.directory)
+        defer { try? Self.setRoom(true, in: phone.directory) }
+
+        await phone.server.answer(for: "chef_ari")
+        await phone.app.requestSync().value
+        #expect(await phone.server.sent.isEmpty)
+        #expect(phone.content.offlineIndicatorState.display == .blocker(.storageFull))
+        await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await Self.addMilk(on: phone) }
+        await phone.app.requestSync().value
+        #expect(await phone.server.sent.isEmpty)
+        #expect(await phone.server.sentDirectly.isEmpty)
+
+        try Self.setRoom(true, in: phone.directory)
+        await phone.app.requestSync().value
+        try await Self.expectMilkOutlivesTheClear(phone)
+    }
+
+    @Test("when the phone fills up just after a clear was sent, nothing follows it until the clear is off the phone")
+    func nothingFollowsAClearStillInTheFile() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        _ = try await phone.app.queueMutations([.shoppingClearAll(clientMutationID: "cm_clear", createdAt: Self.madeAt)])
+        await phone.app.waitForSync()
+        let directory = phone.directory
+        defer { try? Self.setRoom(true, in: directory) }
+        await phone.server.afterNextChange { try await Self.setRoom(false, in: directory) }
+
+        await phone.server.answer(for: "chef_ari")
+        await phone.app.requestSync().value
+        #expect(await phone.server.sent == ["chef_ari: cm_clear"])
+        await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await Self.addMilk(on: phone) }
+        await phone.app.requestSync().value
+        #expect(await phone.server.sent == ["chef_ari: cm_clear"])
+        #expect(await phone.server.sentDirectly.isEmpty)
+        #expect(phone.content.offlineIndicatorState.display == .blocker(.storageFull))
+
+        try Self.setRoom(true, in: directory)
+        await phone.app.requestSync().value
+        try await Self.expectMilkOutlivesTheClear(phone)
+    }
+
     @Test("a change that couldn't be saved isn't queued, and can be saved again", arguments: ["chef_ari", "unbound:password-ari"])
     func failedAppendIsTakenBack(maker: String) async throws {
         let phone = try Phone()

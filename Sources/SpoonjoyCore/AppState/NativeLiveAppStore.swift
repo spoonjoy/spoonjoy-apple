@@ -2012,6 +2012,7 @@ public final class NativeLiveAppStore: ObservableObject {
             queueVersion += 1
             requestSync()
         },
+        canSend: { [syncStore = dependencies.syncStore] in await syncStore.canSend($0) },
         sleep: dependencies.shoppingAddLimit
     )
 
@@ -5076,6 +5077,8 @@ public final class NativeLiveAppStore: ObservableObject {
         } else if let providerSecretResourceID {
             try? persistCaptureImportProviderBlocker(resourceID: providerSecretResourceID, authSessionState: boundAuthState)
             apply(.blocker(content.copy(offlineIndicatorState: OfflineIndicatorState(display: .blocker(.providerSecret(resourceID: providerSecretResourceID)), dismissal: nil))))
+        } else if report.isHeldForSpace {
+            apply(.blocker(content.copy(offlineIndicatorState: OfflineIndicatorState(display: .blocker(.storageFull), dismissal: nil))))
         } else if let retryAfterSeconds = report.retryAfterSeconds {
             apply(.syncFailed(
                 content.copy(offlineIndicatorState: OfflineIndicatorState(display: .syncFailure(errorID: "sync", retryAfter: .seconds(retryAfterSeconds)), dismissal: nil)),
