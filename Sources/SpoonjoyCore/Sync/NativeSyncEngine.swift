@@ -366,6 +366,8 @@ public struct NativeQueueUpdate: Sendable {
     public let deletingCachedRecordKeys: Set<String>
     /// The sign-in whose edits `queue` has taken over. The same save empties its own entry.
     let takingOverFrom: String?
+    /// Whether the store goes back to what it had when it can't write this.
+    private(set) var isTakenBackIfNotWritten = false
 
     public init(
         queue: NativeMutationQueue,
@@ -385,6 +387,14 @@ public struct NativeQueueUpdate: Sendable {
         self.queue = queue
         self.upsertingCachedRecords = upsertingCachedRecords
         self.deletingCachedRecordKeys = deletingCachedRecordKeys
+    }
+
+    /// For a change whose maker is told when it couldn't be saved. Left in the queue, it would be sent all the same, and
+    /// saving it again would fail because it is queued already.
+    public func takenBackIfNotWritten() -> NativeQueueUpdate {
+        var update = self
+        update.isTakenBackIfNotWritten = true
+        return update
     }
 }
 
@@ -408,7 +418,7 @@ extension NativeSyncStore {
         upsertingCachedRecords cachedRecords: [NativeSyncCachedRecord] = []
     ) throws -> NativeMutationQueue {
         try updateQueue(accountID: accountID, environment: environment) { snapshot in
-            NativeQueueUpdate(queue: try snapshot.queue.appending(contentsOf: mutations), upsertingCachedRecords: cachedRecords)
+            NativeQueueUpdate(queue: try snapshot.queue.appending(contentsOf: mutations), upsertingCachedRecords: cachedRecords).takenBackIfNotWritten()
         }.queue
     }
 
@@ -428,7 +438,7 @@ extension NativeSyncStore {
             return NativeQueueUpdate(
                 queue: try snapshot.queue.appending(contentsOf: mutations),
                 upsertingCachedRecords: canSeed ? shoppingRecords : []
-            )
+            ).takenBackIfNotWritten()
         }.queue
     }
 
@@ -813,10 +823,11 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             enterScope(accountID: accountID, environment: environment)
             queue = NativeMutationQueueParking.saving(queue, after: self.queue)
         }
-        try commit(queue, upsertingCachedRecords: cachedRecords, deletingCachedRecordKeys: deletedCacheKeys)
+        try install(queue, upsertingCachedRecords: cachedRecords, deletingCachedRecordKeys: deletedCacheKeys)
+        try persist()
     }
 
-    private func commit(
+    private func install(
         _ queue: NativeMutationQueue,
         upsertingCachedRecords cachedRecords: [NativeSyncCachedRecord],
         deletingCachedRecordKeys deletedCacheKeys: Set<String>
@@ -828,7 +839,6 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             records[cachedRecord.cacheKey] = cachedRecord
         }
         self.queue = try resolved(queue)
-        try persist()
     }
 
     private func resolved(_ queue: NativeMutationQueue) throws -> NativeMutationQueue {
@@ -967,8 +977,9 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
                 checkpoint: nil,
                 queue: try resolved(NativeMutationQueueParking.unnamedQueue(of: accountID, environment: environment, in: parkedQueues))
             ))
+            let before = (queue, records, parkedQueues)
             parkedQueues = NativeMutationQueueParking.replacingUnnamedQueue(of: accountID, environment: environment, with: update.queue, in: parkedQueues)
-            try persist()
+            try write(update, after: before)
             return NativeQueueUpdate(queue: update.queue)
         }
         if !scopeMatches {
@@ -976,8 +987,10 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             queue = try resolved(queue)
         }
         let update = try transform(snapshot())
+        let before = (queue, records, parkedQueues)
         parkedQueues = NativeMutationQueueParking.emptying(update.takingOverFrom, environment: environment, in: parkedQueues)
-        try commit(update.queue, upsertingCachedRecords: update.upsertingCachedRecords, deletingCachedRecordKeys: update.deletingCachedRecordKeys)
+        try install(update.queue, upsertingCachedRecords: update.upsertingCachedRecords, deletingCachedRecordKeys: update.deletingCachedRecordKeys)
+        try write(update, after: before)
         return NativeQueueUpdate(
             queue: queue,
             upsertingCachedRecords: update.upsertingCachedRecords,
@@ -994,6 +1007,19 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
 
     private func persist() throws {
         try store.save(snapshot())
+    }
+
+    /// Writes the file once `update` is in memory. `before` is what it changed there.
+    private func write(
+        _ update: NativeQueueUpdate,
+        after before: (NativeMutationQueue, [String: NativeSyncCachedRecord], [NativeParkedMutationQueue])
+    ) throws {
+        do {
+            try persist()
+        } catch {
+            if update.isTakenBackIfNotWritten { (queue, records, parkedQueues) = before }
+            throw error
+        }
     }
 
     private func snapshot(queue: NativeMutationQueue? = nil) -> NativeSyncSnapshot {

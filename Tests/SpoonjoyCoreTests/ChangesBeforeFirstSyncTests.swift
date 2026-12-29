@@ -676,6 +676,56 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.clashes.isEmpty)
     }
 
+    /// Whether the phone has room to save anything.
+    private static func setRoom(_ hasRoom: Bool, in directory: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: hasRoom ? 0o755 : 0o555], ofItemAtPath: directory.path)
+    }
+
+    @Test("a shopping change that couldn't be saved is saved by Retry, or with the next change, and both go out in order", arguments: [false, true])
+    func failedSaveIsMadeGood(retries: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        try Self.setRoom(false, in: phone.directory)
+        defer { try? Self.setRoom(true, in: phone.directory) }
+        await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await phone.app.performShoppingMutation(Self.shoppingAdd("milk")) }
+        await #expect(throws: (any Error).self) { try await phone.app.retryShoppingMutationRecovery() }
+        #expect(phone.app.shoppingMutationFeedback?.retryIntent == .persistAlreadyAppliedBatch(["cm_milk"]))
+
+        try Self.setRoom(true, in: phone.directory)
+        if retries {
+            #expect(try await phone.app.retryShoppingMutationRecovery() == .queuedForSync)
+            #expect(phone.app.shoppingMutationFeedback == nil)
+        }
+        #expect(try await phone.app.performShoppingMutation(Self.shoppingAdd("soap")) == .queuedForSync)
+        #expect(phone.app.shoppingMutationFeedback == nil)
+        await phone.app.waitForSync()
+        #expect(try await FileBackedNativeSyncStore(fileURL: phone.syncFile).loadQueue().mutations.map(\.clientMutationID) == ["cm_milk", "cm_soap"])
+        await phone.reconnect(as: "chef_ari")
+        try await Self.expectMilkAndSoapMadeOnce(phone)
+    }
+
+    @Test("a change that couldn't be saved isn't queued, and can be saved again", arguments: ["chef_ari", "unbound:password-ari"])
+    func failedAppendIsTakenBack(maker: String) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        let store = try FileBackedNativeSyncStore(fileURL: phone.syncFile)
+        try await store.appendMutations([Self.milk("cm_bos")], accountID: "chef_bo", environment: .production)
+        try Self.setRoom(false, in: phone.directory)
+        defer { try? Self.setRoom(true, in: phone.directory) }
+        await #expect(throws: (any Error).self) {
+            try await store.appendMutations([Self.milk()], accountID: maker, environment: .production)
+        }
+        #expect(try await store.queuedMutations(accountID: maker, environment: .production).isEmpty)
+
+        try Self.setRoom(true, in: phone.directory)
+        try await store.appendMutations([Self.milk()], accountID: maker, environment: .production)
+        let saved = try FileBackedNativeSyncStore(fileURL: phone.syncFile)
+        #expect(try await saved.queuedMutations(accountID: maker, environment: .production).map(\.clientMutationID) == ["cm_milk"])
+        #expect(try await saved.queuedMutations(accountID: "chef_bo", environment: .production).map(\.clientMutationID) == ["cm_bos"])
+    }
+
     @Test("a shopping change still waiting at sign-out is kept for its maker and sent once they are back", arguments: [false, true])
     func signOutKeepsWaitingShoppingChanges(milkIsQueuedAlready: Bool) async throws {
         let phone = try Phone()

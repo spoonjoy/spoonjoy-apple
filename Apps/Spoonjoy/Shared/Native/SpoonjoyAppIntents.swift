@@ -2804,7 +2804,7 @@ private struct SpoonjoyIntentStateWriter {
             if Self.queuedEquivalent(of: mutation, in: snapshot.queue) != nil {
                 return NativeQueueUpdate(queue: snapshot.queue)
             }
-            return NativeQueueUpdate(queue: try snapshot.queue.appending(mutation))
+            return NativeQueueUpdate(queue: try snapshot.queue.appending(mutation)).takenBackIfNotWritten()
         }
         return Self.queuedEquivalent(of: mutation, in: saved.queue) ?? mutation
     }
