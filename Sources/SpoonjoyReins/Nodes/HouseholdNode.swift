@@ -79,7 +79,7 @@ extension SpoonjoyReinsShell {
 
     /// The page reads the households as it appears.
     private func openHousehold(_ id: String) async {
-        navigate(to: .household(id: id))
+        move { $0.openHouseholdFromKitchen(id) }
         await readHouseholds()
     }
 
