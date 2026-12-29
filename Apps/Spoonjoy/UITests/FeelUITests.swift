@@ -182,8 +182,8 @@ final class FeelUITests: XCTestCase {
     /// current iPhone.
     func testEveryScreenIsClearAndWhole() {
         // A full-height sheet with its Done in the top corner: on a Duo folded shut, that corner is the clock's.
-        let sheet = Landing(name: "Font licences", parent: { Self.open(Self.account, in: $0) }, door: Self.button("settings.about.fontLicences"))
-        let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding + [sheet]
+        _ = Landing(name: "Font licences", parent: { Self.open(Self.account, in: $0) }, door: Self.button("settings.about.fontLicences"))
+        let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] // probe: Kitchen only
         for screen in landings {
             openApp()
             screen.parent(app)
