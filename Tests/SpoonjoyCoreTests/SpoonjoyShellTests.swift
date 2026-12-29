@@ -355,4 +355,34 @@ struct SpoonjoyShellTests {
         let timers = SpoonjoyShell.timersToAutoStart(recipe: recipe, from: try stale([]), to: try stale(["lemon", "salt"]))
         #expect(timers.count <= 1, "a step the saved progress doesn't know never starts two timers")
     }
+
+    /// A spoonjoy.app link, the way `applyURL` and the route follower in `PlatformNavigationView` take it: the router,
+    /// then the route, then the tabs, on the phone and in the wide layout's sidebar.
+    private static func opening(_ link: String, in shell: SpoonjoyShell, inSidebar: Bool) throws -> SpoonjoyShell {
+        var navigation = shell.navigation
+        navigation.navigate(to: DeepLinkRouter.spoonjoy.route(for: try #require(URL(string: link))))
+        var opened = SpoonjoyShell(navigation: navigation, compactTabs: shell.compactTabs)
+        opened.followRoute(inSidebar: inSidebar)
+        return opened
+    }
+
+    @Test("spoonjoy.app/my-recipes opens Mine and /recipes opens Everyone on the Recipes tab, and each switches from the other")
+    func recipeListLinksOpenMineAndEveryone() throws {
+        let links: [(String, AppRoute)] = [
+            ("https://spoonjoy.app/my-recipes", .recipes),
+            ("https://spoonjoy.app/recipes", .everyoneRecipes),
+            ("https://spoonjoy.app/my-recipes", .recipes),
+        ]
+        for inSidebar in [false, true] {
+            var shell = SpoonjoyShell()
+            for (link, list) in links {
+                shell = try Self.opening(link, in: shell, inSidebar: inSidebar)
+                #expect(shell.route == list, "\(link), sidebar \(inSidebar)")
+                #expect(shell.compactTabs.selectedTab == .recipes, "\(link), sidebar \(inSidebar)")
+                #expect(shell.compactTabs.recipesRoot == list, "\(link), sidebar \(inSidebar)")
+                #expect(shell.compactTabs.route == list, "\(link), sidebar \(inSidebar)")
+                #expect(shell.navigation.sidebarSelection == list.section, "\(link), sidebar \(inSidebar)")
+            }
+        }
+    }
 }
