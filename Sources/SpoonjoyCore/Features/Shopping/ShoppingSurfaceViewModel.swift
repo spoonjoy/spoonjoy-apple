@@ -359,7 +359,7 @@ public final class ShoppingMutationCoordinator {
     private let fetchShoppingList: FetchShoppingList
     private let recordShoppingList: RecordShoppingList
     private let recordFeedback: RecordFeedback
-    private let requestSync: RequestSync
+    private let requestSync: RequestSync?
     private let sleep: Sleep?
     private var entries: [Entry] = []
     private var isDraining = false
@@ -381,7 +381,7 @@ public final class ShoppingMutationCoordinator {
         fetchShoppingList: @escaping FetchShoppingList,
         recordShoppingList: @escaping RecordShoppingList,
         recordFeedback: @escaping RecordFeedback = { _ in },
-        requestSync: @escaping RequestSync = {},
+        requestSync: RequestSync? = nil,
         sleep: Sleep? = nil
     ) {
         self.persistAlreadyAppliedBatch = persistAlreadyAppliedBatch
@@ -399,7 +399,7 @@ public final class ShoppingMutationCoordinator {
         fetchShoppingList: @escaping FetchShoppingList,
         recordShoppingList: @escaping RecordShoppingList,
         recordFeedback: @escaping RecordFeedback = { _ in },
-        requestSync: @escaping RequestSync = {},
+        requestSync: RequestSync? = nil,
         sleep: Sleep? = nil
     ) {
         self.init(
@@ -530,7 +530,7 @@ public final class ShoppingMutationCoordinator {
         let saved = entries.filter { $0.savedMutation != nil && !dependsOnPendingRecovery($0.plan) }
         let batch = saved.compactMap(\.savedMutation)
         await persist(batch: batch, for: saved)
-        requestSync()
+        requestSync?()
     }
 
     private func drain(scopeEpoch drainEpoch: UInt64) async {
