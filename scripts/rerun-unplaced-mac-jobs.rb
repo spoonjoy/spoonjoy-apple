@@ -8,7 +8,8 @@
 # the same 3 attempts (#514). The Ouro Current app enqueues: an entry the workflow's own token enqueues starts no
 # merge_group run (ourostack/gatefold's requeue.yml), so it would stall.
 # A job whose machine died partway counts the same as one never placed (#558). In a TestFlight run (#594), a job that
-# publishes is retried only when it was never placed, because one that started may have uploaded its build. A Launch smoke
+# publishes is retried only when it was never placed, because one that started may have uploaded its build. It is
+# retried up to attempt 20, until main has a newer commit or 3 attempts have each lost a Mac partway. A Launch smoke
 # that failed is never retried: passing on a second try would send a build that crashed to the App Store.
 #
 # Run: ruby scripts/rerun-unplaced-mac-jobs.rb (in rerun-unplaced-mac-jobs.yml; tests in
@@ -39,6 +40,9 @@ module RerunUnplacedMacJobs
   # orphan-runs.yml stops what is left of a run once its entry has left the queue, so that says nothing about the job.
   ORPHANED = "The run was canceled by @github-actions[bot]"
   LAST_ATTEMPT = 3
+  # An attempt took GitHub 18 to 53 minutes to give up on 2026-12-29. The third ended at 03:43 and nothing asked again,
+  # while other jobs got Macs from 03:59 and testers' iPhones waited for main's next commit (#836).
+  RELEASE_LAST_ATTEMPT = 20
   # Reins journeys waited 96 minutes for a Mac on 2026-12-22 and then passed (run 51002920856).
   STUCK_MINUTES = 100
   # Counted from when Ari's Mac last worked on a job of ours, if that is later: until then the others wait their turn,
@@ -140,7 +144,7 @@ module RerunUnplacedMacJobs
 
   # Returns [:rerun, :requeue or :none, reason]. For a merge-queue run, attempt counts the times its pull request was
   # put back, plus one.
-  def decide(event:, attempt:, jobs:, branch:)
+  def decide(event:, attempt:, jobs:, branch:, last: LAST_ATTEMPT)
     return [:none, "#{event} runs of #{branch} are not rerun: nothing waits on them"] unless waited_on?(event, branch)
 
     failed = jobs.select { |job| %w[failure cancelled timed_out].include?(job["conclusion"]) }
@@ -153,7 +157,7 @@ module RerunUnplacedMacJobs
 
     what = [("GitHub never placed #{names[unplaced]}" if unplaced.any?),
             ("the machine running #{names[died]} died (#558)" if died.any?)].compact.join(" and ")
-    return [:none, "attempt #{attempt} was the last: #{what}"] if attempt >= LAST_ATTEMPT
+    return [:none, "attempt #{attempt} was the last: #{what}"] if attempt >= last
 
     [event == "merge_group" ? :requeue : :rerun, "#{what} on attempt #{attempt}"]
   end
@@ -235,6 +239,14 @@ module RerunUnplacedMacJobs
        "Put back in the merge queue: #{reason}, so its queue entry failed (#514).\n\n#{REQUEUE_MARKER}", token: token)
   end
 
+  # Attempts that only waited for a Mac cost nothing. Ones whose Mac died held it for up to its time limit.
+  def release_last_attempt(repo, run_id)
+    jobs = JSON.parse(gh("api", "--paginate", "--slurp", "repos/#{repo}/actions/runs/#{run_id}/jobs?filter=all&per_page=100"))
+               .flat_map { |page| page["jobs"] }
+    lost = jobs.select { |job| job["conclusion"] == "cancelled" && !job["runner_name"].to_s.empty? }.map { |job| job["run_attempt"] }.uniq
+    lost.size >= LAST_ATTEMPT ? LAST_ATTEMPT : RELEASE_LAST_ATTEMPT
+  end
+
   def main(env = ENV)
     repo = env.fetch("GITHUB_REPOSITORY")
     run_id = env.fetch("RUN_ID")
@@ -256,13 +268,15 @@ module RerunUnplacedMacJobs
       pr = queued_pull_request(repo, run["head_branch"], token)
       attempt = queue_attempt(pr)
     end
-    action, reason = decide(event: run["event"], attempt: attempt, jobs: jobs, branch: run["head_branch"])
+    release = run["display_title"].to_s.start_with?("TestFlight ")
+    action, reason = decide(event: run["event"], attempt: attempt, jobs: jobs, branch: run["head_branch"],
+                            last: release ? release_last_attempt(repo, run_id) : LAST_ATTEMPT)
     puts "#{action}: #{reason}"
     if action == :rerun
       # Rerunning an old commit's run would cancel the checks of a newer one.
       return puts("not rerun: its pull request closed, or there is a newer commit") if %w[pull_request push].include?(run["event"]) && !newest?(repo, run)
 
-      return puts("not rerun: main has a newer commit, or another TestFlight run is waiting") if run["display_title"].to_s.start_with?("TestFlight ") && !testflight_turn?(repo, run)
+      return puts("not rerun: main has a newer commit, or another TestFlight run is waiting") if release && !testflight_turn?(repo, run)
 
       return puts("not rerun: a newer build has its own Feel run") if run["display_title"].to_s.start_with?("Feel of ") && newer_feel?(repo, run)
 
