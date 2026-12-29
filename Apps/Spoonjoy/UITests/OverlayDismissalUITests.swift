@@ -55,7 +55,8 @@ final class OverlayDismissalUITests: XCTestCase {
         shell.showSidebar()
         shell.sidebarRow("My Recipes").tap()
         // Sideways the page draws its own title and the bar's shows only once that has scrolled away.
-        XCTAssertTrue(shell.element("recipes.row").waitForExistence(timeout: 15), "Choosing My Recipes did not open it.")
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'page.title' AND label == 'My Recipes'")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 15), "Choosing My Recipes did not open it.")
         shell.showSidebar()
         shell.sidebarRow("Chefs").tap()
         XCTAssertTrue(shell.element("chefs.chef.row").waitForExistence(timeout: 15), "Choosing Chefs did not open it.")

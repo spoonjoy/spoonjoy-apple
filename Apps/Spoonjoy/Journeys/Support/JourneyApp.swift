@@ -353,6 +353,12 @@ final class JourneyApp {
         scope.tap()
     }
 
+    /// Whether the iPad's sidebar is on screen, read from its Kitchen Search row, which only the sidebar has.
+    var sidebarShows: Bool {
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Kitchen Search'")).firstMatch
+        return row.exists && row.isHittable
+    }
+
     /// Shows or hides the iPad's sidebar with the system's own button, "Show Sidebar" or "Hide Sidebar".
     func setSidebar(shown: Bool, file: StaticString = #filePath, line: UInt = #line) {
         let button = { (label: String) in

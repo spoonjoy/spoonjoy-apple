@@ -14,6 +14,9 @@ final class LandscapeTitleJourney: JourneyTestCase {
         try await qa.createRecipes(20, titled: "Journey \(token) Loaf")
         let onlyMatchWord = "Sardines"
         _ = try await qa.createRecipe(title: "\(onlyMatchWord) \(token)", steps: Array(JourneyRecipes.pastaSteps.prefix(1)))
+        // Cookbooks draws its shelf, and Shopping its segments, only with something to show.
+        _ = try await qa.createCookbook(title: "Journey \(token) Shelf")
+        try await qa.addShoppingItem(name: "Journey \(token) flour", quantity: 1, unit: "cup")
 
         let journey = JourneyApp.launchFresh()
         journey.signIn(as: account.username, password: account.password)
@@ -35,21 +38,19 @@ final class LandscapeTitleJourney: JourneyTestCase {
         let plan = Page(link: "plan", title: JourneyCopy.planTab, content: JourneyID.planWeek)
         let shopping = Page(link: "shopping-list", title: JourneyCopy.shoppingList, content: JourneyID.shoppingSegments)
 
-        journey.setSidebar(shown: false)
-        try assertLinesUp(recipes, in: journey, when: "sidebar-hidden", insetAtLeast: 100)
-        try assertLinesUp(cookbooks, in: journey, when: "sidebar-hidden", insetAtLeast: 100)
-        try assertLinesUp(plan, in: journey, when: "sidebar-hidden", insetAtLeast: 100)
-        try assertLinesUp(shopping, in: journey, when: "sidebar-hidden", insetAtLeast: 40)
+        try assertLinesUp(recipes, in: journey, sidebarShown: false, insetAtLeast: 100)
+        try assertLinesUp(cookbooks, in: journey, sidebarShown: false, insetAtLeast: 100)
+        try assertLinesUp(plan, in: journey, sidebarShown: false, insetAtLeast: 100)
+        try assertLinesUp(shopping, in: journey, sidebarShown: false, insetAtLeast: 40)
 
-        journey.setSidebar(shown: true)
-        try assertLinesUp(recipes, in: journey, when: "sidebar-shown", insetAtLeast: 200)
-        try assertLinesUp(cookbooks, in: journey, when: "sidebar-shown", insetAtLeast: 200)
-        try assertLinesUp(plan, in: journey, when: "sidebar-shown", insetAtLeast: 200)
-        try assertLinesUp(shopping, in: journey, when: "sidebar-shown", insetAtLeast: 200)
-        journey.setSidebar(shown: false)
+        try assertLinesUp(recipes, in: journey, sidebarShown: true, insetAtLeast: 200)
+        try assertLinesUp(cookbooks, in: journey, sidebarShown: true, insetAtLeast: 200)
+        try assertLinesUp(plan, in: journey, sidebarShown: true, insetAtLeast: 200)
+        try assertLinesUp(shopping, in: journey, sidebarShown: true, insetAtLeast: 200)
 
         // The title moves into the bar as the page scrolls, and back out.
         try open(recipes, in: journey)
+        journey.setSidebar(shown: false)
         journey.app.swipeUp()
         XCTAssertTrue(
             barTitle(recipes, in: journey).waitForExistence(timeout: JourneyApp.interactionTimeout),
@@ -75,15 +76,16 @@ final class LandscapeTitleJourney: JourneyTestCase {
 
         // One recipe is a narrower page, so its title sits further in.
         try open(recipes, in: journey)
+        journey.setSidebar(shown: false)
         journey.search(for: onlyMatchWord)
         journey.pressReturn()
         let narrowed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in journey.count(JourneyID.recipesRow) == 1 }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [narrowed], timeout: JourneyApp.networkTimeout), .completed, "Searching did not leave one recipe. Screen: \(journey.screen)")
-        assertHeadingLinesUp(recipes, in: journey, when: "one-recipe", insetAtLeast: 300)
+        assertHeadingLinesUp(recipes, in: journey, sidebarShown: false, when: "one-recipe", insetAtLeast: 300)
 
         // Opened sideways, the title is in place too.
         try verifyAfterRelaunch(journey) {
-            try assertLinesUp(cookbooks, in: journey, when: "relaunched", insetAtLeast: 100)
+            try assertLinesUp(cookbooks, in: journey, sidebarShown: false, when: "relaunched", insetAtLeast: 100)
         }
     }
 
@@ -111,17 +113,19 @@ final class LandscapeTitleJourney: JourneyTestCase {
     }
 
     private func assertLinesUp(
-        _ page: Page, in journey: JourneyApp, when state: String, insetAtLeast inset: CGFloat,
+        _ page: Page, in journey: JourneyApp, sidebarShown: Bool, when state: String? = nil, insetAtLeast inset: CGFloat,
         file: StaticString = #filePath, line: UInt = #line
     ) throws {
         try open(page, in: journey, file: file, line: line)
-        assertHeadingLinesUp(page, in: journey, when: state, insetAtLeast: inset, file: file, line: line)
+        // A link starts the app again, with the sidebar as it first opens.
+        journey.setSidebar(shown: sidebarShown, file: file, line: line)
+        assertHeadingLinesUp(page, in: journey, sidebarShown: sidebarShown, when: state ?? (sidebarShown ? "sidebar-shown" : "sidebar-hidden"), insetAtLeast: inset, file: file, line: line)
     }
 
     /// The title's left edge is the content's, and `insetAtLeast` from the window's, so a page that fills the window
     /// can't pass by chance.
     private func assertHeadingLinesUp(
-        _ page: Page, in journey: JourneyApp, when state: String, insetAtLeast inset: CGFloat,
+        _ page: Page, in journey: JourneyApp, sidebarShown: Bool, when state: String, insetAtLeast inset: CGFloat,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         let heading = heading(page, in: journey)
@@ -133,6 +137,11 @@ final class LandscapeTitleJourney: JourneyTestCase {
         )
         _ = XCTWaiter.wait(for: [settled], timeout: JourneyApp.interactionTimeout)
         journey.attachScreenshot(named: "landscape-title-\(page.link)-\(state)", to: self, wholeScreen: true)
+        let sidebar = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in journey.sidebarShows == sidebarShown }, object: nil)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [sidebar], timeout: JourneyApp.interactionTimeout), .completed,
+            "\(page.title) (\(state)): the sidebar is not \(sidebarShown ? "shown" : "hidden"). Screen: \(journey.screen)", file: file, line: line
+        )
         XCTAssertEqual(
             heading.frame.minX, content.frame.minX, accuracy: 2,
             "\(page.title) (\(state)) does not start where its page does.", file: file, line: line
