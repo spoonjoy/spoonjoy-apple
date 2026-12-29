@@ -7621,6 +7621,9 @@ private struct LockedVault: TokenVault {
     func clearClientID() async throws { throw CocoaError(.fileWriteNoPermission) }
     func loadSession() async throws -> AuthSession? { throw CocoaError(.fileReadNoPermission) }
     func saveSession(_ session: AuthSession) async throws { throw CocoaError(.fileWriteNoPermission) }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        throw CocoaError(.fileReadNoPermission)
+    }
     func clearSession() async throws { throw CocoaError(.fileWriteNoPermission) }
 }
 
