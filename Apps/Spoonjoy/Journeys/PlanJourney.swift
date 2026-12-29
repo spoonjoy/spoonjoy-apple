@@ -1,146 +1,208 @@
 import SpoonjoyCore
+import UIKit
 import XCTest
 
-/// Planning a meal against the real server, where the phone's date is not the server's: the meal lands on the phone's
-/// own day, its ingredients go on the shopping list once, it moves, it opens the recipe at the servings it was planned
-/// for, and it is there after a relaunch. Offline changes, notes and removal are proved headless in SpoonjoyReinsTests.
+/// Throwaway for spoonjoy-apple#566, in place of the plan journey: people-as-agents use the app live. Each test signs one
+/// of them in, then does what each file in `WALK_DIR/in` says and answers in `WALK_DIR/out` with a picture and the words
+/// on the screen. It judges nothing.
 @MainActor
 final class PlanJourney: JourneyTestCase {
-    func testPlanJourney() async throws {
-        let account = try JourneyAccounts.account(3)
-        let token = try JourneyAccounts.runToken()
-        let title = "Journey \(token) Stew J9"
-        let ingredient = "journey\(token)beans"
-        let zone = try zoneWhereTheDateDiffersFromUTC()
-        let today = MealPlanDay(Date(), in: zone)
+    private var walk: URL!
+    private var seat = ""
+    private var spoken: [CGRect] = []
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
+    /// Somebody new, from the signed-out screen, with nothing saved.
+    func test1New() async throws {
+        try begin("new")
+        let account = try JourneyAccounts.account(1)
+        let journey = JourneyApp.launchFresh()
+        try listen(journey, account: account)
+    }
+
+    /// Somebody cooking tonight, who reads at a large text size.
+    func test2Cook() async throws {
+        try begin("cook")
+        let account = try JourneyAccounts.account(2)
+        try await stock(account)
+        let journey = JourneyApp.launchFresh()
+        journey.signIn(as: account.username, password: account.password)
+        XCTAssertTrue(journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout))
+        journey.app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        journey.relaunch()
+        try listen(journey, account: nil)
+    }
+
+    /// Somebody who can't see the screen, and gets only what VoiceOver would read.
+    func test3VoiceOver() async throws {
+        try begin("voiceover")
+        let account = try JourneyAccounts.account(3)
+        try await stock(account)
+        let journey = JourneyApp.launchFresh()
+        journey.signIn(as: account.username, password: account.password)
+        XCTAssertTrue(journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout))
+        try listen(journey, account: nil)
+    }
+
+    private func begin(_ name: String) throws {
+        walk = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["WALK_DIR"]))
+        seat = name
+        executionTimeAllowance = 7200
+    }
+
+    private func stock(_ account: JourneyAccount) async throws {
         let qa = try await JourneyQAClient.signIn(account)
-        _ = try await qa.createRecipe(
-            title: title,
-            servings: "4",
+        func step(_ number: Int, _ title: String, _ words: String, _ minutes: Int?, _ things: [(Double, String, String)]) -> RecipeStepDraft {
+            RecipeStepDraft(
+                stepNum: number, stepTitle: title, description: words, duration: minutes,
+                ingredients: things.map { RecipeIngredientDraft(quantity: $0.0, unit: $0.1, name: $0.2) }, outputStepNums: []
+            )
+        }
+        let soup = try await qa.createRecipe(
+            title: "Red Lentil Soup", description: "A weeknight soup with lemon at the end.", servings: "4",
             steps: [
-                RecipeStepDraft(
-                    stepNum: 1,
-                    stepTitle: "Simmer",
-                    description: "Simmer until thick.",
-                    duration: nil,
-                    ingredients: [RecipeIngredientDraft(quantity: 1, unit: "cup", name: ingredient)],
-                    outputStepNums: []
-                )
+                step(1, "Soften the onion", "Cook the onion in the oil over medium heat until it is soft.", 8, [(1, "whole", "yellow onion"), (2, "tbsp", "olive oil")]),
+                step(2, "Simmer the lentils", "Add the lentils, cumin and stock. Simmer until the lentils fall apart.", 20, [(1.5, "cup", "red lentils"), (2, "tsp", "ground cumin"), (6, "cup", "vegetable stock")]),
+                step(3, "Finish with lemon", "Take it off the heat and stir in the lemon juice.", nil, [(1, "whole", "lemon")]),
             ]
         )
-
-        let journey = JourneyApp.launchFresh(environment: ["TZ": zone.identifier])
-        journey.signIn(as: account.username, password: account.password)
-        XCTAssertTrue(
-            journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
-            "Signing in did not open the kitchen."
+        _ = try await qa.createRecipe(
+            title: "Skillet Cornbread", description: "Crisp at the edges.", servings: "8",
+            steps: [
+                step(1, "Mix the batter", "Whisk everything together until just combined.", nil, [(1.5, "cup", "cornmeal"), (1, "cup", "buttermilk"), (2, "whole", "eggs")]),
+                step(2, "Bake", "Bake in a hot buttered skillet at 425 degrees until golden.", 22, [(3, "tbsp", "butter")]),
+            ]
         )
+        let book = try await qa.createCookbook(title: "Weeknights")
+        try await qa.addRecipe(soup, toCookbook: book)
+        try await qa.addShoppingItem(name: "coffee", quantity: 1, unit: "bag")
+    }
 
-        // Dinner tonight, for five instead of four.
-        journey.openTab(JourneyCopy.planTab)
-        let add = journey.element(JourneyID.planAdd(on: today.text))
-        XCTAssertTrue(add.waitForExistence(timeout: JourneyApp.networkTimeout), "The plan has no \(today.text). Screen: \(journey.screen)")
-        journey.swipeUpUntilHittable(add)
-        add.tap()
-        let recipe = journey.element(JourneyID.planPickRecipe, labelContaining: title)
-        XCTAssertTrue(recipe.waitForExistence(timeout: JourneyApp.interactionTimeout), "The sheet does not list \(title). Screen: \(journey.screen)")
-        journey.swipeUpUntilHittable(recipe)
-        recipe.tap()
-        journey.increment(JourneyID.planServes)
-        journey.attachScreenshot(named: "09a-plan-a-meal", to: self)
-        journey.tap(JourneyID.planSave)
-        assertMeal(in: journey, "Dinner", title, "Serves 5")
+    // MARK: One instruction at a time
 
-        // Its ingredients go on the list, and the page stops offering to add them again.
-        journey.tap(JourneyID.planShop)
-        XCTAssertTrue(
-            journey.element(JourneyID.planShopped).waitForExistence(timeout: JourneyApp.networkTimeout),
-            "Shopping for the week never finished. Screen: \(journey.screen)"
-        )
-        XCTAssertFalse(journey.element(JourneyID.planShop).exists, "The week can be added to the list twice.")
-        assertMeal(in: journey, title, JourneyCopy.addedToYourList)
-        journey.attachScreenshot(named: "09b-plan-shopped", to: self)
-        journey.tap(JourneyID.planOpenList)
-        XCTAssertTrue(
-            journey.app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", ingredient)).firstMatch
-                .waitForExistence(timeout: JourneyApp.networkTimeout),
-            "The shopping list has no \(ingredient). Screen: \(journey.screen)"
-        )
-
-        // Lunch instead.
-        journey.openTab(JourneyCopy.planTab)
-        journey.tap(JourneyID.planMealMore)
-        journey.app.buttons[JourneyCopy.moveMeal].firstMatch.tap()
-        journey.tap(JourneyID.planMealType)
-        journey.app.buttons[JourneyCopy.lunch].firstMatch.tap()
-        journey.tap(JourneyID.planMove)
-        assertMeal(in: journey, "Lunch", title, "Serves 5")
-
-        let planned = try await qa.plannedMeal(on: today) { $0.title == title && $0.mealType == .lunch }
-        XCTAssertEqual(planned.scaleFactor, 1.25, "QA has the meal at other servings.")
-        XCTAssertTrue(planned.onShoppingList, "QA does not have the meal on the shopping list.")
-
-        verifyAfterRelaunch(journey) {
-            journey.openTab(JourneyCopy.planTab)
-            assertMeal(in: journey, "Lunch", title, "Serves 5")
-            let meal = journey.element(JourneyID.planMeal, labelContaining: title)
-            journey.swipeUpUntilHittable(meal)
-            meal.tap()
-            XCTAssertTrue(
-                journey.element(JourneyID.recipeServes, labelContaining: "5").waitForExistence(timeout: JourneyApp.networkTimeout),
-                "The recipe did not open at the servings it was planned for. Screen: \(journey.screen)"
-            )
-            // Changed to six and checked off, the recipe is being cooked: opened from the plan once more, it keeps its own
-            // servings and offers the plan's, and still does after a look at another tab.
-            journey.tap(JourneyID.recipeServes)
-            journey.increment(JourneyID.recipeServesStepper)
-            journey.dismissPopover()
-            let beans = journey.element(JourneyID.recipeDetailIngredient, labelContainingIgnoringCase: ingredient)
-            journey.swipeUpUntilHittable(beans)
-            beans.tap()
-            goBackToPlan(journey)
-            meal.tap()
-            let offer = journey.element(JourneyID.recipeUsePlannedServings)
-            XCTAssertTrue(offer.waitForExistence(timeout: JourneyApp.interactionTimeout), "The recipe does not offer the plan's servings. Screen: \(journey.screen)")
-            journey.openTab(JourneyCopy.kitchenTab)
-            journey.openTab(JourneyCopy.planTab)
-            XCTAssertTrue(offer.waitForExistence(timeout: JourneyApp.interactionTimeout), "Another tab took the offer of the plan's servings away. Screen: \(journey.screen)")
-            goBackToPlan(journey)
-
-            // Cookbooks, which Plan took the tab of, is one tap from the Kitchen.
-            journey.openTab(JourneyCopy.kitchenTab)
-            let cookbooks = journey.element(JourneyID.kitchenSeeAllCookbooks)
-            XCTAssertTrue(cookbooks.waitForExistence(timeout: JourneyApp.interactionTimeout), "The Kitchen has no way to Cookbooks. Screen: \(journey.screen)")
-            journey.swipeUpUntilHittable(cookbooks)
-            cookbooks.tap()
-            let page = journey.app.segmentedControls[JourneyID.recipesPicker].buttons[JourneyCopy.cookbooksScope]
-            XCTAssertTrue(page.waitForExistence(timeout: JourneyApp.interactionTimeout) && page.isSelected, "See all did not open Cookbooks. Screen: \(journey.screen)")
+    private func listen(_ journey: JourneyApp, account: JourneyAccount?) throws {
+        continueAfterFailure = true
+        let files = FileManager.default
+        var number = 0
+        var notes: [String] = []
+        while true {
+            Thread.sleep(forTimeInterval: 1.5)
+            try answer(journey.app, number, notes)
+            number += 1
+            let order = walk.appendingPathComponent("in/\(seat)-\(number).txt")
+            // The first may take longer, because somebody has to notice that a Mac has come.
+            let deadline = Date().addingTimeInterval(number == 1 ? 1800 : 900)
+            while !files.fileExists(atPath: order.path) {
+                guard Date() < deadline else { return }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            notes = []
+            for line in try String(contentsOf: order, encoding: .utf8).split(separator: "\n") {
+                let words = line.split(separator: " ", maxSplits: 1).map(String.init)
+                if words[0] == "leave" { return }
+                notes.append("\(line): \(act(words[0], words.count > 1 ? words[1] : "", journey, account))")
+            }
         }
     }
 
-    private func goBackToPlan(_ journey: JourneyApp, file: StaticString = #filePath, line: UInt = #line) {
-        journey.goBack()
-        XCTAssertTrue(
-            journey.element(JourneyID.planRoot).waitForExistence(timeout: JourneyApp.interactionTimeout),
-            "Back from a planned recipe did not return to the plan. Screen: \(journey.screen)", file: file, line: line
-        )
+    private func act(_ verb: String, _ rest: String, _ journey: JourneyApp, _ account: JourneyAccount?) -> String {
+        let app = journey.app
+        let numbers = rest.split(separator: " ").compactMap { Double($0) }
+        switch verb {
+        case "tap" where numbers.count == 2:
+            at(app, numbers[0], numbers[1]).tap()
+        case "hold" where numbers.count == 2:
+            at(app, numbers[0], numbers[1]).press(forDuration: 1.2)
+        case "drag" where numbers.count == 4:
+            at(app, numbers[0], numbers[1]).press(forDuration: 0.05, thenDragTo: at(app, numbers[2], numbers[3]))
+        case "activate" where numbers.count == 1:
+            let index = Int(numbers[0]) - 1
+            guard spoken.indices.contains(index) else { return "there is no item with that number" }
+            at(app, spoken[index].midX, spoken[index].midY).tap()
+        case "next-page", "previous-page":
+            let screen = app.frame
+            let low = at(app, screen.midX, screen.height * 0.72), high = at(app, screen.midX, screen.height * 0.3)
+            if verb == "next-page" { low.press(forDuration: 0.05, thenDragTo: high) } else { high.press(forDuration: 0.05, thenDragTo: low) }
+        case "type":
+            let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+            guard focused.waitForExistence(timeout: 3) else { return "nothing is ready for typing" }
+            focused.typeText(rest.replacingOccurrences(of: "\\n", with: "\n"))
+        case "erase" where numbers.count == 1:
+            let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+            guard focused.exists else { return "nothing is ready for typing" }
+            focused.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: min(200, Int(numbers[0]))))
+        case "wait":
+            Thread.sleep(forTimeInterval: min(60, numbers.first ?? 2))
+        case "home":
+            XCUIDevice.shared.press(.home)
+        case "reopen":
+            app.activate()
+        case "sign-in":
+            guard let account else { return "already signed in" }
+            guard journey.element(JourneyID.passwordSignIn).exists else { return "this isn't the sign-in screen" }
+            journey.signIn(as: account.username, password: account.password)
+            _ = journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout)
+        default:
+            return "not understood"
+        }
+        return "done"
     }
 
-    /// Pago Pago is a day behind UTC until 11:00 UTC, and Kiritimati a day ahead from 10:00.
-    private func zoneWhereTheDateDiffersFromUTC() throws -> TimeZone {
-        var utc = Calendar(identifier: .gregorian)
-        utc.timeZone = .gmt
-        let isMorning = utc.component(.hour, from: Date()) < 11
-        return try XCTUnwrap(TimeZone(identifier: isMorning ? "Pacific/Pago_Pago" : "Pacific/Kiritimati"))
+    /// A system question is drawn by the system, so a touch on it goes there: touching the app would answer it by itself.
+    private func at(_ app: XCUIApplication, _ x: Double, _ y: Double) -> XCUICoordinate {
+        let target = springboard.alerts.firstMatch.exists || app.state != .runningForeground ? springboard : app
+        return target.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
     }
 
-    private func assertMeal(in journey: JourneyApp, _ parts: String..., file: StaticString = #filePath, line: UInt = #line) {
-        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: parts.map { NSPredicate(format: "label CONTAINS %@", $0) })
-        let meal = journey.app.descendants(matching: .any).matching(identifier: JourneyID.planMeal).matching(predicate).firstMatch
-        XCTAssertTrue(
-            meal.waitForExistence(timeout: JourneyApp.networkTimeout),
-            "The plan does not show \(parts.joined(separator: ", ")). Screen: \(journey.screen)", file: file, line: line
-        )
+    private func answer(_ app: XCUIApplication, _ number: Int, _ notes: [String]) throws {
+        let out = walk.appendingPathComponent("out"), name = "\(seat)-\(number)"
+        let shot = XCUIScreen.main.screenshot()
+        try shot.pngRepresentation.write(to: walk.appendingPathComponent("full/\(name).png"))
+        let image = shot.image
+        let alert = springboard.alerts.firstMatch
+        let front = app.state == .runningForeground
+        let size = front ? app.frame.size : springboard.frame.size
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.85) { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        try small.write(to: out.appendingPathComponent("\(name).jpg"))
+
+        spoken = []
+        var lines: [String] = []
+        let root: XCUIElement = alert.exists ? alert : (front ? app : springboard)
+        if let tree = try? root.snapshot() { read(tree, on: CGRect(origin: .zero, size: size), into: &lines) }
+        let text = notes.map { "> \($0)" } + (front ? [] : ["(The app is not in front.)"]) + lines
+        try text.joined(separator: "\n").write(to: out.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
+        try Data().write(to: out.appendingPathComponent("\(name).done"))
+    }
+
+    /// The elements VoiceOver would stop at, in order: a control is one stop, with whatever is inside it.
+    private func read(_ element: any XCUIElementSnapshot, on screen: CGRect, into lines: inout [String]) {
+        let kinds: [XCUIElement.ElementType: String] = [
+            .button: "button", .link: "link", .textField: "text field", .secureTextField: "secure text field", .searchField: "search field",
+            .textView: "text field", .switch: "switch", .toggle: "switch", .slider: "adjustable", .stepper: "adjustable", .image: "image",
+            .staticText: "", .tab: "tab", .menuItem: "button", .segmentedControl: "", .key: "key", .cell: "", .other: "",
+        ]
+        let controls: Set<XCUIElement.ElementType> = [.button, .link, .textField, .secureTextField, .searchField, .textView, .switch, .toggle, .slider, .menuItem, .tab]
+        if element.elementType == .keyboard { lines.append("(The keyboard is up.)"); return }
+        let isControl = controls.contains(element.elementType)
+        let value = (element.value as? String) ?? ""
+        let label = element.label.isEmpty ? (element.placeholderValue ?? "") : element.label
+        let shown = element.frame.width > 1 && element.frame.height > 1 && screen.contains(CGPoint(x: element.frame.midX, y: element.frame.midY))
+        let hidden = element.identifier.hasPrefix("journey.")
+        // A container that names its content is read only when nothing inside it is.
+        let speaks = isControl || (element.children.isEmpty && !label.isEmpty)
+        if speaks, shown, !hidden, let kind = kinds[element.elementType] {
+            spoken.append(element.frame)
+            var said = [label.isEmpty ? "(no name)" : label]
+            if !value.isEmpty, value != label { said.append(value) }
+            if !kind.isEmpty { said.append(kind) }
+            if element.isSelected { said.append("selected") }
+            if !element.isEnabled { said.append("dimmed") }
+            lines.append("\(spoken.count). " + said.joined(separator: ", "))
+        }
+        if !isControl { for child in element.children { read(child, on: screen, into: &lines) } }
     }
 }
