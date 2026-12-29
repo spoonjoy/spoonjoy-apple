@@ -3302,7 +3302,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 with: resolved,
                 clientMutationID: settledID,
                 in: snapshot.queue.mutations
-            )))
+            ))).takenBackIfNotWritten()
         }
         // A sync already running goes once more, to send the choice.
         queueVersion += 1
