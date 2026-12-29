@@ -15,6 +15,8 @@ enum JourneyID {
     static let serverProblem = "server.problem"
 
     static let settingsEnvironmentValue = "settings.environment.value"
+    /// The Account section's email, shown once the account's profile has loaded.
+    static let settingsProfileEmail = "settings.profile.email"
     static let settingsClose = "settings.close"
     static let settingsSignOut = "settings.signout"
     static let settingsSignIn = "settings.signin"

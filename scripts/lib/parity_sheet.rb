@@ -48,11 +48,6 @@ module ParitySheet
     ["native", "second-window", "duo-open"] => [:capture, "Duo windows are in DuoJourney (11-two-windows)"],
     ["native", "tags"] => [:product, "The app has no tags, categories or tools yet (spoonjoy/spoonjoy-apple#591)"],
     ["native", "households"] => [:product, "The app has no households yet (spoonjoy/spoonjoy-apple#538)"],
-    ["native", "recipe-edit"] => [:capture, "ParityJourneys doesn't open the recipe editor yet"],
-    ["native", "settings"] => [:capture, "ParityJourneys doesn't open Settings yet"],
-    ["native", "everyone-recipes"] => [:capture, "ParityJourneys doesn't open Everyone's recipes yet"],
-    ["native", "saved-recipes"] => [:capture, "ParityJourneys doesn't open Saved yet"],
-    ["native", "chefs"] => [:capture, "ParityJourneys doesn't open Chefs yet"],
     ["web", "sheet-add-to-list"] => [:platform, "The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"],
     ["native", "desktop"] => [:capture, "Mac capture comes with the Mac store frames (Task 10)"]
   }.freeze
