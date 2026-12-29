@@ -104,6 +104,24 @@ struct NativeSyncDrainCachePatchTests {
         #expect(try Self.lemonsAfterDrain(downloaded: nil, answer: added, isRepeat: true, add: add) == [added])
     }
 
+    @Test("a check, removal or clear the server already had changes nothing here, since what came of it was downloaded", arguments: [
+        NativeQueuedMutation.shoppingCheckItem(itemID: "item_milk", checked: true, clientMutationID: "cm_check", createdAt: createdAt),
+        .shoppingDeleteItem(itemID: "item_milk", clientMutationID: "cm_delete", createdAt: createdAt),
+        .shoppingClearAll(clientMutationID: "cm_clear", createdAt: createdAt),
+    ])
+    func repeatedChangeIsNotMadeAgain(change: NativeQueuedMutation) throws {
+        let snapshot = NativeSyncSnapshot(checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: [try Self.cachedShoppingItem()])
+        func isChanged(answer: String) throws -> Bool {
+            let data = try JSONDecoder().decode(JSONValue.self, from: Data(answer.utf8))
+            let drained = change.recordingAddedShoppingItems(change.addedShoppingItems(from: data))
+            let patch = try NativeSyncEngine.drainedShoppingCachePatch(drainedMutations: [drained], snapshot: snapshot, accountID: "chef_ari")
+            return !patch.upserting.isEmpty || !patch.deletingCacheKeys.isEmpty
+        }
+
+        #expect(try isChanged(answer: #"{"mutation": {"clientMutationId": "cm", "replayed": false}}"#))
+        #expect(try !isChanged(answer: #"{"mutation": {"clientMutationId": "cm", "replayed": true}}"#))
+    }
+
     @Test("a first add leaves the item as the server answered, even if it was removed before", arguments: [shoppingAdd, recipeAdd])
     func firstAddTakesTheServersItem(add: NativeQueuedMutation) throws {
         let before = Self.lemons(quantity: 2, updatedAt: "2026-06-16T09:00:01.000Z")
