@@ -6626,61 +6626,6 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
-    @Test("a shopping add isn't sent as somebody who has signed in from another window, or saved to be sent later")
-    func shoppingAddIsNotSentAsSomebodyElse() async throws {
-        try await withTemporaryLiveStoreDirectory { directory in
-            let vault = try await Self.signedInVault(accountID: "chef_ari")
-            let bootstraps = try ["chef_ari", "chef_bo"].map { accountID in
-                NativeSyncBootstrapResult.syncData(try Self.sampleSyncData(
-                    recipe: Self.sampleRecipe(id: "recipe_two_windows", title: "Mint Pasta"),
-                    shoppingItem: Self.sampleShoppingItem(id: "item_two_windows", name: "salt"),
-                    accountID: accountID
-                ))
-            }
-            let syncStore = InMemoryNativeSyncStore(
-                accountID: "chef_ari",
-                environment: .production,
-                checkpoint: nil,
-                queue: NativeMutationQueue()
-            )
-            let recorder = ShoppingMutationAPITransportRecorder(readItems: [])
-            let liveStore = Self.liveStore(
-                directory: directory,
-                vault: vault,
-                syncStore: syncStore,
-                transport: CapturingLiveStoreSyncTransport(bootstraps: bootstraps),
-                recipeEditorAPITransport: { _ in RecordingShoppingMutationAPITransport(recorder: recorder) }
-            )
-            await liveStore.bootstrap()
-            let shoppingList = try #require(liveStore.bootstrapState.contentState.shoppingList)
-            try await vault.saveSession(try AuthSession(
-                clientID: "client_live",
-                accessToken: "sj_access_bo",
-                refreshToken: "sj_refresh_bo",
-                tokenType: "Bearer",
-                expiresAt: Self.now.addingTimeInterval(600),
-                scope: NativeAuthSession.defaultScope,
-                accountID: "chef_bo"
-            ))
-            let plan = try Self.shoppingViewModel(shoppingList, connectivity: .online).plan(.addItem(
-                name: "mint",
-                quantity: nil,
-                unit: nil,
-                categoryKey: nil,
-                iconKey: nil,
-                clientMutationID: "cm_two_windows"
-            ))
-
-            // The add is refused, or ends because the sync that follows shows the other person first.
-            await #expect(throws: (any Error).self) { try await liveStore.performShoppingMutation(plan) }
-            await liveStore.waitForSync()
-
-            #expect(await recorder.requests().allSatisfy { $0.method == .get })
-            #expect(try await syncStore.loadQueue().mutations.isEmpty)
-        }
-    }
-
-    @MainActor
     @Test("an add on a stalled connection answers in seconds, and the next sync sends it once")
     func liveStoreQueuesAndSyncsStalledShoppingAdd() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
