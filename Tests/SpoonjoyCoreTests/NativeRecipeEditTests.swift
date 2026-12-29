@@ -145,6 +145,23 @@ struct NativeRecipeEditTests {
         #expect(try Self.body(try queued.requestBuilder()) == ["clientMutationId": "cm_edit", "title": "Their Soup", "expectedUpdatedAt": Self.serverUpdatedAt])
     }
 
+    @Test("an edit held for a clash keeps a saved version that still has to be sent, and drops one that gave way", arguments: [
+        (servings: "4", kept: [NativeRecipeEditField.title, .servings]), (servings: "8", kept: [.title]),
+    ])
+    func heldClashWithSavedVersion(servings: String, kept: [NativeRecipeEditField]) throws {
+        let edit = NativeRecipeEdit(changes: [
+            NativeRecipeFieldChange(field: .title, value: "My Soup", base: NativeRecipeFieldBase("Soup")),
+            NativeRecipeFieldChange(field: .servings, value: "6", base: NativeRecipeFieldBase("4"), givesWay: true),
+        ], expectedUpdatedAt: Self.serverUpdatedAt)
+        guard case .conflict(let clash) = edit.merged(with: Self.server(title: "Their Soup", servings: servings)) else {
+            Issue.record("the title was changed on both sides")
+            return
+        }
+        let held = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_soup", clientMutationID: "cm_edit", edit: edit, createdAt: Self.createdAt)
+            .recording(NativeSyncConflict(clientMutationID: "cm_edit", kind: .recipeEdit(clash), serverRevision: nil, message: NativeRecipeEditConflict.message))
+        #expect(held.recipeEdit?.changes.map(\.field) == kept)
+    }
+
     @Test("a held edit saved before a change could give way still loads")
     func olderChangesLoad() throws {
         let older = Data(#"{"field":"title","value":"My Soup","base":{"value":"Soup"}}"#.utf8)
