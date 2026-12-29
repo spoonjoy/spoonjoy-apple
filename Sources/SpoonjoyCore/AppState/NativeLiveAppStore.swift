@@ -2012,9 +2012,13 @@ public final class NativeLiveAppStore: ObservableObject {
             queueVersion += 1
             requestSync()
         },
-        canSend: { [syncStore = dependencies.syncStore] in await syncStore.canSend($0) },
+        canSend: Self.canSend(from: dependencies.syncStore),
         sleep: dependencies.shoppingAddLimit
     )
+
+    private static func canSend(from syncStore: any NativeSyncStore) -> ShoppingMutationCoordinator.CanSend {
+        { await syncStore.canSend($0) }
+    }
 
     public var authSessionRepository: NativeAuthSessionRepository {
         dependencies.authSessionRepository
