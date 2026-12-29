@@ -1996,8 +1996,10 @@ public final class NativeLiveAppStore: ObservableObject {
             self?.shoppingMutationFeedback = feedback
         },
         requestSync: { [weak self] in
-            self?.queueVersion += 1
-            self?.requestSync()
+            // Signing out syncs when it ends, and until then the change waits for its maker.
+            guard let self, !isSigningOut else { return }
+            queueVersion += 1
+            requestSync()
         },
         sleep: dependencies.shoppingAddLimit
     )
