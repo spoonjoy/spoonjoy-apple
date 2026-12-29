@@ -1704,7 +1704,7 @@ struct PlatformNavigationView: View {
                 seeAllCookbooks: { openRoute(.cookbooks) },
                 households: contentState.households,
                 householdActions: householdActions,
-                openHousehold: { openRoute(.household(id: $0)) }
+                openHousehold: { id in updateShell { $0.openHouseholdFromKitchen(id) } }
             )
         case .household(let id):
             HouseholdView(
