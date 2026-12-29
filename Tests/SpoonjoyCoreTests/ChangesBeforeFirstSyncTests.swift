@@ -351,6 +351,26 @@ struct ChangesBeforeFirstSyncTests {
         #expect(phone.content.trustedAccountID == "chef_ari")
     }
 
+    @Test("someone who signs back in while a sync finds their old session no good is synced when it ends", arguments: [TokenRefreshError.sessionExpired, .missingSession])
+    func signingBackInDuringARefusedSync(refusal: TokenRefreshError) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        _ = try await phone.app.queueMutations([Self.milk()])
+        await phone.app.waitForSync()
+        await phone.server.answer(for: "chef_ari")
+        try await phone.expireToken()
+        await phone.server.whileRefreshing { [weak phone] in
+            try await phone?.enterPassword(of: "chef_ari")
+            await phone?.app.requestSync()
+            throw refusal
+        }
+        await phone.app.bootstrap()
+        #expect(!phone.content.isSessionExpired)
+        #expect(await phone.server.sent == ["chef_ari: cm_milk"])
+    }
+
     @Test("a new recipe's photo is never sent as someone who signed in before it, and goes to that recipe", arguments: [true, false], [true, false])
     func photoStaysWithItsMaker(someoneElseSignsIn: Bool, beforeTheAnswer: Bool) async throws {
         let phone = try Phone()
