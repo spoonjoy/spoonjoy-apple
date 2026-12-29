@@ -44,6 +44,7 @@
 		12EC274B54E96169E775BFE3E73B5A87 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 704BDCE29C26C592D507FDC931FBECA0 /* SpoonjoyCore */; };
 		138BF81F4E1D7E588F8868BFFEA6AA32 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40CCB480A96427D20AEFB512CE41C20 /* JourneyTruncation.swift */; };
 		13AC19E11F457505B06788EA062375F1 /* FeelUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5807E269F3B4B3F7DD791BF21D5E6FD /* FeelUITests.swift */; };
+		A8AD30C900AA52CB9BD22A44E0EDFF9A /* AppLeavingForegroundWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D271C19AFC5B81196CFFE8D17EB178D /* AppLeavingForegroundWork.swift */; };
 		14814D59101E64316D2B54AC22BE957E /* NativeAppleSignInTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAA2F7932F263977777C2C883438490C /* NativeAppleSignInTelemetry.swift */; };
 		1484640258587DD59FD1BAE007F6DE63 /* SpoonjoyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D88FDEB8187698739CD5F59BAF3D772F /* SpoonjoyApp.swift */; };
 		14FA536F8563BA5AF45DA67C59256445 /* SceneWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D13AF070417292838B325FAA5B732F4 /* SceneWindows.swift */; };
@@ -52,6 +53,7 @@
 		170853CD468823CFAA4D06E56BF621E4 /* KitchenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1508981F11F7DC5C95A3AC0BAAD183C /* KitchenView.swift */; };
 		17C0DA641747B0EFC2B2AA9D0AF218BE /* CookMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3849787678FE6ECBA7F361ABE1CB9280 /* CookMotionUITests.swift */; };
 		17CFFC2F35280371DAEECAE22085004D /* SpoonjoyDiagnosticsReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B63C7463DFA2A9D98F076EBBCE73855 /* SpoonjoyDiagnosticsReporter.swift */; };
+		C99F831BDC28E72EA85C0CC65875DFC5 /* AppLeavingForegroundWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D271C19AFC5B81196CFFE8D17EB178D /* AppLeavingForegroundWork.swift */; };
 		198BED528A50EDAA496814AFC23D955C /* NativeAppleSignInTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAA2F7932F263977777C2C883438490C /* NativeAppleSignInTelemetry.swift */; };
 		19D1B29F5AF40755D41C3298B78FB598 /* KitchenCheckMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24CA774B144FDBCD91A80AA44CADD0F /* KitchenCheckMark.swift */; };
 		19D82AB4A846EF9477C2A024CED699D2 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 68043871DCC29E02ECC495202270A7F0 /* SpoonjoyCore */; };
@@ -612,6 +614,7 @@
 		B5807E269F3B4B3F7DD791BF21D5E6FD /* FeelUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeelUITests.swift; sourceTree = "<group>"; };
 		B7F276B8E674B836D19EAB9DE2931B3F /* SpoonjoyCookStepEntity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookStepEntity.swift; sourceTree = "<group>"; };
 		B93B1E402706F3BB261AD816A40551C9 /* Spoonjoy.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Spoonjoy.entitlements; sourceTree = "<group>"; };
+		2D271C19AFC5B81196CFFE8D17EB178D /* AppLeavingForegroundWork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppLeavingForegroundWork.swift; sourceTree = "<group>"; };
 		BAA2F7932F263977777C2C883438490C /* NativeAppleSignInTelemetry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeAppleSignInTelemetry.swift; sourceTree = "<group>"; };
 		BB4DA2B6197C4BBC48665DD45A8DAA20 /* PendingCoverUploadBanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PendingCoverUploadBanner.swift; sourceTree = "<group>"; };
 		BB865E7C4D41C124A607B42CF2744B95 /* SpoonjoySettingsEntities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoySettingsEntities.swift; sourceTree = "<group>"; };
@@ -1203,6 +1206,7 @@
 		ECF3C6F4C035C6785B8A6AE7F47DE175 /* Native */ = {
 			isa = PBXGroup;
 			children = (
+				2D271C19AFC5B81196CFFE8D17EB178D /* AppLeavingForegroundWork.swift */,
 				1B44E13681BA20FCC3F6E42DE14245A6 /* CookModeSessionCenter.swift */,
 				223F5E01D844651B9A24046742D3373C /* CookVoiceListener.swift */,
 				037C4727730A6E1E551F200D9AC5ACD5 /* NotificationAPNsDeviceBridge.swift */,
@@ -1812,6 +1816,7 @@
 				4331C9B5AF247353B973A4913D6D2A2C /* MealPlanView.swift in Sources */,
 				B9D4085C4AE149B3C2E3B088FE9CB4F6 /* ModerationController.swift in Sources */,
 				22CC2EB2A0305F9FDFEEC36FE0F0FD0D /* ModerationViews.swift in Sources */,
+				C99F831BDC28E72EA85C0CC65875DFC5 /* AppLeavingForegroundWork.swift in Sources */,
 				198BED528A50EDAA496814AFC23D955C /* NativeAppleSignInTelemetry.swift in Sources */,
 				C571396A54BCCBCE4B1381325E1ECE0F /* NotificationAPNsDeviceBridge.swift in Sources */,
 				A6D95DB6AD2431D484794D2B02F9FD62 /* NotificationAPNsSettingsView.swift in Sources */,
@@ -2056,6 +2061,7 @@
 				C8A6A8462094236CDF89B396A9BC5175 /* MealPlanView.swift in Sources */,
 				D8A96FFE0F13C3E29A43694A77810991 /* ModerationController.swift in Sources */,
 				ABD5E93B1EF5332A2D5DB943ACF93D04 /* ModerationViews.swift in Sources */,
+				A8AD30C900AA52CB9BD22A44E0EDFF9A /* AppLeavingForegroundWork.swift in Sources */,
 				14814D59101E64316D2B54AC22BE957E /* NativeAppleSignInTelemetry.swift in Sources */,
 				3D6497D7CFCC35EC21ABB52B4D37AB17 /* NotificationAPNsDeviceBridge.swift in Sources */,
 				0C2C9E447AFA9E9A98B20B2B013B10B0 /* NotificationAPNsSettingsView.swift in Sources */,
