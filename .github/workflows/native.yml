@@ -388,9 +388,10 @@ jobs:
     # its pull request its place in the queue, and a hung Mac holds the queue until this ends.
     timeout-minutes: ${{ needs.mac-runner.outputs.mac == 'local' && 75 || 45 }}
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
-    # and the index store is only for editors. Warnings are errors in the project's own settings.
+    # and the index store is only for editors. Nobody debugs or previews these builds, so they carry no symbols and no
+    # preview library, which took 34 seconds of the Debug builds (#522). Warnings are errors in the project's own settings.
     env:
-      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO
+      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO ENABLE_PREVIEWS=NO DEBUG_INFORMATION_FORMAT=dwarf GCC_GENERATE_DEBUGGING_SYMBOLS=NO
     steps:
       - name: Check out
         id: checkout
