@@ -25,7 +25,7 @@ public struct SplitDetailNavigation: Equatable, Sendable {
         case .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .cookbooks, .chefs, .shoppingList, .search,
              .capture, .settings:
             true
-        case .recipeDetail, .recipeEditor, .recipeCoverControls, .cookbookDetail, .profile, .profileGraph, .unknownLink:
+        case .recipeDetail, .recipeEditor, .recipeCoverControls, .cookbookDetail, .profile, .profileGraph, .household, .unknownLink:
             false
         }
     }

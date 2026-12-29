@@ -74,9 +74,9 @@ struct NativeQuickWinsTests {
         #expect(!CookModeScreenAwakePolicy.shouldKeepScreenAwake(isCookModeVisible: true, isAppActive: false))
     }
 
-    @Test("pull to refresh covers the list screens and recipe detail only")
+    @Test("pull to refresh covers the list screens, recipe detail and a household only")
     func pullToRefreshRoutes() {
-        let supported: [AppRoute] = [.kitchen, .recipes, .savedRecipes, .everyoneRecipes, .recipeDetail(id: "r", presentation: .detail), .cookbooks, .shoppingList]
+        let supported: [AppRoute] = [.kitchen, .recipes, .savedRecipes, .everyoneRecipes, .recipeDetail(id: "r", presentation: .detail), .cookbooks, .shoppingList, .household(id: "home")]
         for route in supported {
             #expect(PullToRefreshPolicy.supportsPullToRefresh(route))
         }

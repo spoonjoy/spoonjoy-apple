@@ -71,7 +71,7 @@ public struct CompactTabNavigation: Equatable, Sendable {
             .fullScreen
         case .recipeDetail(_, .detail), .recipeEditor, .recipeCoverControls, .cookbookDetail, .profile, .profileGraph:
             .pushedOnSelectedTab
-        case .chefs, .capture, .settings, .unknownLink:
+        case .household, .chefs, .capture, .settings, .unknownLink:
             .pushed(onto: .kitchen)
         }
     }

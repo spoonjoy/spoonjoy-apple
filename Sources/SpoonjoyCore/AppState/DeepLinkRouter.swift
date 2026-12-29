@@ -217,6 +217,14 @@ public struct DeepLinkRouter: Equatable, Sendable {
             return .shoppingList
         }
 
+        if segments.count == 2, segments[0] == "households" {
+            let id = segments[1]
+            guard safeID(id) else {
+                return .unknownLink
+            }
+            return .household(id: id)
+        }
+
         if segments == ["search"] {
             return searchRoute(components)
         }

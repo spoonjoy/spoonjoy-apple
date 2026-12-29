@@ -95,7 +95,7 @@ public enum SceneRestoration {
     public static func remembers(_ route: AppRoute) -> Bool {
         switch route {
         case .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .recipeDetail, .cookbooks, .cookbookDetail, .chefs,
-             .profile, .shoppingList:
+             .profile, .shoppingList, .household:
             true
         case .recipeEditor, .recipeCoverControls, .profileGraph, .search, .capture, .settings, .unknownLink:
             false

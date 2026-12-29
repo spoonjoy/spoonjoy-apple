@@ -52,6 +52,8 @@ struct DeepLinkRouterTests {
             ("spoonjoy://users/ari/kitchen-visitors", .profileGraph(identifier: "ari", direction: .kitchenVisitors, page: 1)),
             ("spoonjoy://chefs", .chefs),
             ("spoonjoy://shopping-list", .shoppingList),
+            ("spoonjoy://households/home_1", .household(id: "home_1")),
+            ("spoonjoy://households/bad%20id", .unknownLink),
             ("spoonjoy://search", .search(query: "", scope: .all)),
             ("spoonjoy://search?scope=recipes", .search(query: "", scope: .recipes)),
             ("spoonjoy://search?q=lemon%20pasta&scope=shopping-list", .search(query: "lemon pasta", scope: .shoppingList)),
@@ -146,6 +148,7 @@ struct DeepLinkRouterTests {
         #expect(AppRoute.profile(identifier: "ari").section == .chefs)
         #expect(AppRoute.profileGraph(identifier: "ari", direction: .fellowChefs, page: 1).section == .chefs)
         #expect(AppRoute.search(query: "rice", scope: .all).section == .search)
+        #expect(AppRoute.household(id: "home_1").section == .kitchen)
         #expect(AppRoute.capture.section == .capture)
         #expect(AppRoute.settings.section == .settings)
         #expect(AppRoute.unknownLink.section == nil)
