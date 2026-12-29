@@ -26,6 +26,14 @@ struct RecipePageCurrentStepTests {
         #expect(CookModeProgress(recipeID: "r", completedStepIDs: ["a"], currentStepID: "b").pageCurrentStepID == "b")
     }
 
+    @Test("clearing on a later step takes the mark away, and the next check there brings it back")
+    func clearedOnALaterStep() {
+        let cleared = CookModeProgress(recipeID: "r", completedStepIDs: ["a"], currentStepID: "b").clearingProgress(at: "t1")
+        #expect(cleared.currentStepID == "b")
+        #expect(cleared.pageCurrentStepID == nil)
+        #expect(Self.checking(RecipePageChecks(checkedIngredientIDs: ["lemon"]), on: cleared).pageCurrentStepID == "b")
+    }
+
     @Test("a recipe with no steps marks none")
     func noSteps() {
         let empty = CookModeProgress(recipeID: "r", stepIDs: [], startedAt: "t0")
