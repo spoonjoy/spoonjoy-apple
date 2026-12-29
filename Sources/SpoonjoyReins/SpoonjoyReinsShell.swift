@@ -108,6 +108,12 @@ public struct SpoonjoyReinsPageState {
     public internal(set) var recipeCatalogs: [String: RecipeCatalogState] = [:]
     /// My Recipes' filter (Nodes/OrganizeNode.swift).
     var recipesFilter = OrganizerFilter()
+    /// Kitchen's Start a household (Nodes/HouseholdNode.swift).
+    var startHousehold = HouseholdForm()
+    /// What is typed, opened and said on each household's page, by household.
+    var householdForms: [String: HouseholdForm] = [:]
+    /// How the last read of the households went.
+    var householdReading = HouseholdReading.answered
     /// The Search tab's last run (Nodes/SearchNode.swift).
     public internal(set) var search: SearchSurfaceViewModel?
     /// The link typed into Add a recipe (Nodes/AddRecipeNode.swift).
@@ -269,6 +275,7 @@ extension SpoonjoyReinsShell: ReinsDrivable {
         case .search(let query, let scope): searchNode(query: query, scope: scope)
         case .shoppingList: shoppingNode
         case .capture: captureNode
+        case .household(let id): householdNode(id)
         case .settings: settingsNode(openSignIn: nil)
         case .chefs, .profile, .profileGraph: unmodelled("chefs")
         case .unknownLink: notFoundNode(route)

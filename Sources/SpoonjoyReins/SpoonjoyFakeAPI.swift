@@ -10,6 +10,7 @@ import SpoonjoyCore
 /// they were based on and otherwise answers `409 edit_conflict` with its own version, as the real server does.
 /// It also keeps the cook's Saved, as `GET`, `PUT` and `DELETE /api/v1/saved-recipes` do, unless `hasSaved` is false:
 /// then it answers those 404, as a self-hosted server from before Saved had an API.
+/// It keeps the cook's households too (`SpoonjoyFakeHouseholds`), though not what is on their lists.
 /// Any other request is answered 404 and recorded under `unexpected`.
 public actor SpoonjoyFakeAPI: URLSessionPerforming {
     public struct Request: Sendable, Equatable {
@@ -48,6 +49,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private var isSyncFailing = false
     private var organizers: [Organizer] = []
     private var organized: [String: [String]] = [:]
+    private var households: SpoonjoyFakeHouseholds
     /// A name the server turns down, as it does an objectionable one.
     public static let refusedOrganizerName = "refused"
     public private(set) var requests: [Request] = []
@@ -66,6 +68,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         cookbooksOfRecipe = inCookbooks
         self.hasSaved = hasSaved
         self.accountID = accountID
+        households = SpoonjoyFakeHouseholds(accountID: accountID)
         versions = Dictionary(uniqueKeysWithValues: recipes.map {
             ($0.id, RecipeVersion(title: $0.title, description: $0.description, servings: $0.servings, updatedAt: $0.updatedAt))
         })
@@ -112,6 +115,31 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
                 ? Organizer(id: organizer.id, kind: kind, name: newName, slug: OrganizerName.slug(newName))
                 : organizer
         }
+    }
+
+    /// What the households are called, first started first.
+    public var householdNames: [String] {
+        households.homes.map(\.name)
+    }
+
+    /// Someone opens the household's invite link and joins as what it lets them in as.
+    public func join(_ household: String, as username: String) {
+        households.join(household, as: username)
+    }
+
+    /// Another owner renames the household.
+    public func renameHousehold(_ name: String, to newName: String) {
+        households.rename(name, to: newName)
+    }
+
+    /// Another owner takes the cook out of the household.
+    public func takeCookOut(of household: String) {
+        households.takeCookOut(of: household)
+    }
+
+    /// The next household change is made, but its answer never arrives.
+    public func loseNextHouseholdAnswer() {
+        households.loseNextAnswer()
     }
 
     private var kitchenOrganizers: KitchenOrganizers {
@@ -204,6 +232,18 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         }
         if hasSaved, parts.starts(with: ["api", "v1", "saved-recipes"]) {
             return try answerSaved(url, request: request, recipeID: parts.count == 4 ? parts[3] : nil)
+        }
+        if parts.starts(with: ["api", "v1", "households"]) {
+            switch households.answer(request.method, Array(parts.dropFirst(3)), query: query, body: request.json ?? [:]) {
+            case .answered(let data):
+                return try ok(url, data)
+            case .refused(let status, let code, let message, let details):
+                return try respond(url, status, ["ok": false, "requestId": "req_fake_household", "error": ["code": code, "message": message, "status": status, "details": details] as [String: Any]])
+            case .lost:
+                throw URLError(.timedOut)
+            case .unknown:
+                break
+            }
         }
         switch (request.method, parts) {
         case ("GET", ["api", "v1", "me", "sync"]) where isSyncFailing:
@@ -367,6 +407,7 @@ extension SpoonjoyReinsFixtures {
         fixtures.catalogTransport = URLSessionAPITransport(session: api)
         fixtures.cookSessionClient = { _ in SpoonjoyOffCookSessionClient() }
         fixtures.savedRecipesFetch = SavedRecipesRequests.fetch(over: URLSessionAPITransport(session: api))
+        fixtures.householdTransport = { URLSessionAPITransport(session: api, authenticationRefresher: $0) }
         return fixtures
     }
 
