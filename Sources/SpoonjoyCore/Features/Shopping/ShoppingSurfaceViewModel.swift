@@ -305,6 +305,8 @@ public final class ShoppingMutationCoordinator {
     public typealias RecordShoppingList = @MainActor (ShoppingListState) -> Void
     public typealias RecordFeedback = @MainActor (ShoppingMutationFeedback?) -> Void
     public typealias RequestSync = @MainActor () -> Void
+    /// Whether nothing saved on the device has to be written down before a change with this ID is sent.
+    public typealias CanSend = @MainActor (String) async -> Bool
     public typealias Sleep = @MainActor (Duration) async -> Void
 
     /// How long an add waits for the server before it is saved to the queue instead. Siri runs this add while the
@@ -382,6 +384,7 @@ public final class ShoppingMutationCoordinator {
     private let recordShoppingList: RecordShoppingList
     private let recordFeedback: RecordFeedback
     private let requestSync: RequestSync?
+    private let canSend: CanSend?
     private let sleep: Sleep?
     private var entries: [Entry] = []
     private var isDraining = false
@@ -414,6 +417,7 @@ public final class ShoppingMutationCoordinator {
         recordShoppingList: @escaping RecordShoppingList,
         recordFeedback: @escaping RecordFeedback = { _ in },
         requestSync: RequestSync? = nil,
+        canSend: CanSend? = nil,
         sleep: Sleep? = nil
     ) {
         self.persistAlreadyAppliedBatch = persistAlreadyAppliedBatch
@@ -422,6 +426,7 @@ public final class ShoppingMutationCoordinator {
         self.recordShoppingList = recordShoppingList
         self.recordFeedback = recordFeedback
         self.requestSync = requestSync
+        self.canSend = canSend
         self.sleep = sleep
     }
 
@@ -623,7 +628,10 @@ public final class ShoppingMutationCoordinator {
                 await withCheckedContinuation { recoveryWaiters.append($0) }
                 continue
             }
-            if goesToTheQueue(entries[0]) {
+            let entry = entries[0]
+            let mustWait = await waitsForRoom(entry)
+            guard isCurrent(entry), !entries[0].isOutOfTime else { continue }
+            if mustWait || goesToTheQueue(entry) {
                 await persist(Array(entries.prefix(while: canBeSaved)))
                 continue
             }
@@ -642,6 +650,13 @@ public final class ShoppingMutationCoordinator {
     private func goesToTheQueue(_ entry: Entry) -> Bool {
         let followsASave = hasUnsavedChanges || entry.generation <= savedThroughGeneration
         return (entry.plan.queuedMutation != nil || followsASave) && canBeSaved(entry)
+    }
+
+    /// Whether an earlier change that has been sent is still in the file because the device is full. If the app closed, the
+    /// file would send that one again, so `entry` waits in the queue until it can be taken out.
+    private func waitsForRoom(_ entry: Entry) async -> Bool {
+        guard let canSend, canBeSaved(entry), let change = entry.plan.savedForLater else { return false }
+        return await !canSend(change.clientMutationID)
     }
 
     private func performFirstEntry() async {
