@@ -271,11 +271,11 @@ public struct CookModeProgress: Codable, Equatable {
         )
     }
 
-    /// The step the recipe page marks "You are here", as the web's does (`RecipeCookView.tsx`): the step this cook is on,
-    /// once it has started with a check or a turn past the first step. Nil before then; a scale alone starts nothing.
+    /// The step the recipe page marks "You are here": the step this cook is on, once it has started (`hasStarted`). Nil
+    /// before then, and after Clear progress on any step; a scale alone starts nothing. The web's page
+    /// (`RecipeCookView.tsx`) keeps its mark when progress is cleared past the first step.
     public var pageCurrentStepID: String? {
-        let started = !checkedIngredientIDs.isEmpty || !checkedStepOutputUseIDs.isEmpty || activeStepIndex > 0
-        guard started, stepIDs.indices.contains(activeStepIndex) else {
+        guard hasStarted, stepIDs.indices.contains(activeStepIndex) else {
             return nil
         }
         return stepIDs[activeStepIndex]

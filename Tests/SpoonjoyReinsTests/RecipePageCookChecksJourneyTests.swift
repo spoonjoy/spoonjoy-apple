@@ -123,6 +123,10 @@ struct RecipePageCookChecksJourneyTests {
             try await app.journey.do("nextStep", until: { $0.state["step"] == "Step 2 of 2" })
             try await app.journey.do("goBack", until: { $0.focus == "recipe" })
             #expect(app.screen.state["currentStep"] == .number(2), "the page didn't mark the step cook mode turned to")
+            // Clear progress keeps the cook's place (step 2), but nothing is started there, so nothing is marked.
+            try await app.journey.do("toggleIngredient", ["id": .string(Self.lemon)], until: { pageChecked($0, Self.lemon) })
+            try await app.journey.do("clearProgress", until: { $0.state["clearProgress"] == false })
+            #expect(app.screen.state["currentStep"] == .null, "the page still marked step 2 after Clear progress")
         }
     }
 
