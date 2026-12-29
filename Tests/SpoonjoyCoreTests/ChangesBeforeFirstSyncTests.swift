@@ -606,6 +606,39 @@ struct ChangesBeforeFirstSyncTests {
         #expect(phone.app.shoppingMutationFeedback == nil)
     }
 
+    @Test("an add saved because the server took too long is its maker's, whoever signs in before or after it is saved", arguments: [true, false], [true, false])
+    func addSavedAtItsDeadlineIsItsMakers(isNamed: Bool, beforeItIsSaved: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: !isNamed)
+        #expect(phone.content.trustedAccountID == (isNamed ? "chef_ari" : nil))
+        // No sync gets through as Ari, so the saved add is still waiting when Bo signs in.
+        await phone.server.fail(with: URLError(.badServerResponse))
+        await phone.server.answerNextDirect(with: nil) { @MainActor [weak phone] in
+            if beforeItIsSaved { try await phone?.signInInAnotherWindow(as: "chef_bo") }
+            try await Task.sleep(for: .seconds(60))
+        }
+        #expect(try await phone.app.performShoppingMutation(Self.shoppingAdd("soap")) == .queuedForSync)
+        if !beforeItIsSaved {
+            await phone.app.waitForSync()
+            #expect(phone.content.queuedMutations.map(\.clientMutationID) == ["cm_soap"])
+            try await phone.signInInAnotherWindow(as: "chef_bo")
+        }
+
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(phone.content.shoppingList?.items.contains { $0.name == "soap" } != true)
+        #expect(phone.app.shoppingMutationFeedback == nil)
+        #expect(await phone.server.sent.isEmpty)
+        #expect(await phone.server.sentDirectly == ["chef_ari"])
+
+        try await phone.signInInAnotherWindow(as: "chef_ari")
+        await phone.app.bootstrap()
+        #expect(await phone.server.sent == ["chef_ari: cm_soap"])
+        #expect(phone.content.queuedMutations.isEmpty)
+    }
+
     @Test("a shopping change to try again is only ever sent again as its maker", arguments: ["chef_ari", "chef_bo"])
     func shoppingRetryIsItsMakers(next: String) async throws {
         let phone = try Phone()
