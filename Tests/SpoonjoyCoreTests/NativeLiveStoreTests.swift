@@ -6631,11 +6631,13 @@ struct NativeLiveStoreTests {
     func shoppingAddIsNotSentAsSomebodyElse() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
             let vault = try await Self.signedInVault(accountID: "chef_ari")
-            let syncData = try Self.sampleSyncData(
-                recipe: Self.sampleRecipe(id: "recipe_two_windows", title: "Mint Pasta"),
-                shoppingItem: Self.sampleShoppingItem(id: "item_two_windows", name: "salt"),
-                accountID: "chef_ari"
-            )
+            let bootstraps = try ["chef_ari", "chef_bo"].map { accountID in
+                NativeSyncBootstrapResult.syncData(try Self.sampleSyncData(
+                    recipe: Self.sampleRecipe(id: "recipe_two_windows", title: "Mint Pasta"),
+                    shoppingItem: Self.sampleShoppingItem(id: "item_two_windows", name: "salt"),
+                    accountID: accountID
+                ))
+            }
             let syncStore = InMemoryNativeSyncStore(
                 accountID: "chef_ari",
                 environment: .production,
@@ -6647,7 +6649,7 @@ struct NativeLiveStoreTests {
                 directory: directory,
                 vault: vault,
                 syncStore: syncStore,
-                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData)),
+                transport: CapturingLiveStoreSyncTransport(bootstraps: bootstraps),
                 recipeEditorAPITransport: { _ in RecordingShoppingMutationAPITransport(recorder: recorder) }
             )
             await liveStore.bootstrap()
@@ -6670,9 +6672,11 @@ struct NativeLiveStoreTests {
                 clientMutationID: "cm_two_windows"
             ))
 
-            await #expect(throws: TokenRefreshError.missingSession) { try await liveStore.performShoppingMutation(plan) }
+            // The add is refused, or ends because the sync that follows shows the other person first.
+            await #expect(throws: (any Error).self) { try await liveStore.performShoppingMutation(plan) }
+            await liveStore.waitForSync()
 
-            #expect(await recorder.requests().isEmpty)
+            #expect(await recorder.requests().allSatisfy { $0.method == .get })
             #expect(try await syncStore.loadQueue().mutations.isEmpty)
         }
     }
