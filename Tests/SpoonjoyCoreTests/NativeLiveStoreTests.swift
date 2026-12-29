@@ -9640,6 +9640,7 @@ extension NativeLiveStoreTests {
                 transport: ScriptedLiveStoreSyncTransport(bootstraps: [
                     .result(.syncData(try Self.sampleSyncData(recipe: saved, shoppingItem: nil, accountID: "chef_ari"))),
                     .failure(offline),
+                    .failure(offline),
                     .failure(offline)
                 ]),
                 recipeEditorAPITransport: { _ in UpdatedRecipeAPITransport(recipeID: saved.id) }
@@ -9647,7 +9648,8 @@ extension NativeLiveStoreTests {
             await store.bootstrap()
             try await store.recordRecipeVisibility(.private, recipeID: saved.id)
 
-            for level in [RecipeVisibility.public, .private] {
+            // The last save leaves the level as it is.
+            for level in [RecipeVisibility.public, .private, .private] {
                 try await store.executeRecipeEditorRequest(try RecipeWriteRequests.updateRecipe(
                     id: saved.id,
                     clientMutationID: "cm_visibility_\(level.rawValue)",
