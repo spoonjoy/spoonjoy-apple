@@ -1657,15 +1657,16 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         fallbackChef: ChefSummary,
         now: String
     ) -> ShoppingListState? {
+        if let added = addedShoppingItems {
+            return optimisticShoppingListBase(shoppingList, fallbackChef: fallbackChef, now: now)
+                .replacingItems(addedBy: clientMutationID, with: added.items)
+        }
         switch queueableKind {
         case .shoppingAddItem:
             guard let name = stringValue("name") else {
                 return shoppingList
             }
             let base = optimisticShoppingListBase(shoppingList, fallbackChef: fallbackChef, now: now)
-            if let added = addedShoppingItem {
-                return base.replacingItem(localID: "item_local_\(clientMutationID)", with: added.item)
-            }
             guard let updated = try? base.addingOrRestoringItem(
                 name: name,
                 quantity: doubleValue("quantity"),
@@ -2712,24 +2713,37 @@ extension NativeQueuedMutation {
         return values
     }
 
-    var addedShoppingItem: NativeSyncAddedShoppingItem? {
-        try? values["addedItem"]?.decoded(NativeSyncAddedShoppingItem.self)
+    var addedShoppingItems: NativeSyncAddedShoppingItems? {
+        try? values["addedItems"]?.decoded(NativeSyncAddedShoppingItems.self)
     }
 
-    func recordingAddedShoppingItem(_ added: NativeSyncAddedShoppingItem?) -> NativeQueuedMutation {
+    /// The server applied a repeated add earlier, so this device may already have downloaded what became of its items
+    /// since. That is newer than the add's answer, which the server saved when it applied it.
+    func keepingNewerShoppingItems(cached: [ShoppingListItem], tombstones: [NativeSyncTombstone]) -> NativeQueuedMutation {
+        guard let added = addedShoppingItems, added.isRepeat else { return self }
+        let stillCurrent = added.items.filter { item in
+            !cached.contains { $0.id == item.id && $0.updatedAt >= item.updatedAt } &&
+                !tombstones.contains { $0.resourceID == item.id && $0.updatedAt >= item.updatedAt }
+        }
+        return recordingAddedShoppingItems(NativeSyncAddedShoppingItems(items: stillCurrent, isRepeat: true))
+    }
+
+    func recordingAddedShoppingItems(_ added: NativeSyncAddedShoppingItems?) -> NativeQueuedMutation {
         guard let added, let value = try? JSONValue.encoded(added) else { return self }
         var nextValues = values
-        nextValues["addedItem"] = value
+        nextValues["addedItems"] = value
         return replacingValues(nextValues)
     }
 
-    func addedShoppingItem(from responseData: JSONValue) -> NativeSyncAddedShoppingItem? {
-        guard queueableKind == .shoppingAddItem,
-              let object = responseData.objectValue("item"),
-              let item = try? JSONValue.object(object).decoded(ShoppingListItem.self) else {
-            return nil
+    func addedShoppingItems(from responseData: JSONValue) -> NativeSyncAddedShoppingItems? {
+        let answered: [JSONValue]
+        switch queueableKind {
+        case .shoppingAddItem: answered = responseData.objectValue("item").map { [.object($0)] } ?? []
+        case .shoppingAddFromRecipe: answered = responseData.objectArrayValue("items")
+        default: return nil
         }
-        return NativeSyncAddedShoppingItem(item: item, isRepeat: responseData.objectValue("mutation")?["replayed"] == .bool(true))
+        guard !answered.isEmpty, let items = try? answered.map({ try $0.decoded(ShoppingListItem.self) }) else { return nil }
+        return NativeSyncAddedShoppingItems(items: items, isRepeat: responseData.objectValue("mutation")?["replayed"] == .bool(true))
     }
 
     func idRemaps(from responseData: JSONValue) -> [NativeSyncIDRemap] {
@@ -4576,21 +4590,21 @@ public struct NativeSyncIDRemap: Equatable, Sendable {
     }
 }
 
-/// The shopping item the server answered an add with.
-public struct NativeSyncAddedShoppingItem: Codable, Equatable, Sendable {
-    public let item: ShoppingListItem
-    /// The server had taken this add before, so `item` is as it was then and may have changed since.
+/// The shopping items the server answered an add with.
+public struct NativeSyncAddedShoppingItems: Codable, Equatable, Sendable {
+    public let items: [ShoppingListItem]
+    /// The server had taken this add before, so `items` are as they were then and may have changed since.
     public let isRepeat: Bool
 
-    public init(item: ShoppingListItem, isRepeat: Bool) {
-        self.item = item
+    public init(items: [ShoppingListItem], isRepeat: Bool) {
+        self.items = items
         self.isRepeat = isRepeat
     }
 }
 
 public enum NativeSyncMutationResult: Equatable, Sendable {
     /// `planShop` is what shopping for planned meals came to; nil for every other change.
-    case success(serverRevision: NativeServerRevision?, idRemaps: [NativeSyncIDRemap] = [], addedItem: NativeSyncAddedShoppingItem? = nil, planShop: MealPlanShopAnswer? = nil)
+    case success(serverRevision: NativeServerRevision?, idRemaps: [NativeSyncIDRemap] = [], addedItems: NativeSyncAddedShoppingItems? = nil, planShop: MealPlanShopAnswer? = nil)
     case conflict(kind: NativeSyncConflictKind, serverRevision: NativeServerRevision?, message: String)
     case authFailure(message: String)
     case blocked(NativeSyncMutationBlocker, message: String)
@@ -4636,7 +4650,7 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
                 return .success(
                     serverRevision: nil,
                     idRemaps: mutation.idRemaps(from: envelope.data),
-                    addedItem: mutation.addedShoppingItem(from: envelope.data),
+                    addedItems: mutation.addedShoppingItems(from: envelope.data),
                     planShop: mutation.queueableKind == .planShop ? MealPlanShopAnswer(envelope.data) : nil
                 )
             } catch let error as APITransportError {
@@ -5108,10 +5122,10 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     }
                 }
                 switch result {
-                case .success(let revision, let idRemaps, let addedItem, let planShop):
+                case .success(let revision, let idRemaps, let addedItems, let planShop):
                     planShopAnswers[mutation.clientMutationID] = planShop
                     drainedClientMutationIDs.append(mutation.clientMutationID)
-                    drainedMutations.append(mutation.recordingIDRemaps(idRemaps).recordingAddedShoppingItem(addedItem))
+                    drainedMutations.append(mutation.recordingIDRemaps(idRemaps).recordingAddedShoppingItems(addedItems))
                     for remap in idRemaps {
                         idReplacements[remap.localID] = remap.serverID
                     }
@@ -5754,14 +5768,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 updatedAt: snapshot.checkpoint?.updatedAt ?? firstMutation.createdAt
             )
         let updated = drainedMutations.reduce(baseShoppingList) { shoppingList, mutation in
-            // The server applied a repeated add earlier, so this device may already have downloaded what became of the
-            // item since. That is newer than the add's answer, which the server saved when it applied it.
-            if let added = mutation.addedShoppingItem, added.isRepeat,
-               cachedItems.contains(where: { $0.id == added.item.id && $0.updatedAt >= added.item.updatedAt }) ||
-               snapshot.tombstones.contains(where: { $0.resourceID == added.item.id && $0.updatedAt >= added.item.updatedAt }) {
-                return shoppingList
-            }
-            return mutation.applyingOptimisticShoppingMutation(
+            mutation.keepingNewerShoppingItems(cached: cachedItems, tombstones: snapshot.tombstones).applyingOptimisticShoppingMutation(
                 to: shoppingList,
                 recipes: cachedRecipes,
                 fallbackChef: fallbackChef,
@@ -5902,12 +5909,15 @@ private extension NativeQueuedMutation {
 }
 
 private extension ShoppingListState {
-    /// Puts the server's copy of an item in place of this device's own.
-    func replacingItem(localID: String, with item: ShoppingListItem) -> ShoppingListState {
-        ShoppingListState(
+    /// Puts the server's copies of the items an add made or changed in place of this device's own.
+    func replacingItems(addedBy clientMutationID: String, with serverItems: [ShoppingListItem]) -> ShoppingListState {
+        let localID = "item_local_\(clientMutationID)"
+        return ShoppingListState(
             id: id,
             chef: chef,
-            items: items.filter { $0.id != localID && $0.id != item.id } + [item],
+            items: items.filter { item in
+                item.id != localID && !item.id.hasPrefix("\(localID)-ingredient-") && !serverItems.contains { $0.id == item.id }
+            } + serverItems,
             nextCursor: nextCursor,
             updatedAt: updatedAt
         )
