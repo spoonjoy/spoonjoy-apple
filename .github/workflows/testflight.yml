@@ -172,7 +172,7 @@ jobs:
       name: Spoonjoy
       project: Spoonjoy.xcodeproj
       scheme: Spoonjoy iOS
-      only-testing: SpoonjoyShoppingUITests/FeelUITests/testEveryScreenIsClearAndWhole
+      only-testing: SpoonjoyShoppingUITests/FeelUITests/testEveryScreenIsClearAndWhole SpoonjoyShoppingUITests/FeelUITests/testTypingIsClearAndWhole
       build-arguments: |
         -configuration
         BootstrapDebug

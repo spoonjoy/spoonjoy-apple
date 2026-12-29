@@ -52,6 +52,13 @@ jobs:
         env:
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
+      - name: The same with the keyboard up, and before signing in
+        if: ${{ always() && steps.sim.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/typing
+        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testTypingIsClearAndWhole
       - name: A recipe's ingredients keep one rhythm
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 15
