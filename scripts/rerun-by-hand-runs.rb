@@ -51,9 +51,15 @@ module RerunByHandRuns
     refs.any? { |ref| ref["ref"] == "refs/heads/#{run['head_branch']}" && ref.dig("object", "sha") == run["head_sha"] }
   end
 
-  def newest?(repo, run)
+  # Whether a later run of the same commit covers a dropped job. One started with another `only` input skips it.
+  def started_again?(repo, run, jobs)
     path = "repos/#{repo}/actions/workflows/#{run['workflow_id']}/runs?head_sha=#{run['head_sha']}&per_page=100"
-    JSON.parse(gh("api", path))["workflow_runs"].none? { |other| other["head_branch"] == run["head_branch"] && other["id"] > run["id"] }
+    later = JSON.parse(gh("api", path))["workflow_runs"]
+                .select { |other| other["head_branch"] == run["head_branch"] && other["id"] > run["id"] }
+    dropped = jobs.select { |job| RerunUnplacedMacJobs.unplaced?(job) }.map { |job| job["name"] }
+    later.any? do |other|
+      RerunUnplacedMacJobs.gh_jobs(repo, other["id"]).any? { |job| dropped.include?(job["name"]) && job["conclusion"] != "skipped" }
+    end
   end
 
   def main(env = ENV)
@@ -61,12 +67,14 @@ module RerunByHandRuns
     failed = []
     recent_failures(repo).each do |run|
       next unless branch_still_there?(repo, run)
-      next unless only_unplaced?(with_messages(repo, RerunUnplacedMacJobs.gh_jobs(repo, run["id"])))
+
+      jobs = with_messages(repo, RerunUnplacedMacJobs.gh_jobs(repo, run["id"]))
+      next unless only_unplaced?(jobs)
 
       name = "run #{run['id']} (#{run['name']}, #{run['head_branch']})"
       next puts("#{name}: not rerun: attempt #{run['run_attempt']} was the last") if run["run_attempt"] >= LAST_ATTEMPT
 
-      next puts("#{name}: not rerun: it was started again since") unless newest?(repo, run)
+      next puts("#{name}: not rerun: it was started again since") if started_again?(repo, run, jobs)
 
       gh("run", "rerun", run["id"].to_s, "--failed", "--repo", repo)
       puts "#{name}: rerun: GitHub never gave it a Mac on attempt #{run['run_attempt']}"
