@@ -1,0 +1,34 @@
+name: Rehearse the check of Mac 193's fixes (throwaway probe)
+# spoonjoy-apple#869. Tries the check's own tools without the app, so its turn on an Xcode 27 Mac isn't wasted.
+on:
+  push:
+    branches: ['probe/see-869-rehearsal']
+permissions:
+  contents: read
+jobs:
+  recipe:
+    name: Test account and recipe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { path: probe-src, persist-credentials: false }
+      - run: mkdir -p "$RUNNER_TEMP/private" && bash probe-src/scripts/journey-qa-accounts.sh create --base-url https://spoonjoy-v2-qa.mendelow-studio.workers.dev --count 1 --out "$RUNNER_TEMP/private/accounts.json"
+      - run: python3 probe-src/probe/qa.py prepare "$RUNNER_TEMP/private/accounts.json" "$RUNNER_TEMP/ids" && cat "$RUNNER_TEMP/ids"
+      - if: always()
+        run: bash probe-src/scripts/journey-qa-accounts.sh rotate --base-url https://spoonjoy-v2-qa.mendelow-studio.workers.dev --accounts "$RUNNER_TEMP/private/accounts.json"
+  tools:
+    name: Pressing, ending and searching
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { path: probe-src, persist-credentials: false }
+      - run: |
+          clang -fobjc-arc -undefined dynamic_lookup -framework Foundation -framework CoreGraphics probe-src/.github/scripts/retina-display.m -o "$RUNNER_TEMP/retina-display"
+          nohup "$RUNNER_TEMP/retina-display" 1920 1200 > "$RUNNER_TEMP/display.log" 2>&1 &
+          sleep 15; cat "$RUNNER_TEMP/display.log"
+      - run: bash probe-src/probe/see.sh rehearse
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with: { name: rehearsal, path: '${{ runner.temp }}/out', retention-days: 5 }
