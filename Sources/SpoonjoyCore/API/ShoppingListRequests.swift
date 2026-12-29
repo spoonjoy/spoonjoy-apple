@@ -8,22 +8,6 @@ public enum ShoppingListRequests {
         )
     }
 
-    public static func syncShoppingList(
-        cursor: ShoppingSyncCursor?,
-        limit: Int
-    ) -> APIRequestBuilder {
-        var queryItems = [URLQueryItem(name: "limit", value: String(limit))]
-
-        if let cursor {
-            queryItems.append(URLQueryItem(name: "cursor", value: cursor.rawValue))
-        }
-
-        return APIRequestSupport.privateRead(
-            pathComponents: ["api", "v1", "shopping-list", "sync"],
-            queryItems: queryItems
-        )
-    }
-
     public static func addItem(
         name: String,
         quantity: Double?,
