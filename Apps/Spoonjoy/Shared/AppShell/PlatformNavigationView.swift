@@ -3571,7 +3571,7 @@ private struct CookSheetPan: UIViewRepresentable {
 #endif
 
 /// Makes a page that's pushed, and reads nothing itself: a pushed page that has an `@Environment` or an `@OuroKeptState` of
-/// its own can freeze the app as it opens (ourostack/ouro-ui-apple#682). Ouro UI's `OuroPushedPage` replaces it once it's released.
+/// its own can freeze the app as it opens (ourostack/ouro-ui-apple#682). Ouro UI's `OuroPushedPage`, new in 1.26.0, does the same.
 struct PushedPage<Page: View>: View {
     @ViewBuilder var page: () -> Page
 
