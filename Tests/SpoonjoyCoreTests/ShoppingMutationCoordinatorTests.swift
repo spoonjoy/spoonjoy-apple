@@ -2932,13 +2932,14 @@ struct ShoppingMutationCoordinatorTests {
         }
     }
 
-    /// Ends every change still waiting after 30 seconds. One that is never finished would otherwise hang the test run: its
-    /// wait ignores cancellation, so a time limit on the test couldn't end it.
+    /// Ends every change still waiting after 5 minutes. One that is never finished would otherwise hang the test run: its
+    /// wait ignores cancellation, so a time limit on the test couldn't end it. The whole run shares the main actor, so a
+    /// test that takes no time by itself can take a minute there.
     @MainActor
     private func endLongWaits(in coordinator: ShoppingMutationCoordinator, sourceLocation: SourceLocation = #_sourceLocation) -> Task<Void, Never> {
         Task {
-            guard (try? await Task.sleep(for: .seconds(30))) != nil else { return }
-            Issue.record("A change was still waiting after 30 seconds", sourceLocation: sourceLocation)
+            guard (try? await Task.sleep(for: .seconds(300))) != nil, !Task.isCancelled else { return }
+            Issue.record("A change was still waiting after 5 minutes", sourceLocation: sourceLocation)
             coordinator.resetScope()
         }
     }
