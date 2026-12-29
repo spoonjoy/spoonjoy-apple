@@ -755,9 +755,16 @@ struct ChangesBeforeFirstSyncTests {
         var sentLater: [String] { self == .made ? ["chef_ari: cm_soap"] : ["chef_ari: cm_milk", "chef_ari: cm_soap"] }
     }
 
+    /// When another window ends the session, the screen can move on before a change ends, and then its caller is told nothing.
+    private static func expectEnd(_ outcome: ShoppingSurfaceMutationOutcome, mayLoseScreen: Bool, of change: () async throws -> ShoppingSurfaceMutationOutcome?) async throws {
+        do {
+            #expect(try await change() == outcome)
+        } catch is CancellationError where mayLoseScreen {}
+    }
+
     /// Ari adds milk, then soap. `leaving` begins while the server has the milk, and both changes end before Ari has left.
     /// Milk whose request is called off comes from a recipe, as a plain add would be saved and sent at once.
-    private static func addMilkAndSoap(_ phone: Phone, milk: MilkEnds, whileLeaving leaving: @escaping @MainActor (Phone) async throws -> Void) async throws {
+    private static func addMilkAndSoap(_ phone: Phone, milk: MilkEnds, mayLoseScreen: Bool = false, whileLeaving leaving: @escaping @MainActor (Phone) async throws -> Void) async throws {
         let (first, second) = (try milk == .calledOff ? shoppingAddFromRecipe("milk") : shoppingAdd("milk"), try shoppingAdd("soap"))
         let waiting = SecondChange()
         await phone.server.answerNextDirect(with: milk == .made ? Data("{}".utf8) : nil) { @MainActor [weak phone] in
@@ -769,8 +776,8 @@ struct ChangesBeforeFirstSyncTests {
         }
         // Whatever happens, signing out may go on after this.
         defer { phone.hasKeptAChange = true }
-        #expect(try await phone.app.performShoppingMutation(first) == milk.outcome)
-        #expect(try await waiting.task?.value == .queuedForSync)
+        try await expectEnd(milk.outcome, mayLoseScreen: mayLoseScreen) { try await phone.app.performShoppingMutation(first) }
+        try await expectEnd(.queuedForSync, mayLoseScreen: mayLoseScreen) { try await waiting.task?.value }
         #expect(await phone.server.sent.isEmpty)
     }
 
@@ -841,7 +848,7 @@ struct ChangesBeforeFirstSyncTests {
         let phone = try Phone()
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
-        try await Self.addMilkAndSoap(phone, milk: .made) { phone in
+        try await Self.addMilkAndSoap(phone, milk: .made, mayLoseScreen: true) { phone in
             if someoneElseIsIn {
                 try await phone.signInInAnotherWindow(as: "chef_bo")
             } else {
