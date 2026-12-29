@@ -316,6 +316,22 @@ struct SpoonjoyShellTests {
         #expect(back.activeStepIndex == 0)
     }
 
+    @Test("a household opens from Kitchen, and one started there stays closed once the cook is on another page")
+    func householdFromKitchen() {
+        var shell = SpoonjoyShell()
+        shell.openHouseholdFromKitchen("home")
+        #expect(shell.route == .household(id: "home"))
+        #expect(shell.compactTabs.path(for: .kitchen) == [.household(id: "home")])
+
+        for elsewhere in [pasta, .recipes, .shoppingList] {
+            var shell = SpoonjoyShell()
+            shell.navigate(to: elsewhere)
+            let before = shell
+            shell.openHouseholdFromKitchen("home")
+            #expect(shell == before)
+        }
+    }
+
     @Test("checking the step's last ingredient starts its timer once, and an unrelated change starts none")
     func autoTimers() throws {
         let recipe = Self.recipe()

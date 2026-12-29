@@ -164,6 +164,26 @@ struct HouseholdJourney {
         }
     }
 
+    @Test("a cook who goes to another page while a household is being started stays on it")
+    func startThenGoElsewhere() async throws {
+        try await headless {
+            let (app, api) = try await Self.launch()
+            let journey = app.journey
+            try await journey.expect("kitchen", describing: "Cook together shows") { $0.actionNames.contains("startHousehold") }
+            try await journey.do("startHousehold", until: { $0.actionNames.contains("typeHouseholdName") })
+            try await journey.do("typeHouseholdName", ["name": .string(Self.home)], until: { $0.actionNames.contains("createHousehold") })
+            let shell = app.shell
+            await api.duringNextHouseholdChange { shell.select(.recipes) }
+            try await journey.do("createHousehold")
+            #expect(await api.householdNames == [Self.home], "it was started")
+            #expect(app.screen.focus == "recipes", "the household opened over the page the cook went to")
+
+            try await journey.do("selectTab", ["tab": "kitchen"], until: { $0.focus == "kitchen" && $0.actionNames.contains("openHousehold") })
+            try await journey.do("openHousehold", ["name": .string(Self.home)], until: { $0.focus == "household" && $0.state["title"] == .string(Self.home) })
+            #expect(await api.unexpected.isEmpty)
+        }
+    }
+
     @Test("starting offline keeps the name, and a start whose answer was lost makes one household")
     func offlineAndLostAnswer() async throws {
         try await headless {

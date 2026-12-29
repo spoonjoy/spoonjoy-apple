@@ -105,6 +105,14 @@ public struct SpoonjoyShell: Equatable {
         navigate(to: .cookbookDetail(id: id))
     }
 
+    /// Opens a household tapped or just started on Kitchen. Starting one waits for the server, so a cook who has gone to
+    /// another page meanwhile stays there.
+    public mutating func openHouseholdFromKitchen(_ id: String) {
+        if route == .kitchen {
+            navigate(to: .household(id: id))
+        }
+    }
+
     /// The tab bar carries Cooking now on every page but the Kitchen's own, where the strip does the same job.
     public func showsCookingNowSwitcher(hasCooks: Bool) -> Bool {
         hasCooks && (compactTabs.selectedTab != .kitchen || !compactTabs.path(for: .kitchen).isEmpty)
