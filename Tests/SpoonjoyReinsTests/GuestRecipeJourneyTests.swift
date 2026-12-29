@@ -179,11 +179,11 @@ struct GuestRecipeJourneyTests {
             guest.read(soup)
             guest.record(cook)
             guest.signingIn(from: soup.id)
-            guest.handOver(to: try await launch().app.shell.store)
+            guest.handOver(to: try await launch().app.shell.store, clock: CookTimerClock())
             #expect(guest.progress(for: soup.id) == cook, "the cook left with no account to take it")
 
             let account = try await HeadlessApp.launch(Self.kitchen).shell.store
-            GuestRecipeStore(directory: directory, server: server).handOver(to: account)
+            GuestRecipeStore(directory: directory, server: server).handOver(to: account, clock: CookTimerClock())
             #expect(account.bootstrapState.contentState.cookProgress(for: soup.id)?.checkedIngredientIDs == cook.checkedIngredientIDs)
         }
     }

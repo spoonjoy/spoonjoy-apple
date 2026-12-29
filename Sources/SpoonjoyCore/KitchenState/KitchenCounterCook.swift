@@ -21,24 +21,27 @@ public struct KitchenCounterCook: Equatable, Sendable {
     /// The hero's kicker when nothing is being cooked.
     public static let idleLabel = "On the counter"
 
-    /// A cook resumes once it has started and until it is finished. Ties on `updatedAt` keep the earlier recipe.
+    /// A cook resumes once it has started, by its progress or by a step timer (`CookingNowBoard.timedCooks`), and until
+    /// it is finished. Two touched at the same moment keep the earlier recipe.
     public static func resolve(
         recipeIDs: [String],
+        timedCooks: [String: Date] = [:],
         progress: (String) -> CookModeProgress?
     ) -> KitchenCounterCook? {
-        var best: (cook: KitchenCounterCook, updatedAt: String)?
+        var best: (cook: KitchenCounterCook, touchedAt: Date)?
         for recipeID in recipeIDs {
             guard let cook = progress(recipeID),
                   !cook.stepIDs.isEmpty,
-                  cook.hasStarted, !cook.isFinished,
+                  cook.hasStarted || timedCooks[recipeID] != nil, !cook.isFinished,
                   cook.completedStepIDs.count < cook.stepIDs.count else {
                 continue
             }
-            if let best, best.updatedAt >= cook.updatedAt {
+            let touchedAt = max(CookingNowBoard.date(cook.updatedAt) ?? .distantPast, timedCooks[recipeID] ?? .distantPast)
+            if let best, best.touchedAt >= touchedAt {
                 continue
             }
             let stepNumber = min(max(cook.activeStepIndex, 0), cook.stepIDs.count - 1) + 1
-            best = (KitchenCounterCook(recipeID: recipeID, stepNumber: stepNumber, stepCount: cook.stepIDs.count), cook.updatedAt)
+            best = (KitchenCounterCook(recipeID: recipeID, stepNumber: stepNumber, stepCount: cook.stepIDs.count), touchedAt)
         }
         return best?.cook
     }

@@ -57,8 +57,48 @@ struct CookTimerClockTests {
         var clock = CookTimerClock()
         clock.start(alarmID: Self.a, duration: 600, now: Self.t0)
         clock.start(alarmID: Self.b, duration: 60, now: Self.t0)
-        clock.retain(activeAlarmIDs: [Self.b])
+        clock.retain(activeAlarmIDs: [Self.b], now: Self.t0)
         #expect(Set(clock.records.keys) == [Self.b.uuidString])
+    }
+
+    private static func cook(_ recipeID: String, at: Date = t0) -> CookTimerClock.CookStart {
+        .init(owner: "me", recipeID: recipeID, cook: "c1", at: at)
+    }
+
+    @Test func aTimerThatRanOutLeavesItsCookStartedAndACancelledOneDoesNot() {
+        let paused = UUID()
+        var clock = CookTimerClock()
+        clock.start(alarmID: Self.a, duration: 60, now: Self.t0, startedIn: Self.cook("rang"))
+        clock.start(alarmID: Self.b, duration: 600, now: Self.t0, startedIn: Self.cook("cancelled"))
+        clock.start(alarmID: paused, duration: 60, now: Self.t0, startedIn: Self.cook("paused"))
+        clock.pause(alarmID: paused, now: Self.t0.addingTimeInterval(30))
+
+        // An alarm goes off a moment before the end the clock recorded for it.
+        clock.retain(activeAlarmIDs: [], now: Self.t0.addingTimeInterval(59))
+        #expect(clock.records.isEmpty)
+        #expect(clock.cookStarts == [Self.a.uuidString: Self.cook("rang")])
+
+        // Ending a timer the clock no longer has changes nothing.
+        clock.end(alarmID: Self.a, now: Self.t0)
+        #expect(clock.cookStarts == [Self.a.uuidString: Self.cook("rang")])
+    }
+
+    @Test func aStartedCookIsForgottenOnceTheKitchenWouldDropIt() {
+        let later = Self.t0.addingTimeInterval(CookingNowBoard.staleInterval)
+        var clock = CookTimerClock()
+        clock.start(alarmID: Self.a, duration: 60, now: Self.t0, startedIn: Self.cook("old"))
+        clock.end(alarmID: Self.a, now: Self.t0.addingTimeInterval(60))
+        clock.start(alarmID: Self.b, duration: 60, now: later.addingTimeInterval(-1))
+        #expect(clock.cookStarts.count == 1)
+        clock.start(alarmID: Self.b, duration: 60, now: later, startedIn: Self.cook("new", at: later))
+        #expect(clock.cookStarts == [Self.b.uuidString: Self.cook("new", at: later)])
+    }
+
+    @Test func aClockSavedBeforeTimersRememberedTheirCookStillLoads() throws {
+        let saved = Data(#"{"records":{"00000000-0000-0000-0000-00000000000A":{"duration":600,"endsAt":100}}}"#.utf8)
+        let clock = try JSONDecoder().decode(CookTimerClock.self, from: saved)
+        #expect(clock.records.count == 1)
+        #expect(clock.cookStarts.isEmpty)
     }
 
     @Test func boardJoinsTheRegistryWithTheClockForOneOwnersRecipe() {
@@ -95,11 +135,11 @@ struct CookTimerClockTests {
 
     @Test func clockRoundTripsCodable() throws {
         var clock = CookTimerClock()
-        clock.start(alarmID: Self.a, duration: 600, now: Self.t0)
+        clock.start(alarmID: Self.a, duration: 600, now: Self.t0, startedIn: Self.cook("r1"))
         clock.pause(alarmID: Self.a, now: Self.t0.addingTimeInterval(10))
         let data = try JSONEncoder().encode(clock)
         #expect(try JSONDecoder().decode(CookTimerClock.self, from: data) == clock)
-        #expect(CookTimerClock(records: clock.records) == clock)
+        #expect(CookTimerClock(records: clock.records, cookStarts: clock.cookStarts) == clock)
     }
 
     @Test func liveAlarmsAreThoseStillCountingOrPaused() {
