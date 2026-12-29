@@ -99,7 +99,7 @@ struct KitchenComponentParityTests {
         #expect(Self.containsLines(header, ["private var titleText: some View {", "Text(title)", ".font(KitchenTableTheme.sectionTitle)"]))
         #expect(header.contains(".kitchenEyebrow(KitchenTableTheme.ink2)"), "The meta is tracked like web's.")
         #expect(header.contains("Spacer(minLength:"), "The meta keeps to the trailing edge.")
-        #expect(header.contains(".frame(maxWidth: .infinity, maxHeight: 1)"))
+        #expect(header.contains(".frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)"))
         // VoiceOver hears one header: the title as its label and the meta as its value. The eyebrow is a kicker.
         #expect(Self.containsLines(header, [".accessibilityAddTraits(.isHeader)", #".accessibilityValue(meta ?? "")"#]))
         let metaText = try #require(header.components(separatedBy: "private var metaText: some View {").last)

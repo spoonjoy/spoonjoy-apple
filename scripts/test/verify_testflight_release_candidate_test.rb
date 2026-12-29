@@ -215,7 +215,8 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   end
 
   # Real git, and a GitHub that lists `builds`: [platform, sha, build number], newest record first.
-  def notes_for(platform, *builds)
+  # live is the number of the build on the App Store, or a proc that answers with it.
+  def notes_for(platform, *builds, live: nil)
     replies = builds.each_with_index.map do |(built_for, sha, build), index|
       { "task" => "testflight:build", "sha" => sha, "payload" => { "platform" => built_for, "build" => build || (900 - index) } }
     end
@@ -223,9 +224,11 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     runner.define_singleton_method(:capture) do |*arguments, **options|
       next super(*arguments, **options) unless arguments.first == "gh"
 
-      CommandRunner::Result.new(stdout: JSON.generate(replies), stderr: "", status: 0)
+      page = arguments.last[/\Apage=(\d+)\z/, 1].to_i
+      CommandRunner::Result.new(stdout: JSON.generate(replies.each_slice(100).to_a.fetch(page - 1, [])), stderr: "", status: 0)
     end
-    LiveCandidateEvidence.new(repository: "o/r", output_dir: Dir.tmpdir, runner: runner).changelog_notes(platform)
+    LiveCandidateEvidence.new(repository: "o/r", output_dir: Dir.tmpdir, runner: runner,
+                              live_build: live.respond_to?(:call) ? live : ->(_) { live&.to_s }).changelog_notes(platform)
   end
 
   def commit(message, files)
@@ -260,6 +263,40 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
 
         commit("nothing waits", "waiting" => nil, "edited" => nil, "fix" => nil)
         assert_equal "We can't tell what changed since your last build. The newest change: nothing waits", notes_for("ios")
+      end
+    end
+  end
+
+  # A tale for both platforms waits in changes/ until the Mac has it too, long after it is live on the iPhone (#807).
+  def test_what_to_test_leaves_out_what_that_platforms_live_build_has
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        assert system("git", "init", "-q", "-b", "main")
+        mac_live = commit("the Mac's live build", "old" => "Old line.")
+        phone_live = commit("the iPhone's live build", "both" => "Both line.", "reworded" => "First words.")
+        last = commit("the last build", "reworded" => "New words.", "later" => "Later line.")
+        commit("this build", "fresh" => "Fresh line.")
+        builds = [["ios", last, 12], ["mac", last, 12], ["ios", phone_live, 11], ["mac", mac_live, 10]]
+
+        assert_equal "New in this build:\n• Fresh line.\n\nNot on the App Store yet:\n• Later line.\n• New words.", notes_for("ios", *builds, live: 11)
+        assert_equal "New in this build:\n• Fresh line.\n\nNot on the App Store yet:\n• Both line.\n• Later line.\n• New words.",
+                     notes_for("mac", *builds, live: 10)
+        assert_equal "New in this build:\n• Fresh line.", notes_for("ios", *builds, live: 12), "nothing is left, so no heading"
+
+        crowd = Array.new(150) { |index| ["mac", last, 400 - index] }
+        assert_match(/• Later line\.\n• New words\.\z/, notes_for("ios", builds.first, *crowd, *builds.drop(1), live: 11), "the live build's record is on GitHub's second page")
+
+        [9, ->(_) { raise SocketError, "no network" }].each do |unknown|
+          said, = capture_io { assert_equal "New in this build:\n• Fresh line.", notes_for("ios", *builds, live: unknown) }
+          assert_match(/\A::warning::What to Test for ios leaves out/, said)
+        end
+        commit("only the Mac's part of a live line changes", "both" => "Both line.|order: 10", "old" => "Old line.|platforms: [ios]")
+        last = commit("the Mac gets it too", "old" => "Old line.|order: 90")
+        commit("a quiet build", {})
+        assert_match(/yet:\n• Fresh line\.\n• Later line\.\n• New words\.\z/, notes_for("ios", ["ios", last, 13], *builds, live: 11), "the iPhone's live build tells these lines already")
+        asked = nil
+        notes_for("mac", *builds, live: ->(platform) { asked = platform; "10" })
+        assert_equal "MAC_OS", asked
       end
     end
   end

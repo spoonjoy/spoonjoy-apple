@@ -4,20 +4,25 @@ import SpoonjoyCore
 struct RecipesScope: ReinsInput { let scope: String }
 
 extension SpoonjoyReinsShell {
-    private static let scopes: [(name: String, route: AppRoute)] = [("mine", .recipes), ("saved", .savedRecipes), ("everyone", .everyoneRecipes)]
+    private static let scopes: [(name: String, route: AppRoute)] = [("mine", .recipes), ("saved", .savedRecipes), ("everyone", .everyoneRecipes), ("cookbooks", .cookbooks)]
+
+    /// The picker over every page of the Recipes tab.
+    var chooseScope: ReinsAction {
+        ReinsAction("chooseScope", "Show my recipes, saved recipes, everyone's or my cookbooks", input: RecipesScope.self) { [unowned self] input in
+            guard let next = Self.scopes.first(where: { $0.name == input.scope })?.route else { return }
+            self.navigate(to: next)
+            if next != .cookbooks {
+                await self.loadRecipeCatalog(next)
+            }
+        }.narrowed(.object(properties: ["scope": .oneOf(Self.scopes.map(\.name))], required: ["scope"]))
+    }
 
     /// The Recipes tab: Mine, Saved and Everyone (`RecipesView` over `RecipeCatalogViewModel`), with the picker above.
     func recipesNode(_ route: AppRoute) -> ReinsNode {
         let scope = Self.scopes.first { $0.route == route }?.name ?? "mine"
         let state = page.recipeCatalogs[route.stateIdentifier] ?? recipeCatalogViewModel(for: route).state
         let ids = state.rows.map(\.id)
-        var actions = [
-            ReinsAction("chooseScope", "Show my recipes, saved recipes or everyone's", input: RecipesScope.self) { [unowned self] input in
-                guard let next = Self.scopes.first(where: { $0.name == input.scope })?.route else { return }
-                self.navigate(to: next)
-                await self.loadRecipeCatalog(next)
-            }.narrowed(.object(properties: ["scope": .oneOf(Self.scopes.map(\.name))], required: ["scope"])),
-        ]
+        var actions = [chooseScope]
         if !ids.isEmpty {
             actions.append(ReinsAction("openRecipe", "Open a recipe", input: RecipeID.self) { [unowned self] in
                 self.navigate(to: .recipeDetail(id: $0.id, presentation: .detail))

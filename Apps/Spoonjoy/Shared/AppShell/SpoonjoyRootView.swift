@@ -591,6 +591,13 @@ struct SpoonjoyRootView: View {
             discardQueuedMutation: { clientMutationID in
                 try await liveStore.discardQueuedMutation(clientMutationID: clientMutationID)
             },
+            serverHasMealPlanner: liveStore.serverHasMealPlanner,
+            refreshMealPlan: { days in
+                try await liveStore.refreshMealPlan(showing: days)
+            },
+            removeFromMealPlan: { entryID, clientMutationID in
+                try await liveStore.removeFromMealPlan(entryID: entryID, clientMutationID: clientMutationID)
+            },
             retryHeldChanges: {
                 await liveStore.retryHeldChanges()
             },
@@ -1220,6 +1227,7 @@ struct SpoonjoyRootView: View {
             },
             nativeTelemetryMetadata: Self.nativeTelemetryMetadata(),
             bootstrapMode: bootstrapMode,
+            mealPlanTransport: { URLSessionAPITransport(authenticationRefresher: $0) },
             killSwitches: { killSwitches.current },
             deviceNotifications: NotificationAPNsDeviceBridge.deviceNotifications,
             now: Date.init

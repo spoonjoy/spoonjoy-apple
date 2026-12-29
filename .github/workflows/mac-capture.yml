@@ -91,8 +91,9 @@ jobs:
           mkdir -p "$out/shots" "$out/runs"
           failed=0
           routes=(kitchen recipes recipe-detail cook-mode cookbooks cookbook-detail shopping-list chefs)
-          # With the demo kitchen Search reports a picture that failed to load, so its proof is refused. No store picture shows it.
-          if [[ "$SPOONJOY_CAPTURE_KITCHEN" != demo ]]; then routes+=(search); fi
+          # With the demo kitchen Search reports a picture that failed to load, so its proof is refused, and it has no planned
+          # week. No store picture shows either page.
+          if [[ "$SPOONJOY_CAPTURE_KITCHEN" != demo ]]; then routes+=(plan search); fi
           for appearance in light dark; do
             for route in "${routes[@]}"; do
               root="$out/runs/$appearance-$route"

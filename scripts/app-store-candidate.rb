@@ -13,33 +13,14 @@
 # build, such as "1.3.4 (188)", when TestFlight has a crash for it, and nothing when it has none. A build with a crash is
 # never sent, so one on the live build came after it was chosen (#678).
 
-require "base64"
 require "json"
 require "optparse"
 require_relative "lib/app_store_candidate"
+require_relative "lib/app_store_live"
 require_relative "lib/testflight_crash_gate"
 
 # Reads the live build and each build's crash facts from App Store Connect.
-class Store
-  def initialize(client, bundle_id)
-    @client = client
-    @bundle_id = bundle_id
-  end
-
-  def app_id
-    @app_id ||= @client.get("/v1/apps", "filter[bundleId]" => @bundle_id)["data"].first&.fetch("id") ||
-                raise(AppStoreCandidate::Error, "No app with bundle id #{@bundle_id} in App Store Connect")
-  end
-
-  def live(platform)
-    (@live ||= {})[platform] ||= @client.get("/v1/apps/#{app_id}/appStoreVersions", "filter[platform]" => platform,
-                                             "filter[appStoreState]" => "READY_FOR_SALE", "include" => "build", "limit" => 1)
-  end
-
-  def live_build(platform)
-    Array(live(platform)["included"]).find { |item| item["type"] == "builds" }&.dig("attributes", "version")
-  end
-
+class Store < AppStoreLive
   # A failed read is a warning, so it can't hold back the release that would fix the crash; the next hour asks again.
   def live_crashed(platform)
     build = live_build(platform)
@@ -66,13 +47,10 @@ OptionParser.new do |opts|
   opts.on("--github-output PATH") { |value| options[:github_output] = value }
 end.parse!
 abort "--platform IOS|MAC_OS and --output are required" unless options[:platform] && options[:output]
-%w[ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_BASE64].each { |name| abort "Missing #{name}" if ENV[name].to_s.empty? }
 
 root = File.expand_path("..", __dir__)
-client = AppStoreListing::Client.new(key_id: ENV.fetch("ASC_KEY_ID"), issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-                                     private_key_pem: Base64.strict_decode64(ENV.fetch("ASC_KEY_BASE64").strip))
 begin
-  store = Store.new(client, JSON.parse(File.read(File.join(root, AppStoreCandidate::LISTING))).fetch("bundleId"))
+  store = Store.from_env
   plan = AppStoreCandidate.plan(platform: options[:platform], store: store, root: root)
 rescue AppStoreCandidate::Error, AppStoreListing::Error => e
   abort "::error::#{options[:platform]}: #{e.message}"

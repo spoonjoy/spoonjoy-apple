@@ -14,11 +14,18 @@ enum JourneyCopy {
     // Tab bar items cannot carry accessibility identifiers, so tabs are found by their titles.
     static let kitchenTab = "Kitchen"
     static let recipesTab = "Recipes"
-    static let cookbooksTab = "Cookbooks"
+    static let planTab = "Plan"
+    static let moveMeal = "Move"
+    /// On a planned meal once the server has put its ingredients on the shopping list.
+    static let addedToYourList = "Added to your list"
+    static let lunch = "Lunch"
+    /// Under the week's name until the server's copy of it arrives.
+    static let planReading = "Getting this week"
     static let shoppingTab = "Shopping"
     static let searchTab = "Search"
     static let mineScope = "Mine"
     static let everyoneScope = "Everyone"
+    static let cookbooksScope = "Cookbooks"
 
     /// The not-found page's message for a recipe link that matches no recipe.
     static let recipeNotFound = "We couldn't find this recipe."

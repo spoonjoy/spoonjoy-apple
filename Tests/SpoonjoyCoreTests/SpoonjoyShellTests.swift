@@ -245,7 +245,8 @@ struct SpoonjoyShellTests {
         tabs.showSidebarCookbook("soups")
         tabs.showSidebarCookbook("breads")
         #expect(tabs.route == .cookbookDetail(id: "breads"))
-        #expect(tabs.path(for: .cookbooks) == [.cookbookDetail(id: "breads")])
+        #expect(tabs.path(for: .recipes) == [.cookbookDetail(id: "breads")])
+        #expect(tabs.setPath([], for: .recipes) == .cookbooks, "Back goes to the cookbooks")
     }
 
     @Test("the tab bar's Cooking now switcher shows off the Kitchen's root, and only with a cook on the go")

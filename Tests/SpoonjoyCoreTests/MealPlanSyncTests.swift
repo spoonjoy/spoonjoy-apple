@@ -83,6 +83,67 @@ struct MealPlanSyncTests {
 
     // MARK: Requests
 
+    @Test("a slow read of the plan stops no drain, and never saves over what the drain got accepted")
+    func drainDuringSlowRead() async throws {
+        let device = try Device()
+        try await device.refresh()
+        await device.server.plan("curry", on: "2026-06-03")
+        await device.server.holdReads()
+        async let reading: Void = device.refresh()
+        await device.server.waitForHeldRead()
+        try await device.queue(Self.add("cm_add"))
+        try await device.drain()
+        #expect(await device.server.ids() == ["curry", "entry_cm_add"])
+        await device.server.answerReads()
+        try await reading
+        #expect(try await device.saved()?.entries.map(\.id).sorted() == ["curry", "entry_cm_add"])
+        // The first answer was read before the meal was planned, so the plan was read again.
+        #expect(await device.server.count(of: "GET", "/api/v1/plan/sync") == 2)
+    }
+
+    @Test("two reads at once each take their first answer, while a change still waits to be sent")
+    func readsAtOnce() async throws {
+        let device = try Device()
+        try await device.refresh()
+        try await device.queue(Self.add("cm_add"))
+        await device.server.holdReads()
+        async let one: Void = device.refresh()
+        async let other: Void = device.refresh()
+        await device.server.waitForHeldRead(2)
+        await device.server.answerReads()
+        _ = try await (one, other)
+        #expect(await device.server.count(of: "GET", "/api/v1/plan/sync") == 2)
+    }
+
+    @Test("a slow read is dropped when someone else signed in before it was answered")
+    func signInDuringSlowRead() async throws {
+        let device = try Device()
+        await device.server.plan("curry", on: "2026-06-03")
+        await device.server.holdReads()
+        async let reading: Void = device.refresh()
+        await device.server.waitForHeldRead()
+        try await device.store.saveQueue(try NativeMutationQueue(mutations: []), accountID: "chef_other", environment: .local)
+        await device.server.answerReads()
+        try await reading
+        #expect(try await device.store.loadSnapshot().accountID == "chef_other")
+        #expect(try await device.saved() == nil)
+    }
+
+    @Test("a slow read is kept when the drain meanwhile had nothing to do with the plan")
+    func unrelatedDrainDuringSlowRead() async throws {
+        let device = try Device()
+        try await device.refresh()
+        await device.server.plan("curry", on: "2026-06-03")
+        await device.server.holdReads()
+        async let reading: Void = device.refresh()
+        await device.server.waitForHeldRead()
+        try await device.drain()
+        await device.server.answerReads()
+        try await reading
+        #expect(try await device.saved()?.entries.map(\.id) == ["curry"])
+        #expect(await device.server.count(of: "GET", "/api/v1/plan/sync") == 1)
+    }
+
     @Test("each change goes to its route with only what the server asks for")
     func changeRequests() async throws {
         let server = FakePlanServer()

@@ -31,7 +31,7 @@ final class FeelUITests: XCTestCase {
         }
         // Spoonjoy reopens on the last page; the walk relaunches to replay paths, so every launch opens on the kitchen.
         app.launchEnvironment["SPOONJOY_LAUNCH_ON_KITCHEN"] = "1"
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-spoonjoy.recipesPage", "recipes"]
         // Ouro Feel's recorder, loaded into the app from this test bundle, for films of a push or a sheet frame by frame.
         let recorder = OuroFeel.injectedRecorderEnvironment
         XCTAssertNotNil(recorder, "the UI test bundle carries OuroFeelRecorderInjectable")
@@ -69,13 +69,13 @@ final class FeelUITests: XCTestCase {
     /// Account and settings.
     static var everyEntry: [FeelEntry] {
         [FeelEntry.launch]
-            + ["Recipes", "Cookbooks", "Shopping", "Search"].map { title in
+            + ["Recipes", "Plan", "Shopping", "Search"].map { title in
                 FeelEntry(title) { app in
                     let button = ShellNavigationDriver(app: app).tab(title)
                     if button.waitForExistence(timeout: 30) { button.tap() }
                 }
             }
-            + [FeelEntry("Chefs") { open(chefs, in: $0) }, FeelEntry("Account and settings") { open(account, in: $0) }]
+            + [FeelEntry("Cookbooks") { open(button("kitchen.cookbooks.seeAll"), in: $0) }, FeelEntry("Chefs") { open(chefs, in: $0) }, FeelEntry("Account and settings") { open(account, in: $0) }]
     }
 
     /// What a walk of the whole app taps: rows, links and buttons, but nothing that deletes, signs out, pays or sends
@@ -283,9 +283,10 @@ final class FeelUITests: XCTestCase {
         { app in steps.forEach { $0(app) } }
     }
 
-    /// Every screen a cook lands on from the kitchen, each tab, Chefs and Account: 17.
+    /// Every screen a cook lands on from the kitchen, each tab, Chefs and Account: 18.
     static var everyLanding: [Landing] {
         let kitchen: (XCUIApplication) -> Void = { _ in }
+        let cookbooks: (XCUIApplication) -> Void = { open(button("kitchen.cookbooks.seeAll"), in: $0) }
         let searchToast: (XCUIApplication) -> Void = { app in
             let field = app.searchFields.firstMatch
             if field.waitForExistence(timeout: 30) { field.tap(); field.typeText("toast\n") }
@@ -300,7 +301,9 @@ final class FeelUITests: XCTestCase {
         }
         return [
             Landing(name: "Recipes tab", parent: kitchen, door: tab("Recipes"), arrival: .appears),
-            Landing(name: "Cookbooks tab", parent: kitchen, door: tab("Cookbooks"), arrival: .appears),
+            Landing(name: "Plan tab", parent: kitchen, door: tab("Plan"), arrival: .appears),
+            // See all switches to the Recipes tab, on its Cookbooks page.
+            Landing(name: "Cookbooks", parent: kitchen, door: button("kitchen.cookbooks.seeAll"), arrival: .appears),
             Landing(name: "Shopping List tab", parent: kitchen, door: tab("Shopping"), arrival: .appears),
             Landing(name: "Search tab", parent: kitchen, door: tab("Search"), arrival: .appears),
             Landing(name: "Kitchen tab", parent: tapTab("Recipes"), door: tab("Kitchen"), arrival: .appears),
@@ -314,8 +317,8 @@ final class FeelUITests: XCTestCase {
             Landing(name: "Recipe from Recipes", parent: tapTab("Recipes"),
                     door: { $0.descendants(matching: .any)["recipes.row"].firstMatch }, arrival: .zooms,
                     anchors: ["recipeDetail.title"]),
-            Landing(name: "Cookbook", parent: tapTab("Cookbooks"), door: firstCookbook),
-            Landing(name: "Recipe in a cookbook", parent: then(tapTab("Cookbooks"), { app in
+            Landing(name: "Cookbook", parent: cookbooks, door: firstCookbook),
+            Landing(name: "Recipe in a cookbook", parent: then(cookbooks, { app in
                 if let book = firstCookbook(app), book.waitForExistence(timeout: 30) { book.tap() }
                 Thread.sleep(forTimeInterval: 1)
             }), door: firstNumberedRecipe, arrival: .zooms, anchors: ["recipeDetail.title"]),
