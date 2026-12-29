@@ -174,13 +174,13 @@ this lane.
 For an ordinary release, `source_sha` must equal the current `main` head. The
 verifier checks out that exact SHA and requires a successful `Native` push run
 whose head is that exact SHA. All protected jobs must be present and successful, there or, for the Mac jobs that run
-skips, in the merge queue's run of the same SHA: `Swift
-tests`, `Native scenario verifier`, `App bundle`, `Contracts` and `Reins journeys`
-(`scripts/lib/green_commit.rb` holds the list; an explicit rollback to a commit from before `Reins
-journeys` existed may lack that one job, but never fail it).
+skips, in the merge queue's run of the same SHA: `Swift tests`, `App bundle` and `Contracts`
+(`scripts/lib/green_commit.rb` holds the list).
 
 What to Test is worked out at publish time, for each platform on its own: the changelog lines added or
-changed since that platform's last recorded build, then the others still waiting (`changes/README.md`).
+changed since that platform's last recorded build, then, under "Not on the App Store yet", the others
+whose `testflight` line the platform's live version doesn't have (`changes/README.md`). App Store Connect says which
+build is live. When that can't be read, or the live build has no record, the list is left out with a warning.
 The builds are the deployments of the `testflight-builds` environment
 (`scripts/lib/testflight_builds.rb`). With none recorded, every waiting line counts as new. An iPhone
 build is recorded only once it passes Launch smoke, and one that wasn't is not counted from. The
@@ -245,8 +245,7 @@ main ancestor in `source_sha`, set `allow_rollback=true`, and provide a concrete
 what you write there. The same successful Native run and required-job checks still apply; unrelated
 commits, and rollbacks without a reason or notes, are rejected.
 
-A rollback to a commit from before `Reins journeys` existed (#212, 2026-11-06) passes without that job,
-but never with it failed, or skipped without the merge queue's pass. `rollback_notes` is rejected without `allow_rollback`, and
+`rollback_notes` is rejected without `allow_rollback`, and
 not used when `source_sha` is main's newest commit, which is an ordinary release. It cannot bypass a missing, failed, or superseded Native run.
 
 ```bash
@@ -367,6 +366,7 @@ Nobody sends a build to App Review. `.github/workflows/app-store.yml` runs after
 - **Internal testers get it too:** the run also puts that build in the app's internal TestFlight groups (`Spoonjoy Internal`), without a notification, if no internal tester has it yet. While an earlier version is with Apple, they can try the build before its turn; otherwise it goes to them and to App Review in the same run. A Mac upload joins no group by itself, so without this the crash check above had nothing to read on the Mac.
 - **Privacy answers:** a build is kept back from App Review, though not from testers, if the `.xcprivacy` files in its commit declare data the App Store page's App Privacy answers don't cover, or if that page can't be read.
 - **What's New** (`scripts/lib/app_store_candidate.rb`): the tales in `changes/` that were added or changed between the commit of the build that is live and the commit of the build being sent, so each platform tells exactly what is new to the people who have it, cut at the App Store's 4000 characters. A `whatsNew` written in the listing since the live build wins over the tales. A build with no tale gets "Small fixes and polish."
+- **See what the listing would change:** run App Store preview (`gh workflow run app-store-preview.yml`). It compares `listing.json` and the screenshots on `main` with each platform's page and shows both sides of every difference on the run's page. It only reads, needs no build, and never shows an App Review detail.
 - **Retiring the tales** (`retire` in `app-store.yml`, `ruby scripts/changelog.rb retire`): once a tale is live on every platform it is for, word for word, the workflow opens a pull request, as the Ouro Current app and with auto-merge on, that deletes it from `changes/`. While that pull request is in the merge queue GitHub refuses changes to its branch, so the run leaves it alone and a later run takes out any other live tales. It deletes and never moves a tale, because git follows a move: an edit merged at the same time would land in the moved copy and never be told. What's New never depends on retiring, and a build that differs from the live one only in `changes/` is not sent.
 - **Version numbers** come from the kit (`scripts/next-app-version.sh`), so a number Apple has closed is never reused.
 - **Phased release** is off (`version.phasedRelease` in the listing), so a version reaches everyone as soon as Apple approves it. See the 26 December decision below.

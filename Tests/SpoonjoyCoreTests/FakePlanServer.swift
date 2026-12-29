@@ -36,6 +36,9 @@ actor FakePlanServer: URLSessionPerforming {
     private var oldestCursor = 0
     private var changesPerPage = 50
     private var isOnline = true
+    private var hasPlanner = true
+    private var holdsReads = false
+    private var heldReads: [CheckedContinuation<Void, Never>] = []
 
     static func entryID(for clientMutationID: String) -> String {
         "entry_\(clientMutationID)"
@@ -55,6 +58,23 @@ actor FakePlanServer: URLSessionPerforming {
     /// A day passes: the server no longer knows the changes it was sent.
     func forgetAnswers() { recorded = [:] }
     func setOnline(_ online: Bool) { isOnline = online }
+    /// A server from before the meal planner: it knows none of the plan's addresses.
+    func dropPlanner() { hasPlanner = false }
+    /// The same server, updated.
+    func gainPlanner() { hasPlanner = true }
+    /// The server is slow: from now on, reading the plan gets no answer until `answerReads`.
+    func holdReads() { holdsReads = true }
+    func answerReads() {
+        holdsReads = false
+        heldReads.forEach { $0.resume() }
+        heldReads = []
+    }
+    /// Waits until the app is waiting for the plan, or for this many answers.
+    func waitForHeldRead(_ count: Int = 1) async {
+        while heldReads.count < count {
+            await Task.yield()
+        }
+    }
     func forgetChanges() { oldestCursor = log.count }
     func setChangesPerPage(_ count: Int) { changesPerPage = count }
     func ids() -> [String] { entries.keys.sorted() }
@@ -93,9 +113,17 @@ actor FakePlanServer: URLSessionPerforming {
         let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(components.path)?\(components.query ?? "")")
+        guard hasPlanner else {
+            return Self.failure(Refusal(status: 404, code: "not_found", message: "Unknown Spoonjoy API v1 endpoint: \(components.path)"), request)
+        }
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         guard let id = body["clientMutationId"] as? String ?? query["clientMutationId"] else {
-            return read(components.path, query, request)
+            // What the server read before it went slow is what it answers.
+            let answer = read(components.path, query, request)
+            if holdsReads {
+                await withCheckedContinuation { heldReads.append($0) }
+            }
+            return answer
         }
         bodies[id] = request.httpBody.flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: $0) }
         let sent = "\(method) \(components.path) \(body.sorted { $0.key < $1.key })"
@@ -163,6 +191,8 @@ actor FakePlanServer: URLSessionPerforming {
                 log.append(id)
             }
             return .success(Answer(data: ["added": 1, "missing": 0]))
+        case _ where path.hasPrefix("/api/v1/shopping-list"):
+            return .success(Answer(data: [:]))
         case _ where !log.contains(entryID):
             return .failure(Refusal(status: 404, code: "not_found", meal: .unknown))
         case ("PATCH", _):

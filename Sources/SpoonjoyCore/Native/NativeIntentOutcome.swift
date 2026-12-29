@@ -58,6 +58,9 @@ public enum NativeIntentResultCatalog {
         "SetShoppingListItemCheckedIntent": .finishesInPlace,
         "RemoveShoppingListItemIntent": .finishesInPlace,
         "AddRecipeIngredientsToShoppingListIntent": .finishesInPlace,
+        "ReadMealPlanIntent": .finishesInPlace,
+        "PlanRecipeIntent": .finishesInPlace,
+        "ShopForWeekIntent": .finishesInPlace,
         "ClearCompletedShoppingItemsIntent": .finishesInPlace,
         "ClearShoppingListIntent": .finishesInPlace,
         "LogCookIntent": .finishesInPlace,
@@ -78,6 +81,8 @@ public enum NativeIntentResultCatalog {
 public enum NativeIntentSyncOutcome: Equatable, Sendable {
     /// The server accepted every queued edit.
     case synced
+    /// The server put planned meals on the shopping list, and said how many.
+    case shopped(MealPlanShopAnswer)
     /// The edit is still queued, because the device is offline, the server was slow, or the send failed. The app
     /// sends it on its next sync, as it does for edits made in the app.
     case pending
@@ -96,7 +101,11 @@ public enum NativeIntentWriteSync {
             return .rejected(message: conflict.message)
         }
         if !queued.isEmpty, queued.isSubset(of: Set(report.drainedClientMutationIDs)) {
-            return .synced
+            let answers = clientMutationIDs.compactMap { report.planShopAnswers[$0] }
+            // Trips over the same days each count the meals whose recipe is gone, but add a meal only once.
+            return answers.map(\.missing).max().map { missing in
+                .shopped(MealPlanShopAnswer(added: answers.map(\.added).reduce(0, +), missing: missing))
+            } ?? .synced
         }
         return .pending
     }
@@ -105,27 +114,33 @@ public enum NativeIntentWriteSync {
     public static func drain(
         clientMutationIDs: [String],
         timeout: Duration = defaultTimeout,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         sync: @escaping @Sendable () async throws -> NativeSyncReport
     ) async -> NativeIntentSyncOutcome {
         guard !clientMutationIDs.isEmpty else {
             return .pending
         }
-        return await withTaskGroup(of: NativeIntentSyncOutcome?.self) { group in
+        return await finishing(within: timeout) {
+            (try? await sync()).map { outcome(clientMutationIDs: clientMutationIDs, report: $0) }
+        } ?? .pending
+    }
+
+    /// What `work` comes to, or nil once `timeout` has passed: then the work is cancelled.
+    @discardableResult
+    static func finishing<Value: Sendable>(
+        within timeout: Duration,
+        _ work: @escaping @Sendable () async -> Value?
+    ) async -> Value? {
+        await withTaskGroup(of: Value?.self) { group in
+            group.addTask(operation: work)
             group.addTask {
-                do {
-                    return outcome(clientMutationIDs: clientMutationIDs, report: try await sync())
-                } catch {
-                    return .pending
-                }
-            }
-            group.addTask {
-                try? await sleep(timeout)
+                // Sleeps directly: awaiting `drain`'s defaulted sleep closure here aborted the test process on Xcode 26.6
+                // ("freed pointer was not the last allocation"), as one did in `RefreshCoordinator`.
+                try? await Task.sleep(for: timeout)
                 return nil
             }
             let first = await group.next()
             group.cancelAll()
-            return first.flatMap { $0 } ?? .pending
+            return first.flatMap { $0 }
         }
     }
 }
@@ -137,12 +152,14 @@ public enum NativeIntentDialog {
     public static let offlineOnlineOnly = "You're offline, and this change can't wait for a connection. Nothing was changed."
     public static let genericFailure = "Spoonjoy couldn't make that change. Try again, or make it in the app."
 
-    public static func confirmation(_ done: String, sync: NativeIntentSyncOutcome) -> String {
+    /// `waiting` is what to say instead of `done` while the change isn't sent yet, for one whose result only the server
+    /// can make.
+    public static func confirmation(_ done: String, sync: NativeIntentSyncOutcome, waiting: String? = nil) -> String {
         switch sync {
-        case .synced:
+        case .synced, .shopped:
             done
         case .pending:
-            "\(done) \(pendingSyncSuffix)"
+            waiting ?? "\(done) \(pendingSyncSuffix)"
         case .rejected(let message):
             "Spoonjoy couldn't save that change: \(message)"
         }
@@ -152,6 +169,9 @@ public enum NativeIntentDialog {
     public static func failureMessage(for error: any Error) -> String? {
         if error is CancellationError {
             return nil
+        }
+        if let failure = error as? MealPlanReadFailure {
+            return failure.message
         }
         if let error = error as? NativeIntentActionError {
             return error == .authRequired ? signInRequired : error.description

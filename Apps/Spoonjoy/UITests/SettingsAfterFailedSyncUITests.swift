@@ -30,7 +30,6 @@ final class SettingsAfterFailedSyncUITests: XCTestCase {
         app.launchEnvironment["SPOONJOY_API_BASE_URL"] = "http://example.com"
         app.launchEnvironment["SPOONJOY_SCREENSHOT_AUTH"] = "1"
         app.launchEnvironment["SPOONJOY_JOURNEY_RESET_STATE"] = "1"
-        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 

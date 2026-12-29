@@ -1397,7 +1397,7 @@ public struct NativeIntentActionResolver {
         )
     }
 
-    private func recipeIDForMutation(_ recipe: RecipeEntityDescriptor) throws -> String {
+    func recipeIDForMutation(_ recipe: RecipeEntityDescriptor) throws -> String {
         guard !recipe.isPlaceholder else {
             throw NativeIntentActionError.unresolvedRecipeEntity
         }
@@ -1637,7 +1637,7 @@ public struct NativeIntentActionResolver {
         return normalized == "" ? nil : normalized
     }
 
-    private func stableToken(_ value: String) -> String {
+    func stableToken(_ value: String) -> String {
         let token = value.unicodeScalars.map { scalar -> String in
             if CharacterSet.alphanumerics.contains(scalar) || scalar.value == 95 {
                 return String(scalar)

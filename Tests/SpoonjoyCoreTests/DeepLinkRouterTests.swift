@@ -8,7 +8,9 @@ struct DeepLinkRouterTests {
     func routesEveryAcceptedWebAndSchemeURL() throws {
         let cases: [(String, AppRoute)] = [
             ("https://spoonjoy.app/", .kitchen),
-            ("https://spoonjoy.app/recipes", .recipes),
+            // The web split them on 13 July: /recipes is everyone's public recipes and /my-recipes the person's own.
+            ("https://spoonjoy.app/recipes", .everyoneRecipes),
+            ("https://spoonjoy.app/my-recipes", .recipes),
             ("https://spoonjoy.app/saved-recipes", .savedRecipes),
             ("https://spoonjoy.app/recipes/recipe_lemon_pantry_pasta", .recipeDetail(id: "recipe_lemon_pantry_pasta", presentation: .detail)),
             ("https://spoonjoy.app/recipes/recipe_lemon_pantry_pasta/edit", .recipeEditor(id: "recipe_lemon_pantry_pasta")),
@@ -23,6 +25,9 @@ struct DeepLinkRouterTests {
             ("https://spoonjoy.app/users/ari%2Fspace/fellow-chefs?page=2", .profileGraph(identifier: "ari/space", direction: .fellowChefs, page: 2)),
             ("https://spoonjoy.app/users/ari/kitchen-visitors?page=0", .profileGraph(identifier: "ari", direction: .kitchenVisitors, page: 1)),
             ("https://spoonjoy.app/chefs", .chefs),
+            ("https://spoonjoy.app/plan", .plan(week: nil)),
+            ("https://spoonjoy.app/plan?week=2026-06-08&recipe=recipe_lemon", .plan(week: MealPlanDay("2026-06-08"))),
+            ("https://spoonjoy.app/plan?week=next", .plan(week: nil)),
             ("https://spoonjoy.app/shopping-list", .shoppingList),
             ("https://spoonjoy.app/search", .search(query: "", scope: .all)),
             ("https://spoonjoy.app/search?scope=recipes", .search(query: "", scope: .recipes)),
@@ -51,6 +56,8 @@ struct DeepLinkRouterTests {
             ("spoonjoy://users/ari%2Fspace/fellow-chefs?page=3", .profileGraph(identifier: "ari/space", direction: .fellowChefs, page: 3)),
             ("spoonjoy://users/ari/kitchen-visitors", .profileGraph(identifier: "ari", direction: .kitchenVisitors, page: 1)),
             ("spoonjoy://chefs", .chefs),
+            ("spoonjoy://plan", .plan(week: nil)),
+            ("spoonjoy://plan?week=2026-06-08", .plan(week: MealPlanDay("2026-06-08"))),
             ("spoonjoy://shopping-list", .shoppingList),
             ("spoonjoy://search", .search(query: "", scope: .all)),
             ("spoonjoy://search?scope=recipes", .search(query: "", scope: .recipes)),

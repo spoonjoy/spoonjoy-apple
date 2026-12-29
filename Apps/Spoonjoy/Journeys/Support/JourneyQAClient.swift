@@ -7,11 +7,13 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
     case missingRecipeID
     case missingCookbookID
     case missingIngredient(String)
+    case seededRecipe(String)
     case missingRecipeTitle(String)
     case recipeTitleNotSynced(expected: String, last: String)
     case cookSessionNotSynced(String)
     case blockNotStored(username: String)
     case cookNotStored(username: String)
+    case mealNotPlanned(String)
 
     var description: String {
         switch self {
@@ -29,10 +31,14 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
             "QA never listed @\(username) among this account's blocks."
         case .cookNotStored(let username):
             "QA never listed a cook of the recipe by @\(username)."
+        case .mealNotPlanned(let last):
+            "QA never had the expected meal planned. Last reading: \(last)."
         case .recipeTitleNotSynced(let expected, let last):
             "QA's recipe title never became \"\(expected)\". Last reading: \"\(last)\"."
         case .missingIngredient(let name):
             "The recipe QA returned has no ingredient named \(name)."
+        case .seededRecipe(let mismatch):
+            mismatch
         case .cookSessionNotSynced(let detail):
             "QA's cook session never showed the app's check. \(detail)"
         }
@@ -131,6 +137,22 @@ struct JourneyQAClient: Sendable {
         _ = try await Self.send(builder, configuration: configuration)
     }
 
+    /// Waits for the app's change to the plan to reach QA: reads `day` once a second, up to `attempts` times, until it
+    /// holds a meal that `isExpected`.
+    func plannedMeal(on day: MealPlanDay, attempts: Int = 30, where isExpected: @Sendable (MealPlanEntry) -> Bool) async throws -> MealPlanEntry {
+        let days = MealPlanDays(from: day, to: day)
+        let data = try await Self.send(MealPlanRequests.read(days), configuration: configuration)
+        let entries = try APIEnvelope<MealPlanReadData>.decode(data).data.entries
+        if let meal = entries.first(where: isExpected) {
+            return meal
+        }
+        guard attempts > 1 else {
+            throw JourneyQAClientError.mealNotPlanned(String(describing: entries))
+        }
+        try await Task.sleep(for: .seconds(1))
+        return try await plannedMeal(on: day, attempts: attempts - 1, where: isExpected)
+    }
+
     /// The recipe's title as QA holds it now.
     func recipeTitle(_ recipeID: String) async throws -> String {
         let data = try await Self.send(PublicCatalogRequests.recipeDetail(id: recipeID), configuration: configuration)
@@ -219,6 +241,30 @@ struct JourneyQAClient: Sendable {
             clientMutationID: "journey-\(UUID().uuidString.lowercased())"
         )
         _ = try await Self.send(builder, configuration: configuration)
+    }
+
+    /// Sets the earlier steps whose outputs `step` uses, as `step.outputStepNums` names them, on the step QA made from it.
+    /// `POST /api/v1/recipes` takes no output uses (`RecipeStepDraft`), so a recipe made with `createRecipe` gets them here.
+    func setOutputUses(of step: RecipeStepDraft, inRecipe recipeID: String) async throws {
+        guard let stepID = SeededRecipeReadback.stepID(numbered: step.stepNum, in: try await recipeAnswer(recipeID)) else {
+            throw JourneyQAClientError.seededRecipe("QA's copy of the recipe has no step \(step.stepNum).")
+        }
+        let builder = try RecipeStepRequests.updateStep(
+            recipeID: recipeID,
+            stepID: stepID,
+            clientMutationID: "journey-\(UUID().uuidString.lowercased())",
+            stepTitle: step.stepTitle,
+            description: step.description,
+            duration: step.duration,
+            outputStepNums: step.outputStepNums
+        )
+        _ = try await Self.send(builder, configuration: configuration)
+    }
+
+    /// QA's recipe-detail answer for the recipe, as QA holds it now, for `SeededRecipeReadback`.
+    func recipeAnswer(_ recipeID: String) async throws -> JSONValue {
+        let data = try await Self.send(PublicCatalogRequests.recipeDetail(id: recipeID), configuration: configuration)
+        return try APIEnvelope<JSONValue>.decode(data).data
     }
 
     /// The id QA gave the ingredient called `name` (QA lowercases ingredient names), found by reading the recipe back.

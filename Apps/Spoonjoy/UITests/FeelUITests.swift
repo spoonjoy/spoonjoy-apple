@@ -31,7 +31,7 @@ final class FeelUITests: XCTestCase {
         }
         // Spoonjoy reopens on the last page; the walk relaunches to replay paths, so every launch opens on the kitchen.
         app.launchEnvironment["SPOONJOY_LAUNCH_ON_KITCHEN"] = "1"
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-spoonjoy.recipesPage", "recipes"]
         // Ouro Feel's recorder, loaded into the app from this test bundle, for films of a push or a sheet frame by frame.
         let recorder = OuroFeel.injectedRecorderEnvironment
         XCTAssertNotNil(recorder, "the UI test bundle carries OuroFeelRecorderInjectable")
@@ -69,13 +69,13 @@ final class FeelUITests: XCTestCase {
     /// Account and settings.
     static var everyEntry: [FeelEntry] {
         [FeelEntry.launch]
-            + ["Recipes", "Cookbooks", "Shopping", "Search"].map { title in
+            + ["Recipes", "Plan", "Shopping", "Search"].map { title in
                 FeelEntry(title) { app in
                     let button = ShellNavigationDriver(app: app).tab(title)
                     if button.waitForExistence(timeout: 30) { button.tap() }
                 }
             }
-            + [FeelEntry("Chefs") { open(chefs, in: $0) }, FeelEntry("Account and settings") { open(account, in: $0) }]
+            + [FeelEntry("Cookbooks") { open(button("kitchen.cookbooks.seeAll"), in: $0) }, FeelEntry("Chefs") { open(chefs, in: $0) }, FeelEntry("Account and settings") { open(account, in: $0) }]
     }
 
     /// What a walk of the whole app taps: rows, links and buttons, but nothing that deletes, signs out, pays or sends
@@ -206,6 +206,50 @@ final class FeelUITests: XCTestCase {
         }
     }
 
+    /// Saves the app's pages for Ouro Feel's review of what grew since the last build (feel-each-build.yml). It judges nothing.
+    func testSaveThePages() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["OURO_FEEL_PAGES"] == "1", "feel-each-build.yml runs this once a build is out")
+        openApp()
+        save { $0.savePage("Kitchen") }
+        // Tabs too: savePages() waits for a tab it tapped to be selected, and Search turns into its field instead.
+        for name in ["Recipes tab", "Cookbooks tab", "Shopping List tab", "Search tab", "Recipe", "Cookbook", "Chefs", "Account and settings", "Add a recipe"] {
+            let screen = try XCTUnwrap(Self.everyLanding.first { $0.name == name })
+            app.terminate()
+            openApp()
+            screen.parent(app)
+            guard let door = wayIn(to: screen) else { XCTFail("\(name): its way in was not on screen"); continue }
+            door.tap()
+            // The screen under it goes on showing for a moment.
+            Thread.sleep(forTimeInterval: 2.5)
+            save { $0.savePage(name) }
+        }
+
+        // What somebody new meets first: signed out, since nothing here says who is signed in.
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["signin.settings"].firstMatch.waitForExistence(timeout: 60), "the first screen isn't signing in")
+        save { $0.savePage("First run 1: Sign in") }
+
+        // What people open Spoonjoy to do, a page at a time, so the review can count the taps. Last, because the
+        // kitchen then offers to keep cooking.
+        app.terminate()
+        openApp()
+        save { $0.savePage("Main job 1: Kitchen") }
+        let cook = app.buttons["kitchen.recipe.cook"].firstMatch
+        XCTAssertTrue(cook.waitForExistence(timeout: 30), "nothing on the kitchen starts cooking")
+        cook.tap()
+        // The step's own line: a recipe with one step has no Next.
+        XCTAssertTrue(app.staticTexts["cook.step.meta"].firstMatch.waitForExistence(timeout: 30), "cooking didn't start")
+        save { $0.savePage("Main job 2: Cooking") }
+
+        func save(_ pages: (OuroFeel) -> FeelResult) {
+            let feel = OuroFeel(app)
+            feel.expect(pages(feel))
+        }
+    }
+
     /// A recipe's ingredients are the same distance apart all the way down: a name that wraps takes the room it needs
     /// rather than eating the space around it. scripts/check-feel.sh gives the fixture recipe a step with one that wraps.
     func testARecipesIngredientsKeepOneRhythm() {
@@ -283,9 +327,10 @@ final class FeelUITests: XCTestCase {
         { app in steps.forEach { $0(app) } }
     }
 
-    /// Every screen a cook lands on from the kitchen, each tab, Chefs and Account: 17.
+    /// Every screen a cook lands on from the kitchen, each tab, Chefs and Account: 18.
     static var everyLanding: [Landing] {
         let kitchen: (XCUIApplication) -> Void = { _ in }
+        let cookbooks: (XCUIApplication) -> Void = { open(button("kitchen.cookbooks.seeAll"), in: $0) }
         let searchToast: (XCUIApplication) -> Void = { app in
             let field = app.searchFields.firstMatch
             if field.waitForExistence(timeout: 30) { field.tap(); field.typeText("toast\n") }
@@ -300,7 +345,9 @@ final class FeelUITests: XCTestCase {
         }
         return [
             Landing(name: "Recipes tab", parent: kitchen, door: tab("Recipes"), arrival: .appears),
-            Landing(name: "Cookbooks tab", parent: kitchen, door: tab("Cookbooks"), arrival: .appears),
+            Landing(name: "Plan tab", parent: kitchen, door: tab("Plan"), arrival: .appears),
+            // See all switches to the Recipes tab, on its Cookbooks page.
+            Landing(name: "Cookbooks", parent: kitchen, door: button("kitchen.cookbooks.seeAll"), arrival: .appears),
             Landing(name: "Shopping List tab", parent: kitchen, door: tab("Shopping"), arrival: .appears),
             Landing(name: "Search tab", parent: kitchen, door: tab("Search"), arrival: .appears),
             Landing(name: "Kitchen tab", parent: tapTab("Recipes"), door: tab("Kitchen"), arrival: .appears),
@@ -314,8 +361,8 @@ final class FeelUITests: XCTestCase {
             Landing(name: "Recipe from Recipes", parent: tapTab("Recipes"),
                     door: { $0.descendants(matching: .any)["recipes.row"].firstMatch }, arrival: .zooms,
                     anchors: ["recipeDetail.title"]),
-            Landing(name: "Cookbook", parent: tapTab("Cookbooks"), door: firstCookbook),
-            Landing(name: "Recipe in a cookbook", parent: then(tapTab("Cookbooks"), { app in
+            Landing(name: "Cookbook", parent: cookbooks, door: firstCookbook),
+            Landing(name: "Recipe in a cookbook", parent: then(cookbooks, { app in
                 if let book = firstCookbook(app), book.waitForExistence(timeout: 30) { book.tap() }
                 Thread.sleep(forTimeInterval: 1)
             }), door: firstNumberedRecipe, arrival: .zooms, anchors: ["recipeDetail.title"]),

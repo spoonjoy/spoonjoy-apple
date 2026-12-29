@@ -15,13 +15,13 @@ struct ShellNavigationDriver {
 
     /// A place the shell can go: its tab on the phone, its sidebar row on the iPad.
     enum Place: String {
-        case kitchen, recipes, cookbooks, chefs, shopping, search
+        case kitchen, recipes, cookbooks, plan, chefs, shopping, search
 
         var tabTitle: String {
             switch self {
             case .kitchen, .chefs: "Kitchen"
-            case .recipes: "Recipes"
-            case .cookbooks: "Cookbooks"
+            case .recipes, .cookbooks: "Recipes"
+            case .plan: "Plan"
             case .shopping: "Shopping"
             case .search: "Search"
             }
@@ -32,6 +32,7 @@ struct ShellNavigationDriver {
             case .kitchen: "Kitchen"
             case .recipes: "My Recipes"
             case .cookbooks: "Cookbooks"
+            case .plan: "Plan"
             case .chefs: "Chefs"
             case .shopping: "Shopping List"
             case .search: "Kitchen Search"
@@ -146,6 +147,12 @@ struct ShellNavigationDriver {
             }
             // Tapping the selected tab again pops it to its root.
             tab.tap()
+            // Recipes comes back on the page last chosen in its picker, so both of its places are picked.
+            if place == .recipes || place == .cookbooks {
+                let page = app.segmentedControls["recipes.picker"].buttons[place == .recipes ? "Mine" : "Cookbooks"]
+                XCTAssertTrue(page.waitForExistence(timeout: 10), "The Recipes tab has no \(place.rawValue) page.", file: file, line: line)
+                page.tap()
+            }
             if place == .chefs {
                 let chefs = element("kitchen.chefs")
                 XCTAssertTrue(chefs.waitForExistence(timeout: 10), "The Kitchen has no Chefs link.", file: file, line: line)

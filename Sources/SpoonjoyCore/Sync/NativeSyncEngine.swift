@@ -4150,12 +4150,16 @@ public protocol NativeSyncTriggerRunning: Sendable {
 public struct NativeSyncExecutionScope: Equatable, Sendable {
     public let expectedAccountID: String?
     public let environment: NativeCacheEnvironment?
+    /// True to leave newly planned meals queued, because the plan hasn't been read yet and is about to be. If an answer
+    /// is then lost, the server's copy can be told from meals that were already there.
+    public let holdsNewMeals: Bool
 
     public static let unbound = NativeSyncExecutionScope(expectedAccountID: nil, environment: nil)
 
-    public init(expectedAccountID: String?, environment: NativeCacheEnvironment?) {
+    public init(expectedAccountID: String?, environment: NativeCacheEnvironment?, holdsNewMeals: Bool = false) {
         self.expectedAccountID = expectedAccountID
         self.environment = environment
+        self.holdsNewMeals = holdsNewMeals
     }
 }
 
@@ -4264,6 +4268,8 @@ public struct NativeSyncReport: Equatable, Sendable {
     public let recipeCookbookEntityPurgeRequests: [NativeRecipeCookbookEntityIndexPurgeRequest]
     public let drainedClientMutationIDs: [String]
     public let drainedMutations: [NativeQueuedMutation]
+    /// What each drained `planShop` came to, by `clientMutationID`.
+    public let planShopAnswers: [String: MealPlanShopAnswer]
     public let conflicts: [NativeSyncConflict]
     public let blockers: [NativeSyncMutationBlocker]
     public let pausedReason: NativeSyncPauseReason?
@@ -4291,6 +4297,7 @@ public struct NativeSyncReport: Equatable, Sendable {
         recipeCookbookEntityPurgeRequests: [NativeRecipeCookbookEntityIndexPurgeRequest] = [],
         drainedClientMutationIDs: [String],
         drainedMutations: [NativeQueuedMutation] = [],
+        planShopAnswers: [String: MealPlanShopAnswer] = [:],
         conflicts: [NativeSyncConflict],
         blockers: [NativeSyncMutationBlocker] = [],
         pausedReason: NativeSyncPauseReason?,
@@ -4352,6 +4359,7 @@ public struct NativeSyncReport: Equatable, Sendable {
         )
         self.drainedClientMutationIDs = drainedClientMutationIDs
         self.drainedMutations = drainedMutations
+        self.planShopAnswers = planShopAnswers
         self.conflicts = conflicts
         self.blockers = blockers
         self.pausedReason = pausedReason
@@ -4542,7 +4550,8 @@ public struct NativeSyncIDRemap: Equatable, Sendable {
 }
 
 public enum NativeSyncMutationResult: Equatable, Sendable {
-    case success(serverRevision: NativeServerRevision?, idRemaps: [NativeSyncIDRemap] = [])
+    /// `planShop` is what shopping for planned meals came to; nil for every other change.
+    case success(serverRevision: NativeServerRevision?, idRemaps: [NativeSyncIDRemap] = [], planShop: MealPlanShopAnswer? = nil)
     case conflict(kind: NativeSyncConflictKind, serverRevision: NativeServerRevision?, message: String)
     case authFailure(message: String)
     case blocked(NativeSyncMutationBlocker, message: String)
@@ -4585,7 +4594,11 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
             do {
                 let envelope = try await apiTransport.send(builder, configuration: configuration, decode: JSONValue.self)
                 NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: "ok")
-                return .success(serverRevision: nil, idRemaps: mutation.idRemaps(from: envelope.data))
+                return .success(
+                    serverRevision: nil,
+                    idRemaps: mutation.idRemaps(from: envelope.data),
+                    planShop: mutation.queueableKind == .planShop ? MealPlanShopAnswer(envelope.data) : nil
+                )
             } catch let error as APITransportError {
                 NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: Self.diagnosticOutcome(for: error))
                 throw error
@@ -4807,6 +4820,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
     ) async throws -> NativeSyncReport {
         try await NativeSyncDrainTurns.take(on: store)
         defer { NativeSyncDrainTurns.hand(on: store) }
+        NativeSyncDrainTurns.countDrain(on: store)
         let previousSnapshot = try await store.loadSnapshot()
         let previousCheckpoint = Self.reusableCheckpoint(from: previousSnapshot, scope: scope)
         let bootstrapApplication = try await applyBootstrap(
@@ -4938,6 +4952,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         var remaining: [NativeQueuedMutation] = []
         var drainedClientMutationIDs: [String] = []
         var drainedMutations: [NativeQueuedMutation] = []
+        var planShopAnswers: [String: MealPlanShopAnswer] = [:]
         var conflicts: [NativeSyncConflict] = []
         var blockers: [NativeSyncMutationBlocker] = []
         var blockedDependencyKeys = Set<String>()
@@ -5012,6 +5027,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     continue
                 }
 
+                if scope.holdsNewMeals, mutation.isNewMeal {
+                    remaining.append(mutation)
+                    blockedDependencyKeys.insert(mutation.dependencyKey)
+                    index += 1
+                    continue
+                }
+
                 if let delay = mutation.retryDelayRemaining(at: clock()), delay > 0 {
                     remaining.append(mutation)
                     blockedDependencyKeys.insert(mutation.dependencyKey)
@@ -5046,7 +5068,8 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     }
                 }
                 switch result {
-                case .success(let revision, let idRemaps):
+                case .success(let revision, let idRemaps, let planShop):
+                    planShopAnswers[mutation.clientMutationID] = planShop
                     drainedClientMutationIDs.append(mutation.clientMutationID)
                     drainedMutations.append(mutation.recordingIDRemaps(idRemaps))
                     for remap in idRemaps {
@@ -5354,6 +5377,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             recipeCookbookEntityPurgeRequests: recipeCookbookEntityPurgeRequests,
             drainedClientMutationIDs: drainedClientMutationIDs,
             drainedMutations: drainedMutations,
+            planShopAnswers: planShopAnswers,
             conflicts: conflicts,
             blockers: blockers,
             pausedReason: pausedReason,
@@ -6087,6 +6111,11 @@ extension NativeQueuedMutation {
             return nil
         }
         return MealPlanDays(from: from, to: to)
+    }
+
+    /// A meal planned here that was never sent.
+    var isNewMeal: Bool {
+        queueableKind == .planAddEntry && refusal == nil && !mayBeOnServer
     }
 
     var mutatesMealPlan: Bool {
