@@ -741,10 +741,17 @@ public final class ShoppingMutationCoordinator {
             return
         } catch {}
         guard isCurrent(entry) else { return }
+        let isOnTheServer = reconciled.map { mutationIsReflected(entry.plan, in: $0) } ?? false
+        if !isOnTheServer, case .addItem = entry.plan.action, entry.savedMutation != nil {
+            // Siri says this add will sync, so it can't wait only in memory: it is saved now, as if time had run out.
+            baselineShoppingList = reconciled ?? baselineShoppingList
+            entries[0].isOutOfTime = true
+            return
+        }
         entries.removeFirst()
         if let reconciled {
             baselineShoppingList = reconciled
-            if mutationIsReflected(entry.plan, in: reconciled) {
+            if isOnTheServer {
                 guard rebindDependentEntries(createdBy: entry.plan, in: reconciled) else {
                     enqueueRecovery(entry.plan, requiresReplay: false, feedback: ShoppingMutationFeedback(
                         identity: entry.plan.identity,
