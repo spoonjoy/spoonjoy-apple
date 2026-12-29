@@ -34,6 +34,7 @@ final class CookbooksJourney: JourneyTestCase {
         )
 
         verifyAfterRelaunch(journey) {
+            assertTruncationScope()
             journey.openLink(cookbookLink)
             // The page opens on the title and the book's cover, as on web, so the contents start below the first
             // screen and their lazy rows only exist once scrolled to.
@@ -82,6 +83,34 @@ final class CookbooksJourney: JourneyTestCase {
             journey.attachScreenshot(named: "06-search-long-title", to: self)
             JourneyTruncation.assertNone(journey, on: "Search results")
         }
+    }
+
+    private func assertTruncationScope() {
+        let screen = LayoutAuditRect(x: 0, y: 0, width: 400, height: 800)
+        let bar = CGRect(x: 20, y: 700, width: 360, height: 60)
+        let barTitle = LayoutAuditDrawnText(
+            text: "A long recipe…", frame: .init(x: 40, y: 710, width: 160, height: 20)
+        )
+        let pageTitle = LayoutAuditDrawnText(
+            text: "A cookbook…", frame: .init(x: 40, y: 100, width: 160, height: 20)
+        )
+        let pageText = LayoutAuditDrawnText(
+            text: "Cookbook", frame: .init(x: 40, y: 100, width: 160, height: 20)
+        )
+        let crossingTitle = LayoutAuditDrawnText(
+            text: "A page title…", frame: .init(x: 40, y: 690, width: 160, height: 30)
+        )
+        let report = { (text: [LayoutAuditDrawnText], bar: CGRect?) in
+            JourneyTruncation.pageReport(elements: [], drawnText: text, screen: screen, accessoryFrame: bar)
+        }
+
+        let barOnly = report([pageText, barTitle], bar)
+        XCTAssertEqual(barOnly.drawnTextCount, 1)
+        XCTAssertTrue(barOnly.textProblems.filter { $0.kind == .truncated }.isEmpty)
+        XCTAssertEqual(report([pageTitle, barTitle], bar).textProblems.map(\.drawnText), ["A cookbook…"])
+        XCTAssertEqual(report([pageTitle], nil).textProblems.map(\.drawnText), ["A cookbook…"])
+        XCTAssertEqual(report([crossingTitle], bar).textProblems.map(\.drawnText), ["A page title…"])
+        XCTAssertEqual(report([barTitle], bar).drawnTextCount, 0)
     }
 
     private func addRecipe(_ title: String, number: Int, to cookbookID: String, using qa: JourneyQAClient) async throws {

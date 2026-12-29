@@ -5,16 +5,31 @@ import XCTest
 /// cook step and kitchen are held to this at the default and the largest accessibility text size.
 @MainActor
 enum JourneyTruncation {
-    /// Fails when a line on the screen is drawn cut short with an ellipsis, read from a screenshot by the layout audit
-    /// (`LayoutAuditCollector`), naming each cut line, or when the audit can't read the screen.
+    /// Fails when a line on the page is drawn cut short with an ellipsis, or when the audit can't read the page.
+    /// The cooking accessory is separate from the page and deliberately shortens its recipe title.
     static func assertNone(
         _ journey: JourneyApp, on screen: String, file: StaticString = #filePath, line: UInt = #line
     ) {
-        let report = try? LayoutAuditCollector.measure(journey.app).report
+        let accessory = journey.element(JourneyID.cookingNowAccessoryBar)
+        let accessoryFrame = accessory.exists ? accessory.frame : nil
+        let measurement = try? LayoutAuditCollector.measure(journey.app)
+        let report = measurement.map {
+            pageReport(elements: $0.elements, drawnText: $0.drawnText, screen: $0.screen, accessoryFrame: accessoryFrame)
+        }
         let cut = report?.textProblems.filter { $0.kind == .truncated } ?? []
         XCTAssertNotNil(report, "\(screen): the layout audit could not measure the screen.", file: file, line: line)
         XCTAssertGreaterThan(report?.drawnTextCount ?? 0, 0, "\(screen): the audit read no drawn text.", file: file, line: line)
         XCTAssertTrue(cut.isEmpty, "\(screen) cuts text short: \(cut.map { $0.drawnText ?? $0.text.identifier })", file: file, line: line)
+    }
+
+    static func pageReport(
+        elements: [LayoutAuditElement], drawnText: [LayoutAuditDrawnText], screen: LayoutAuditRect, accessoryFrame: CGRect?
+    ) -> LayoutAuditReport {
+        let pageText = drawnText.filter { line in
+            let frame = CGRect(x: line.frame.x, y: line.frame.y, width: line.frame.width, height: line.frame.height)
+            return !(accessoryFrame?.contains(frame) ?? false)
+        }
+        return LayoutAudit.audit(elements, drawnText: pageText, screen: screen)
     }
 
     /// Fails unless each control in `controls` is on the screen once, wholly, carries the label given with it, and has
