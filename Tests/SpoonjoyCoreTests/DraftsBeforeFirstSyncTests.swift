@@ -285,6 +285,9 @@ struct DraftsBeforeFirstSyncTests {
         let directory: URL
         let vault = Keychain()
         let server = Server()
+        /// How long the app waits before it saves an add the server hasn't answered. It never runs out by itself, so a slow
+        /// machine can't end a request that a test is holding.
+        let shoppingAddLimit = ShoppingAddTestDeadline()
         /// The server's cook progress, for each account it takes any from.
         var cookServers: [String: FakeCookServer] = [:]
         private(set) var app: NativeLiveAppStore!
@@ -329,6 +332,7 @@ struct DraftsBeforeFirstSyncTests {
                     if !request.domainIdentifiers.isEmpty { await self?.actDuringFirstSync() }
                 },
                 cookSessionClient: { cookServers[Server.account(of: $0.bearerToken)]?.client(token: $0.bearerToken) ?? OffCookSessionClient() },
+                shoppingAddLimit: shoppingAddLimit.sleep,
                 now: clock
             ))
         }
