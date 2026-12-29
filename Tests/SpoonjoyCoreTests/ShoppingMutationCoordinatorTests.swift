@@ -3174,7 +3174,7 @@ private enum ShoppingMutationCoordinatorTestError: Error {
 
 /// An add's time limit that passes when a test says so.
 @MainActor
-private final class ShoppingAddTestDeadline {
+final class ShoppingAddTestDeadline {
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
     func sleep(_: Duration) async {
