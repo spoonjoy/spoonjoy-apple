@@ -344,6 +344,8 @@ public final class ShoppingMutationCoordinator {
         let generation: UInt64
         var requiresReplay: Bool
         var feedback: ShoppingMutationFeedback
+        /// The list was read after the server took this, and doesn't show the item a waiting change needs.
+        var itemIsMissing = false
     }
 
     /// A change as the queue would hold it, and when it was made.
@@ -587,7 +589,11 @@ public final class ShoppingMutationCoordinator {
         for index in entries.indices {
             entries[index].isOutOfTime = false
         }
-        await persist(entries.filter { $0.plan.savedForLater != nil && !depends($0.plan, on: recoveriesNotSaved) })
+        await persist(entries.filter(canBeSaved))
+    }
+
+    private func canBeSaved(_ entry: Entry) -> Bool {
+        entry.plan.savedForLater != nil && !depends(entry.plan, on: recoveriesNotSaved)
     }
 
     /// Recoveries with no copy to save, which only Retry can finish.
@@ -602,6 +608,11 @@ public final class ShoppingMutationCoordinator {
                 continue
             }
             if depends(entries[0].plan, on: pendingRecoveries) {
+                // No read will give the item its real id, but sending its add again does, and makes it only once.
+                if depends(entries[0].plan, on: pendingRecoveries.filter(\.itemIsMissing)), canBeSaved(entries[0]) {
+                    await saveForLater()
+                    continue
+                }
                 await withCheckedContinuation { recoveryWaiters.append($0) }
                 continue
             }
@@ -659,12 +670,13 @@ public final class ShoppingMutationCoordinator {
         }
         removeFirstEntry(whenLate: .success(.synced))
         finishing = (entry, .made)
+        let confirmed = confirmedRecoveries
         let reconciled = try? await fetchBeforeTimeRunsOut()
         if endedBySignOut(entry) { return }
         finishing = nil
         if let reconciled {
             baselineShoppingList = reconciled
-            settleReflectedRecoveries(in: reconciled)
+            settleReflectedRecoveries(in: reconciled, confirmed: confirmed)
             reprojectVisibleState()
             clearRefusal(madeSince: entry)
             entry.answer.give(.success(.synced))
@@ -736,16 +748,15 @@ public final class ShoppingMutationCoordinator {
         guard let pendingRecovery = pendingRecoveries.first else { return .synced }
         let plan = pendingRecovery.plan
         let epoch = scopeEpoch
+        let confirmed = confirmedRecoveries
         let preflight = try? await fetchShoppingList()
         guard epoch == scopeEpoch else { throw CancellationError() }
         // While Retry waits, a timed-out add can save this change for the next sync.
         if let preflight, isPending(pendingRecovery) {
             baselineShoppingList = preflight
-            settleReflectedRecoveries(in: preflight)
-            if !isPending(pendingRecovery) {
-                reprojectVisibleState()
-                return .synced
-            }
+            settleReflectedRecoveries(in: preflight, confirmed: confirmed)
+            reprojectVisibleState()
+            if !isPending(pendingRecovery) { return .synced }
             if mutationIsReflected(plan, in: preflight) {
                 return settleRecovery(plan, with: preflight) ? .synced : .recovering
             }
@@ -773,9 +784,11 @@ public final class ShoppingMutationCoordinator {
         let reconciled = try await fetchShoppingList()
         guard epoch == scopeEpoch else { throw CancellationError() }
         guard isPending(pendingRecovery) else { return .synced }
+        baselineShoppingList = reconciled
+        settleConfirmedRecoveries(confirmed, in: reconciled)
+        reprojectVisibleState()
+        guard isPending(pendingRecovery) else { return .synced }
         guard mutationIsReflected(plan, in: reconciled) else {
-            baselineShoppingList = reconciled
-            reprojectVisibleState()
             publishCurrentFeedback()
             return .recovering
         }
@@ -867,10 +880,14 @@ public final class ShoppingMutationCoordinator {
         // An item that is gone shouldn't come back onto the list.
         if !entries.isEmpty || ChangeFailure.isGone(error) {
             finishing = (entry, .refused)
+            let confirmed = confirmedRecoveries
             let reconciled = try? await fetchBeforeTimeRunsOut()
             if endedBySignOut(entry) { return }
             finishing = nil
-            if let reconciled { baselineShoppingList = reconciled }
+            if let reconciled {
+                baselineShoppingList = reconciled
+                settleConfirmedRecoveries(confirmed, in: reconciled)
+            }
         }
         refuse(entry.plan, error: error)
         entry.answer.give(.failure(error))
@@ -902,6 +919,7 @@ public final class ShoppingMutationCoordinator {
     private func recoverIndeterminate(_ entry: Entry) async {
         // The entry stays in the journal while the list is read: nobody knows yet whether the server has the change, so
         // if time runs out it is saved like one that was never sent.
+        let confirmed = confirmedRecoveries
         var reconciled: ShoppingListState?
         do {
             reconciled = try await fetchBeforeTimeRunsOut()
@@ -909,6 +927,7 @@ public final class ShoppingMutationCoordinator {
             return
         } catch {}
         guard isCurrent(entry) else { return }
+        if let reconciled { settleConfirmedRecoveries(confirmed, in: reconciled) }
         let isOnTheServer = reconciled.map { mutationIsReflected(entry.plan, in: $0) } ?? false
         if !isOnTheServer, case .addItem = entry.plan.action, entry.plan.savedForLater != nil {
             // Siri says this add will sync, so it can't wait only in memory: it is saved now, as if time had run out.
@@ -959,7 +978,29 @@ public final class ShoppingMutationCoordinator {
         return true
     }
 
-    private func settleReflectedRecoveries(in reconciled: ShoppingListState) {
+    /// The changes the server is known to have. Taken before the list is read, because only a read that starts after a
+    /// change was made can settle it.
+    private var confirmedRecoveries: Set<UInt64> {
+        Set(pendingRecoveries.filter { !$0.requiresReplay }.map(\.generation))
+    }
+
+    /// Ends the wait of changes the server had before `reconciled` was read. They are in it, whatever it shows: a later
+    /// change, here or on another device, may have altered or removed what they made. One whose item a waiting change
+    /// still needs is saved with that change instead.
+    private func settleConfirmedRecoveries(_ confirmed: Set<UInt64>, in reconciled: ShoppingListState) {
+        guard !confirmed.isEmpty else { return }
+        for recovery in pendingRecoveries where confirmed.contains(recovery.generation) {
+            if rebindDependentEntries(createdBy: recovery.plan, in: reconciled) {
+                pendingRecoveries.removeAll { $0.generation == recovery.generation }
+            } else if let index = recoveryIndex(of: recovery) {
+                pendingRecoveries[index].itemIsMissing = recovery.plan.savedForLater != nil
+            }
+        }
+        signalRecoveryChange()
+        publishCurrentFeedback()
+    }
+
+    private func settleReflectedRecoveries(in reconciled: ShoppingListState, confirmed: Set<UInt64>) {
         var didSettle = false
         if let endIndex = pendingRecoveries.indices.reversed().first(where: { index in
             let prefix = pendingRecoveries[...index]
@@ -978,6 +1019,7 @@ public final class ShoppingMutationCoordinator {
                 didSettle = true
             }
         }
+        settleConfirmedRecoveries(confirmed, in: reconciled)
         while let recovery = pendingRecoveries.first,
               mutationIsReflected(recovery.plan, in: reconciled),
               rebindDependentEntries(createdBy: recovery.plan, in: reconciled) {
