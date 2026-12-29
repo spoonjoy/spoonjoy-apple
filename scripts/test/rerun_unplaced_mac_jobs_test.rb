@@ -526,12 +526,19 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   def test_the_sweep_keeps_queue_runs_with_required_mac_jobs_in_progress
     idle = { "QUEUE_TOKEN" => "app", "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} ready 61 5" }
     running = [{ "name" => "Swift tests", "status" => "in_progress", "labels" => ["macos-26-intel"], "runner_name" => "GitHub Actions 1" }]
-    [ { jobs: running }, { jobs_later: running } ].each do |state|
+    [{ jobs: running }, { jobs_later: running }].each do |state|
       out, calls, error = sweep_local([QUEUED], env: idle, labels: ["xcode-27"], **state)
       assert_nil error
       assert_empty cancels(calls), "a hosted job was already running or started during the sweep"
       assert_empty requeues(calls)
       assert_includes out, "required Mac job is running"
+    end
+    [{ "name" => "Swift tests", "status" => "completed", "labels" => ["macos-26-intel"] },
+     { "name" => "Contracts", "status" => "in_progress", "labels" => ["ubuntu-24.04"] }].each do |job|
+      _, calls, error = sweep_local([QUEUED], env: idle, labels: ["xcode-27"], jobs: [job])
+      assert_nil error
+      assert_equal ["11"], cancels(calls)
+      assert_equal ["511"], requeues(calls)
     end
   end
 

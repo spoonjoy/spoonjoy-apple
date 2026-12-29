@@ -355,6 +355,7 @@ module RerunUnplacedMacJobs
       if action == :restart
         current_jobs = gh_jobs(repo, run["id"])
         next puts("run #{run['id']}: not stopped: its job has a Mac now") if stuck_jobs(current_jobs, hosted_limit: limit).empty?
+        # A queued job may still be waiting while another required check is making progress on a hosted Mac.
         if run["event"] == "merge_group" && current_jobs.any? { |job| REQUIRED_MAC_JOBS.include?(job["name"]) && job["status"] == "in_progress" && (hosted_mac?(job) || local_mac?(job)) }
           next puts("run #{run['id']}: not stopped: a required Mac job is running")
         end
