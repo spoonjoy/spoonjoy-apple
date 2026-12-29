@@ -103,7 +103,7 @@ class RequestRecordings
       open = Regexp.last_match.end(0) - 1
       method_sent(calls[Regexp.last_match[1]], split(body[open + 1...closing(body, open)]), builder.default)
     end.uniq
-    methods.first if methods.one?
+    methods.first if methods.size == 1
   end
 
   # The method a call names, or else the one every builder of that name sends.
@@ -113,7 +113,7 @@ class RequestRecordings
     return named[/\A\.(get|post|put|patch|delete)\z/, 1]&.upcase if named
 
     methods = builders.map(&:sends).uniq
-    methods.first if methods.one?
+    methods.first if methods.size == 1
   end
 
   def read(file, text, builders)

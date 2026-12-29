@@ -88,6 +88,19 @@ class RequestsHaveRecordingsTest < Minitest::Test
     # Shares a name with a builder that sends POST, so the call could be either.
     assert_match(/can't tell which method and path/, problems(helper.("formRequest", ".get")).join)
     assert_match(/can't tell which method and path/, problems(helper.("chooses", "isNew ? .post : .get")).join)
+    # One method it can read doesn't hide another it can't.
+    [
+      <<~SWIFT,
+        func save(pathComponents: [String]) {
+            if fresh { return APIRequestBuilder(method: .get, pathComponents: pathComponents) }
+            return APIRequestBuilder(method: chosen, pathComponents: pathComponents)
+        }
+      SWIFT
+      <<~SWIFT
+        func save(pathComponents: [String]) { APIRequestBuilder(method: .get, pathComponents: pathComponents) }
+        func save(pathComponents: [String]) { APIRequestBuilder(method: chosen, pathComponents: pathComponents) }
+      SWIFT
+    ].each { |save| assert_match(/can't tell which method and path/, problems("#{save}save(pathComponents: [\"api\", \"v1\", \"me\"])").join) }
   end
 
   def test_a_request_it_cannot_read_is_a_problem
