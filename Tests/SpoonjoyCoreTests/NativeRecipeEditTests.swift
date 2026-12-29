@@ -61,6 +61,12 @@ struct NativeRecipeEditTests {
             Issue.record("an unknown level is no conflict")
             return
         }
+        // Nor can an edit begun before the app knew the level say that somebody changed it.
+        let unread = NativeRecipeEdit(from: fields(nil), to: fields(.private), expectedUpdatedAt: Self.baseUpdatedAt)
+        guard case .resend = unread.merged(with: NativeRecipeServerVersion(fields: fields(.public), updatedAt: Self.serverUpdatedAt)) else {
+            Issue.record("an edit begun from an unknown level is no conflict")
+            return
+        }
         #expect(NativeRecipeEditField.visibility.display("private") == "Only me")
     }
 

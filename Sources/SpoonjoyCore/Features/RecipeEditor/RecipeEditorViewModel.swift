@@ -133,8 +133,11 @@ public struct RecipeEditorViewModel {
     public let connectivity: RecipeEditorConnectivity
     public private(set) var conflict: RecipeEditorConflict?
     public let queuedRecipeMutations: [NativeQueuedMutation]
-    /// Who can see the cook's new recipes unless they pick a level, or `nil` when it isn't known.
-    public let newRecipeVisibility: RecipeVisibility?
+    /// The level to show until the cook picks one: their default for a new recipe, the recipe's own for a saved one.
+    /// `nil` when it isn't known.
+    public let currentVisibility: RecipeVisibility?
+    /// False on a server that has no levels, where a choice couldn't be saved.
+    public let offersVisibility: Bool
     private let now: () -> String
     private let ownerChefID: String?
     private let ownerUsername: String?
@@ -144,14 +147,16 @@ public struct RecipeEditorViewModel {
         connectivity: RecipeEditorConnectivity,
         conflict: RecipeEditorConflict? = nil,
         queuedRecipeMutations: [NativeQueuedMutation] = [],
-        newRecipeVisibility: RecipeVisibility? = nil,
+        currentVisibility: RecipeVisibility? = nil,
+        offersVisibility: Bool = true,
         now: @escaping () -> String
     ) {
         self.mode = mode
         self.connectivity = connectivity
         self.conflict = conflict
         self.queuedRecipeMutations = queuedRecipeMutations
-        self.newRecipeVisibility = newRecipeVisibility
+        self.currentVisibility = currentVisibility
+        self.offersVisibility = offersVisibility
         self.now = now
 
         switch mode {
@@ -170,9 +175,14 @@ public struct RecipeEditorViewModel {
         .recipeEditor(id: draft.recipeID)
     }
 
-    /// The level to show for `draft`: its own, or on a new recipe the cook's default. `nil` when neither is known.
+    /// The level to show for `draft`, which is also the one a save keeps. `nil` when it isn't known.
     public func shownVisibility(of draft: RecipeEditorDraft) -> RecipeVisibility? {
-        draft.visibility ?? (draft.recipeID == nil ? newRecipeVisibility : nil)
+        draft.visibility ?? currentVisibility
+    }
+
+    /// True for a saved recipe whose level this device never read, such as one saved by an earlier version of the app.
+    public var needsVisibility: Bool {
+        draft.recipeID != nil && offersVisibility && connectivity == .online && shownVisibility(of: draft) == nil
     }
 
     public var isOwner: Bool {
@@ -265,7 +275,8 @@ public struct RecipeEditorViewModel {
             connectivity: connectivity,
             conflict: conflict,
             queuedRecipeMutations: queuedRecipeMutations,
-            newRecipeVisibility: newRecipeVisibility,
+            currentVisibility: currentVisibility,
+            offersVisibility: offersVisibility,
             now: now
         )
     }
@@ -358,13 +369,15 @@ public struct RecipeEditorViewModel {
             )
         }
 
+        // The level on screen, so a default changed elsewhere since can't apply another one unseen.
+        let visibility = offersVisibility ? shownVisibility(of: draft) : nil
         return plan(
             online: try RecipeWriteRequests.createRecipe(
                 clientMutationID: clientMutationID,
                 title: draft.titleForRequest,
                 description: draft.descriptionForRequest,
                 servings: draft.servingsForRequest,
-                visibility: draft.visibility,
+                visibility: visibility,
                 steps: draft.apiStepDrafts
             ),
             offline: try NativeQueuedMutation.recipeCreate(
@@ -372,7 +385,7 @@ public struct RecipeEditorViewModel {
                 title: draft.titleForRequest,
                 description: draft.descriptionForRequest,
                 servings: draft.servingsForRequest,
-                visibility: draft.visibility,
+                visibility: visibility,
                 steps: draft.apiStepDrafts,
                 createdAt: now()
             ),
@@ -386,9 +399,16 @@ public struct RecipeEditorViewModel {
         guard case .edit(let recipe, _) = mode else {
             return NativeRecipeEdit(changes: [], expectedUpdatedAt: nil)
         }
+        // A level read after the editor opened is what the cook saw, so it is what their choice is compared with.
+        let original = NativeRecipeFields(
+            title: recipe.title,
+            description: recipe.description,
+            servings: recipe.servings,
+            visibility: recipe.visibility ?? currentVisibility
+        )
         return NativeRecipeEdit(
-            from: NativeRecipeFields(recipe: recipe),
-            to: NativeRecipeFields(title: draft.title, description: draft.description, servings: draft.servings, visibility: draft.visibility),
+            from: original,
+            to: NativeRecipeFields(title: draft.title, description: draft.description, servings: draft.servings, visibility: shownVisibility(of: draft)),
             expectedUpdatedAt: recipe.updatedAt
         )
     }

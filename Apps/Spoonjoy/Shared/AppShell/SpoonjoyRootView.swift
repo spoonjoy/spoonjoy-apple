@@ -611,6 +611,9 @@ struct SpoonjoyRootView: View {
             recordSentCookChanges: { changes in
                 try await liveStore.recordSentCookChanges(changes)
             },
+            recordRecipeVisibility: { level, recipeID in
+                try await liveStore.recordRecipeVisibility(level, recipeID: recipeID)
+            },
             executeRecipeCreateRequest: { request in
                 try await liveStore.executeRecipeCreateRequest(request)
             },

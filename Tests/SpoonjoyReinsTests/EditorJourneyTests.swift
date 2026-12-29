@@ -163,17 +163,29 @@ struct EditorJourney {
         try await headless {
             let api = SpoonjoyFakeAPI(recipes: try Self.conflictKitchen.recipeValues())
             var base = SpoonjoyReinsFixtures()
-            base.settingsSurfaceFetch = { _, environment, _, _, _ in
-                SettingsSurfaceResult(data: SettingsSurfaceData(
+            base.settingsSurfaceFetch = { accountID, environment, _, _, _ in
+                let level = await api.newRecipeVisibility
+                let readAt = Date(timeIntervalSince1970: 1_793_000_000)
+                let record = try NativeCacheRecord(id: NativeCacheDomain.newRecipeVisibility.stableRecordID, metadata: NativeCacheRecordMetadata(
+                    accountID: accountID,
+                    environment: environment,
+                    schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
+                    domain: .newRecipeVisibility,
+                    fetchedAt: readAt,
+                    lastValidatedAt: readAt,
+                    sourceEndpoint: "/api/v1/me/new-recipe-visibility",
+                    serverRevision: .localRevision("req_reins_settings")
+                ), payload: .newRecipeVisibility(level))
+                return SettingsSurfaceResult(data: SettingsSurfaceData(
                     account: SpoonjoyReinsFixtures.kitchenAccount,
                     notifications: nil,
                     apiTokens: [],
                     oauthConnections: [],
                     environment: environment,
                     offline: .unavailable,
-                    source: .live(requestID: "req_reins_settings", validatedAt: Date(timeIntervalSince1970: 1_793_000_000)),
-                    newRecipeVisibility: await api.newRecipeVisibility
-                ), persistedRecords: [])
+                    source: .live(requestID: "req_reins_settings", validatedAt: readAt),
+                    newRecipeVisibility: level
+                ), persistedRecords: [record])
             }
             let app = try await HeadlessApp.launch(Self.conflictKitchen, fixtures: .online(api, base: base))
             let journey = app.journey

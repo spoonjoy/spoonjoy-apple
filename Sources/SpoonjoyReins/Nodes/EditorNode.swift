@@ -122,10 +122,6 @@ extension SpoonjoyReinsShell {
             ReinsAction("setServings", "Change the servings", input: EditorText.self) { [unowned self] input in
                 self.editDraft(identity) { $0.servings = input.text.isEmpty ? nil : input.text }
             },
-            ReinsAction("setVisibility", "Change who can see this recipe", input: VisibilityLevel.self) { [unowned self] input in
-                guard let level = RecipeVisibility(rawValue: input.level) else { return }
-                self.editDraft(identity) { $0.visibility = level }
-            }.narrowed(VisibilityLevel.schema),
             ReinsAction("setStepTitle", "Change a step's title", input: EditorStepText.self) { [unowned self] input in
                 self.editStep(identity, input.step) { $0.title = input.text }
             },
@@ -148,6 +144,12 @@ extension SpoonjoyReinsShell {
             },
             ReinsAction("cancel", "Cancel") { [unowned self] in self.cancelEditor(identity) },
         ]
+        if editor.offersVisibility {
+            actions.append(ReinsAction("setVisibility", "Change who can see this recipe", input: VisibilityLevel.self) { [unowned self] input in
+                guard let level = RecipeVisibility(rawValue: input.level) else { return }
+                self.editDraft(identity) { $0.visibility = level }
+            }.narrowed(VisibilityLevel.schema))
+        }
         if editor.canSubmit {
             actions.append(ReinsAction("save", "Save") { [unowned self] in await self.saveEditor(identity) })
         }

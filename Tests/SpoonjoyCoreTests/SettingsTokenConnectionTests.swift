@@ -525,7 +525,7 @@ struct SettingsTokenConnectionTests {
         #expect(viewModel.offlineIndicator.display == .syncFailure(errorID: "settings.notification_preferences", retryAfter: nil))
     }
 
-    @Test("a server without the new-recipe setting leaves it unknown, and any other failure is reported", arguments: [404, 503])
+    @Test("a server without the new-recipe setting is remembered as having none, and any other failure is reported", arguments: [404, 503])
     func newRecipeVisibilityFailures(status: Int) async throws {
         let repository = LiveSettingsSurfaceRepository(
             transport: RecordingSettingsSurfaceTransport(
@@ -540,7 +540,15 @@ struct SettingsTokenConnectionTests {
         )
         let result = try await repository.fetchSettingsSurface(accountID: "chef_ari", environment: .production)
         #expect(result.data.newRecipeVisibility == nil)
-        #expect(!result.persistedRecords.map(\.metadata.domain).contains(.newRecipeVisibility))
+        #expect(result.data.offersRecipeVisibility == (status != 404))
+        #expect(result.persistedRecords.map(\.metadata.domain).contains(.newRecipeVisibility) == (status == 404))
+        let cached = try SnapshotSettingsSurfaceRepository(snapshot: SettingsSurfaceCacheSnapshot(
+            accountID: "chef_ari",
+            environment: .production,
+            records: JSONDecoder().decode([NativeCacheRecord].self, from: JSONEncoder().encode(result.persistedRecords))
+        )).fetchSettingsSurface()
+        #expect(cached.data.newRecipeVisibility == nil)
+        #expect(cached.data.offersRecipeVisibility == (status != 404))
         #expect(result.data.partialFailures.map(\.component) == (status == 404 ? [] : [.newRecipeVisibility]))
     }
 

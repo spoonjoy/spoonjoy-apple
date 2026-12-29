@@ -561,8 +561,11 @@ struct SettingsView: View {
         do {
             _ = try await performSettingsAction(try planner.plan(.updateNewRecipeVisibility(level)))
             newRecipeVisibilityResult = .saved
+            AccessibilityNotification.Announcement("Saved.").post()
         } catch {
-            newRecipeVisibilityResult = .failed(settingsActionErrorMessage(for: error))
+            let message = settingsActionErrorMessage(for: error)
+            newRecipeVisibilityResult = .failed(message)
+            AccessibilityNotification.Announcement(message).post()
         }
         isSavingNewRecipeVisibility = false
     }

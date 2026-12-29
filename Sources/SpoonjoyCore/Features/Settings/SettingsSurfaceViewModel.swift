@@ -257,6 +257,8 @@ public enum SettingsActionResponseHandling: Equatable, Sendable {
     /// Answer as soon as the server does and refresh the app without waiting, so the caller can show the change at
     /// once. Report and block use it: a full refresh can take long enough that the person leaves the screen first.
     case refreshInBackground
+    /// Keeps the level the server answered with as who can see new recipes.
+    case keepNewRecipeVisibility
     case captureCreatedAPIToken
     /// Keep the export JSON as a file to share, named for this username.
     case captureAccountExport(username: String)
@@ -375,7 +377,8 @@ public struct SettingsActionPlanner: Sendable {
             return try onlineOnlyPlan(
                 reason: .newRecipeVisibility,
                 offlineAction: .newRecipeVisibilityChange,
-                request: PrivateAccountRequests.updateNewRecipeVisibility(visibility)
+                request: PrivateAccountRequests.updateNewRecipeVisibility(visibility),
+                responseHandling: .keepNewRecipeVisibility
             )
         case .createAPIToken(let name, let scopes):
             return try onlineOnlyPlan(

@@ -85,24 +85,16 @@ struct RecipeEditorSessionTests {
         #expect(edit.draft.currentChefID == "chef_ari")
     }
 
-    @Test("a new recipe shows the cook's default level and sends a level only once they pick one")
+    @Test("a new recipe shows and sends the cook's default level until they pick another, and sends none it can't show")
     func newRecipeVisibility() throws {
-        let settings = SettingsSurfaceData(
-            account: nil,
-            notifications: nil,
-            apiTokens: [],
-            oauthConnections: [],
-            environment: .production,
-            offline: .unavailable,
-            source: .cache(lastValidatedAt: .distantPast),
-            newRecipeVisibility: .household
-        )
-        let content = Self.content(auth: .authenticated(try Self.session(accountID: "chef_ari"))).copy(settingsSurfaceData: .some(settings))
-        let editor = try #require(content.recipeEditorViewModel(id: nil, connectivity: .online, now: Self.now))
+        func newRecipe(_ level: RecipeVisibility?, offered: Bool = true) throws -> RecipeEditorViewModel {
+            try #require(try Self.content(level, offered: offered).recipeEditorViewModel(id: nil, connectivity: .online, now: Self.now))
+        }
+        let editor = try newRecipe(.household)
         #expect(editor.shownVisibility(of: editor.draft) == .household)
-        #expect(editor.keepingRecipe(of: editor).newRecipeVisibility == .household)
+        #expect(editor.keepingRecipe(of: editor).currentVisibility == .household)
 
-        func sentLevel(_ draft: RecipeEditorDraft) throws -> String? {
+        func sentLevel(_ draft: RecipeEditorDraft, from editor: RecipeEditorViewModel) throws -> String? {
             let request = try #require(try editor.updatingDraft(draft).plan(.save(clientMutationID: "cm_create")).remoteRequestBuilder)
             let data = try #require(request.body)
             let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -111,13 +103,50 @@ struct RecipeEditorSessionTests {
         var draft = editor.draft
         draft.title = "Soup"
         draft.steps = Self.editor().draft.steps
-        #expect(try sentLevel(draft) == nil)
+        #expect(try sentLevel(draft, from: editor) == "household")
+        #expect(try sentLevel(draft, from: newRecipe(nil)) == nil)
         draft.visibility = .private
         #expect(editor.shownVisibility(of: draft) == .private)
-        #expect(try sentLevel(draft) == "private")
+        #expect(try sentLevel(draft, from: editor) == "private")
 
-        // An existing recipe whose level isn't known never borrows the default.
-        #expect(editor.shownVisibility(of: Self.editor().draft) == nil)
+        // A server that has no levels gets none, whatever the draft holds.
+        let older = try newRecipe(nil, offered: false)
+        #expect(!older.offersVisibility)
+        #expect(!older.keepingRecipe(of: older).offersVisibility)
+        #expect(try sentLevel(draft, from: older) == nil)
+    }
+
+    @Test("a saved recipe whose level isn't known asks for it, shows it once read, and sends one only when the cook picks another")
+    func savedRecipeVisibility() throws {
+        let content = try Self.content(.household, offered: true)
+        let id = Self.recipe.id
+        let opened = try #require(content.recipeEditorViewModel(id: id, connectivity: .online, now: Self.now))
+        #expect(opened.shownVisibility(of: opened.draft) == nil, "it never borrows the default for new recipes")
+        #expect(opened.needsVisibility)
+        #expect(try #require(content.recipeEditorViewModel(id: id, connectivity: .offline, now: Self.now)).needsVisibility == false)
+        #expect(try #require(Self.content(nil, offered: false).recipeEditorViewModel(id: id, connectivity: .online, now: Self.now)).needsVisibility == false)
+
+        // The level arrives while the recipe is open.
+        let live = RecipeEditorViewModel(
+            mode: .edit(recipe: Self.recipe, currentChefID: "chef_ari"),
+            connectivity: .online,
+            currentVisibility: .private,
+            now: Self.now
+        ).keepingRecipe(of: opened)
+        #expect(live.draft == opened.draft, "reading it isn't a change of the cook's")
+        #expect(live.shownVisibility(of: live.draft) == .private)
+        #expect(!live.needsVisibility)
+
+        func sent(_ change: (inout RecipeEditorDraft) -> Void) throws -> [String: String] {
+            var draft = live.draft
+            change(&draft)
+            let request = try #require(try live.updatingDraft(draft).plan(.save(clientMutationID: "cm_edit")).remoteRequestBuilder)
+            let body = try #require(try JSONSerialization.jsonObject(with: #require(request.body)) as? [String: Any])
+            return body.compactMapValues { $0 as? String }.filter { ["title", "visibility"].contains($0.key) }
+        }
+        #expect(try sent { $0.title = "Soup" } == ["title": "Soup"])
+        #expect(try sent { $0.title = "Soup"; $0.visibility = .private } == ["title": "Soup"])
+        #expect(try sent { $0.visibility = .public } == ["visibility": "public"])
     }
 
     // MARK: Submission
@@ -413,6 +442,22 @@ extension RecipeEditorSessionTests {
             offlineIndicatorState: OfflineIndicatorState(display: .synced, dismissal: nil)
         )
         .copy(recipes: [recipe], queuedMutations: queued, syncConflicts: conflicts)
+    }
+
+    /// chef_ari's kitchen on a server whose new-recipe setting is `level`.
+    static func content(_ level: RecipeVisibility?, offered: Bool) throws -> NativeShellContentState {
+        let settings = SettingsSurfaceData(
+            account: nil,
+            notifications: nil,
+            apiTokens: [],
+            oauthConnections: [],
+            environment: .production,
+            offline: .unavailable,
+            source: .cache(lastValidatedAt: .distantPast),
+            newRecipeVisibility: level,
+            offersRecipeVisibility: offered
+        )
+        return content(auth: .authenticated(try session(accountID: "chef_ari"))).copy(settingsSurfaceData: .some(settings))
     }
 
     static func editor() -> RecipeEditorViewModel {

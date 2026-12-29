@@ -2498,7 +2498,7 @@ private struct SpoonjoyIntentStateWriter {
         let transport = URLSessionAPITransport(authenticationRefresher: refresher)
 
         switch responseHandling {
-        case .refreshOnly, .refreshInBackground:
+        case .refreshOnly, .refreshInBackground, .keepNewRecipeVisibility:
             _ = try await transport.send(
                 request,
                 configuration: configuration,

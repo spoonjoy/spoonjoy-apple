@@ -126,8 +126,9 @@ public struct NativeRecipeEdit: Equatable, Sendable {
             if current == change.value {
                 continue
             }
-            // An answer that doesn't say who can see the recipe can't disagree about it.
-            let isUnknown = change.field == .visibility && current == nil
+            // Who can see the recipe can be unknown on either side: an answer that doesn't say it, or an edit begun
+            // before this device had read it. Neither shows that somebody else changed it.
+            let isUnknown = change.field == .visibility && (current == nil || change.base?.value == nil)
             if isUnknown || change.base == NativeRecipeFieldBase(current) {
                 unconflicted.append(NativeRecipeFieldChange(field: change.field, value: change.value, base: NativeRecipeFieldBase(current)))
             } else {

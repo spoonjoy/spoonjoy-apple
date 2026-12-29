@@ -356,6 +356,8 @@ public struct SettingsSurfaceData: Equatable, Sendable {
     public let partialFailures: [SettingsSurfacePartialFailure]
     /// Who can see the account's new recipes, or `nil` when it isn't known.
     public let newRecipeVisibility: RecipeVisibility?
+    /// False once the server has answered that it has no such setting, so its recipes have no levels to choose.
+    public let offersRecipeVisibility: Bool
 
     public init(
         account: SettingsAccountProfile?,
@@ -367,7 +369,8 @@ public struct SettingsSurfaceData: Equatable, Sendable {
         source: SettingsSurfaceDataSource,
         tokenManagementAvailability: SettingsTokenManagementAvailability = .available,
         partialFailures: [SettingsSurfacePartialFailure] = [],
-        newRecipeVisibility: RecipeVisibility? = nil
+        newRecipeVisibility: RecipeVisibility? = nil,
+        offersRecipeVisibility: Bool = true
     ) {
         self.account = account
         self.notifications = notifications
@@ -379,6 +382,23 @@ public struct SettingsSurfaceData: Equatable, Sendable {
         self.tokenManagementAvailability = tokenManagementAvailability
         self.partialFailures = partialFailures
         self.newRecipeVisibility = newRecipeVisibility
+        self.offersRecipeVisibility = offersRecipeVisibility
+    }
+
+    func replacingNewRecipeVisibility(_ visibility: RecipeVisibility?, offered: Bool) -> SettingsSurfaceData {
+        SettingsSurfaceData(
+            account: account,
+            notifications: notifications,
+            apiTokens: apiTokens,
+            oauthConnections: oauthConnections,
+            environment: environment,
+            offline: offline,
+            source: source,
+            tokenManagementAvailability: tokenManagementAvailability,
+            partialFailures: partialFailures,
+            newRecipeVisibility: visibility,
+            offersRecipeVisibility: offered
+        )
     }
 }
 
@@ -389,6 +409,24 @@ public struct SettingsSurfaceResult: Equatable, Sendable {
     public init(data: SettingsSurfaceData, persistedRecords: [NativeCacheRecord]) {
         self.data = data
         self.persistedRecords = persistedRecords
+    }
+
+    /// This result with who can see new recipes as `saved` has it, for a read that failed or that began before the
+    /// cook's own change was saved.
+    func keepingNewRecipeVisibility(from saved: [NativeCacheRecord]) -> SettingsSurfaceResult {
+        let setting = saved.lazy.compactMap(\.payload.newRecipeVisibilitySetting).first
+        return SettingsSurfaceResult(
+            data: data.replacingNewRecipeVisibility(setting?.level, offered: setting?.isOffered ?? true),
+            persistedRecords: persistedRecords.filter { $0.metadata.domain != .newRecipeVisibility }
+        )
+    }
+}
+
+private extension NativeCachePayload {
+    /// The saved setting: its level, and whether the server has the setting at all. `nil` for any other record.
+    var newRecipeVisibilitySetting: (level: RecipeVisibility?, isOffered: Bool)? {
+        guard case .newRecipeVisibility(let level) = self else { return nil }
+        return (level, level != nil)
     }
 }
 
@@ -497,7 +535,8 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
             try await transport.fetchNewRecipeVisibility(PrivateAccountRequests.newRecipeVisibility(), configuration: configuration)
         }
         // A server older than this setting answers 404. It has nothing to show, so nothing failed.
-        let newRecipeVisibilityFailure = newRecipeVisibility.failure.flatMap { $0.diagnostic.status == 404 ? nil : $0 }
+        let offersRecipeVisibility = newRecipeVisibility.failure?.diagnostic.status != 404
+        let newRecipeVisibilityFailure = offersRecipeVisibility ? newRecipeVisibility.failure : nil
         let canReadTokenManagement = grantedScopes.contains("tokens:read")
         let tokens = canReadTokenManagement
             ? try await optionalFetch(.apiTokens) {
@@ -537,7 +576,8 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
             source: .live(requestID: "req_settings_surface", validatedAt: validatedAt),
             tokenManagementAvailability: tokenManagementAvailability,
             partialFailures: partialFailures,
-            newRecipeVisibility: newRecipeVisibility.value?.data
+            newRecipeVisibility: newRecipeVisibility.value?.data,
+            offersRecipeVisibility: offersRecipeVisibility
         )
 
         return SettingsSurfaceResult(
@@ -545,7 +585,7 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
             persistedRecords: try Self.persistedRecords(
                 account: account.data,
                 notifications: notifications.value?.data,
-                newRecipeVisibility: newRecipeVisibility.value?.data,
+                newRecipeVisibility: newRecipeVisibilityFailure == nil ? .some(newRecipeVisibility.value?.data) : nil,
                 apiTokens: tokens?.value?.data,
                 oauthConnections: connections?.value?.data,
                 accountID: accountID,
@@ -572,7 +612,7 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
     private static func persistedRecords(
         account: SettingsAccountProfile,
         notifications: SettingsNotificationPreferences?,
-        newRecipeVisibility: RecipeVisibility?,
+        newRecipeVisibility: RecipeVisibility??,
         apiTokens: [SettingsAPITokenSummary]?,
         oauthConnections: [SettingsOAuthConnectionSummary]?,
         accountID: String,
@@ -600,14 +640,7 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
             ))
         }
         if let newRecipeVisibility {
-            records.append(try record(
-                accountID: accountID,
-                environment: environment,
-                domain: NativeCacheDomain.newRecipeVisibility,
-                sourceEndpoint: "/api/v1/me/new-recipe-visibility",
-                fetchedAt: fetchedAt,
-                payload: .newRecipeVisibility(newRecipeVisibility)
-            ))
+            records.append(try newRecipeVisibilityRecord(newRecipeVisibility, accountID: accountID, environment: environment, fetchedAt: fetchedAt))
         }
         if let apiTokens {
             records.append(try record(
@@ -630,6 +663,22 @@ public struct LiveSettingsSurfaceRepository: SettingsSurfaceRepository {
             ))
         }
         return records
+    }
+
+    static func newRecipeVisibilityRecord(
+        _ visibility: RecipeVisibility?,
+        accountID: String,
+        environment: NativeCacheEnvironment,
+        fetchedAt: Date
+    ) throws -> NativeCacheRecord {
+        try record(
+            accountID: accountID,
+            environment: environment,
+            domain: NativeCacheDomain.newRecipeVisibility,
+            sourceEndpoint: "/api/v1/me/new-recipe-visibility",
+            fetchedAt: fetchedAt,
+            payload: .newRecipeVisibility(visibility)
+        )
     }
 
     private static func record(
@@ -696,10 +745,7 @@ public struct SnapshotSettingsSurfaceRepository: SettingsSurfaceRepository {
                 return nil
             }
         }.first
-        let newRecipeVisibility = snapshot.records.compactMap { record -> RecipeVisibility? in
-            guard case .newRecipeVisibility(let visibility) = record.payload else { return nil }
-            return visibility
-        }.first
+        let newRecipeVisibility = snapshot.records.lazy.compactMap(\.payload.newRecipeVisibilitySetting).first
         let tokens = snapshot.records.flatMap { record -> [SettingsAPITokenSummary] in
             guard case .tokenMetadata(let credentials) = record.payload else { return [] }
             return credentials.map(SettingsAPITokenSummary.init(nativeToken:))
@@ -717,7 +763,8 @@ public struct SnapshotSettingsSurfaceRepository: SettingsSurfaceRepository {
             environment: snapshot.environment,
             offline: .available(snapshotCount: snapshot.records.count, lastRestoredAt: nil),
             source: .cache(lastValidatedAt: lastValidatedAt),
-            newRecipeVisibility: newRecipeVisibility
+            newRecipeVisibility: newRecipeVisibility?.level,
+            offersRecipeVisibility: newRecipeVisibility?.isOffered ?? true
         )
         return SettingsSurfaceResult(data: data, persistedRecords: snapshot.records)
     }

@@ -205,16 +205,20 @@ struct RecipeEditorView: View {
                     .accessibilityIdentifier("editor.servings")
             }
 
-            EditorField("Who can see this recipe", boxed: false) {
-                RecipeVisibilityControl(
-                    "Who can see this recipe",
-                    selection: Binding(
-                        get: { activeViewModel.shownVisibility(of: draft) },
-                        set: { draft.visibility = $0 }
-                    ),
-                    unknownNote: draft.recipeID == nil ? "Follows your setting for new recipes." : nil
-                )
-                .accessibilityIdentifier("editor.visibility")
+            if activeViewModel.offersVisibility {
+                EditorField("Who can see this recipe", boxed: false) {
+                    RecipeVisibilityControl(
+                        "Who can see this recipe",
+                        selection: Binding(
+                            get: { activeViewModel.shownVisibility(of: draft) },
+                            set: { draft.visibility = $0 }
+                        ),
+                        unknownNote: draft.recipeID == nil
+                            ? "Follows your setting for new recipes."
+                            : "We couldn't check who can see this recipe. It stays as it is unless you choose."
+                    )
+                    .accessibilityIdentifier("editor.visibility")
+                }
             }
         }
     }

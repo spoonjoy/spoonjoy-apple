@@ -9319,6 +9319,38 @@ private actor LaunchNetworkGate {
     }
 }
 
+/// Settings reads in order. One held at a gate answers when the gate opens.
+private actor NewRecipeVisibilityReads {
+    private var results: [SettingsSurfaceResult]
+    private var gate: LaunchNetworkGate?
+
+    init(_ results: [SettingsSurfaceResult]) {
+        self.results = results
+    }
+
+    func hold(at gate: LaunchNetworkGate) {
+        self.gate = gate
+    }
+
+    func next() async -> SettingsSurfaceResult {
+        let result = results.removeFirst()
+        await gate?.wait()
+        return result
+    }
+}
+
+/// Answers a change of who can see new recipes with the level it was sent.
+private struct NewRecipeVisibilityAPITransport: SpoonjoyAPITransport {
+    func send<Value: Decodable & Equatable>(
+        _ request: APIRequestBuilder,
+        configuration: APIClientConfiguration,
+        decode _: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        let body = try #require(try request.urlRequest(configuration: configuration).body)
+        return APIEnvelope(requestID: "req_visibility", data: try JSONDecoder().decode(Value.self, from: body))
+    }
+}
+
 private actor GatedLaunchSyncTransport: NativeSyncTransport {
     private let gate: LaunchNetworkGate
     private let syncData: NativeSyncData
@@ -9364,6 +9396,152 @@ extension NativeLiveStoreTests {
         )
         await firstLaunch.bootstrap()
         return vault
+    }
+
+    @MainActor
+    @Test("a new default for who sees recipes shows and is saved from the server's answer, and no failed or older read undoes it")
+    func newRecipeVisibilityChangeStays() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let reads = NewRecipeVisibilityReads([
+                try Self.newRecipeVisibilityRead(.public),
+                try Self.newRecipeVisibilityRead(.public, failed: true),
+                try Self.newRecipeVisibilityRead(.public),
+                try Self.newRecipeVisibilityRead(nil),
+                try Self.newRecipeVisibilityRead(nil, failed: true),
+            ])
+            let cacheStore = NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json"))
+            let store = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                cacheStore: cacheStore,
+                syncStore: InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue()),
+                transport: ScriptedLiveStoreSyncTransport(),
+                recipeEditorAPITransport: { _ in NewRecipeVisibilityAPITransport() },
+                settingsSurfaceFetch: { _, _, _, _, _ in await reads.next() }
+            )
+            func change(to level: RecipeVisibility) async throws {
+                let outcome = try await store.executeSettingsActionRequest(
+                    try PrivateAccountRequests.updateNewRecipeVisibility(level),
+                    responseHandling: .keepNewRecipeVisibility
+                )
+                #expect(outcome == nil)
+            }
+            func expectShownAndSaved(_ level: RecipeVisibility?, offered: Bool = true, sourceLocation: SourceLocation = #_sourceLocation) throws {
+                let shown = store.bootstrapState.contentState.settingsSurfaceData
+                #expect(shown?.newRecipeVisibility == level, sourceLocation: sourceLocation)
+                #expect(shown?.offersRecipeVisibility == offered, sourceLocation: sourceLocation)
+                #expect(try Self.savedPayload(.newRecipeVisibility, in: cacheStore) == .newRecipeVisibility(level), sourceLocation: sourceLocation)
+            }
+
+            await store.bootstrap()
+            try expectShownAndSaved(.public)
+
+            try await change(to: .household)
+            try expectShownAndSaved(.household)
+
+            // The next read of the setting fails.
+            await store.bootstrap()
+            try expectShownAndSaved(.household)
+
+            // A read that began before the change answers after it, with the level from before.
+            let gate = LaunchNetworkGate()
+            await reads.hold(at: gate)
+            let refresh = Task { @MainActor in await store.bootstrap() }
+            try await Self.waitForGate(gate)
+            try await change(to: .private)
+            await gate.release()
+            await refresh.value
+            try expectShownAndSaved(.private)
+
+            // A server without the setting is remembered as that through a failed read too.
+            await store.bootstrap()
+            try expectShownAndSaved(nil, offered: false)
+            await store.bootstrap()
+            try expectShownAndSaved(nil, offered: false)
+        }
+    }
+
+    @MainActor
+    @Test("a default changed before the kitchen is open isn't saved for anyone")
+    func newRecipeVisibilityChangeWithoutAKitchen() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let cacheStore = NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json"))
+            let store = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                cacheStore: cacheStore,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                transport: ScriptedLiveStoreSyncTransport(),
+                recipeEditorAPITransport: { _ in NewRecipeVisibilityAPITransport() }
+            )
+            _ = try await store.executeSettingsActionRequest(
+                try PrivateAccountRequests.updateNewRecipeVisibility(.private),
+                responseHandling: .keepNewRecipeVisibility
+            )
+            #expect(try Self.savedPayload(.newRecipeVisibility, in: cacheStore) == nil)
+        }
+    }
+
+    @MainActor
+    @Test("a level read for a saved recipe that had none is shown and kept, as the same version of the recipe")
+    func recordedRecipeVisibility() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let saved = Self.sampleRecipe(id: "recipe_saved", title: "Saved Lemon Pasta")
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let store = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                syncStore: syncStore,
+                transport: ScriptedLiveStoreSyncTransport(bootstraps: [
+                    .result(.syncData(try Self.sampleSyncData(recipe: saved, shoppingItem: nil, accountID: "chef_ari")))
+                ])
+            )
+            await store.bootstrap()
+            #expect(store.bootstrapState.contentState.recipe(id: saved.id)?.visibility == nil)
+
+            try await store.recordRecipeVisibility(.household, recipeID: saved.id)
+            // One already known stays: sync brings its changes.
+            try await store.recordRecipeVisibility(.public, recipeID: saved.id)
+
+            let shown = try #require(store.bootstrapState.contentState.recipe(id: saved.id))
+            #expect(shown.visibility == .household)
+            #expect(shown.updatedAt == saved.updatedAt)
+            let snapshot = try await syncStore.loadSnapshot()
+            let kept = try #require(snapshot.cachedRecords.first { $0.cacheKey == "recipe:recipe_saved" }).payload.decoded(Recipe.self)
+            #expect(kept.visibility == .household)
+            #expect(kept.updatedAt == saved.updatedAt)
+            #expect(snapshot.queue.mutations.isEmpty, "nothing is sent")
+        }
+    }
+
+    /// A settings read that found `level`, where `nil` is a server without the setting, or that failed to read it.
+    private static func newRecipeVisibilityRead(_ level: RecipeVisibility?, failed: Bool = false) throws -> SettingsSurfaceResult {
+        SettingsSurfaceResult(
+            data: SettingsSurfaceData(
+                account: nil,
+                notifications: nil,
+                apiTokens: [],
+                oauthConnections: [],
+                environment: .production,
+                offline: .unavailable,
+                source: .live(requestID: "req_visibility", validatedAt: now),
+                newRecipeVisibility: failed ? nil : level,
+                offersRecipeVisibility: failed || level != nil
+            ),
+            persistedRecords: failed ? [] : [try cacheRecord(domain: .newRecipeVisibility, payload: .newRecipeVisibility(level), accountID: "chef_ari")]
+        )
+    }
+
+    private static func savedPayload(_ domain: NativeCacheDomain, in store: NativeDurableCacheStore) throws -> NativeCachePayload? {
+        let fallback = try NativeDurableCacheSnapshot(
+            schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
+            accountID: "chef_ari",
+            environment: .production,
+            createdAt: now,
+            records: [],
+            dismissedIndicators: []
+        )
+        return try store.loadOrRecover(fallback: fallback).value.records.first { $0.metadata.domain == domain }?.payload
     }
 
     @MainActor

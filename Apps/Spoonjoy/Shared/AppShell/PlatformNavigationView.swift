@@ -92,6 +92,7 @@ struct PlatformNavigationView: View {
     private let requestSync: (@MainActor @Sendable () async -> Void)?
     private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void
     private let recordSentCookChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
+    private let recordRecipeVisibility: @MainActor @Sendable (_ level: RecipeVisibility, _ recipeID: String) async throws -> Void
     private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> String?
     private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
@@ -144,6 +145,7 @@ struct PlatformNavigationView: View {
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
         executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void,
         recordSentCookChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
+        recordRecipeVisibility: @escaping @MainActor @Sendable (_ level: RecipeVisibility, _ recipeID: String) async throws -> Void,
         executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> String?,
         executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
@@ -195,6 +197,7 @@ struct PlatformNavigationView: View {
         self.requestSync = requestSync
         self.executeRecipeEditorRequest = executeRecipeEditorRequest
         self.recordSentCookChanges = recordSentCookChanges
+        self.recordRecipeVisibility = recordRecipeVisibility
         self.executeRecipeCreateRequest = executeRecipeCreateRequest
         self.executeSettingsActionRequest = executeSettingsActionRequest
         self.executeCaptureImportRequest = executeCaptureImportRequest
@@ -1652,6 +1655,11 @@ struct PlatformNavigationView: View {
                 )
                 // A new identity per visit, so opening New Recipe never reuses the draft of the editor before it.
                 .id(navigation.editorIdentity(for: route))
+                .task(id: editorViewModel.needsVisibility) {
+                    guard let id, editorViewModel.needsVisibility,
+                          let level = try? await recipeCatalogRepository.recipeDetail(id: id).recipe.visibility else { return }
+                    try? await recordRecipeVisibility(level, id)
+                }
             } else {
                 ShellPlaceholderView(title: "Recipe Editor", systemImage: "pencil", detail: "We couldn't open this recipe editor.")
             }

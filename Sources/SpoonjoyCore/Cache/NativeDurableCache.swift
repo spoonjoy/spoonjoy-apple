@@ -248,7 +248,8 @@ public enum NativeCachePayload: Codable, Equatable, Hashable, Sendable {
     case profile(id: String, username: String)
     case notificationPreferences(marketingEnabled: Bool, cookingRemindersEnabled: Bool)
     case notificationPreferenceState(SettingsNotificationPreferences)
-    case newRecipeVisibility(RecipeVisibility)
+    /// `nil` when the server has no such setting.
+    case newRecipeVisibility(RecipeVisibility?)
     case tokenMetadata(credentials: [NativeTokenMetadata])
     case connectionStatus(connections: [NativeConnectionStatus])
     case apnsStatus(deviceID: String, registrationState: NativeAPNSRegistrationState)
