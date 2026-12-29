@@ -951,6 +951,61 @@ struct ChangesBeforeFirstSyncTests {
         try await Self.expectOnlyLaterChangesAreKept(phone)
     }
 
+    @MainActor
+    private final class Settling {
+        var result: Result<Void, any Error>?
+    }
+
+    @Test("a choice between two versions of a recipe, made while the app is removing its maker's account, isn't kept", arguments: [true, false])
+    func conflictSettledWhileTheAccountIsRemoved(isDeleted: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        let clash = NativeRecipeEditConflict(
+            fields: [.init(field: .title, mine: "Better soup", theirs: "Their soup")],
+            unconflicted: [],
+            server: NativeRecipeServerVersion(fields: NativeRecipeFields(title: "Their soup", description: nil, servings: nil), updatedAt: Self.madeAt)
+        )
+        await phone.server.answerChanges(with: .conflict(kind: .recipeEdit(clash), serverRevision: .updatedAt(Self.madeAt), message: NativeRecipeEditConflict.message))
+        try await phone.app.queueMutations([.recipeUpdate(
+            recipeID: "soup", clientMutationID: "cm_held", title: "Better soup", description: nil, servings: nil, createdAt: Self.madeAt
+        )])
+        await phone.app.bootstrap()
+        #expect(phone.content.syncConflicts.map(\.clientMutationID) == ["cm_held"])
+        let sentBefore = await phone.server.sent
+
+        let settling = Settling()
+        phone.whileForgetting = { [weak phone] in
+            guard let phone else { return }
+            let before = try String(contentsOf: phone.syncFile, encoding: .utf8)
+            // The other version, as that choice is saved even once the held edit has left the queue. It ends with a sync, which
+            // could wait for this very moment, so it isn't waited for directly.
+            Task {
+                do {
+                    try await phone.app.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: .theirs)
+                    settling.result = .success(())
+                } catch {
+                    settling.result = .failure(error)
+                }
+            }
+            try await Waiting.wait(for: "the choice to be turned down") { settling.result != nil }
+            // A cook the server turns out to have deleted changes nothing either: updating the saved copies would write the file for this account.
+            try await phone.app.recordSentChanges([.spoonDelete(recipeID: "soup", spoonID: "cook_1", clientMutationID: "cm_cook", createdAt: Self.madeAt)])
+            #expect(try String(contentsOf: phone.syncFile, encoding: .utf8) == before)
+        }
+        try await Self.endAccount(phone, isDeleted: isDeleted)
+        let settled = try #require(settling.result)
+        #expect(throws: TokenRefreshError.missingSession) { try settled.get() }
+        let saved = try String(contentsOf: phone.syncFile, encoding: .utf8)
+        #expect(!saved.contains("Their soup") && !saved.contains("cm_held") && !saved.contains("settled-recipe-edit"))
+
+        await phone.server.answerChanges(with: nil)
+        try await phone.signIn(as: "chef_ari")
+        #expect(await phone.server.sent == sentBefore)
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(phone.content.syncConflicts.isEmpty)
+    }
+
     @Test("shopping changes still waiting stay for their maker when it is someone else's account that is signed out everywhere")
     func someoneElsesEndedAccountLeavesWaitingShoppingChanges() async throws {
         let phone = try Phone()
