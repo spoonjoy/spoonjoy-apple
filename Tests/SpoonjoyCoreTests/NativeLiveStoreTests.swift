@@ -6564,6 +6564,52 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("an add whose answer is lost and whose list can't be read is still sent, once, after the app closes")
+    func liveStoreKeepsLostShoppingAddAcrossRelaunch() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncData = try Self.sampleSyncData(
+                recipe: Self.sampleRecipe(id: "recipe_lost_add", title: "Mint Pasta"),
+                shoppingItem: Self.sampleShoppingItem(id: "item_lost_add", name: "salt")
+            )
+            let syncStore = InMemoryNativeSyncStore(
+                accountID: "chef_ari",
+                environment: .production,
+                checkpoint: nil,
+                queue: NativeMutationQueue()
+            )
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: OneSyncThenOfflineTransport(bootstrap: .syncData(syncData)),
+                recipeEditorAPITransport: { _ in LostConnectionAPITransport() }
+            )
+            await liveStore.bootstrap()
+            let shoppingList = try #require(liveStore.bootstrapState.contentState.shoppingList)
+            let plan = try Self.shoppingViewModel(shoppingList, connectivity: .online).plan(.addItem(
+                name: "mint",
+                quantity: nil,
+                unit: nil,
+                categoryKey: nil,
+                iconKey: nil,
+                clientMutationID: "cm_lost_add"
+            ))
+
+            _ = try await liveStore.performShoppingMutation(plan)
+            await liveStore.waitForSync()
+
+            let transport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
+            let relaunched = Self.liveStore(directory: directory, vault: vault, syncStore: syncStore, transport: transport)
+            await relaunched.bootstrap()
+            await relaunched.requestSync(trigger: .foreground).value
+
+            #expect(await transport.sentClientMutationIDs() == ["cm_lost_add"])
+            #expect(try await syncStore.loadQueue().mutations.isEmpty)
+        }
+    }
+
+    @MainActor
     @Test("live store retries shopping reconciliation without replaying a confirmed write")
     func liveStoreRetriesShoppingReconciliationWithoutReplayingConfirmedWrite() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
@@ -7625,6 +7671,37 @@ private actor ShoppingMutationAPITransportRecorder {
 }
 
 /// A connection that never answers.
+/// Syncs once, then the connection is gone.
+private actor OneSyncThenOfflineTransport: NativeSyncTransport {
+    private var bootstrap: NativeSyncBootstrapResult?
+    private let offline = APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil))
+
+    init(bootstrap: NativeSyncBootstrapResult) {
+        self.bootstrap = bootstrap
+    }
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        guard let result = bootstrap else { throw offline }
+        bootstrap = nil
+        return result
+    }
+
+    func send(_: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        throw offline
+    }
+}
+
+/// Every request fails without saying whether the server got it.
+private struct LostConnectionAPITransport: SpoonjoyAPITransport {
+    func send<Value: Decodable & Equatable>(
+        _: APIRequestBuilder,
+        configuration _: APIClientConfiguration,
+        decode _: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        throw APITransportError(kind: .networkFailure, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil))
+    }
+}
+
 private struct StalledAPITransport: SpoonjoyAPITransport {
     func send<Value: Decodable & Equatable>(
         _: APIRequestBuilder,
