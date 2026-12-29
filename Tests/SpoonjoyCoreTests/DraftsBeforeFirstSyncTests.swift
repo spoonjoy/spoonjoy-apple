@@ -213,6 +213,13 @@ struct DraftsBeforeFirstSyncTests {
             return afterNextChange
         }
 
+        /// What the server says to every change a sync sends. Nil takes them.
+        private(set) var answerToChanges: NativeSyncMutationResult?
+
+        func answerChanges(with answer: NativeSyncMutationResult?) {
+            answerToChanges = answer
+        }
+
         private var signIns = 0
 
         /// The tokens of whoever signs in now. They name the account, as the server alone can tell.
@@ -293,7 +300,7 @@ struct DraftsBeforeFirstSyncTests {
         func send(_ mutation: NativeQueuedMutation, configuration: APIClientConfiguration) async throws -> NativeSyncMutationResult {
             await server.record(mutation, token: try await tokenTaken(from: configuration, ofAChange: true))
             try await server.takeAfterNextChange()?()
-            return .success(serverRevision: .updatedAt(mutation.createdAt))
+            return await server.answerToChanges ?? .success(serverRevision: .updatedAt(mutation.createdAt))
         }
     }
 
