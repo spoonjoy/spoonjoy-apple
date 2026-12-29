@@ -1,0 +1,111 @@
+name: See the fixes of 837, 829 and 780 working (throwaway probe)
+
+# For the three "See these fixes working" lists. One job on one Mac, because GitHub places few: the earlier walks of 829
+# and of Mac 185 never got one. A person reads the results, nothing here gates anything, and nothing goes to Apple.
+on:
+  push:
+    branches: ['probe/see-837-829-780']
+
+permissions:
+  contents: read
+
+jobs:
+  see:
+    name: Old and new releases for 780, 829 and 837
+    runs-on: xcode-27
+    # The lane for runs started by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 20b71bcbd8395c7ec38ebd2d30f395629e603abe
+          path: mac-185
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 731450ac6f77b5862a80ce73db68e3eacbe9f4cd
+          path: mac-184
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 157c81726b42f453c797e986f9004adb8fe2bf22
+          path: upload-old
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 4f3858ff2204851a3e151e06ba171e41873d8947
+          path: upload-new
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 114bc76f1a7b34516db7032aee76ee764ecae401
+          path: sheets-old
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 4f3858ff2204851a3e151e06ba171e41873d8947
+          path: sheets-new
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Walk Mac 184, without the fix for 625
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        run: bash probe/see780/see.sh 184
+      - name: Walk Mac 185, with it
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        run: bash probe/see780/see.sh 185
+      - name: Keep what 780 showed
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: see-780-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/see-out/780*
+          retention-days: 30
+      - name: Put broken apps through both upload scripts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 75
+        run: bash probe/see829/see.sh
+      - name: Keep what 829 showed
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: see-829-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/see-out/829*
+          retention-days: 30
+      - name: Select Xcode 27.2, whose iOS had the fault of 684
+        id: xcode
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: sh probe/select-xcode.sh --exact 27.2
+      - name: Build the last commit without the fix
+        id: build-old
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        timeout-minutes: 45
+        run: bash probe/see837/see.sh build old
+      - name: Build iPhone build 280
+        id: build-new
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        timeout-minutes: 45
+        run: bash probe/see837/see.sh build new
+      - name: Walk the last commit without the fix
+        if: ${{ !cancelled() && steps.build-old.outcome == 'success' }}
+        timeout-minutes: 70
+        run: bash probe/see837/see.sh walk old
+      - name: Walk iPhone build 280
+        if: ${{ !cancelled() && steps.build-new.outcome == 'success' }}
+        timeout-minutes: 70
+        run: bash probe/see837/see.sh walk new
+      - name: Keep what 837 showed
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: see-837-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/see-out/837*
+          retention-days: 30
