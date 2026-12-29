@@ -2512,6 +2512,8 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func persistAlreadyAppliedShoppingBatch(_ mutations: [NativeQueuedMutation]) async throws {
+        let generation = authGeneration
+        let environment = cacheEnvironment
         let scope = currentQueueScope()
         for mutation in mutations {
             try mutation.saveStagedMedia(to: dependencies.stagedMediaDirectory)
@@ -2522,6 +2524,8 @@ public final class NativeLiveAppStore: ObservableObject {
             accountID: scope.accountID,
             environment: scope.environment
         )
+        // After a sign-out or a change of server, the saved changes don't belong on the screen that came next.
+        guard generation == authGeneration, environment == cacheEnvironment else { throw CancellationError() }
         let indicator = OfflineIndicatorState(
             display: .queuedWork(
                 count: nextQueue.mutations.count,

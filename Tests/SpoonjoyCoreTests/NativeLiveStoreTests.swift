@@ -6574,6 +6574,63 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("a shopping change whose saving ends after a sign-out or a change of server isn't shown on the next screen", arguments: [true, false])
+    func savedShoppingChangeStaysOffTheNextScreen(signsOut: Bool) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let item = Self.sampleShoppingItem(id: "item_late_save", name: "salt")
+            let syncStore = FlakyRestoreNativeSyncStore(failingLoadSnapshotCalls: [])
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                syncStore: syncStore,
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(try Self.sampleSyncData(
+                    recipe: Self.sampleRecipe(id: "recipe_late_save", title: "Mint Pasta"),
+                    shoppingItem: item
+                )))
+            )
+            await liveStore.bootstrap()
+            await liveStore.waitForSync()
+            let screen = ScreenAfterLeaving()
+            let watch = liveStore.$bootstrapState.sink { state in
+                if screen.leaving != nil { screen.queuedCounts.append(state.contentState.queuedMutations.count) }
+            }
+            defer { watch.cancel() }
+            await syncStore.onNextUpdate {
+                screen.leaving = Task.immediate {
+                    if signsOut {
+                        try await liveStore.performSettingsSessionOperation(.signOutLocally)
+                    } else {
+                        await liveStore.switchEnvironment(.local)
+                    }
+                }
+            }
+            let plan = try Self.shoppingViewModel(
+                ShoppingListState(
+                    id: "list_late_save",
+                    chef: ChefSummary(id: "chef_ari", username: "ari"),
+                    items: [item],
+                    nextCursor: "",
+                    updatedAt: Self.isoString(Self.now)
+                ),
+                connectivity: .offline
+            ).plan(.addItem(
+                name: "mint",
+                quantity: nil,
+                unit: nil,
+                categoryKey: nil,
+                iconKey: nil,
+                clientMutationID: "cm_late_save"
+            ))
+
+            await #expect(throws: CancellationError.self) { try await liveStore.performShoppingMutation(plan) }
+            try await #require(screen.leaving).value
+
+            #expect(!screen.queuedCounts.isEmpty)
+            #expect(screen.queuedCounts.allSatisfy { $0 == 0 })
+        }
+    }
+
+    @MainActor
     @Test("an add on a stalled connection answers in seconds, and the next sync sends it once")
     func liveStoreQueuesAndSyncsStalledShoppingAdd() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
@@ -7401,13 +7458,24 @@ private actor ScriptedLiveStoreSyncTransport: NativeSyncTransport {
     }
 }
 
+/// What a store's screen shows of the queue once its cook has begun to leave it.
+@MainActor
+private final class ScreenAfterLeaving {
+    var leaving: Task<Void, any Error>?
+    var queuedCounts: [Int] = []
+}
+
 private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
     private let failingLoadSnapshotCalls: Set<Int>
     private var loadSnapshotCallCount = 0
+    private var onNextUpdate: (@MainActor @Sendable () -> Void)?
 
     init(failingLoadSnapshotCalls: Set<Int>) {
         self.failingLoadSnapshotCalls = failingLoadSnapshotCalls
     }
+
+    /// Runs `action` once, when a change to the queue has been saved and before the one saving it hears so.
+    func onNextUpdate(_ action: @escaping @MainActor @Sendable () -> Void) { onNextUpdate = action }
 
     func loadQueue() throws -> NativeMutationQueue {
         NativeMutationQueue()
@@ -7456,7 +7524,12 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
         environment _: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
-        try transform(.empty)
+        let update = try transform(.empty)
+        if let action = onNextUpdate {
+            onNextUpdate = nil
+            DispatchQueue.main.sync { MainActor.assumeIsolated { action() } }
+        }
+        return update
     }
 
     func queuedClientMutationIDs() throws -> Set<String> {
