@@ -12,14 +12,29 @@ require_relative "../check-requests-have-recordings"
 class RequestsHaveRecordingsTest < Minitest::Test
   RECORDED = ["GET /api/v1/me", "PATCH /api/v1/recipes/{id}", "DELETE /api/v1/recipes/{id}/steps/{stepId}", "GET /api/v1/health"].freeze
 
-  def problems(swift, not_recorded: {})
+  BUILDERS = <<~SWIFT
+    public static func privateRead(
+        pathComponents: [String],
+        query: [String] = []
+    ) -> APIRequestBuilder {
+        APIRequestBuilder(method: .get, pathComponents: pathComponents)
+    }
+    static func privateJSON(method: APIRequestMethod, pathComponents: [String], body: JSONValue) {}
+    static func formRequest(pathComponents: [String], fields: [String]) {}
+    func json(_ method: APIRequestMethod, _ pathComponents: [String], excluding: Set<String> = []) {}
+    func bodyDelete(_ pathComponents: [String], excluding: Set<String>) {}
+    func headerDelete(_ pathComponents: [String]) {}
+  SWIFT
+
+  def problems(swift, not_recorded: {}, fetches: {})
     Dir.mktmpdir do |root|
-      { "Sources/SpoonjoyCore/Requests.swift" => swift,
+      { "Sources/SpoonjoyCore/Builders.swift" => BUILDERS,
+        "Sources/SpoonjoyCore/Requests.swift" => swift,
         RequestRecordings::INDEX => JSON.generate(RECORDED.map { |endpoint| { name: "a", endpoint: endpoint, status: 200 } }) }.each do |file, text|
         FileUtils.mkdir_p(File.dirname(File.join(root, file)))
         File.write(File.join(root, file), text)
       end
-      RequestRecordings.new(root: root, not_recorded: not_recorded).problems
+      RequestRecordings.new(root: root, not_recorded: not_recorded, fetches: fetches).problems
     end
   end
 
@@ -56,14 +71,67 @@ class RequestsHaveRecordingsTest < Minitest::Test
     [
       'APIRequestSupport.privateJSON(method: chosen, pathComponents: ["api", "v1", "me"], body: [:])',
       'someNewHelper(["api", "v1", "me"])',
+      'let mePath = ["api", "v1", "me"]',
       'APIRequestSupport.privateRead(pathComponents: mePath)',
+      'APIRequestSupport.privateRead(pathComponents: pathComponents)',
+      'APIRequestBuilder(method: .delete, pathComponents: other.pathComponents)',
+      'headerDelete(badgePath)',
+      'json(method, badgePath)',
       'APIRequestSupport.privateRead(pathComponents: base + ["me"])',
       'APIRequestSupport.privateRead(pathComponents: ["api", "v1"] + rest)',
       'APIRequestSupport.privateRead(pathComponents: ["api", "v1", isMe ? "me" : "you"])',
       'APIRequestSupport.privateRead(pathComponents: [root, "v1", "me"])',
       'try json(.patch, recipePath, excluding: [])',
-      'URLRequest(url: baseURL.appending(path: "api/v1/health"))'
+      'URLRequest(url: healthAddress)',
+      'URLRequest(url: baseURL.appending(components: "api", "v1", "health"))',
+      "var request = URLRequest(url: baseURL.appending(path: \"api/v1/health\"))\nrequest.httpMethod = chosen",
+      'APIRequest(method: .get, url: address)',
+      'try await session.data(from: address)'
     ].each { |swift| assert_match(/can't tell which method and path/, problems(swift).join, swift) }
+  end
+
+  def test_a_request_is_judged_by_its_own_method
+    read = <<~SWIFT
+      func read() {
+          let request = URLRequest(
+              url: baseURL.appending(path: "api/v1/health")
+          )
+      }
+    SWIFT
+    remove = <<~SWIFT
+      func remove() {
+          var request: URLRequest = .init(url: baseURL.appending(path: "api/v1/health"))
+          request.httpMethod = "DELETE"
+      }
+    SWIFT
+    [read + remove, remove + read].each do |swift|
+      found = problems(swift)
+      assert_equal 1, found.length, found.join("\n")
+      assert_match(/DELETE \/api\/v1\/health has no/, found.first)
+    end
+  end
+
+  def test_passing_on_a_request_made_elsewhere_is_no_new_request
+    assert_empty problems(<<~SWIFT)
+      let copy = APIRequestBuilder(method: other.method, pathComponents: other.pathComponents)
+      var urlRequest = URLRequest(url: request.url.url)
+      urlRequest.httpMethod = request.method.rawValue
+      let cachePath = "/api/v1/recipes"
+    SWIFT
+  end
+
+  def test_asking_only_whether_the_server_answers_needs_a_written_reason
+    probe = "var request = URLRequest(url: configuration.baseURL)\nrequest.httpMethod = \"HEAD\""
+    assert_match(/HEAD \/ has no/, problems(probe).join)
+    assert_empty problems(probe, not_recorded: { "HEAD /" => "Any answer means yes." })
+  end
+
+  def test_a_file_may_fetch_from_an_address_once_with_a_written_reason
+    reason = { "Sources/SpoonjoyCore/Requests.swift" => "A picture." }
+    fetch = "try await session.data(from: address)\n"
+    assert_empty problems(fetch, fetches: reason)
+    assert_match(/:2: /, problems(fetch * 2, fetches: reason).join)
+    assert_match(/no longer fetches/, problems("", fetches: reason).join)
   end
 
   def test_a_written_reason_stands_in_for_a_recording_until_it_is_out_of_date

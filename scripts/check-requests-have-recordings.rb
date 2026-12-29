@@ -3,6 +3,9 @@
 # Checks that every request the app builds has an answer recorded from spoonjoy-v2, or a written reason for having none.
 # The app's tests decode each recorded answer, so a request with none can stop working without a test failing.
 #
+# It starts from each place that makes a request: a call to a builder that takes `pathComponents`, a `URLRequest`, or a
+# fetch straight from an address. Each is compared, or passes on a request made elsewhere, or is a problem.
+#
 # Run: ruby scripts/check-requests-have-recordings.rb
 #
 # spoonjoy-v2 makes the recordings in test/contracts/native-api-recordings.test.ts. Once one is on its main, take it with
@@ -16,8 +19,12 @@ class RequestRecordings
 
   NOT_RECORDED = {
     "GET /oauth/authorize" => "Opens the website's sign-in page in a browser. The app never reads the page.",
-    "POST /oauth/revoke" => "The app ends the sign-in and reads only whether it worked, never the answer's body."
+    "POST /oauth/revoke" => "The app ends the sign-in and reads only whether it worked, never the answer's body.",
+    "HEAD /" => "Siri asks whether the server can be reached. Any answer at all means yes."
   }.freeze
+
+  # Files with one fetch straight from an address, and why it needs no recording.
+  FETCHES = { "Sources/SpoonjoyCore/Media/ImagePipeline.swift" => "Downloads a picture from the address an answer gave." }.freeze
 
   # What each builder sends when the call names no `method:`. A new builder belongs here before it can be used.
   METHODS = {
@@ -31,22 +38,27 @@ class RequestRecordings
     "formRequest" => "POST",
     "jsonRequest" => "POST"
   }.freeze
-  POSITIONAL = /\A(?:json|multipart)\z/
+  # The type every builder ends in, whose own file makes the finished request.
+  BUILDER = "APIRequestBuilder"
 
   Request = Struct.new(:endpoint, :place)
+  # A function that takes `pathComponents`: where it takes them and the method when neither is labelled, and its own text.
+  Builder = Struct.new(:name, :private, :path_at, :method_at, :body)
 
   attr_reader :requests, :unreadable
 
-  def initialize(root: ROOT, not_recorded: NOT_RECORDED)
+  def initialize(root: ROOT, not_recorded: NOT_RECORDED, fetches: FETCHES)
     @root = root
     @not_recorded = not_recorded
+    @fetches = fetches
     @requests = []
     @unreadable = []
-    SOURCES.flat_map { |folder| Dir[File.join(root, folder, "**/*.swift")] }.sort.each do |path|
-      next if path.include?("/Journeys/")
-
-      read(path.delete_prefix("#{root}/"), without_comments(File.read(path)))
-    end
+    @fetched = []
+    files = SOURCES.flat_map { |folder| Dir[File.join(root, folder, "**/*.swift")] }.sort.grep_v(%r{/(?:Journeys|UITests)/})
+    texts = files.to_h { |path| [path.delete_prefix("#{root}/"), without_comments(File.read(path))] }
+    builders = texts.transform_values { |text| builders(text) }
+    shared = builders.values.flatten.reject(&:private)
+    texts.each { |file, text| read(file, text, shared | builders[file]) }
   end
 
   def problems
@@ -60,7 +72,8 @@ class RequestRecordings
         "#{sent[endpoint].map(&:place).join(', ')}: #{endpoint} has no recorded answer from spoonjoy-v2."
       end,
       *(excused & recorded).map { |endpoint| "#{endpoint} is recorded now, so take it out of NOT_RECORDED." },
-      *(excused - sent.keys).map { |endpoint| "The app no longer sends #{endpoint}, so take it out of NOT_RECORDED." }
+      *(excused - sent.keys).map { |endpoint| "The app no longer sends #{endpoint}, so take it out of NOT_RECORDED." },
+      *(@fetches.keys - @fetched).map { |file| "#{file} no longer fetches from an address, so take it out of FETCHES." }
     ]
   end
 
@@ -69,79 +82,109 @@ class RequestRecordings
   def any_id(endpoint) = endpoint.gsub(/\{[^}]*\}/, "{}")
 
   # Whole-line comments only, keeping the line count.
-  def without_comments(text) = text.gsub(%r{^[ \t]*//.*$}, "")
+  def without_comments(text) = text.gsub(%r{^[ \t]*//.*$}, "").gsub(/[^\x00-\x7F]/, "?")
 
-  def read(file, text)
-    at = ->(offset) { "#{file}:#{text[0...offset].count("\n") + 1}" }
-
-    text.to_enum(:scan, /\[\s*"(?:api|oauth)"/).each do
-      start = Regexp.last_match.begin(0)
-      next if text[0...start].match?(/(?:==|!=)\s*\z/)
-
-      finish = closing(text, start)
-      path = finish && path(text[start + 1...finish])
-      method = method(text, start)
-      if path && method && !text[finish + 1..].match?(/\A\s*(?:\+|\.)/)
-        @requests << Request.new("#{method} #{path}", at.(start))
-      else
-        @unreadable << at.(start)
-      end
-    end
-
-    # A path that isn't written out where the request is built. `pathComponents` itself is a builder passing its argument on.
-    text.to_enum(:scan, /\bpathComponents:\s*+(?!\[|(?:\w+\.)?pathComponents\b)/).each { @unreadable << at.(Regexp.last_match.begin(0)) }
-    text.to_enum(:scan, /\bpathComponents:\s*+\[(?!\s*"(?:api|oauth)"|String\])/).each { @unreadable << at.(Regexp.last_match.begin(0)) }
-    text.to_enum(:scan, /(?<!func )\b(?:json|multipart)\(\s*\.\w+,\s*+(?!\[\s*"(?:api|oauth)")/).each do
-      @unreadable << at.(Regexp.last_match.begin(0))
-    end
-
-    # Requests built from an address, outside the shared builders. Signing in comes back to the app at /oauth/callback.
-    text.to_enum(:scan, %r{(?:\bappending\(path:|\bappendingPathComponent\(|\bURL\(string:|\.path\s*=)\s*"([^"]*)"}).each do
+  def builders(text)
+    text.to_enum(:scan, /([^\n]*)\bfunc\s+(\w+)(?:<[^>]*>)?\(/).filter_map do
       found = Regexp.last_match
-      path = found[1][%r{(?:\A|/)((?:api|oauth)/.*)\z}, 1]
-      next if path.nil? || path == "oauth/callback"
+      open = found.end(0) - 1
+      finish = closing(text, open)
+      parameters = split(text[open + 1...finish])
+      next unless parameters.any? { |parameter| parameter.match?(/\bpathComponents:\s*\[String\]/) }
 
-      method = text[found.end(0)..][/httpMethod\s*=\s*([^\n]+)/, 1]&.[](/\A"([A-Z]+)"\s*\z/, 1)
-      if method && !path.include?("\\(")
-        @requests << Request.new("#{method} /#{path}", at.(found.begin(0)))
-      else
-        @unreadable << at.(found.begin(0))
-      end
+      start = text.index("{", finish)
+      Builder.new(found[2], found[1].include?("private"), parameters.index { |parameter| parameter.start_with?("_ pathComponents:") },
+                  parameters.index { |parameter| parameter.start_with?("_ method:") }, start..closing(text, start))
     end
   end
 
-  # "/api/v1/recipes/{}" from the elements of the array, or nil when an element could be one of several paths.
+  def read(file, text, builders)
+    at = ->(offset) { "#{file}:#{text[0...offset].count("\n") + 1}" }
+    compare = lambda do |method, path, offset|
+      method && path ? @requests << Request.new("#{method} #{path}", at.(offset)) : @unreadable << at.(offset)
+    end
+    own = builders(text)
+    read_paths = []
+
+    calls = [Builder.new(BUILDER), *builders].group_by(&:name)
+    text.to_enum(:scan, /(?<!func )\b(#{calls.keys.join("|")})\(/).each do
+      found = Regexp.last_match
+      start = found.begin(0)
+      open = found.end(0) - 1
+      arguments = split(text[open + 1...closing(text, open)])
+      builder = calls[found[1]].first
+      list = argument(arguments, "pathComponents", builder.path_at)
+      method = argument(arguments, "method", builder.method_at)
+      next if list == "pathComponents" && own.any? { |function| function.body.cover?(start) }
+      next if list&.match?(/\A\w+\.pathComponents\z/) && method == list.sub("pathComponents", "method")
+
+      read_paths << text.index(list, open) if list
+      compare.(method ? method[/\A\.(get|post|put|patch|delete)\z/, 1]&.upcase : METHODS[found[1]], list && path(list), start)
+    end
+
+    # A path nobody above read: kept in a constant, or given to something this check doesn't know.
+    text.to_enum(:scan, /\[\s*"(?:api|oauth)"/).each do
+      start = Regexp.last_match.begin(0)
+      @unreadable << at.(start) unless read_paths.include?(start) || text[0...start].match?(/(?:==|!=)\s*\z/)
+    end
+
+    text.to_enum(:scan, /\b(\w+)\s*:\s*URLRequest\s*=\s*\.init\(|(?:\b(\w+)\s*(?::\s*URLRequest\s*)?=\s*)?\bURLRequest(?:\.init)?\(/).each do
+      found = Regexp.last_match
+      name = found[1] || found[2]
+      start = text.rindex("URLRequest", found.end(0))
+      finish = closing(text, found.end(0) - 1)
+      methods = name ? text[finish...block_end(text, finish)].scan(/\b#{name}\.httpMethod\s*=\s*([^\n;]+)/).flatten.map(&:strip) : []
+      next if methods.one? && methods.first.match?(/\A\w+\.method\.rawValue\z/)
+
+      method = methods.empty? ? "GET" : methods.first[/\A"([A-Z]+)"\z/, 1]
+      compare.(methods.length > 1 ? nil : method, address(argument(split(text[found.end(0)...finish]), "url", nil)), start)
+    end
+
+    fetches = text.to_enum(:scan, /\.(?:data|bytes|download)\(\s*from:|\.(?:data|download|upload|webSocket)Task\(/).map { Regexp.last_match.begin(0) }
+    @fetched << file if fetches.any?
+    fetches.drop(@fetches.key?(file) ? 1 : 0).each { |start| @unreadable << at.(start) }
+
+    # A finished request made without a builder, unless it is a copy of one.
+    return if File.basename(file) == "#{BUILDER}.swift"
+
+    text.to_enum(:scan, /\bAPIRequest\(/).each do
+      start = Regexp.last_match.begin(0)
+      arguments = split(text[Regexp.last_match.end(0)...closing(text, Regexp.last_match.end(0) - 1)])
+      @unreadable << at.(start) unless argument(arguments, "method", nil)&.match?(/\A\w+\.method\z/)
+    end
+  end
+
+  def argument(arguments, label, position)
+    arguments.filter_map { |argument| argument[/\A#{label}:\s*(.*)\z/m, 1] }.first || (position && arguments[position])
+  end
+
+  # "/api/v1/health" from the address a request is made with, or nil when its path isn't written there.
+  def address(url)
+    return "/" if url&.match?(/\A[\w.()]+\.baseURL\z/)
+
+    path = url&.[](/\A[\w.()]+\.appending\(\s*path:\s*"([^"\\]*)"\s*\)\z/, 1)
+    path && "/#{path.delete_prefix("/")}"
+  end
+
+  # "/api/v1/recipes/{}" from an array written out, or nil when an element could be one of several paths.
   def path(list)
-    parts = split(list)
+    return unless list.match?(/\A\[\s*"(?:api|oauth)"/) && closing(list, 0) == list.length - 1
+
+    parts = split(list[1...-1])
     return if parts.any? { |part| part.match?(/\s\?\s|\?\?/) }
 
     "/" + parts.map { |part| part[/\A"([^"\\]*)"\z/, 1] || "{}" }.join("/")
   end
 
-  def method(text, start)
-    open = opening(text, start) or return
-    name = text[0...open][/(\w+)\z/, 1]
-    arguments = text[open + 1...(closing(text, open) || text.length)]
-    named = split(arguments).filter_map { |argument| argument[/\Amethod:\s*(.*)\z/m, 1] }.first
-    named ||= split(arguments).first if name&.match?(POSITIONAL)
-    return METHODS[name] unless named
-
-    named[/\A\.(get|post|put|patch|delete)\z/, 1]&.upcase
-  end
-
-  # The bracket that encloses `start`.
-  def opening(text, start)
+  # Where the block around `start` ends.
+  def block_end(text, start)
     depth = 0
-    (start - 1).downto(0) do |index|
-      case text[index]
-      when ")", "]", "}" then depth += 1
-      when "(", "[", "{"
-        return (text[index] == "(" ? index : nil) if depth.zero?
-
-        depth -= 1
-      end
+    (start...text.length).each do |index|
+      depth += 1 if text[index] == "{"
+      depth -= 1 if text[index] == "}"
+      return index if depth.negative?
     end
-    nil
+    text.length
   end
 
   def closing(text, start)
