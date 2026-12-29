@@ -20,6 +20,10 @@ struct ParityCapture {
     /// The Search page's own line naming the query. On an iPhone it is the only place the query shows: the field sits
     /// in the tab bar.
     static let searchResultsLine = "Results for lemon"
+    /// Everyone's recipes' own subtitle: the page's rows are the same kind as My Recipes' and Saved's.
+    static let everyoneRecipesLine = "Recent recipes from every kitchen"
+    /// Chefs on a kitchen with no fellow chef, as the run's new account is.
+    static let noFellowChefs = "No fellow chefs yet"
     /// The appearance change redraws the whole window; a shot taken at once can catch it half drawn.
     private static let schemeSettle: TimeInterval = 1.5
 
@@ -324,6 +328,55 @@ struct ParityCapture {
             measured.drawnText.contains { $0.text.contains(Self.searchResultsLine) },
             "\"\(Self.searchResultsLine)\" can't be read on Search. Read: \(measured.drawnText.map(\.text))"
         )
+    }
+
+    /// Everyone's recipes, the web's /recipes: the newest public recipes on QA, so its rows are whoever saved a recipe
+    /// last. Its subtitle shows the page is open; its rows are the same kind as My Recipes' and Saved's.
+    func everyoneRecipes() throws {
+        journey.openLink(try link("everyone-recipes"))
+        wait(label(containing: Self.everyoneRecipesLine), "Everyone's recipes did not open.")
+        wait(journey.element(JourneyID.recipesRow), "Everyone's recipes lists no recipe.")
+        try shootBothSchemes("everyone-recipes")
+    }
+
+    /// Saved recipes, the web's /saved-recipes: both recipes, each in one of the kitchen's cookbooks. Everyone's
+    /// subtitle goes first, so the rows found are Saved's, not Everyone's, which can list the same recipes.
+    func savedRecipes() throws {
+        journey.openLink(try link("saved-recipes"))
+        XCTAssertTrue(
+            label(containing: Self.everyoneRecipesLine).waitForNonExistence(timeout: JourneyApp.networkTimeout),
+            "Saved recipes did not replace Everyone's recipes. Screen: \(journey.screen)"
+        )
+        wait(journey.element(JourneyID.recipesRow, labelContaining: Self.recipeTitle), "Saved recipes does not list \(Self.recipeTitle).")
+        wait(journey.element(JourneyID.recipesRow, labelContaining: Self.soupTitle), "Saved recipes does not list \(Self.soupTitle).")
+        try shootBothSchemes("saved-recipes")
+    }
+
+    /// Chefs, the web's /chefs. The run's new account has no fellow chef, so the page says so; the web's chef has one.
+    func chefs() throws {
+        journey.openLink(try link("chefs"))
+        wait(label(containing: Self.noFellowChefs), "Chefs did not open on the new account's empty kitchen graph.")
+        try shootBothSchemes("chefs")
+    }
+
+    /// The rice's editor, the web's /recipes/<id>/edit. Nothing is typed, so nothing is saved. No field takes the
+    /// keyboard on opening, which would cover the page where the web's has none; checked after the shots, so a keyboard
+    /// that rose late is in them.
+    func recipeEditor(_ kitchen: Kitchen) throws {
+        journey.openLink(try link("recipes/\(kitchen.recipeID)/edit"))
+        journey.assertFieldValue(JourneyID.editorTitle, equals: Self.recipeTitle)
+        try shootBothSchemes("recipe-edit")
+        XCTAssertFalse(
+            journey.app.keyboards.firstMatch.exists,
+            "The recipe editor opened with the keyboard up. Screen: \(journey.screen)"
+        )
+    }
+
+    /// Settings, the web's /account/settings, once it shows the account's email, as the web's does.
+    func settings() throws {
+        journey.openLink(try link("settings"))
+        wait(journey.element(JourneyID.settingsProfileEmail), "Settings does not show the account's email.")
+        try shootBothSchemes("settings")
     }
 
     /// Add to list sends the ingredients to Reminders, through the list picker sheet. Web has no sheet here.

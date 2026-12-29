@@ -188,30 +188,24 @@ class ParitySheetTest < Minitest::Test
     assert(ParitySheet.strict_failures(closed).any? { |failure| failure.start_with?("tags-iphone-light: has a native shot, but GAPS still lists it") })
   end
 
-  def test_the_editor_and_settings_the_app_has_but_doesnt_shoot_are_capture_debt
-    pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
-    assert_equal :capture, ParitySheet.classify(pair.call("recipe-edit", "iphone", "/w.png", nil))
-    assert_equal :capture, ParitySheet.classify(pair.call("settings", "ipad-landscape", "/w.png", nil))
-    assert_equal "native: ParityJourneys doesn't open the recipe editor yet", ParitySheet.gap_label("native", "recipe-edit", "duo-open")
-    assert_equal "native: ParityJourneys doesn't open Settings yet", ParitySheet.gap_label("native", "settings", "ipad")
-    # The editor's shots stay apart from the recipe page's.
-    assert_equal ["recipe-edit-iphone-light", :plain], ParitySheet.shot_key("parity-recipe-edit-iphone-light.png")
-    pairs = ParitySheet.pairs(web: { "recipe-edit-iphone-light" => "/w/e.png", "settings-ipad-dark" => "/w/s.png" }, native: {})
-    refute(ParitySheet.strict_failures(pairs).any? { |failure| failure.start_with?("recipe-edit-iphone-light:", "settings-ipad-dark:") })
-    # Once ParityJourneys shoots one, the debt is paid and the sheet says to remove it.
-    closed = ParitySheet.pairs(web: { "settings-iphone-light" => "/w/s.png" }, native: { "settings-iphone-light" => "/n/s.png" })
-    assert(ParitySheet.strict_failures(closed).any? { |failure| failure.start_with?("settings-iphone-light: has a native shot, but GAPS still lists it") })
-  end
-
-  def test_the_desktop_bars_other_pages_the_app_has_but_doesnt_shoot_are_capture_debt
+  # ParityJourneys shoots the editor, Settings and the desktop bar's other pages on the iPhone, the iPad both ways and
+  # the open Duo, so a missing app shot of one there has no known reason. The Mac shoots none of the app's screens yet.
+  def test_the_editor_settings_and_the_desktop_bars_other_pages_are_shot_so_a_missing_app_shot_fails
     pair = ->(screen, device) { ParitySheet::Pair.new(screen, device, "light", "/w.png", nil) }
-    assert_equal :capture, ParitySheet.classify(pair.call("everyone-recipes", "desktop"))
-    assert_equal :capture, ParitySheet.classify(pair.call("saved-recipes", "duo-open"))
-    assert_equal :capture, ParitySheet.classify(pair.call("chefs", "ipad-landscape"))
-    assert_equal "native: ParityJourneys doesn't open Everyone's recipes yet", ParitySheet.gap_label("native", "everyone-recipes", "iphone")
-    assert_equal "native: ParityJourneys doesn't open Saved yet", ParitySheet.gap_label("native", "saved-recipes", "ipad")
-    assert_equal "native: ParityJourneys doesn't open Chefs yet", ParitySheet.gap_label("native", "chefs", "desktop")
-    # Their shots stay apart from the chef page's and the Recipes tab's.
+    %w[recipe-edit settings everyone-recipes saved-recipes chefs].each do |screen|
+      %w[iphone ipad ipad-landscape duo-open].each do |device|
+        assert_equal :missing, ParitySheet.classify(pair.call(screen, device)), "#{screen} on #{device}"
+      end
+      assert_equal :capture, ParitySheet.classify(pair.call(screen, "desktop")), "#{screen} on the Mac"
+    end
+    pairs = ParitySheet.pairs(web: { "recipe-edit-iphone-light" => "/w/e.png", "chefs-duo-open-dark" => "/w/c.png" }, native: {})
+    failures = ParitySheet.strict_failures(pairs)
+    assert_includes failures, "recipe-edit-iphone-light: no native shot, and no known reason (add the capture, or a GAPS entry)"
+    assert_includes failures, "chefs-duo-open-dark: no native shot, and no known reason (add the capture, or a GAPS entry)"
+    shot = ParitySheet.pairs(web: { "settings-ipad-landscape-light" => "/w/s.png" }, native: { "settings-ipad-landscape-light" => "/n/s.png" })
+    refute(ParitySheet.strict_failures(shot).any? { |failure| failure.start_with?("settings-ipad-landscape-light:") })
+    # Their shots stay apart from the recipe page's, the chef page's and the Recipes tab's.
+    assert_equal ["recipe-edit-iphone-light", :plain], ParitySheet.shot_key("parity-recipe-edit-iphone-light.png")
     assert_equal ["chefs-iphone-light", :plain], ParitySheet.shot_key("parity-chefs-iphone-light.png")
     assert_equal ["chef-iphone-light", :plain], ParitySheet.shot_key("parity-chef-iphone-light.png")
     assert_equal ["saved-recipes-ipad-landscape-dark", :plain], ParitySheet.shot_key("parity-saved-recipes-ipad-landscape-dark.png")
