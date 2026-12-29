@@ -324,6 +324,15 @@ public struct LayoutAuditDrawnText: Codable, Equatable, Sendable {
     }
 }
 
+extension [LayoutAuditDrawnText] {
+    /// The lines whose center is not in `area`, or every line when there is no such area. The audit gives a line to
+    /// the element that holds its center, so this leaves out exactly the lines `area` holds.
+    public func outside(_ area: LayoutAuditRect?) -> [LayoutAuditDrawnText] {
+        guard let area else { return self }
+        return filter { !area.contains(point: $0.frame.center) }
+    }
+}
+
 public struct LayoutAuditElement: Codable, Equatable, Sendable {
     public enum Role: String, Codable, Sendable {
         case interactive
