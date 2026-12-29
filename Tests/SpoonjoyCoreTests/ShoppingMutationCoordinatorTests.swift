@@ -2457,8 +2457,67 @@ struct ShoppingMutationCoordinatorTests {
         #expect(visible.receiptItems.filter { $0.name == "mint" }.count == 1)
     }
 
+    /// What the cook does between checking an item off and the add that runs out of time.
+    enum ChangeInBetween: CaseIterable, Sendable {
+        case nothing, clearAll, sameProductAgain
+    }
+
     @MainActor
-    @Test("a late add leaves behind a change whose item has no server id yet")
+    @Test("a late add is saved after everything made before it, starting with the unread add those changes need", arguments: ChangeInBetween.allCases)
+    func lateAddIsSavedAfterWhatCameBefore(inBetween: ChangeInBetween) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var savedIDs: [String] = []
+        var feedback: ShoppingMutationFeedback?
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
+            executeRemote: { _ in },
+            fetchShoppingList: { throw ShoppingMutationCoordinatorTestError.readFailed },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 },
+            sleep: deadline.sleep
+        )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
+        #expect(try await coordinator.submit(addMint(to: visible, id: "cm_unread_add")) == .recovering)
+        await deadline.pass()
+
+        var changes = [Task { [plan = try viewModel(visible).plan(.setItemChecked(
+            itemID: "item_local_cm_unread_add",
+            checked: true,
+            clientMutationID: "cm_parked_check"
+        ))] in try await coordinator.submit(plan) }]
+        while visible.item(id: "item_local_cm_unread_add")?.isEffectivelyChecked != true { await Task.yield() }
+        switch inBetween {
+        case .nothing:
+            break
+        case .clearAll:
+            changes.append(Task { [plan = try viewModel(visible).plan(.clearAll(clientMutationID: "cm_between", confirmation: .confirmed))] in
+                try await coordinator.submit(plan)
+            })
+            while !visible.receiptItems.isEmpty { await Task.yield() }
+        case .sameProductAgain:
+            changes.append(Task { [plan = try addMint(to: visible, id: "cm_between")] in try await coordinator.submit(plan) })
+            while visible.item(id: "item_local_cm_unread_add")?.isEffectivelyChecked != false { await Task.yield() }
+        }
+        changes.append(Task { [plan = try addItem("basil", to: visible, id: "cm_late_add")] in try await coordinator.submit(plan) })
+        while !visible.activeItems.contains(where: { $0.name == "basil" }) { await Task.yield() }
+
+        await deadline.pass()
+
+        for change in changes {
+            #expect(try await change.value == .queuedForSync)
+        }
+        #expect(savedIDs == ["cm_unread_add", "cm_parked_check"] + (inBetween == .nothing ? [] : ["cm_between"]) + ["cm_late_add"])
+        #expect(feedback == nil)
+        #expect(visible.receiptItems.contains { $0.name == "basil" })
+        #expect(visible.receiptItems.filter { $0.name == "mint" }.map(\.isEffectivelyChecked) == (inBetween == .clearAll ? [] : [inBetween == .nothing]))
+        #expect(try await coordinator.retryCurrentRecovery() == .synced)
+    }
+
+    @MainActor
+    @Test("a late add leaves behind a change whose item's own add can't be saved")
     func lateAddLeavesChangeAwaitingItsItem() async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
         var visible = baseline
@@ -2471,7 +2530,10 @@ struct ShoppingMutationCoordinatorTests {
             recordShoppingList: { visible = $0 },
             sleep: deadline.sleep
         )
-        #expect(try await coordinator.submit(addMint(to: visible, id: "cm_unread_add")) == .recovering)
+        let unsavable = try withoutSavedCopies(visible).plan(.addItem(
+            name: "mint", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_unread_add"
+        ))
+        #expect(try await coordinator.submit(unsavable) == .recovering)
         await deadline.pass()
 
         let check = Task { [plan = try viewModel(visible).plan(.setItemChecked(
@@ -2488,6 +2550,61 @@ struct ShoppingMutationCoordinatorTests {
         #expect(savedIDs == ["cm_late_add"])
         coordinator.resetScope()
         await #expect(throws: CancellationError.self) { try await check.value }
+    }
+
+    /// The request Retry is waiting for when an add runs out of time.
+    enum RetryStep: CaseIterable, Sendable {
+        case notRetrying, firstRead, send, lastRead
+    }
+
+    @MainActor
+    @Test("a Clear All whose answer was lost is saved ahead of a late add, so it can't clear that add", arguments: RetryStep.allCases)
+    func lostClearIsSavedBeforeTheLateAdd(step: RetryStep) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var savedIDs: [String] = []
+        var feedback: ShoppingMutationFeedback?
+        var clears = 0
+        var reads = 0
+        let held = ShoppingMutationTestGate()
+        let adds = ShoppingMutationTestGate()
+        let deadline = ShoppingAddTestDeadline()
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { savedIDs.append($0.clientMutationID) },
+            executeRemote: { _ in
+                guard visible.receiptItems.isEmpty else { return try await adds.wait() }
+                clears += 1
+                if clears == 1 { throw Self.cancelled }
+                if step == .send { try await held.wait() }
+            },
+            fetchShoppingList: {
+                reads += 1
+                if (step == .firstRead && reads == 2) || (step == .lastRead && reads == 3) { try await held.wait() }
+                return baseline
+            },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 },
+            sleep: deadline.sleep
+        )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
+        #expect(try await coordinator.submit(viewModel(visible).plan(.clearAll(clientMutationID: "cm_lost_clear", confirmation: .confirmed))) == .recovering)
+        let retry: Task<ShoppingSurfaceMutationOutcome, Error>? = step == .notRetrying ? nil : Task { try await coordinator.retryCurrentRecovery() }
+        if retry != nil { await held.waitUntilEntered(count: 1) }
+        let add = Task { [plan = try addMint(to: visible, id: "cm_late_add")] in try await coordinator.submit(plan) }
+        await adds.waitUntilEntered(count: 1)
+
+        await deadline.pass()
+
+        #expect(try await add.value == .queuedForSync)
+        await held.resumeNext()
+        if let retry { #expect(try await retry.value == .synced) }
+        #expect(try await coordinator.retryCurrentRecovery() == .synced)
+        #expect(savedIDs == ["cm_lost_clear", "cm_late_add"])
+        #expect(clears == (step == .send || step == .lastRead ? 2 : 1))
+        #expect(visible.receiptItems.map(\.name) == ["mint"])
+        #expect(feedback == nil)
+        await adds.resumeNext()
     }
 
     @MainActor
