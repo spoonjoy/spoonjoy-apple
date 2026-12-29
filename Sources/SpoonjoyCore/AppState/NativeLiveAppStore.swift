@@ -2279,6 +2279,8 @@ public final class NativeLiveAppStore: ObservableObject {
         guard let next = try? await dependencies.authSessionRepository.storedSession(), next.refreshToken != revokedRefreshToken else {
             return false
         }
+        // The wipe forgot the saved notifications setting. When the same person signs back in, the device looks set up already.
+        dependencies.deviceNotifications?.needsSettingUp()
         apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
         // Their sign-in joined the sync that is ending here, so that sync goes once more, or a new one starts.
         queueVersion += 1

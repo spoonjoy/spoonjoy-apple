@@ -256,7 +256,8 @@ struct NativeSessionExpiryStoreTests {
         fileBackedSync: Bool = false,
         unreadableCache: Bool = false,
         unreadableSync: Bool = false,
-        lockedSyncFile: Bool = false
+        lockedSyncFile: Bool = false,
+        deviceNotifications: NativeDeviceNotifications? = nil
     ) async throws -> Fixture {
         let directory = try directory()
         let vault = InMemoryTokenVault()
@@ -365,6 +366,7 @@ struct NativeSessionExpiryStoreTests {
             // Cook sessions stay off: these tests are about the session expiring, and a real client would call the
             // production server from a unit test.
             cookSessionClient: { _ in OffCookSessionClient() },
+            deviceNotifications: deviceNotifications,
             now: clock
         ))
         return Fixture(
@@ -917,7 +919,7 @@ struct NativeSessionExpiryStoreTests {
         #expect(await fixture.meanwhile.purgedAccountIDs == ["chef_ari"])
     }
 
-    private static func nextSignIn() throws -> AuthSession {
+    private static func nextSignIn(accountID: String = "chef_sam") throws -> AuthSession {
         try AuthSession(
             clientID: NativeAuthSession.nativeAppClientID,
             accessToken: "sj_access_next",
@@ -925,7 +927,7 @@ struct NativeSessionExpiryStoreTests {
             tokenType: "Bearer",
             expiresAt: now.addingTimeInterval(3_600),
             scope: NativeAuthSession.defaultScope,
-            accountID: "chef_sam"
+            accountID: accountID
         )
     }
 
@@ -961,6 +963,34 @@ struct NativeSessionExpiryStoreTests {
 
         try await Self.expectSignedIn(next, in: fixture)
         #expect(try await vault.loadClientID() == next.clientID)
+    }
+
+    @MainActor
+    private final class StopCounter {
+        var count = 0
+    }
+
+    /// The wipe removes the saved setting, so Settings shows notifications off. The device has to stop taking them too.
+    @MainActor
+    @Test("signing back in as the same person while the session is wiped sets the device's notifications up again")
+    func sameSignInDuringTheWipeSetsNotificationsUpAgain() async throws {
+        let stops = StopCounter()
+        let device = NativeDeviceNotifications(
+            register: { throw NotificationAPNsNativeBridgeError.deviceTokenUnavailable }, stopAccepting: { stops.count += 1 }
+        )
+        let fixture = try await Self.fixture(outcomes: [.revoked], deviceNotifications: device)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        device.markUpToDate(for: "chef_ari")
+        let next = try Self.nextSignIn(accountID: "chef_ari")
+        let vault = fixture.vault
+        await fixture.meanwhile.at(.beforeTheSessionIsCleared) { try await vault.saveSession(next) }
+
+        await fixture.store.bootstrap()
+        await fixture.store.deviceRenewal?.value
+
+        try await Self.expectSignedIn(next, in: fixture)
+        #expect(stops.count == 1)
+        #expect(device.isUpToDate(for: "chef_ari"))
     }
 
     @MainActor
