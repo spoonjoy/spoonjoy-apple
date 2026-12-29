@@ -11,7 +11,7 @@ class RerunByHandRunsTest < Minitest::Test
   def job(name, conclusion, id: 1, runner: "") = { "id" => id, "name" => name, "conclusion" => conclusion, "runner_name" => runner }
 
   # What main does with one ended run: the runs it reran.
-  def outcome(jobs:, run: {}, message: UNPLACED, head: "abc", event: "workflow_dispatch", status: "failure", later: [])
+  def outcome(jobs:, run: {}, message: UNPLACED, head: "abc", event: "workflow_dispatch", status: "failure", later: [], later_job: "Duo journeys")
     run = { "id" => 7, "name" => "Journeys", "head_branch" => "probe/x", "head_sha" => "abc", "run_attempt" => 1, "workflow_id" => 3,
             "updated_at" => (Time.now - 600).utc.iso8601 }.merge(run)
     reran = []
@@ -22,6 +22,7 @@ class RerunByHandRunsTest < Minitest::Test
       when /event=#{event}&status=#{status}/ then JSON.generate("workflow_runs" => [run])
       when /actions\/runs\?/ then JSON.generate("workflow_runs" => [])
       when /workflows\/3\/runs\?head_sha=abc/ then JSON.generate("workflow_runs" => [run, *later])
+      when /runs\/8\/jobs\?/ then JSON.generate([{ "jobs" => [job("Duo journeys", "skipped"), job(later_job, nil)] }])
       when /\/jobs\?/ then JSON.generate([{ "jobs" => jobs }])
       when /annotations/ then JSON.generate([{ "message" => message }])
       when /matching-refs/ then JSON.generate(head ? [{ "ref" => "refs/heads/probe/x-2", "object" => { "sha" => "abc" } }, { "ref" => "refs/heads/#{run['head_branch']}", "object" => { "sha" => head } }] : [])
@@ -60,6 +61,8 @@ class RerunByHandRunsTest < Minitest::Test
   def test_a_run_started_again_since_is_left_alone
     assert_empty outcome(jobs: [job("Duo journeys", "cancelled")], later: [{ "id" => 8, "head_branch" => "probe/x" }])
     refute_empty outcome(jobs: [job("Duo journeys", "cancelled")], later: [{ "id" => 8, "head_branch" => "probe/y" }])
+    refute_empty outcome(jobs: [job("Duo journeys", "cancelled")], later: [{ "id" => 8, "head_branch" => "probe/x" }], later_job: "Mac 1"),
+                 "a later run of something else doesn't test it"
   end
 
   def test_the_sweep_runs_it
