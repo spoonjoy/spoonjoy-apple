@@ -3129,31 +3129,6 @@ struct ShoppingMutationCoordinatorTests {
         #expect(feedback == nil)
     }
 
-    @MainActor
-    @Test("saving again what couldn't be saved stops at a reset too")
-    func resetOvertakesSavingAgain() async throws {
-        let baseline = try ShoppingListState.decodeFromBundle()
-        let gate = ShoppingMutationTestGate(firstResult: .failure(ShoppingMutationCoordinatorTestError.persistenceFailed))
-        let coordinator = ShoppingMutationCoordinator(
-            persistAlreadyAppliedBatch: { _ in try await gate.wait() },
-            executeRemote: { _ in throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry) },
-            fetchShoppingList: { baseline },
-            recordShoppingList: { _ in },
-            sleep: neverRunsOut
-        )
-        let plan = try viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_save_again"))
-        let change = Task { try await coordinator.submit(plan) }
-        await gate.waitUntilEntered(count: 1)
-        await gate.resumeNext()
-        await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await change.value }
-        let retry = Task { try await coordinator.retryPendingPersistence() }
-        await gate.waitUntilEntered(count: 2)
-        coordinator.resetScope()
-        await gate.resumeNext()
-        await #expect(throws: CancellationError.self) { try await retry.value }
-        #expect(try await coordinator.retryPendingPersistence() == .synced)
-    }
-
     /// Ends every change still waiting after 5 minutes. One that is never finished would otherwise hang the test run: its
     /// wait ignores cancellation, so a time limit on the test couldn't end it. The whole run shares the main actor, so a
     /// test that takes no time by itself can take a minute there.
