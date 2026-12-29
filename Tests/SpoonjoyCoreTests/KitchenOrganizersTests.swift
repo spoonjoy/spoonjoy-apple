@@ -63,6 +63,13 @@ struct KitchenOrganizersTests {
         #expect(kitchen.spokenLine(on: "toast") == "")
     }
 
+    @Test("a read says which version is already here, so an unchanged kitchen isn't sent again")
+    func readRequest() {
+        #expect(KitchenOrganizers.readRequest(knownVersion: "v7").queryItems == [URLQueryItem(name: "version", value: "v7")])
+        #expect(KitchenOrganizers.readRequest(knownVersion: "").queryItems.isEmpty)
+        #expect(KitchenOrganizers.readRequest().queryItems.isEmpty)
+    }
+
     // MARK: Organize
 
     @Test("each field says what it adds, with examples the server would take", arguments: [
