@@ -50,6 +50,12 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try capture.cookbook(kitchen)
         try capture.chef(kitchen)
         try capture.search()
+        // The kitchen's other pages, before cook mode, which would put the rice under Cooking now on each of them.
+        try capture.everyoneRecipes()
+        try capture.savedRecipes()
+        try capture.chefs()
+        try capture.recipeEditor(kitchen)
+        try capture.settings()
         try capture.addToListSheet(kitchen)
         // A relaunch closes the Reminders sheet; cook mode comes last, as it puts the recipe under Cooking now.
         journey.relaunch()
