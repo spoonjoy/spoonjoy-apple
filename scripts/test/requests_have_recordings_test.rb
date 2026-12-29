@@ -85,6 +85,13 @@ class RequestsHaveRecordingsTest < Minitest::Test
       'URLRequest(url: healthAddress)',
       'URLRequest(url: baseURL.appending(components: "api", "v1", "health"))',
       "var request = URLRequest(url: baseURL.appending(path: \"api/v1/health\"))\nrequest.httpMethod = chosen",
+      "var request = URLRequest(url: baseURL.appending(path: \"api/v1/health\"))\nif let photo { request.httpMethod = \"POST\" }",
+      "var request = URLRequest(url: baseURL.appending(path: \"api/v1/health\"))\nrequest.url = other",
+      "var request: URLRequest\nrequest = URLRequest(url: baseURL.appending(path: \"api/v1/health\"))",
+      "var request = URLRequest(url: baseURL.appending(path: \"api/v1/health\"))\nrequest.httpMethod = other.method.rawValue",
+      'try await session.data(for: .init(url: baseURL.appending(path: "api/v1/health")))',
+      'try Data(contentsOf: baseURL.appending(path: "api/v1/health"))',
+      '.init(method: .delete, pathComponents: other.pathComponents)',
       'APIRequest(method: .get, url: address)',
       'try await session.data(from: address)'
     ].each { |swift| assert_match(/can't tell which method and path/, problems(swift).join, swift) }

@@ -4,7 +4,9 @@
 # The app's tests decode each recorded answer, so a request with none can stop working without a test failing.
 #
 # It starts from each place that makes a request: a call to a builder that takes `pathComponents`, a `URLRequest`, or a
-# fetch straight from an address. Each is compared, or passes on a request made elsewhere, or is a problem.
+# fetch straight from an address. Each is compared, or passes on a request made elsewhere, or is a problem. So is a
+# server path nothing above read. It reads text, so it takes any variable in a path for an id, and doesn't follow a
+# request into a copy with another name.
 #
 # Run: ruby scripts/check-requests-have-recordings.rb
 #
@@ -115,17 +117,12 @@ class RequestRecordings
       builder = calls[found[1]].first
       list = argument(arguments, "pathComponents", builder.path_at)
       method = argument(arguments, "method", builder.method_at)
+      labelled = arguments.any? { |argument| argument.start_with?("pathComponents:") }
+      read_paths << (labelled ? text.match(/\bpathComponents:\s*/, open).end(0) : text.index(list, open)) if list
       next if list == "pathComponents" && own.any? { |function| function.body.cover?(start) }
       next if list&.match?(/\A\w+\.pathComponents\z/) && method == list.sub("pathComponents", "method")
 
-      read_paths << text.index(list, open) if list
       compare.(method ? method[/\A\.(get|post|put|patch|delete)\z/, 1]&.upcase : METHODS[found[1]], list && path(list), start)
-    end
-
-    # A path nobody above read: kept in a constant, or given to something this check doesn't know.
-    text.to_enum(:scan, /\[\s*"(?:api|oauth)"/).each do
-      start = Regexp.last_match.begin(0)
-      @unreadable << at.(start) unless read_paths.include?(start) || text[0...start].match?(/(?:==|!=)\s*\z/)
     end
 
     text.to_enum(:scan, /\b(\w+)\s*:\s*URLRequest\s*=\s*\.init\(|(?:\b(\w+)\s*(?::\s*URLRequest\s*)?=\s*)?\bURLRequest(?:\.init)?\(/).each do
@@ -133,11 +130,18 @@ class RequestRecordings
       name = found[1] || found[2]
       start = text.rindex("URLRequest", found.end(0))
       finish = closing(text, found.end(0) - 1)
-      methods = name ? text[finish...block_end(text, finish)].scan(/\b#{name}\.httpMethod\s*=\s*([^\n;]+)/).flatten.map(&:strip) : []
-      next if methods.one? && methods.first.match?(/\A\w+\.method\.rawValue\z/)
+      url = argument(split(text[found.end(0)...finish]), "url", nil)
+      read_paths << text.index('"', found.end(0)) if url&.include?('"')
+      after = name ? text[finish...block_end(text, finish)] : ""
+      methods = after.to_enum(:scan, /\b#{name}\.httpMethod\s*=\s*([^\n;]+)/).map { [Regexp.last_match[1].strip, block_end(after, Regexp.last_match.begin(0))] } if name
+      methods ||= []
+      next if methods.one? && methods.first.first.match?(/\A\w+\.method\.rawValue\z/) && url && !url.include?('"')
 
-      method = methods.empty? ? "GET" : methods.first[/\A"([A-Z]+)"\z/, 1]
-      compare.(methods.length > 1 ? nil : method, address(argument(split(text[found.end(0)...finish]), "url", nil)), start)
+      # Set later under a condition, or on a request declared elsewhere: which one is sent can't be read here.
+      sure = methods.length < 2 && methods.all? { |_, ends| ends == after.length } && !after.match?(/\b#{name}\.url\s*=[^=]/) &&
+             (name.nil? || text[[found.begin(0) - 20, 0].max...found.begin(0)].match?(/\b(?:let|var)\s+\z/))
+      method = methods.empty? ? "GET" : methods.first.first[/\A"([A-Z]+)"\z/, 1]
+      compare.(sure ? method : nil, address(url), start)
     end
 
     fetches = text.to_enum(:scan, /\.(?:data|bytes|download)\(\s*from:|\.(?:data|download|upload|webSocket)Task\(/).map { Regexp.last_match.begin(0) }
@@ -145,12 +149,18 @@ class RequestRecordings
     fetches.drop(@fetches.key?(file) ? 1 : 0).each { |start| @unreadable << at.(start) }
 
     # A finished request made without a builder, unless it is a copy of one.
-    return if File.basename(file) == "#{BUILDER}.swift"
-
     text.to_enum(:scan, /\bAPIRequest\(/).each do
+      next if File.basename(file) == "#{BUILDER}.swift"
+
       start = Regexp.last_match.begin(0)
       arguments = split(text[Regexp.last_match.end(0)...closing(text, Regexp.last_match.end(0) - 1)])
       @unreadable << at.(start) unless argument(arguments, "method", nil)&.match?(/\A\w+\.method\z/)
+    end
+
+    # A server path nothing above read: kept in a constant, or given to something this check doesn't know.
+    text.to_enum(:scan, /\[\s*"(?:api|oauth)"|(?<=[(\s]path: )"\/?api\/|(?<=pathComponents: )(?!\[String\])\S/).each do
+      start = Regexp.last_match.begin(0)
+      @unreadable << at.(start) unless read_paths.include?(start) || text[0...start].match?(/(?:==|!=)\s*\z/)
     end
   end
 
