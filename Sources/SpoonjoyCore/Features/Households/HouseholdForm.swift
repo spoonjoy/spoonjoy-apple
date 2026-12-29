@@ -93,16 +93,16 @@ public struct HouseholdForm: Equatable, Sendable {
         return id
     }
 
-    /// The change was made. What was typed for it goes.
+    /// The change was made. What was typed for it goes, unless they have typed something else since.
     public mutating func finish(_ change: HouseholdChange) {
         unfinished.removeAll { $0.change == change }
         switch change {
         case .start:
             (isStarting, startName) = (false, "")
-        case .rename:
-            typedName = nil
-        case .addList:
-            listName = ""
+        case .rename(_, let name, _):
+            typedName = typedName.flatMap { Household.name(typed: $0.text) == name ? nil : TypedName(text: $0.text) }
+        case .addList(_, let name):
+            listName = Household.name(typed: listName) == name ? "" : listName
         case .setRole, .removeMember:
             openPerson = nil
         case .join, .invite, .turnOffInvite, .deleteList:

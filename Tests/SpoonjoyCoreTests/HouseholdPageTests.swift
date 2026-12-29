@@ -160,6 +160,25 @@ struct HouseholdPageTests {
         #expect(form.begin(add) != id, "a second list of that name is meant")
     }
 
+    @Test("what is typed while a change is on its way is still there when it is done")
+    func typingWhileSending() throws {
+        let home = try Self.home()
+        var form = HouseholdForm()
+        form.listName = "Costco"
+        let add = try #require(form.addList(to: home))
+        _ = form.begin(add)
+        form.listName = "Farm"
+        form.finish(add)
+        #expect(form.listName == "Farm")
+
+        form.type(name: "Ours", for: home)
+        let rename = try #require(form.rename(home))
+        _ = form.begin(rename)
+        form.type(name: "Ours too", for: home)
+        form.finish(rename)
+        #expect(form.rename(try Self.home(name: "Ours", version: "v2")) == .rename(householdID: "home", name: "Ours too", baseVersion: "v2"))
+    }
+
     @Test("each finished change closes what it was made in")
     func finishing() {
         var form = HouseholdForm()
