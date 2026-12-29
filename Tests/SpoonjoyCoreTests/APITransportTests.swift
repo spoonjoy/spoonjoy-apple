@@ -778,11 +778,11 @@ struct APITransportTests {
 
         #expect(try await transport.send(addItem, configuration: Self.configuration(bearerToken: "sj_access_native")) == .success(serverRevision: nil, idRemaps: [
             NativeSyncIDRemap(localID: "item_local_cm_shopping_add_limes", serverID: "item_server_limes")
-        ], addedItem: NativeSyncAddedShoppingItem(
-            item: ShoppingListItem(
+        ], addedItems: NativeSyncAddedShoppingItems(
+            items: [ShoppingListItem(
                 id: "item_server_limes", name: "limes", quantity: 4, unit: "each", checked: false, checkedAt: nil, deletedAt: nil,
                 categoryKey: "produce", iconKey: "lemon", sortIndex: 1, updatedAt: "2026-06-16T12:00:00.000Z"
-            ),
+            )],
             isRepeat: true
         )))
     }
@@ -851,7 +851,19 @@ struct APITransportTests {
         #expect(try await transport.send(addFromRecipe, configuration: Self.configuration(bearerToken: "sj_access_native")) == .success(serverRevision: nil, idRemaps: [
             NativeSyncIDRemap(localID: "item_local_cm_shopping_recipe-ingredient-1", serverID: "item_server_pasta"),
             NativeSyncIDRemap(localID: "item_local_cm_shopping_recipe-ingredient-2", serverID: "item_server_lemons")
-        ]))
+        ], addedItems: NativeSyncAddedShoppingItems(
+            items: [
+                ShoppingListItem(
+                    id: "item_server_lemons", name: "lemons", quantity: 2, unit: "each", checked: false, checkedAt: nil, deletedAt: nil,
+                    categoryKey: nil, iconKey: nil, sortIndex: 1, updatedAt: "2026-06-16T12:00:00.000Z"
+                ),
+                ShoppingListItem(
+                    id: "item_server_pasta", name: "pasta", quantity: 8, unit: "oz", checked: false, checkedAt: nil, deletedAt: nil,
+                    categoryKey: nil, iconKey: nil, sortIndex: 2, updatedAt: "2026-06-16T12:00:00.000Z"
+                )
+            ],
+            isRepeat: false
+        )))
         let request = try #require(await session.capturedRequests().first)
         let requestBody = try #require(request.httpBody.flatMap { String(data: $0, encoding: .utf8) })
         #expect(requestBody.contains(#""recipeId":"recipe_lemon_pasta""#))
@@ -911,7 +923,15 @@ struct APITransportTests {
         #expect(try await transport.send(addFromRecipe, configuration: Self.configuration(bearerToken: "sj_access_native")) == .success(serverRevision: nil, idRemaps: [
             NativeSyncIDRemap(localID: "item_local_cm_shopping_duplicate_recipe-ingredient-1", serverID: "item_server_sugar"),
             NativeSyncIDRemap(localID: "item_local_cm_shopping_duplicate_recipe-ingredient-2", serverID: "item_server_sugar")
-        ]))
+        ], addedItems: NativeSyncAddedShoppingItems(
+            items: [
+                ShoppingListItem(
+                    id: "item_server_sugar", name: "sugar", quantity: 3, unit: "cup", checked: false, checkedAt: nil, deletedAt: nil,
+                    categoryKey: nil, iconKey: nil, sortIndex: 1, updatedAt: "2026-06-16T12:00:00.000Z"
+                )
+            ],
+            isRepeat: false
+        )))
     }
 
     @Test("URLSession native sync transport fails closed for unstable shopping recipe remaps")
