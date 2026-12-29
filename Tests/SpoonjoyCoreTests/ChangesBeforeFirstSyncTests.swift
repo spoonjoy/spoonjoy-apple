@@ -576,8 +576,12 @@ struct ChangesBeforeFirstSyncTests {
     }
 
     private static func shoppingAdd(_ name: String) throws -> ShoppingSurfaceMutationPlan {
+        try shopping(.addItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_\(name)"))
+    }
+
+    private static func shopping(_ action: ShoppingSurfaceAction) throws -> ShoppingSurfaceMutationPlan {
         try ShoppingSurfaceViewModel(shoppingList: ShoppingListState.decodeFromBundle(), queuedMutations: [], conflicts: [], connectivity: .online, now: { madeAt })
-            .plan(.addItem(name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_\(name)"))
+            .plan(action)
     }
 
     @Test("a shopping change waiting behind another isn't sent as whoever signs in from another window")
@@ -610,7 +614,9 @@ struct ChangesBeforeFirstSyncTests {
         await phone.server.answerNextDirect(with: nil) {
             throw APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
         }
-        #expect(try await phone.app.performShoppingMutation(Self.shoppingAdd("milk")) == .recovering)
+        // An add would be saved to the queue at once instead.
+        let check = try Self.shopping(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_lemons"))
+        #expect(try await phone.app.performShoppingMutation(check) == .recovering)
         let sentBefore = await phone.server.sentDirectly.count
 
         try await phone.signInInAnotherWindow(as: next)
