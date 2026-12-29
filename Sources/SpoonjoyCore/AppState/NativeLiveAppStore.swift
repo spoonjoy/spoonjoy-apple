@@ -2839,6 +2839,9 @@ public final class NativeLiveAppStore: ObservableObject {
               let recipeID = held.recipeID else {
             return
         }
+        guard !isForgettingWhoeverIsOnScreen else {
+            throw TokenRefreshError.missingSession
+        }
         let resolved = editConflict.resolved(keeping: choice)
         let settledID = "settled-recipe-edit-\(UUID().uuidString.lowercased())"
         let scope = currentQueueScope()
@@ -2872,7 +2875,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// ID. A recipe saved or taken out of Saved shows at once, and stays if the list can't be read again yet.
     public func recordSentChanges(_ changes: [NativeQueuedMutation]) async throws {
         let changes = changes.filter { [.spoonUpdate, .spoonDelete, .savedRecipeKeep, .savedRecipeRemove].contains($0.queueableKind) }
-        guard !changes.isEmpty else {
+        guard !changes.isEmpty, !isForgettingWhoeverIsOnScreen else {
             return
         }
         let scope = currentQueueScope()
