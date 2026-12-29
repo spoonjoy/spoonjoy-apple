@@ -6574,7 +6574,7 @@ struct NativeLiveStoreTests {
     func savedShoppingChangeStaysOffTheNextScreen(signsOut: Bool) async throws {
         try await withTemporaryLiveStoreDirectory { directory in
             let item = Self.sampleShoppingItem(id: "item_late_save", name: "salt")
-            let syncStore = FlakyRestoreNativeSyncStore(failsNextRead: false)
+            let syncStore = FlakyRestoreNativeSyncStore(failsFirstRestore: false)
             let liveStore = Self.liveStore(
                 directory: directory,
                 vault: try await Self.signedInVault(accountID: "chef_ari"),
@@ -7513,15 +7513,17 @@ private final class ScreenAfterLeaving {
 }
 
 private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
-    private var failsNextRead: Bool
+    /// A restore reads twice: once for changes made before a sync named the account, and once for the kitchen.
+    private static let readsInARestore = 2
+    private var readsToFail: Int
     private var onNextUpdate: (@MainActor @Sendable () -> Void)?
 
-    init(failsNextRead: Bool = true) {
-        self.failsNextRead = failsNextRead
+    init(failsFirstRestore: Bool = true) {
+        readsToFail = failsFirstRestore ? Self.readsInARestore : 0
     }
 
-    func failNextRead() {
-        failsNextRead = true
+    func failNextRestore() {
+        readsToFail = Self.readsInARestore
     }
 
     /// Runs `action` once, when a change to the queue has been saved and before the one saving it hears so.
@@ -7562,8 +7564,8 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
     }
 
     func loadSnapshot() throws -> NativeSyncSnapshot {
-        if failsNextRead {
-            failsNextRead = false
+        if readsToFail > 0 {
+            readsToFail -= 1
             throw NativeSyncStoreError.unavailable("restore unavailable")
         }
         return .empty
@@ -7592,7 +7594,7 @@ private struct OfflineBeforeRestoreSyncTransport: NativeSyncTransport {
     let error: APITransportError
 
     func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
-        await store.failNextRead()
+        await store.failNextRestore()
         throw error
     }
 
