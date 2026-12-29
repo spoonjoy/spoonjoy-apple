@@ -46,7 +46,12 @@ public struct DeepLinkRouter: Equatable, Sendable {
             return .kitchen
         }
 
+        // As on the web: /recipes is everyone's public recipes, /my-recipes the person's own.
         if segments == ["recipes"] {
+            return .everyoneRecipes
+        }
+
+        if segments == ["my-recipes"] {
             return .recipes
         }
 

@@ -7,6 +7,7 @@ public enum DeepLinkManifest {
     public static let routes = [
         "https://spoonjoy.app/",
         "https://spoonjoy.app/recipes",
+        "https://spoonjoy.app/my-recipes",
         "https://spoonjoy.app/saved-recipes",
         "https://spoonjoy.app/recipes/{id}",
         "https://spoonjoy.app/recipes/{id}/edit",
