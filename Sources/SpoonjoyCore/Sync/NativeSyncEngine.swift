@@ -4805,7 +4805,7 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
             } catch let resendError as APITransportError {
                 if let result = try await recipeEditConflictResult(for: resendError, mutation: resend, configuration: configuration, mayResend: false) {
                     // The fields that gave way the first time aren't in `rebased`, so they aren't recorded as saved.
-                    if case .success(let revision, let idRemaps, _, nil) = result {
+                    if case .success(let revision, let idRemaps, _, _, nil) = result {
                         return .success(serverRevision: revision, idRemaps: idRemaps, saved: rebased)
                     }
                     return result
