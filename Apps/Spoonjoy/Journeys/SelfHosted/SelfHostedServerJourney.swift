@@ -4,7 +4,7 @@ import XCTest
 /// The app on a Spoonjoy server the cook runs: the workflow builds one from spoonjoy-v2's self-host/ folder and runs it
 /// beside the simulator. The cook picks it on the sign-in screen, is told plainly when an address is not Spoonjoy,
 /// switches back to the built-in server and to it again, signs in there, sees a recipe only that server holds,
-/// renames it in the editor, and is still on that server, signed in, after a relaunch.
+/// renames it in the editor, and after a relaunch is still on that recipe and renames it there again.
 @MainActor
 final class SelfHostedServerJourney: JourneyTestCase {
     func testSignInOnASelfHostedServerJourney() async throws {
@@ -91,8 +91,7 @@ final class SelfHostedServerJourney: JourneyTestCase {
         journey.saveOpenRecipeEditor()
 
         // And the edit reaches the self-hosted server.
-        let saved = try await kitchen.recipeTitle(recipeID, waitingFor: renamed)
-        XCTAssertEqual(saved, renamed, "\(server.displayName) does not hold the title saved in the app.")
+        try await kitchen.recipeTitle(recipeID, waitingFor: renamed, savedInApp: "before the relaunch")
         journey.attachScreenshot(named: "self-hosted-recipe-renamed", to: self)
 
         // The last recipe reopens after a relaunch; another edit proves the session still works on this server.
@@ -108,7 +107,6 @@ final class SelfHostedServerJourney: JourneyTestCase {
             journey.saveOpenRecipeEditor()
             journey.attachScreenshot(named: "self-hosted-after-relaunch", to: self)
         }
-        let savedAfterRelaunch = try await kitchen.recipeTitle(recipeID, waitingFor: afterRelaunch)
-        XCTAssertEqual(savedAfterRelaunch, afterRelaunch, "The edit after relaunch did not reach \(server.displayName).")
+        try await kitchen.recipeTitle(recipeID, waitingFor: afterRelaunch, savedInApp: "after the relaunch")
     }
 }
