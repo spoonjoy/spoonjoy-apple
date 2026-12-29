@@ -1,0 +1,51 @@
+name: See Mac 195's Siri plan actions (throwaway probe)
+# spoonjoy-apple#887, for #534. Each release is built from its exact commit on a clean Mac of its own. A person reads the results.
+on:
+  push:
+    branches: ['probe/see-887-in-mac-195']
+permissions:
+  contents: read
+jobs:
+  see:
+    name: Mac ${{ matrix.build }}
+    runs-on: xcode-27
+    # The lane for runs started by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: 195, commit: 4ae00a72f48b27efb02839be685fad0f35f5d39e }
+          - { build: 194, commit: 78485e81e5cca09992f6201129a63aa2e4eb6250 }
+    env:
+      BUILD: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        # Read when the Mac is given, so the scripts can still be mended while this waits.
+        with: { ref: probe/see-887-scripts, path: probe-src, persist-credentials: false }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { ref: '${{ matrix.commit }}', path: app, persist-credentials: false }
+      - uses: ./app/.github/actions/select-xcode
+      - name: Build the release from its commit
+        run: bash probe-src/probe/see.sh build
+      - name: Make a disposable QA account
+        run: mkdir -p "$RUNNER_TEMP/private" && bash probe-src/scripts/journey-qa-accounts.sh create --base-url https://spoonjoy-v2-qa.mendelow-studio.workers.dev --count 1 --out "$RUNNER_TEMP/private/accounts.json"
+      - name: Try the actions
+        timeout-minutes: 50
+        run: bash probe-src/probe/see.sh walk
+      - name: Copy crash reports
+        if: always()
+        run: cp "$HOME/Library/Logs/DiagnosticReports"/{Spoonjoy,Shortcuts}* "$RUNNER_TEMP/out/" 2>/dev/null || echo "No crash reports"
+      - name: Retire the account
+        if: always()
+        run: test ! -f "$RUNNER_TEMP/private/accounts.json" || bash probe-src/scripts/journey-qa-accounts.sh rotate --base-url https://spoonjoy-v2-qa.mendelow-studio.workers.dev --accounts "$RUNNER_TEMP/private/accounts.json"
+      - name: Check no password is in the results
+        id: scan
+        if: always()
+        run: test ! -f "$RUNNER_TEMP/private/accounts.json" || bash probe-src/scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/private/accounts.json" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && steps.scan.outcome == 'success'
+        with: { name: 'see-887-mac-${{ matrix.build }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/out', retention-days: 30 }
