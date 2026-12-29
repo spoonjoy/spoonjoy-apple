@@ -113,8 +113,10 @@ module RerunUnplacedMacJobs
 
   # A Mac that dies mid-job (#558) never closes the step it was in, and GitHub stops the job past its time limit. Both
   # signs are needed: a job somebody cancelled can leave a step open too, and an ordinary timeout closes them all.
+  # One given to a Mac that was already gone has no steps (#792's Swift tests, 2026-12-28).
   def machine_died?(job)
-    job["conclusion"] == "cancelled" && Array(job["steps"]).any? { |step| step["status"] == "in_progress" } &&
+    steps = Array(job["steps"])
+    job["conclusion"] == "cancelled" && (steps.empty? || steps.any? { |step| step["status"] == "in_progress" }) &&
       job["messages"].any? { |message| message.include?(TIMED_OUT) }
   end
 
