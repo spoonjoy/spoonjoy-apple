@@ -591,6 +591,13 @@ struct SpoonjoyRootView: View {
             discardQueuedMutation: { clientMutationID in
                 try await liveStore.discardQueuedMutation(clientMutationID: clientMutationID)
             },
+            serverHasMealPlanner: liveStore.serverHasMealPlanner,
+            refreshMealPlan: { days in
+                try await liveStore.refreshMealPlan(showing: days)
+            },
+            removeFromMealPlan: { entryID, clientMutationID in
+                try await liveStore.removeFromMealPlan(entryID: entryID, clientMutationID: clientMutationID)
+            },
             retryHeldChanges: {
                 await liveStore.retryHeldChanges()
             },
@@ -1207,6 +1214,9 @@ struct SpoonjoyRootView: View {
             recipeCookbookEntityIndexPurge: { request in
                 await Self.purgeRecipeCookbookEntityIdentifiersIfAvailable(request)
             },
+            spotlightClear: {
+                await Self.clearSpotlightIfAvailable()
+            },
             nativeTelemetryReport: { event, configuration in
                 do {
                     _ = try await URLSessionAPITransport().send(
@@ -1220,6 +1230,7 @@ struct SpoonjoyRootView: View {
             },
             nativeTelemetryMetadata: Self.nativeTelemetryMetadata(),
             bootstrapMode: bootstrapMode,
+            mealPlanTransport: { URLSessionAPITransport(authenticationRefresher: $0) },
             killSwitches: { killSwitches.current },
             deviceNotifications: NotificationAPNsDeviceBridge.deviceNotifications,
             now: Date.init
@@ -1307,6 +1318,16 @@ struct SpoonjoyRootView: View {
         environment["SPOONJOY_FORCE_HTTPS_OAUTH"] == "1"
 #else
         true
+#endif
+    }
+
+    private static func clearSpotlightIfAvailable() async {
+#if canImport(CoreSpotlight)
+        await SpotlightMaintenanceQueue.shared.enqueue {
+            if #available(iOS 27.0, macOS 27.0, *) {
+                await SpoonjoySpotlightIndexer().deleteEverything()
+            }
+        }
 #endif
     }
 

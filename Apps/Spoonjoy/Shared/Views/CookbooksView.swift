@@ -288,14 +288,18 @@ private struct CookbookCreateSheet: View {
 struct CookbookShelf: View {
     let rows: [CookbookSurfaceRowViewModel]
     let openRoute: (AppRoute) -> Void
+    /// Opens the page of every cookbook, where one is made; nil on that page itself.
+    let seeAll: (() -> Void)?
 
     init(rows: [CookbookSurfaceRowViewModel], openRoute: @escaping (AppRoute) -> Void) {
         self.rows = rows
         self.openRoute = openRoute
+        seeAll = nil
     }
 
-    init(cookbooks: [Cookbook], recipes: [Recipe], openCookbook: @escaping (String) -> Void) {
+    init(cookbooks: [Cookbook], recipes: [Recipe], openCookbook: @escaping (String) -> Void, seeAll: @escaping () -> Void) {
         rows = CookbookShelfSnapshot.rows(cookbooks: cookbooks, recipes: recipes)
+        self.seeAll = seeAll
         openRoute = { route in
             if case .cookbookDetail(let id) = route {
                 openCookbook(id)
@@ -333,6 +337,16 @@ struct CookbookShelf: View {
                         }
                     }
                 }
+            }
+        } accessory: {
+            if let seeAll {
+                Button(rows.isEmpty ? "Open Cookbooks" : "See all", action: seeAll)
+                    .font(KitchenTableTheme.control)
+                    .foregroundStyle(KitchenTableTheme.brass)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: KitchenTableTheme.minimumTouchTarget)
+                    .accessibilityLabel(rows.isEmpty ? "Open Cookbooks" : "See all cookbooks")
+                    .accessibilityIdentifier("kitchen.cookbooks.seeAll")
             }
         }
     }

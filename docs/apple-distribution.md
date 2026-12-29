@@ -174,13 +174,13 @@ this lane.
 For an ordinary release, `source_sha` must equal the current `main` head. The
 verifier checks out that exact SHA and requires a successful `Native` push run
 whose head is that exact SHA. All protected jobs must be present and successful, there or, for the Mac jobs that run
-skips, in the merge queue's run of the same SHA: `Swift
-tests`, `Native scenario verifier`, `App bundle`, `Contracts` and `Reins journeys`
-(`scripts/lib/green_commit.rb` holds the list; an explicit rollback to a commit from before `Reins
-journeys` existed may lack that one job, but never fail it).
+skips, in the merge queue's run of the same SHA: `Swift tests`, `App bundle` and `Contracts`
+(`scripts/lib/green_commit.rb` holds the list).
 
 What to Test is worked out at publish time, for each platform on its own: the changelog lines added or
-changed since that platform's last recorded build, then the others still waiting (`changes/README.md`).
+changed since that platform's last recorded build, then, under "Not on the App Store yet", the others
+whose `testflight` line the platform's live version doesn't have (`changes/README.md`). App Store Connect says which
+build is live. When that can't be read, or the live build has no record, the list is left out with a warning.
 The builds are the deployments of the `testflight-builds` environment
 (`scripts/lib/testflight_builds.rb`). With none recorded, every waiting line counts as new. An iPhone
 build is recorded only once it passes Launch smoke, and one that wasn't is not counted from. The
@@ -245,8 +245,7 @@ main ancestor in `source_sha`, set `allow_rollback=true`, and provide a concrete
 what you write there. The same successful Native run and required-job checks still apply; unrelated
 commits, and rollbacks without a reason or notes, are rejected.
 
-A rollback to a commit from before `Reins journeys` existed (#212, 2026-11-06) passes without that job,
-but never with it failed, or skipped without the merge queue's pass. `rollback_notes` is rejected without `allow_rollback`, and
+`rollback_notes` is rejected without `allow_rollback`, and
 not used when `source_sha` is main's newest commit, which is an ordinary release. It cannot bypass a missing, failed, or superseded Native run.
 
 ```bash

@@ -54,8 +54,26 @@ enum JourneyID {
     static let addRecipeClose = "addRecipe.close"
     /// The capture draft on the Imports page; its text includes the draft's link.
     static let captureDraft = "capture.draft"
-    /// The Mine, Saved and Everyone control at the top of the Recipes tab.
+    /// The Mine, Saved, Everyone and Cookbooks control at the top of the Recipes tab.
     static let recipesPicker = "recipes.picker"
+    /// See all on the Kitchen's cookbook shelf, which opens the Cookbooks page.
+    static let kitchenSeeAllCookbooks = "kitchen.cookbooks.seeAll"
+
+    /// The Plan page, its buttons, and the sheets that plan and move a meal.
+    static let planRoot = "plan.root"
+    static let planMeal = "plan.meal"
+    static let planMealMore = "plan.meal.more"
+    static let planShop = "plan.shop"
+    /// The line that says the week's meals are on the shopping list. While they wait to go on it, its id is another.
+    static let planShopped = "plan.shopped"
+    static let planOpenList = "plan.openList"
+    static let planPickRecipe = "plan.pickRecipe"
+    static let planServes = "plan.serves"
+    static let planMealType = "plan.mealType"
+    static let planSave = "plan.save"
+    static let planMove = "plan.move"
+    /// The button that plans a meal on `day` ("2026-06-08").
+    static func planAdd(on day: String) -> String { "plan.add.\(day)" }
 
     static let editorTitle = "editor.title"
     static let editorServings = "editor.servings"
@@ -99,6 +117,8 @@ enum JourneyID {
     static let ingredientAddToList = "ingredient.addToList"
     /// The "Serves 4" chip in the recipe page's meta row, and the stepper in the popover it opens.
     static let recipeServes = "recipe.serves"
+    /// Switch to the servings the recipe was planned for, offered while a cook of it is under way at others.
+    static let recipeUsePlannedServings = "recipe.usePlannedServings"
     static let recipeServesStepper = "recipe.serves.stepper"
 
     /// The recipe's cover image, shown once it has a real cover.

@@ -372,7 +372,8 @@ if domain == "recipe-cookbook"
   {
     "OpenRecipeIntent" => ["@Parameter(title: \"Recipe\", requestValueDialog:", "var recipe: SpoonjoyRecipeEntity", "NativeIntentActionResolver().openRecipe(recipe: recipe.descriptor)"],
     "StartCookModeIntent" => ["@Parameter(title: \"Recipe\", requestValueDialog:", "var recipe: SpoonjoyRecipeEntity", "NativeIntentActionResolver().startCookMode(recipe: recipe.descriptor)"],
-    "AddRecipeIngredientsToShoppingListIntent" => ["@Parameter(title: \"Recipe\", requestValueDialog:", "var recipe: SpoonjoyRecipeEntity", "try recipe.resolvedRecipeID()"]
+    "AddRecipeIngredientsToShoppingListIntent" => ["@Parameter(title: \"Recipe\", requestValueDialog:", "var recipe: SpoonjoyRecipeEntity", "try recipe.resolvedRecipeID()"],
+    "PlanRecipeIntent" => ["@Parameter(title: \"Recipe\", requestValueDialog:", "var recipe: SpoonjoyRecipeEntity", "NativeIntentActionResolver().planRecipe("]
   }.each do |intent_name, tokens|
     pattern = /\bstruct\s+#{Regexp.escape(intent_name)}\s*:\s*AppIntent\b/
     require_body_tokens(app_intents, intent_name, pattern, tokens, failures)
@@ -532,7 +533,7 @@ if domain == "shopping"
     "bootstrapFromLiveAPI consumes sync purge report",
     /\bfunc\s+bootstrapFromLiveAPI\(\s*session: AuthSession,\s*trigger: NativeSyncTriggerEvent\s*\)/,
     [
-      "let report = try await syncTriggerCoordinator.handle(trigger)",
+      "let report = try await syncTriggerCoordinator(holdingNewMeals: holdsNewMeals).handle(trigger)",
       "report.shoppingEntityPurgeRequests"
     ],
     failures
@@ -839,7 +840,7 @@ if domain == "spoon"
     "bootstrapFromLiveAPI consumes spoon sync purge report",
     /\bfunc\s+bootstrapFromLiveAPI\(\s*session: AuthSession,\s*trigger: NativeSyncTriggerEvent\s*\)/,
     [
-      "let report = try await syncTriggerCoordinator.handle(trigger)",
+      "let report = try await syncTriggerCoordinator(holdingNewMeals: holdsNewMeals).handle(trigger)",
       "report.spoonEntityPurgeRequests"
     ],
     failures

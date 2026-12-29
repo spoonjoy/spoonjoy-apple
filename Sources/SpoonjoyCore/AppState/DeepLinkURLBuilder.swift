@@ -45,6 +45,9 @@ public enum DeepLinkURLBuilder {
             components.queryItems = [
                 URLQueryItem(name: "page", value: String(page))
             ]
+        case .plan(let week):
+            components.host = "plan"
+            components.queryItems = week.map { [URLQueryItem(name: "week", value: $0.text)] }
         case .shoppingList:
             components.host = "shopping-list"
         case .search(let query, let scope):

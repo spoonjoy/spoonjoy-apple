@@ -228,7 +228,7 @@ final class CookMotionUITests: XCTestCase {
             let fills = Self.pageFillsTop(pixels)
             let lines = try MotionFrameText.read(frame.screenshot, screen: app.frame).map(\.text)
             let cookShowing = lines.contains { $0.hasPrefix(Self.firstStepTextStart) || $0.hasPrefix("Lemon Pantry Pasta · Step") }
-            let tabsShowing = lines.contains("Cookbooks") && lines.contains("Shopping")
+            let tabsShowing = lines.contains("Recipes") && lines.contains("Shopping")
             let stamp = "\(Int(frame.time * 1000)) ms"
             if cookShowing, tabsShowing {
                 both += 1

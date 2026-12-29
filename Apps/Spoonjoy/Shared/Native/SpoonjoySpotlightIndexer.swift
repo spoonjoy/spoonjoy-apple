@@ -183,6 +183,21 @@ struct SpoonjoySpotlightIndexer {
         )
     }
 
+    /// Removes every account's entries and donations, for a device nobody is signed in on. Each kind is tried even when
+    /// another fails, and the next signed-out sync asks for all of them again.
+    func deleteEverything() async {
+        guard CSSearchableIndex.isIndexingAvailable() else {
+            return
+        }
+
+        let index = CSSearchableIndex.default()
+        try? await deleteSearchableDomainIdentifiers([SpotlightIndexPlan.rootDomainIdentifier], in: index)
+        for type in Self.searchableTypes {
+            try? await deleteAppEntities(AppEntityDeletionIdentifiers(), domainTypes: [type], in: index)
+            try? await deleteDonations(AppEntityDeletionIdentifiers(), domainTypes: [type])
+        }
+    }
+
     func index(
         recipes: [Recipe],
         cookbooks: [Cookbook],
@@ -334,6 +349,7 @@ struct SpoonjoySpotlightIndexer {
         try await donor.deleteDonations(matching: DeleteRecipeIntent.self)
         try await donor.deleteDonations(matching: AddRecipeToCookbookIntent.self)
         try await donor.deleteDonations(matching: AddRecipeIngredientsToShoppingListIntent.self)
+        try await donor.deleteDonations(matching: PlanRecipeIntent.self)
         try await donor.deleteDonations(matching: LogCookIntent.self)
         try await donor.deleteDonations(matching: EditCookLogIntent.self)
         try await donor.deleteDonations(matching: DeleteCookLogIntent.self)
@@ -359,6 +375,7 @@ struct SpoonjoySpotlightIndexer {
         try await donor.deleteDonations(matching: SetShoppingListItemCheckedIntent.self)
         try await donor.deleteDonations(matching: RemoveShoppingListItemIntent.self)
         try await donor.deleteDonations(matching: AddRecipeIngredientsToShoppingListIntent.self)
+        try await donor.deleteDonations(matching: ShopForWeekIntent.self)
         try await donor.deleteDonations(matching: ClearCompletedShoppingItemsIntent.self)
         try await donor.deleteDonations(matching: ClearShoppingListIntent.self)
     }

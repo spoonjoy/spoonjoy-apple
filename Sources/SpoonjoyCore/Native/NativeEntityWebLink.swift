@@ -21,7 +21,9 @@ public enum NativeEntityWebLink {
         switch route {
         case .kitchen, .unknownLink:
             "/"
-        case .recipes, .everyoneRecipes:
+        case .recipes:
+            "/my-recipes"
+        case .everyoneRecipes:
             "/recipes"
         case .savedRecipes:
             "/saved-recipes"
@@ -37,6 +39,8 @@ public enum NativeEntityWebLink {
             "/chefs"
         case .profile(let identifier), .profileGraph(let identifier, _, _):
             "/users/\(segment(identifier))"
+        case .plan:
+            "/plan"
         case .shoppingList:
             "/shopping-list"
         case .search:

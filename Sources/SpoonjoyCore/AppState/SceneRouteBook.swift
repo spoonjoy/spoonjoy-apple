@@ -95,9 +95,10 @@ public enum SceneRestoration {
     public static func remembers(_ route: AppRoute) -> Bool {
         switch route {
         case .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .recipeDetail, .cookbooks, .cookbookDetail, .chefs,
-             .profile, .shoppingList:
+             .profile, .plan(week: nil), .shoppingList:
             true
-        case .recipeEditor, .recipeCoverControls, .profileGraph, .search, .capture, .settings, .unknownLink:
+        // Another week of the plan is a look around too; a relaunch days later would open on a week long over.
+        case .recipeEditor, .recipeCoverControls, .profileGraph, .plan, .search, .capture, .settings, .unknownLink:
             false
         }
     }

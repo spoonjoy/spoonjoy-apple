@@ -54,7 +54,8 @@ struct CookbookCoverPlaceholderJourney {
         try await headless {
             let app = try await HeadlessApp.launch(Self.kitchen)
 
-            try await app.journey.do("selectTab", ["tab": "cookbooks"], until: { screen in
+            try await app.journey.do("selectTab", ["tab": "recipes"], until: { $0.focus == "recipes" })
+            try await app.journey.do("chooseScope", ["scope": "cookbooks"], until: { screen in
                 let listed = Set((screen.state["rows"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue })
                 return screen.focus == "cookbooks" && listed.isSuperset(of: Self.expectedCovers.keys)
             })

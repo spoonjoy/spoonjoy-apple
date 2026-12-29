@@ -21,7 +21,7 @@ enum LayoutAuditCollector {
     ]
     /// The dock's tab items are the buttons outside any scroll view that carry a tab's title. The title, not the tab bar,
     /// marks them: XCUITest reports no tab bar for the rail a closed Duo stands its tabs in.
-    private static let dockTitles: Set<String> = ["Kitchen", "Recipes", "Cookbooks", "Shopping", "Search"]
+    private static let dockTitles: Set<String> = ["Kitchen", "Recipes", "Plan", "Shopping", "Search"]
     private static let scrollingTypes: Set<XCUIElement.ElementType> = [.scrollView, .table, .collectionView, .webView]
     private static let unboundedTypes: Set<XCUIElement.ElementType> = [.application, .window]
 
