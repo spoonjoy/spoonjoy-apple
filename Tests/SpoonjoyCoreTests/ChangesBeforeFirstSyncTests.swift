@@ -616,6 +616,7 @@ struct ChangesBeforeFirstSyncTests {
         await phone.server.fail(with: URLError(.badServerResponse))
         await phone.server.answerNextDirect(with: nil) { @MainActor [weak phone] in
             if beforeItIsSaved { try await phone?.signInInAnotherWindow(as: "chef_bo") }
+            await phone?.shoppingAddLimit.pass()
             try await Task.sleep(for: .seconds(60))
         }
         #expect(try await phone.app.performShoppingMutation(Self.shoppingAdd("soap")) == .queuedForSync)

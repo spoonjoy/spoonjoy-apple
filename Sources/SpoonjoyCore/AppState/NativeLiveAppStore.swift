@@ -181,6 +181,8 @@ public struct NativeLiveAppStoreDependencies {
     public let killSwitches: @Sendable () -> NativeKillSwitches
     /// This device's registration with Apple, shared by every store in the app. Nil where there is no device to register.
     public let deviceNotifications: NativeDeviceNotifications?
+    /// Waits out an add's time limit (`ShoppingMutationCoordinator.addTimeout`). Nil waits in real time.
+    public let shoppingAddLimit: ShoppingMutationCoordinator.Sleep?
     public let now: @Sendable () -> Date
 
     public init(
@@ -215,6 +217,7 @@ public struct NativeLiveAppStoreDependencies {
         recipeLayoutTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
         killSwitches: @escaping @Sendable () -> NativeKillSwitches = { .allOn },
         deviceNotifications: NativeDeviceNotifications? = nil,
+        shoppingAddLimit: ShoppingMutationCoordinator.Sleep? = nil,
         now: @escaping @Sendable () -> Date
     ) {
         self.authSessionRepository = authSessionRepository
@@ -244,6 +247,7 @@ public struct NativeLiveAppStoreDependencies {
         self.recipeLayoutTransport = recipeLayoutTransport
         self.killSwitches = killSwitches
         self.deviceNotifications = deviceNotifications
+        self.shoppingAddLimit = shoppingAddLimit
         self.now = now
     }
 }
@@ -1942,7 +1946,8 @@ public final class NativeLiveAppStore: ObservableObject {
         requestSync: { [weak self] in
             self?.queueVersion += 1
             self?.requestSync()
-        }
+        },
+        sleep: dependencies.shoppingAddLimit
     )
 
     public var authSessionRepository: NativeAuthSessionRepository {
