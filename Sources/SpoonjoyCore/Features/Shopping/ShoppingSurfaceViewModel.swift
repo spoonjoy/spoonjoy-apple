@@ -720,6 +720,9 @@ public final class ShoppingMutationCoordinator {
             guard recovery.plan.savedForLater != nil else { return false }
             return recovery.requiresReplay || ready.contains { changesItem($0.plan, addedBy: recovery) }
         }
+        // The server has made these, and they add nothing. The sync after this save reads the list they were waiting for,
+        // and until then they mustn't be shown on top of `ready`, where a clear would hide what was added after it.
+        let made = pendingRecoveries.filter { !ready.isEmpty && !$0.requiresReplay && affectedProductKeys(for: $0.plan).isEmpty }
         var failure: Error?
         do {
             try await save((earlier.map(\.plan) + ready.map(\.plan)).compactMap(\.savedForLater))
@@ -727,9 +730,9 @@ public final class ShoppingMutationCoordinator {
             failure = error
         }
         guard epoch == scopeEpoch else { return }
-        let saved = Set(earlier.map(\.generation) + ready.map(\.generation))
+        let saved = Set((earlier + made).map(\.generation) + ready.map(\.generation))
         baselineShoppingList = projectedState(
-            from: projectedState(from: baselineShoppingList, recovering: earlier),
+            from: projectedState(from: baselineShoppingList, recovering: pendingRecoveries.filter { saved.contains($0.generation) }),
             applying: ready.map(\.plan)
         )
         pendingRecoveries.removeAll { saved.contains($0.generation) }
