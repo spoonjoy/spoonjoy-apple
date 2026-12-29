@@ -43,6 +43,8 @@ public enum AppRoute: Hashable, Sendable {
     /// The meal plan, on the week that holds this day; nil is this week.
     case plan(week: MealPlanDay?)
     case shoppingList
+    /// Who someone cooks with, and what they share.
+    case household(id: String)
     case search(query: String, scope: SearchScope)
     case capture
     case settings
@@ -50,7 +52,7 @@ public enum AppRoute: Hashable, Sendable {
 
     public var section: AppSection? {
         switch self {
-        case .kitchen:
+        case .kitchen, .household:
             .kitchen
         case .recipes, .recipeDetail, .recipeEditor, .recipeCoverControls:
             .recipes
@@ -129,6 +131,8 @@ public enum AppRoute: Hashable, Sendable {
             week.map { "plan:\($0.text)" } ?? "plan"
         case .shoppingList:
             "shopping-list"
+        case .household(let id):
+            "household:\(id)"
         case .search(let query, let scope):
             "search:\(scope.rawValue):\(query)"
         case .capture:
@@ -152,7 +156,7 @@ public enum AppRoute: Hashable, Sendable {
         case .recipeEditor, .recipeCoverControls, .unknownLink:
             nil
         case .kitchen, .recipes, .savedRecipes, .everyoneRecipes, .cookbooks, .chefs, .profile, .profileGraph,
-             .plan, .shoppingList, .search, .capture, .settings:
+             .plan, .shoppingList, .household, .search, .capture, .settings:
             self
         }
     }
@@ -199,6 +203,8 @@ public enum AppRoute: Hashable, Sendable {
             self = .plan(week: week)
         } else if parts == ["shopping-list"] {
             self = .shoppingList
+        } else if parts.count == 2, parts[0] == "household", Self.isSafeID(parts[1]) {
+            self = .household(id: parts[1])
         } else if parts.count >= 3, parts[0] == "search" {
             let rawScope = parts[1]
             let query = parts.dropFirst(2).joined(separator: ":")
