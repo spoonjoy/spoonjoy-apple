@@ -71,7 +71,8 @@ struct NativeSyncDrainCachePatchTests {
         downloaded: ShoppingListItem?,
         removedAt: String? = nil,
         answer: ShoppingListItem,
-        isRepeat: Bool
+        isRepeat: Bool,
+        add: NativeQueuedMutation = shoppingAdd
     ) throws -> [ShoppingListItem] {
         var records = [try cachedShoppingItem()]
         if let downloaded {
@@ -81,30 +82,34 @@ struct NativeSyncDrainCachePatchTests {
             [NativeSyncTombstone(resourceType: .shoppingItem, resourceID: "item_lemons", parentResourceID: nil, title: nil, deletedAt: $0, updatedAt: $0)]
         } ?? []
         let snapshot = NativeSyncSnapshot(checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: records, tombstones: tombstones)
-        let drained = shoppingAdd
-            .recordingIDRemaps([NativeSyncIDRemap(localID: "item_local_cm_shopping_add", serverID: "item_lemons")])
-            .recordingAddedShoppingItem(NativeSyncAddedShoppingItem(item: answer, isRepeat: isRepeat))
+        let drained = add.recordingAddedShoppingItems(NativeSyncAddedShoppingItems(items: [answer], isRepeat: isRepeat))
         let patch = try NativeSyncEngine.drainedShoppingCachePatch(drainedMutations: [drained], snapshot: snapshot, accountID: "chef_ari")
         return try patch.upserting.map { try $0.payload.decoded(ShoppingListItem.self) }.filter { $0.name == "lemons" }
     }
 
-    @Test("an add the server already had isn't counted twice, and later changes to its item stand")
-    func repeatedAddKeepsTheServersItem() throws {
+    private static let recipeAdd = NativeQueuedMutation.shoppingAddFromRecipe(
+        recipeID: "recipe_lemon", scaleFactor: 1,
+        recipeIngredients: [RecipeIngredient(id: "ingredient_lemons", name: "lemons", quantity: 4, unit: "each")],
+        clientMutationID: "cm_recipe_add", createdAt: createdAt
+    )
+
+    @Test("an add the server already had isn't counted twice, and later changes to its item stand", arguments: [shoppingAdd, recipeAdd])
+    func repeatedAddKeepsTheServersItem(add: NativeQueuedMutation) throws {
         let added = Self.lemons(quantity: 4, updatedAt: "2026-06-16T09:00:01.000Z")
         let laterCopy = Self.lemons(quantity: 6, updatedAt: "2026-06-16T09:00:05.000Z")
 
-        #expect(try Self.lemonsAfterDrain(downloaded: added, answer: added, isRepeat: true) == [added])
-        #expect(try Self.lemonsAfterDrain(downloaded: laterCopy, answer: added, isRepeat: true) == [laterCopy])
-        #expect(try Self.lemonsAfterDrain(downloaded: nil, removedAt: "2026-06-16T09:00:05.000Z", answer: added, isRepeat: true).isEmpty)
-        #expect(try Self.lemonsAfterDrain(downloaded: nil, answer: added, isRepeat: true) == [added])
+        #expect(try Self.lemonsAfterDrain(downloaded: added, answer: added, isRepeat: true, add: add) == [added])
+        #expect(try Self.lemonsAfterDrain(downloaded: laterCopy, answer: added, isRepeat: true, add: add) == [laterCopy])
+        #expect(try Self.lemonsAfterDrain(downloaded: nil, removedAt: "2026-06-16T09:00:05.000Z", answer: added, isRepeat: true, add: add).isEmpty)
+        #expect(try Self.lemonsAfterDrain(downloaded: nil, answer: added, isRepeat: true, add: add) == [added])
     }
 
-    @Test("a first add leaves the item as the server answered, even if it was removed before")
-    func firstAddTakesTheServersItem() throws {
+    @Test("a first add leaves the item as the server answered, even if it was removed before", arguments: [shoppingAdd, recipeAdd])
+    func firstAddTakesTheServersItem(add: NativeQueuedMutation) throws {
         let before = Self.lemons(quantity: 2, updatedAt: "2026-06-16T09:00:01.000Z")
         let answer = Self.lemons(quantity: 6, updatedAt: "2026-06-16T09:00:05.000Z")
 
-        #expect(try Self.lemonsAfterDrain(downloaded: before, answer: answer, isRepeat: false) == [answer])
-        #expect(try Self.lemonsAfterDrain(downloaded: nil, removedAt: "2026-06-16T09:00:01.000Z", answer: answer, isRepeat: false) == [answer])
+        #expect(try Self.lemonsAfterDrain(downloaded: before, answer: answer, isRepeat: false, add: add) == [answer])
+        #expect(try Self.lemonsAfterDrain(downloaded: nil, removedAt: "2026-06-16T09:00:01.000Z", answer: answer, isRepeat: false, add: add) == [answer])
     }
 }
