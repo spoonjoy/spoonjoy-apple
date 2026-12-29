@@ -146,6 +146,30 @@ struct SplitDetailNavigationTests {
         #expect(detail.sidebarList(shown: groceries) == groceries)
     }
 
+    @Test(
+        "going back to a household and opening a list again keeps the sidebar's selection, until back at Shopping",
+        arguments: [nil, SharedShoppingList.ID(householdID: "home", listID: "party")]
+    )
+    func householdListOpenedAgain(selected: SharedShoppingList.ID?) {
+        let hardware = SharedShoppingList.ID(householdID: "home", listID: "hardware")
+        for second in [groceries, hardware] {
+            var detail = SplitDetailNavigation(route: .shoppingList)
+            detail.apply(household)
+            detail.pushSharedList(highlighted: selected)
+            #expect(detail.sidebarList(shown: groceries) == selected)
+            #expect(detail.goBack() == household)
+            detail.pushSharedList(highlighted: groceries)
+            #expect(detail.path == [household, .shoppingList])
+            #expect(detail.sidebarList(shown: second) == selected, "a new selection would pop the list")
+            #expect(detail.goBack() == household)
+            #expect(detail.goBack() == .shoppingList)
+            #expect(detail.sidebarList(shown: second) == second, "Shopping shows the list opened last")
+            detail.apply(household)
+            detail.pushSharedList(highlighted: second)
+            #expect(detail.sidebarList(shown: groceries) == second, "a later visit keeps its own selection")
+        }
+    }
+
     @Test("an editor on top takes no back gesture or ⌘[, so its draft is never dropped")
     func editorBlocksBack() {
         var detail = SplitDetailNavigation(route: .kitchen)
