@@ -592,7 +592,8 @@ struct ChangesBeforeFirstSyncTests {
 
     /// Ari adds milk, then soap, which waits behind it. `leaving` happens while the server has the milk, before its answer.
     /// Both changes end partway through it, so this waits for the rest of it too.
-    private static func leave(_ phone: Phone, by leaving: @escaping @MainActor (Phone) async throws -> Void) async throws {
+    /// When Ari is back by the end of it, the soap may have gone out by then.
+    private static func leave(_ phone: Phone, isBackAfterwards: Bool = false, by leaving: @escaping @MainActor (Phone) async throws -> Void) async throws {
         let (first, second) = (try shoppingAdd("milk"), try shoppingAdd("soap"))
         let waiting = SecondChange()
         await phone.server.answerNextDirect(with: Data("{}".utf8)) { @MainActor [weak phone] in
@@ -605,7 +606,8 @@ struct ChangesBeforeFirstSyncTests {
         await #expect(throws: CancellationError.self) { try await phone.app.performShoppingMutation(first) }
         await #expect(throws: CancellationError.self) { try await waiting.task?.value }
         try await waiting.leaving?.value
-        #expect(await phone.server.made == ["chef_ari: cm_milk"])
+        let made = await phone.server.made
+        #expect(made == ["chef_ari: cm_milk"] || (isBackAfterwards && made == ["chef_ari: cm_milk", "chef_ari: cm_soap"]))
     }
 
     /// Nobody on screen is told of Ari's changes, and none has been sent again.
@@ -676,7 +678,7 @@ struct ChangesBeforeFirstSyncTests {
         let phone = try Phone()
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
-        try await Self.leave(phone) { phone in
+        try await Self.leave(phone, isBackAfterwards: true) { phone in
             await phone.server.fail(with: TokenRefreshError.sessionExpired)
             await phone.app.bootstrap()
             #expect(phone.content.authSessionState.session?.accountID == "chef_ari")
