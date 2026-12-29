@@ -75,6 +75,12 @@ struct HeldChangeRelaunchTests {
 
         let store = try await phone.launch(HeldChangeTransport(Self.recipe, result: nil))
         #expect(store.bootstrapState.contentState.recipeEditorConflict(for: "soup")?.recipeEdit == Self.clash)
+        // A choice that couldn't be saved leaves the question as it was.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: phone.directory.path)
+        await #expect(throws: (any Error).self) { try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: choice) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: phone.directory.path)
+        await store.bootstrap()
+        #expect(store.bootstrapState.contentState.recipeEditorConflict(for: "soup")?.recipeEdit == Self.clash)
         try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: choice)
         await store.waitForSync()
         #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
