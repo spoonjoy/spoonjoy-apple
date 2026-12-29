@@ -102,11 +102,12 @@ public struct SplitDetailNavigation: Equatable, Sendable {
     }
 
     /// Pushes Shopping on the household page one of its lists was opened from. `highlighted` is the shared list the
-    /// sidebar shows as selected now.
+    /// sidebar would show as selected now. After going back and opening a list again it is the list opened before, so a
+    /// selection already kept stays.
     public mutating func pushSharedList(highlighted: SharedShoppingList.ID?) {
         if route != .shoppingList {
             path.append(.shoppingList)
-            sidebarListUnderneath = .some(highlighted)
+            sidebarListUnderneath = .some(sidebarList(shown: highlighted))
         }
     }
 
