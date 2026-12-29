@@ -244,28 +244,18 @@ struct SpoonjoyRootView: View {
                 applyURL(url)
             }
 #if os(macOS)
-            .focusedSceneValue(\.spoonjoyMacWindow, SpoonjoyMacWindowActions(
-                openSettings: { navigation.navigate(to: .settings) },
-                rememberPage: { rememberWindowPage(lastSavedPage) }
-            ))
             .onChange(of: appearsActive, initial: true) { _, active in
-                if active {
-                    SpoonjoyMacWindowActions.lastActiveWindowID = macWindowID
-                }
+                SpoonjoyMacWindow.showed(SpoonjoyMacWindow(
+                    id: macWindowID,
+                    openSettings: { navigation.navigate(to: .settings) },
+                    openNewWindowHere: {
+                        rememberWindowPage(lastSavedPage)
+                        SpoonjoyMacWindow.pageForNewWindow = liveStore.bootstrapState.isGuest ? nil : lastSavedPage
+                    }
+                ), inFront: active)
             }
             .onDisappear {
-                if SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID {
-                    SpoonjoyMacWindowActions.lastActiveWindowID = nil
-                }
-            }
-            // The app menu's Settings… item (⌘,) when no window has the focus, such as with About Spoonjoy in front:
-            // only the window last in front turns or, once that has closed, the first window to hear this.
-            .onReceive(NotificationCenter.default.publisher(for: .spoonjoyOpenSettings)) { _ in
-                if SpoonjoyMacWindowActions.lastActiveWindowID == nil {
-                    SpoonjoyMacWindowActions.lastActiveWindowID = macWindowID
-                }
-                guard SpoonjoyMacWindowActions.lastActiveWindowID == macWindowID else { return }
-                navigation.navigate(to: .settings)
+                SpoonjoyMacWindow.closed(macWindowID)
             }
             // `initial`, because a window opened later finds the kitchen already loaded.
             .onChange(of: liveStore.bootstrapState.shellPresentation(isShowingSettings: false) == .kitchen, initial: true) { _, _ in
@@ -1039,7 +1029,10 @@ struct SpoonjoyRootView: View {
             isOnlyWindow: SceneWindowCount.isOnlyWindow
         )
 #else
-        let restored = navigation.route == .kitchen ? liveStore.lastOpenedRoute() : nil
+        // New Window says which page. It can be a recipe that isn't in the saved kitchen, which the app's last page can't.
+        let newWindowPage = SpoonjoyMacWindow.pageForNewWindow
+        SpoonjoyMacWindow.pageForNewWindow = nil
+        let restored = navigation.route == .kitchen ? newWindowPage ?? liveStore.lastOpenedRoute() : nil
         // Every Mac window shows the same store, which reads the app's last page again on each sync. A window takes it
         // only when its kitchen first shows, so a page opened in another window never moves this one.
         hasAppliedRestoredRoute = true
@@ -1658,28 +1651,33 @@ private enum OAuthURLSessionSupport {
 }
 
 #if os(macOS)
-extension Notification.Name {
-    /// Posted by the Mac app menu's Settings… command.
-    static let spoonjoyOpenSettings = Notification.Name("app.spoonjoy.openSettings")
-}
-
-/// What the Mac's menus ask of the window in front.
-struct SpoonjoyMacWindowActions {
-    @MainActor static var lastActiveWindowID: UUID?
-
+/// What the Mac's menus ask of the window in front. The menus' own focus (`focusedSceneValue`) doesn't cover a window
+/// AppKit opened, nor the time another panel, such as About Spoonjoy, is in front of them all.
+@MainActor
+struct SpoonjoyMacWindow {
+    let id: UUID
     let openSettings: @MainActor () -> Void
-    /// Makes this window's page the app's last page, which a new window opens on.
-    let rememberPage: @MainActor () -> Void
-}
+    /// Makes this window's page the one the next new window opens on.
+    let openNewWindowHere: @MainActor () -> Void
 
-private struct SpoonjoyMacWindowFocusedKey: FocusedValueKey {
-    typealias Value = SpoonjoyMacWindowActions
-}
+    /// The open windows, the one last in front first.
+    private static var open: [SpoonjoyMacWindow] = []
+    /// Set by New Window, for the window it opens.
+    static var pageForNewWindow: AppRoute?
 
-extension FocusedValues {
-    var spoonjoyMacWindow: SpoonjoyMacWindowActions? {
-        get { self[SpoonjoyMacWindowFocusedKey.self] }
-        set { self[SpoonjoyMacWindowFocusedKey.self] = newValue }
+    static var front: SpoonjoyMacWindow? { open.first }
+
+    static func showed(_ window: SpoonjoyMacWindow, inFront: Bool) {
+        if inFront {
+            closed(window.id)
+            open.insert(window, at: 0)
+        } else if !open.contains(where: { $0.id == window.id }) {
+            open.append(window)
+        }
+    }
+
+    static func closed(_ id: UUID) {
+        open.removeAll { $0.id == id }
     }
 }
 #endif

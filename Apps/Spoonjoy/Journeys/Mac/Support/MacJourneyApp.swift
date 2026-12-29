@@ -13,11 +13,17 @@ struct JourneyApp {
     let app: XCUIApplication
 
     /// Launches the app with its saved state cleared, and proves through Settings that it talks to the QA mirror
-    /// before anyone signs in.
-    static func launchFresh() -> JourneyApp {
+    /// before anyone signs in. `bringingNoWindow` is the launch where SwiftUI opens none and the app opens one itself.
+    static func launchFresh(bringingNoWindow: Bool = false) -> JourneyApp {
         let journey = JourneyApp(app: configured(clearingState: true))
+        if bringingNoWindow {
+            journey.app.launchEnvironment["SPOONJOY_JOURNEY_NO_LAUNCH_WINDOW"] = "1"
+        }
         journey.app.launch()
         journey.waitFor(journey.element(JourneyID.passwordSignIn), timeout: launchTimeout, "The signed-out screen did not appear after a fresh launch.")
+        if bringingNoWindow {
+            XCTAssertFalse(journey.frontWindow.identifier.contains("AppWindow"), "SwiftUI opened the launch window, so this run proves nothing about the app's own.")
+        }
         journey.click(journey.element(JourneyID.signInSettings), "Settings on the sign-in screen")
         let environment = journey.element(JourneyID.settingsEnvironmentValue)
         journey.waitFor(environment, timeout: launchTimeout, "Settings has no Environment row.")
@@ -115,6 +121,20 @@ struct JourneyApp {
         waitForWindows(2, showing: JourneyID.kitchenRoot, timeout: Self.networkTimeout, "The two windows do not both show the kitchen.")
     }
 
+    /// Turns the front window from its kitchen to the Shopping List, which is empty.
+    func openShoppingListInFrontWindow() {
+        let kitchens = windows(showing: JourneyID.kitchenRoot).count
+        click(frontWindow.staticTexts[JourneyMacCopy.shoppingList].firstMatch, "Shopping List in the front window's sidebar")
+        waitFor(element(JourneyID.shoppingCreateRecipe, in: frontWindow), timeout: Self.interactionTimeout, "The front window does not show the Shopping List.")
+        waitForWindows(kitchens - 1, showing: JourneyID.kitchenRoot, timeout: Self.interactionTimeout, "Another window left its kitchen, or the front one did not.")
+    }
+
+    /// Puts the About Spoonjoy panel in front of every window.
+    func openAbout() {
+        click(app.menuBars.menuBarItems[JourneyMacCopy.appMenu], "The Spoonjoy menu")
+        click(app.menuBars.menuItems[JourneyMacCopy.about], "About Spoonjoy")
+    }
+
     /// Opens Settings with ⌘, which must leave the window behind on its kitchen.
     func openSettingsInFrontWindow() {
         app.typeKey(",", modifierFlags: .command)
@@ -144,4 +164,6 @@ struct JourneyApp {
 /// Copy only the Mac shows, for what carries no identifier.
 enum JourneyMacCopy {
     static let shoppingList = "Shopping List"
+    static let appMenu = "Spoonjoy"
+    static let about = "About Spoonjoy"
 }

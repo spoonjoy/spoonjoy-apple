@@ -24,6 +24,15 @@ struct SpoonjoyMacApp: App {
         }
     }
 
+    /// A journey asks for the launch that brings up no window, which some do, so the app has to open one itself.
+    private static var opensNoWindowAtLaunch: Bool {
+#if DEBUG
+        ProcessInfo.processInfo.environment["SPOONJOY_JOURNEY_NO_LAUNCH_WINDOW"] == "1"
+#else
+        false
+#endif
+    }
+
     var body: some Scene {
         WindowGroup(id: SpoonjoyWindowCommands.windowID) {
             SpoonjoyMacWindowRoot()
@@ -34,6 +43,7 @@ struct SpoonjoyMacApp: App {
         }
         .defaultSize(width: 1040, height: 760)
         .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(Self.opensNoWindowAtLaunch ? .suppressed : .automatic)
         .commands {
             SpoonjoyAddRecipeCommands()
             SpoonjoyGoBackCommands()
@@ -77,23 +87,18 @@ private struct SpoonjoyWindowCommands: Commands {
     static let windowID = "main"
 
     @Environment(\.openWindow) private var openWindow
-    @FocusedValue(\.spoonjoyMacWindow) private var frontWindow
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("New Window") {
-                frontWindow?.rememberPage()
+                SpoonjoyMacWindow.front?.openNewWindowHere()
                 openWindow(id: Self.windowID)
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") {
-                if let frontWindow {
-                    frontWindow.openSettings()
-                } else {
-                    NotificationCenter.default.post(name: .spoonjoyOpenSettings, object: nil)
-                }
+                SpoonjoyMacWindow.front?.openSettings()
             }
             .keyboardShortcut(",", modifiers: .command)
         }
