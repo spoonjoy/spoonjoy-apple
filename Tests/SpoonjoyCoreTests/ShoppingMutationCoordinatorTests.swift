@@ -915,6 +915,51 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
+    @Test("a change about to be sent when its maker leaves is never sent, as it would go out as whoever is next")
+    func changeAboutToBeSentStaysWithItsMaker() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate()
+        let signedIn = SignedInCoordinator()
+        var visible = baseline
+        var sends = 0
+        var hasRead = false
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in
+                sends += 1
+                try await gate.wait()
+            },
+            fetchShoppingList: {
+                hasRead = true
+                return baseline
+            },
+            recordShoppingList: { list in
+                visible = list
+                guard hasRead else { return }
+                hasRead = false
+                // Runs after the next change has its turn, and before its request begins.
+                Task { @MainActor in
+                    signedIn.kept = signedIn.coordinator?.resetScope().map(\.clientMutationID) ?? []
+                }
+            },
+            sleep: ShoppingAddTestDeadline().sleep
+        )
+        signedIn.coordinator = coordinator
+        let (milk, soap) = (try addPlan("milk", to: baseline), try addPlan("soap", to: baseline))
+        let first = Task { try await coordinator.submit(milk) }
+        await gate.waitUntilEntered(count: 1)
+        let second = Task { try await coordinator.submit(soap) }
+        while !visible.receiptItems.contains(where: { $0.name == "soap" }) { await Task.yield() }
+        await gate.resumeNext()
+
+        #expect(try await first.value == .synced)
+        await #expect(throws: CancellationError.self) { try await second.value }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(signedIn.kept == ["cm_soap"])
+        #expect(sends == 1)
+    }
+
+    @MainActor
     @Test("a retry whose change was settled while it was sent again leaves the others alone", arguments: [false, true])
     func retryOfASettledChange(anotherWaits: Bool) async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
@@ -3984,6 +4029,8 @@ struct ShoppingMutationCoordinatorTests {
 @MainActor
 private final class SignedInCoordinator {
     weak var coordinator: ShoppingMutationCoordinator?
+    /// What it hands over for its maker.
+    var kept: [String] = []
 }
 
 private enum ShoppingMutationCoordinatorTestError: Error {
