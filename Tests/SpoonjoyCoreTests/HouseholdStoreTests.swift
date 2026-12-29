@@ -68,20 +68,20 @@ struct HouseholdStoreTests {
         try await app.signIn("chef_ari")
         await server.start("home", role: "owner", items: ["eggs"])
         try await body(app)
-        await app.store.waitForSync()
+        await app.store.waitForSyncAndHouseholds()
     }
 
     @Test("a sync shows the shared lists, and a change to one shows at once and reaches everyone")
     func syncAndChange() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(app.items == ["eggs"])
 
             try await app.store.queueMutation(Self.add("cm_milk"))
             #expect(app.items == ["eggs", "milk"])
             app.store.requestSync()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(await app.server.items(in: "home") == ["eggs", "milk"])
             #expect(app.items == ["eggs", "milk"])
             #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
@@ -92,23 +92,55 @@ struct HouseholdStoreTests {
         }
     }
 
+    @MainActor
+    private final class Ended {
+        var isTrue = false
+    }
+
+    @Test("a refresh on another page ends while the households are still being read")
+    func otherPagesDoNotWaitForHouseholds() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSyncAndHouseholds()
+            await app.server.add("salt", to: "home")
+            let (answered, answer) = AsyncStream.makeStream(of: Void.self)
+            // Whether or not the refresh ended, the read must, or the test never would.
+            defer { answer.finish() }
+            await app.server.whileNextReadTravels { for await _ in answered {} }
+
+            app.store.requestSync(trigger: .foreground)
+            let ended = Ended()
+            let refresh = Task { @MainActor in
+                await app.store.waitForSync()
+                ended.isTrue = true
+            }
+            try await DraftsBeforeFirstSyncTests.wait(for: "the refresh to end") { ended.isTrue }
+            #expect(app.items == ["eggs"])
+
+            answer.finish()
+            await refresh.value
+            await app.store.waitForSyncAndHouseholds()
+            #expect(app.items == ["eggs", "salt"])
+        }
+    }
+
     @Test("a household changed on its page shows as it is answered, and a refusal brings what is there now")
     func changes() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             let home = try #require(app.households?.household(id: "home"))
             try await app.store.changeHousehold(.rename(householdID: "home", name: "Ours", baseVersion: home.version), clientMutationID: "cm_name")
             #expect(app.households?.household(id: "home")?.name == "Ours")
             let link = try await app.store.inviteToHousehold(id: "home", as: .member, clientMutationID: "cm_invite")
             #expect(link.absoluteString == "https://spoonjoy.app/join/cm_invite")
 
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.add("salt", to: "home")
             await #expect(throws: APITransportError.self) {
                 try await app.store.changeHousehold(.rename(householdID: "home", name: "Late", baseVersion: home.version), clientMutationID: "cm_late")
             }
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(app.items == ["eggs", "salt"])
         }
     }
@@ -117,12 +149,12 @@ struct HouseholdStoreTests {
     func takenOut() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.removeMe(from: "home")
             try await app.store.queueMutation(Self.add("cm_milk"))
             app.store.requestSync()
-            await app.store.waitForSync()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
+            await app.store.waitForSyncAndHouseholds()
             let gone = "You're no longer in that household, so this wasn't added."
             #expect(app.households?.all.isEmpty == true)
             #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.refusal) == [gone])
@@ -138,16 +170,16 @@ struct HouseholdStoreTests {
     func leaving() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.fail("cm_milk", .init(status: 400, code: "validation_error"))
             try await app.store.queueMutation(Self.add("cm_milk"))
             app.store.requestSync()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(app.store.bootstrapState.contentState.syncConflicts.count == 1)
             try await app.store.changeHousehold(.removeMember(householdID: "home", userID: "chef_ari"), clientMutationID: "cm_leave")
             #expect(app.households?.all.isEmpty == true)
             #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(app.store.bootstrapState.contentState.syncConflicts.isEmpty)
         }
     }
@@ -156,21 +188,21 @@ struct HouseholdStoreTests {
     func anotherCook() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.setOnline(false)
             try await app.store.queueMutation(Self.add("cm_milk"))
             #expect(app.items == ["eggs", "milk"])
 
             try await app.signIn("chef_sam")
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(app.households == nil)
             #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
 
             await app.server.setOnline(true)
             try await app.signIn("chef_ari")
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(await app.server.items(in: "home") == ["eggs", "milk"])
             #expect(app.items == ["eggs", "milk"])
         }
@@ -180,7 +212,7 @@ struct HouseholdStoreTests {
     func notSignedIn() async throws {
         try await Self.withApp(readsHouseholds: false) { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(app.households == nil)
             await #expect(throws: HouseholdChangeError.notSignedIn) {
                 try await app.store.changeHousehold(.start(name: "Mine"), clientMutationID: "cm_start")
@@ -188,14 +220,14 @@ struct HouseholdStoreTests {
         }
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             let read = await app.server.requests.count
             // The keychain already holds someone else's session, and the store hasn't seen it yet.
             try await app.signIn("chef_sam")
             await #expect(throws: HouseholdChangeError.notSignedIn) {
                 try await app.store.changeHousehold(.start(name: "Mine"), clientMutationID: "cm_start")
             }
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(await app.server.requests.count == read)
         }
     }
@@ -204,7 +236,7 @@ struct HouseholdStoreTests {
     func signOut() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.setOnline(false)
             try await app.store.queueMutation(Self.add("cm_milk"))
             try await app.store.performSettingsSessionOperation(.logout)
@@ -214,7 +246,7 @@ struct HouseholdStoreTests {
             await app.server.setOnline(true)
             try await app.signIn("chef_ari")
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(await app.server.items(in: "home") == ["eggs", "milk"])
             #expect(app.items == ["eggs", "milk"])
         }
@@ -298,18 +330,18 @@ struct HouseholdStoreTests {
     func leftWhileSaving(by departure: Departure) async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.setOnline(false)
             let ended = try await Self.addMilk(app, asMakerLeavesBy: departure)
             try ended.added.get()
             #expect(ended.queued == 0)
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(app.households == nil)
             #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
 
             await app.server.setOnline(true)
             try await departure.comeBack(app)
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(await app.server.items(in: "home") == ["eggs", "milk"])
             #expect(app.items == ["eggs", "milk"])
         }
@@ -319,7 +351,7 @@ struct HouseholdStoreTests {
     func failedSaveWhileLeaving(by departure: Departure) async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.setOnline(false)
             try await app.store.queueMutation(Self.add("cm_milk"))
             // The queue takes no second change with the same id.
@@ -333,18 +365,18 @@ struct HouseholdStoreTests {
     func noSession() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.fail("cm_milk", FakeHouseholdServer.Failure(status: 401, code: "invalid_token"))
             try await app.store.queueMutation(Self.add("cm_milk"))
             app.store.requestSync()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.clientMutationID) == ["cm_milk"])
             #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.refusal) == [nil])
 
             await app.server.fail("cm_milk", nil)
             try await app.signIn("chef_ari")
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             #expect(await app.server.items(in: "home") == ["eggs", "milk"])
         }
     }
@@ -353,10 +385,10 @@ struct HouseholdStoreTests {
     func changeByOldID() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             try await app.store.queueMutation(Self.add("cm_milk"))
             app.store.requestSync()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             try await app.store.queueMutation(.householdRemoveItem(
                 id: NativeQueuedMutation.localHouseholdItemID(addedBy: "cm_milk"), from: "list_home", in: "home", clientMutationID: "cm_remove", createdAt: Self.createdAt
             ))
@@ -368,13 +400,13 @@ struct HouseholdStoreTests {
     func opensOffline() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.setOnline(false)
             let reopened = app.reopen()
             await reopened.bootstrap()
             #expect(reopened.bootstrapState.contentState.households?.household(id: "home") != nil)
             if case .restoringCache = reopened.bootstrapState { Issue.record("still loading") }
-            await reopened.waitForSync()
+            await reopened.waitForSyncAndHouseholds()
         }
     }
 
@@ -382,7 +414,7 @@ struct HouseholdStoreTests {
     func signOutDuringRead() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.add("salt", to: "home")
             await app.server.whileNextReadTravels {
                 try await app.store.performSettingsSessionOperation(.signOutLocally)
@@ -397,7 +429,7 @@ struct HouseholdStoreTests {
     func storeMovesDuringRead() async throws {
         try await Self.withApp { app in
             await app.store.bootstrap()
-            await app.store.waitForSync()
+            await app.store.waitForSyncAndHouseholds()
             await app.server.add("salt", to: "home")
             await app.server.whileNextReadTravels {
                 try await app.syncStore.appendMutations([], accountID: "chef_sam", environment: .production)
