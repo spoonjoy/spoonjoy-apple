@@ -51,6 +51,20 @@ public enum RecipeCreateResponse {
     }
 }
 
+enum RecipeUpdateResponse {
+    /// Who can see the recipe a change was made to, or `nil` when the answer carries no recipe or no level.
+    static func visibility(from response: JSONValue) -> (recipeID: String, level: RecipeVisibility)? {
+        guard case .object(let object) = response,
+              case .object(let recipe)? = object["recipe"],
+              case .string(let id)? = recipe["id"],
+              case .string(let value)? = recipe["visibility"],
+              let level = RecipeVisibility(rawValue: value) else {
+            return nil
+        }
+        return (id, level)
+    }
+}
+
 /// Where a chef can get a recipe photo from.
 public enum RecipePhotoSource: Equatable, Sendable {
     case library

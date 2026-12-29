@@ -9439,6 +9439,24 @@ private struct NewRecipeVisibilityAPITransport: SpoonjoyAPITransport {
     }
 }
 
+/// Answers a recipe change as the server does: with the recipe, at the level the change asked for.
+private struct UpdatedRecipeAPITransport: SpoonjoyAPITransport {
+    let recipeID: String
+
+    func send<Value: Decodable & Equatable>(
+        _ request: APIRequestBuilder,
+        configuration: APIClientConfiguration,
+        decode _: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        let body = try #require(try request.urlRequest(configuration: configuration).body)
+        guard case .object(let change) = try JSONDecoder().decode(JSONValue.self, from: body) else {
+            throw NativeLiveStoreTestError.unexpectedRequest
+        }
+        let answer = JSONValue.object(["recipe": .object(["id": .string(recipeID), "visibility": change["visibility"] ?? .null])])
+        return APIEnvelope(requestID: "req_update", data: try #require(answer as? Value))
+    }
+}
+
 private actor GatedLaunchSyncTransport: NativeSyncTransport {
     private let gate: LaunchNetworkGate
     private let syncData: NativeSyncData
@@ -9599,6 +9617,52 @@ extension NativeLiveStoreTests {
             #expect(kept.visibility == .household)
             #expect(kept.updatedAt == saved.updatedAt)
             #expect(snapshot.queue.mutations.isEmpty, "nothing is sent")
+        }
+    }
+
+    @MainActor
+    @Test("a level changed online shows and is kept from the server's answer, even when the sync after it fails")
+    func changedRecipeVisibilityOutlivesAFailedSync() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let saved = Self.sampleRecipe(id: "recipe_saved", title: "Saved Lemon Pasta")
+            let offline = APITransportError(
+                kind: .offline,
+                requestID: nil,
+                statusCode: nil,
+                apiError: nil,
+                retryDecision: .retrySameRequest(afterSeconds: nil)
+            )
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let store = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                syncStore: syncStore,
+                transport: ScriptedLiveStoreSyncTransport(bootstraps: [
+                    .result(.syncData(try Self.sampleSyncData(recipe: saved, shoppingItem: nil, accountID: "chef_ari"))),
+                    .failure(offline),
+                    .failure(offline)
+                ]),
+                recipeEditorAPITransport: { _ in UpdatedRecipeAPITransport(recipeID: saved.id) }
+            )
+            await store.bootstrap()
+            try await store.recordRecipeVisibility(.private, recipeID: saved.id)
+
+            for level in [RecipeVisibility.public, .private] {
+                try await store.executeRecipeEditorRequest(try RecipeWriteRequests.updateRecipe(
+                    id: saved.id,
+                    clientMutationID: "cm_visibility_\(level.rawValue)",
+                    edit: NativeRecipeEdit(
+                        changes: [NativeRecipeFieldChange(field: .visibility, value: level.rawValue, base: nil)],
+                        expectedUpdatedAt: saved.updatedAt
+                    )
+                ))
+
+                #expect(store.bootstrapState.contentState.recipe(id: saved.id)?.visibility == level)
+                let snapshot = await syncStore.loadSnapshot()
+                let kept = try #require(snapshot.cachedRecords.first { $0.cacheKey == "recipe:recipe_saved" }).payload.decoded(Recipe.self)
+                #expect(kept.visibility == level)
+                #expect(kept.updatedAt == saved.updatedAt, "sync still brings the rest of the new version")
+            }
         }
     }
 

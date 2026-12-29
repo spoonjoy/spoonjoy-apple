@@ -2806,13 +2806,17 @@ public final class NativeLiveAppStore: ObservableObject {
             baseURL: dependencies.configuration.baseURL
         )
         let transport = dependencies.recipeEditorAPITransport(refresher)
-        _ = try await transport.send(
+        let answer = try await transport.send(
             request,
             configuration: configuration,
             decode: JSONValue.self
-        )
+        ).data
         // The change is made, so a failed cache write must not report it as failed.
         try? await recordSentCookChanges(change.map { [$0] } ?? [])
+        // If the sync below fails, the saved recipe still says who can see it now.
+        if let saved = RecipeUpdateResponse.visibility(from: answer) {
+            try? await keepRecipeVisibility(saved.level, recipeID: saved.recipeID)
+        }
         await bootstrap()
     }
 
@@ -2826,16 +2830,23 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Keeps the level a page read for a saved recipe that had none, such as one saved by an earlier version of the app.
     /// Sync brings a recipe again only once it changes, so without this the level would stay unknown.
     public func recordRecipeVisibility(_ level: RecipeVisibility, recipeID: String) async throws {
-        guard let saved = currentContentState.recipe(id: recipeID), saved.visibility == nil else {
+        guard currentContentState.recipe(id: recipeID)?.visibility == nil else {
             return
         }
-        // The recipe itself didn't change, so its version stays the one it had.
+        try await keepRecipeVisibility(level, recipeID: recipeID)
+    }
+
+    private func keepRecipeVisibility(_ level: RecipeVisibility, recipeID: String) async throws {
+        guard let saved = currentContentState.recipe(id: recipeID), saved.visibility != level else {
+            return
+        }
+        // The rest of the saved recipe is still the version it had, so sync brings anything newer.
         let read = NativeRecipeEdit(
             changes: [NativeRecipeFieldChange(field: .visibility, value: level.rawValue, base: nil)],
             expectedUpdatedAt: saved.updatedAt
         )
         try await recordServerChanges([
-            .recipeUpdate(recipeID: recipeID, clientMutationID: "read-visibility-\(recipeID)", edit: read, createdAt: saved.updatedAt)
+            .recipeUpdate(recipeID: recipeID, clientMutationID: "keep-visibility-\(recipeID)", edit: read, createdAt: saved.updatedAt)
         ])
     }
 
