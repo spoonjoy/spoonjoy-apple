@@ -709,10 +709,10 @@ struct ShoppingMutationCoordinatorTests {
             recordShoppingList: { _ in },
             sleep: neverRunsOut
         )
-        let mint = try viewModel(baseline).plan(.addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_settled"))
+        let mint = try withoutSavedCopies(baseline).plan(.addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_settled"))
         #expect(try await coordinator.submit(mint) == .recovering)
         if anotherWaits {
-            let basil = try viewModel(baseline).plan(.addItem(name: "basil", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_waits"))
+            let basil = try withoutSavedCopies(baseline).plan(.addItem(name: "basil", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_waits"))
             #expect(try await coordinator.submit(basil) == .recovering)
         }
         sentAgain = 0
