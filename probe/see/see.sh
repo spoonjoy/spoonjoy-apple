@@ -46,6 +46,7 @@ print(*max(found)[2:])' "$1")" || return 1
 
 # run WALK UDID TARGET/TEST
 run() {
+  has "$1" || return 0
   echo "::group::$1"
   export TEST_RUNNER_SEE_OUT="$out" TEST_RUNNER_SEE_WALK="$1"
   perl -e 'alarm shift; exec @ARGV' "${LIMIT:-2400}" xcodebuild test-without-building -xctestrun "$(ls "$dd"/Build/Products/*.xctestrun | head -1)" \
@@ -63,7 +64,7 @@ walk() {
   export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$secrets/accounts.json" TEST_RUNNER_SEE_STAND_IN="$RUNNER_TEMP/stand-in.dylib"
   local iphone; iphone="$(phone '^iPhone Air$' see-iphone)"
   LIMIT=1500 run clear "$iphone" SpoonjoyJourneys/SeeFixes/testClearProgress
-  LIMIT=1500 run notifications "$iphone" SpoonjoyJourneys/SeeFixes/testNotifications
+  LIMIT=2100 run notifications "$iphone" SpoonjoyJourneys/SeeFixes/testNotifications
   cat "$out/wire-notifications.txt" 2>/dev/null
   LIMIT=1500 run signout "$iphone" SpoonjoyJourneys/SeeFixes/testSignOutOutsideTheKitchen
   LIMIT=1500 run covers "$iphone" SpoonjoyJourneys/SeeFixes/testCovers

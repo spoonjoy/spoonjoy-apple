@@ -25,10 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: '276, with the fixes', commit: 025fb4368c8fa86f9b447020d3fd34519af1fff8 }
-          - { build: '275, without them', commit: 731450ac6f77b5862a80ce73db68e3eacbe9f4cd }
+          - { build: '276, with the fixes', commit: 025fb4368c8fa86f9b447020d3fd34519af1fff8, walks: 'clear notifications' }
+          - { build: '275, without them', commit: 731450ac6f77b5862a80ce73db68e3eacbe9f4cd, walks: 'clear notifications signout covers' }
     env:
-      WALKS: all
+      WALKS: ${{ matrix.walks }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:

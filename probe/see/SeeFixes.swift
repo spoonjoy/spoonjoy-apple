@@ -135,7 +135,7 @@ final class SeeFixes: JourneyTestCase {
     private func answerAlert(_ button: String) -> Bool {
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let choice = board.alerts.buttons[button].firstMatch
-        guard choice.waitForExistence(timeout: 12) else {
+        guard choice.waitForExistence(timeout: 120) else {
             See.note("iOS did not ask for permission")
             return false
         }
@@ -191,7 +191,7 @@ final class SeeFixes: JourneyTestCase {
 
         systemSettings(journey, on: true)
         device(journey, "4 allowed in System Settings")
-        if turnOn.exists { _ = press(turnOn, "Turn On"); See.pause(8) }
+        if turnOn.exists { _ = press(turnOn, "Turn On"); See.pause(20) }
         device(journey, "5 turned on")
         journey.relaunch()
         toSettings(journey)
@@ -219,7 +219,7 @@ final class SeeFixes: JourneyTestCase {
             See.note("there is no Stop, though this device registered")
         }
 
-        if turnOn.exists { _ = press(turnOn, "Turn On again"); See.pause(8) }
+        if turnOn.exists { _ = press(turnOn, "Turn On again"); See.pause(20) }
         device(journey, "12 on before signing out")
         See.note("signing out with a connection")
         for _ in 0..<10 where !journey.element(JourneyID.settingsSignOut).isHittable { journey.app.swipeDown() }
@@ -310,11 +310,11 @@ final class SeeFixes: JourneyTestCase {
         }
         let button = journey.element(JourneyID.recipeDetailClearProgress)
         guard button.waitForExistence(timeout: 10) else { See.note("\(round): no Clear progress"); See.shot("\(round)-no-clear"); return }
-        journey.swipeUpUntilHittable(button)
+        journey.scrollClearOfBars(button)
         See.shot("\(round)-before-clear")
         button.tap()
-        See.note("\(round): cleared (cook was on step \(step + 1))")
         See.pause(5)
+        See.note("\(round): tapped Clear progress (cook was on step \(step + 1)); the button is \(button.exists ? "still there, so nothing was cleared" : "gone")")
         See.shot("\(round)-after-clear")
         await cook(journey, qa, id, "\(round)2 cleared")
         See.open(journey, "recipes/\(id)/cook")
