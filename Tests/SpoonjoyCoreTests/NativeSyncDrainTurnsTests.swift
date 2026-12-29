@@ -154,18 +154,19 @@ struct NativeSyncDrainTurnsTests {
         let engine = NativeSyncEngine(store: store, transport: transport, clock: { now })
         let answers = PassLog()
 
-        // Siri's deadline passes once the server has the refresh and isn't answering.
+        // Siri's deadline passes at once, but reaches its sync only when the server has the refresh and isn't answering.
         let siri = Task { [now, scope] in
-            let outcome = await NativeIntentWriteSync.drain(
-                clientMutationIDs: ["cm_siri_milk"],
-                sleep: { _ in _ = await Self.eventually { await server.refreshCount == 1 } }
-            ) {
-                let session = try await coordinator.validSession(at: now)
-                return try await engine.bootstrapAndDrain(
-                    configuration: APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: session.accessToken),
-                    trigger: .foreground,
-                    scope: scope
-                )
+            let outcome = await NativeIntentWriteSync.drain(clientMutationIDs: ["cm_siri_milk"], timeout: .milliseconds(1)) {
+                let pass = Task {
+                    let session = try await coordinator.validSession(at: now)
+                    return try await engine.bootstrapAndDrain(
+                        configuration: APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: session.accessToken),
+                        trigger: .foreground,
+                        scope: scope
+                    )
+                }
+                #expect(await Task { await Self.eventually { await server.refreshCount == 1 } }.value)
+                return try await withTaskCancellationHandler { try await pass.value } onCancel: { pass.cancel() }
             }
             await answers.record("Siri answered")
             return outcome
