@@ -76,6 +76,18 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal :none, decide(jobs: [dead("Reins journeys"), job("Contracts", "failure", runner: "GitHub Actions 1")]).first
   end
 
+  # Ari's Mac went away on 2026-12-28 and GitHub still gave it #792's Swift tests (run 52398103000): the job names the
+  # Mac but has no steps at all. Its App bundle, waiting for the same Mac, was stopped as a leftover.
+  def test_a_job_that_ran_out_of_time_without_a_step_lost_its_machine
+    swift = job("Swift tests", "cancelled", runner: "spoonjoy-local-mac-m1pro", messages: ["The job has exceeded the maximum execution time of 45m0s"])
+            .merge("steps" => [])
+    waiting = job("App bundle", "cancelled", runner: "", messages: ["The run was canceled by @github-actions[bot]."])
+    action, reason = decide(event: "merge_group", jobs: [swift, waiting, job("Contracts", "success", runner: "GitHub Actions 1")])
+    assert_equal :requeue, action
+    assert_includes reason, "Swift tests"
+    assert_equal :none, decide(event: "merge_group", jobs: [swift.merge("messages" => ["The run was canceled by @arimendelow."]), waiting]).first
+  end
+
   # #711 on 2026-12-27: GitHub never placed its App bundle and the queue dropped it while Swift tests still ran. Stopping
   # that leftover (orphan-runs.yml) must not cost it its way back.
   def test_a_queue_run_stopped_as_a_leftover_is_judged_by_what_had_already_failed
