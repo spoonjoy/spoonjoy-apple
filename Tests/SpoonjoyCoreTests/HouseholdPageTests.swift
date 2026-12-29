@@ -48,7 +48,7 @@ struct HouseholdPageTests {
         #expect(page(Households(all: [], version: "2"), .answered) == .gone)
 
         form.question = .leave
-        _ = form.begin(.removeMember(householdID: "home", userID: "chef_ari"))
+        _ = form.begin(.removeMember(householdID: "home", userID: "chef_ari"), by: "chef_ari")
         #expect(page(Households(all: [], version: "2"), .answered) == .leaving)
     }
 
@@ -187,7 +187,7 @@ struct HouseholdPageTests {
         #expect(!form.isStarting && form.startName.isEmpty && form.openPerson == "chef_jules")
         form.question = .removeMember(userID: "chef_jules")
         let remove = HouseholdChange.removeMember(householdID: "home", userID: "chef_jules")
-        _ = form.begin(remove)
+        _ = form.begin(remove, by: "chef_ari")
         #expect(form.question == nil && !form.isLeaving)
         form.finish(remove)
         #expect(form.openPerson == nil)
@@ -209,13 +209,41 @@ struct HouseholdPageTests {
         #expect(form.link == nil)
     }
 
+    @Test("an invite made while the page asks about leaving shows its link, and leaves nothing")
+    func inviteWhileAskedAboutLeaving() throws {
+        let home = try Self.home()
+        let households = Households(all: [home], version: "1")
+        let url = try #require(URL(string: "https://spoonjoy.app/join/x"))
+        var form = HouseholdForm()
+        form.question = .leave
+        _ = form.begin(.invite(householdID: "home", role: .member), by: "chef_ari")
+        form.finishInvite(as: .member, to: home, link: url)
+        #expect(!form.isLeaving)
+        #expect(form.link?.url == url)
+        #expect(HouseholdPage(id: "home", households: households, reading: .answered, form: form) == .open(home))
+    }
+
+    @Test("a list added while the page asks about leaving keeps the page open")
+    func addListWhileAskedAboutLeaving() throws {
+        let home = try Self.home()
+        let households = Households(all: [home], version: "1")
+        var form = HouseholdForm()
+        form.listName = "Costco"
+        form.question = .leave
+        let add = try #require(form.addList(to: home))
+        _ = form.begin(add, by: "chef_ari")
+        form.finish(add)
+        #expect(!form.isLeaving)
+        #expect(HouseholdPage(id: "home", households: households, reading: .answered, form: form) == .open(home))
+    }
+
     @Test("leaving that didn't go through puts the page back and says so")
     func leavingFails() throws {
         let home = try Self.home(role: "member", people: [("jules", "owner")])
         let leave = HouseholdChange.removeMember(householdID: "home", userID: "chef_ari")
         var form = HouseholdForm()
         form.question = .leave
-        _ = form.begin(leave)
+        _ = form.begin(leave, by: "chef_ari")
         #expect(form.isLeaving)
         form.fail(leave, Self.error(nil, kind: .offline), in: home)
         #expect(!form.isLeaving)
