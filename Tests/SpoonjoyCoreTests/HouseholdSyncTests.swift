@@ -629,6 +629,7 @@ struct HouseholdSyncTests {
         let households = try #require(try await device.shown())
         #expect(households.applying(HouseholdItemChange(householdID: "elsewhere", listID: "list", itemID: "item", action: .remove)) == households)
         #expect(households.applying(HouseholdItemChange(householdID: "home", listID: "list_home", itemID: "item_none", action: .check(true))) == households)
+        #expect(households.applying(NativeQueuedMutation.recipeDelete(recipeID: "soup", clientMutationID: "cm_delete", createdAt: "2026-12-28T00:00:00.000Z")) == households)
         let whole = String(decoding: try JSONEncoder().encode(Self.check("cm_check", "item_eggs")), as: UTF8.self)
         let stored = Data(whole.replacingOccurrences(of: "\"householdItemId\"", with: "\"lost\"").utf8)
         let mutation = try JSONDecoder().decode(NativeQueuedMutation.self, from: stored)
