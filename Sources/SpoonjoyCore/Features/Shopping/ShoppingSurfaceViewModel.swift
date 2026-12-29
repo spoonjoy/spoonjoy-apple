@@ -392,6 +392,8 @@ public final class ShoppingMutationCoordinator {
     private var finishing: (entry: Entry, outcome: Outcome)?
     private var pendingPersistenceBatch: [Unsent] = []
     private var pendingPersistenceIdentity: ShoppingSurfaceMutationIdentity?
+    /// The newest change made by the time the last save finished. Up to it, changes follow that save into the queue.
+    private var savedThroughGeneration: UInt64 = 0
     private var isSaving = false
     private var saveWaiters: [CheckedContinuation<Void, Never>] = []
     private var pendingRecoveries: [PendingRecovery] = []
@@ -616,6 +618,10 @@ public final class ShoppingMutationCoordinator {
                 await withCheckedContinuation { recoveryWaiters.append($0) }
                 continue
             }
+            if goesToTheQueue(entries[0]) {
+                await persist(Array(entries.prefix(while: canBeSaved)))
+                continue
+            }
             await performFirstEntry()
         }
         guard drainEpoch == scopeEpoch else { return }
@@ -626,13 +632,16 @@ public final class ShoppingMutationCoordinator {
         isDraining = false
     }
 
+    /// Whether `entry` is saved to go out with the next sync. Sent right away, it would overtake the changes made before
+    /// it that are in the queue, or that couldn't be saved.
+    private func goesToTheQueue(_ entry: Entry) -> Bool {
+        let followsASave = !pendingPersistenceBatch.isEmpty || entry.generation <= savedThroughGeneration
+        return (entry.plan.queuedMutation != nil || followsASave) && canBeSaved(entry)
+    }
+
     private func performFirstEntry() async {
         let entry = entries[0]
         let plan = entry.plan
-        if plan.queuedMutation != nil {
-            await persistQueuedPrefix()
-            return
-        }
 
         guard let remoteRequest = plan.remoteRequestBuilder else {
             entries.removeFirst()
@@ -726,6 +735,7 @@ public final class ShoppingMutationCoordinator {
             try await persistAlreadyAppliedBatch(unsaved.map(\.change))
             guard epoch == scopeEpoch else { throw CancellationError() }
             pendingPersistenceBatch = []
+            savedThroughGeneration = nextGeneration
             // Asked for once a save, so a sync that finds no connection starts no other.
             requestSync?()
         } catch {
@@ -801,10 +811,6 @@ public final class ShoppingMutationCoordinator {
 
     private static func isWithoutSession(_ error: any Error) -> Bool {
         error is TokenRefreshError || (error as? APITransportError)?.retryDecision == .refreshAuthentication
-    }
-
-    private func persistQueuedPrefix() async {
-        await persist(Array(entries.prefix { $0.plan.queuedMutation != nil && !depends($0.plan, on: recoveriesNotSaved) }))
     }
 
     private func persistOfflineRemainder(error: Error) async {
