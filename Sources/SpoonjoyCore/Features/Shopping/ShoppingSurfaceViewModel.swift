@@ -646,9 +646,10 @@ public final class ShoppingMutationCoordinator {
     }
 
     /// Whether `entry` is saved to go out with the next sync. Sent right away, it would overtake the changes made before
-    /// it that are in the queue, or that couldn't be saved.
+    /// it that are in the queue, that couldn't be saved, or that got no answer and have to be sent again.
     private func goesToTheQueue(_ entry: Entry) -> Bool {
         let followsASave = hasUnsavedChanges || entry.generation <= savedThroughGeneration
+            || pendingRecoveries.contains { $0.requiresReplay && $0.plan.savedForLater != nil }
         return (entry.plan.queuedMutation != nil || followsASave) && canBeSaved(entry)
     }
 
@@ -970,8 +971,7 @@ public final class ShoppingMutationCoordinator {
         guard isCurrent(entry) else { return }
         if let reconciled { settleConfirmedRecoveries(confirmed, in: reconciled) }
         let isOnTheServer = reconciled.map { mutationIsReflected(entry.plan, in: $0) } ?? false
-        if !isOnTheServer, case .addItem = entry.plan.action, entry.plan.savedForLater != nil {
-            // Siri says this add will sync, so it can't wait only in memory: it is saved now, as if time had run out.
+        if !isOnTheServer, isSavedOnceItsAnswerIsLost(entry.plan) {
             baselineShoppingList = reconciled ?? baselineShoppingList
             entries[0].isOutOfTime = true
             return
@@ -1003,6 +1003,16 @@ public final class ShoppingMutationCoordinator {
         )
         reprojectVisibleState()
         entry.answer.give(.success(.recovering))
+    }
+
+    /// Whether a change whose answer was lost is saved now, as if time had run out, instead of waiting for Retry. Siri says
+    /// an add will sync, so it can't wait only in memory. A clear sent again on Retry would take what was added after it,
+    /// and Siri can add to the queue without this journal knowing.
+    private func isSavedOnceItsAnswerIsLost(_ plan: ShoppingSurfaceMutationPlan) -> Bool {
+        switch plan.action {
+        case .addItem, .clearCompleted, .clearAll: plan.savedForLater != nil
+        default: false
+        }
     }
 
     private func settleRecovery(_ plan: ShoppingSurfaceMutationPlan, with reconciled: ShoppingListState) -> Bool {
