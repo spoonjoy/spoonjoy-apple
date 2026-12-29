@@ -104,7 +104,7 @@ final class FeelUITests: XCTestCase {
                                        findings: [.couldNotCheck("\(screen.name): its way in was not on screen, so it was not checked")]))
                 continue
             }
-            door.tap()
+            Self.tap(door, in: app)
             Thread.sleep(forTimeInterval: 1.5)
             Self.keepScreenshot(app, named: screen.name)
             let anchors = screen.anchors.isEmpty ? Self.newTexts(app, before: before) : screen.anchors
@@ -122,7 +122,7 @@ final class FeelUITests: XCTestCase {
                 continue
             }
             let recorded = feel.recordedFilm(anchors) {
-                again.tap()
+                Self.tap(again, in: app)
                 RunLoop.current.run(until: Date().addingTimeInterval(2.5))
             }
             let slug = screen.name.lowercased().replacingOccurrences(of: " ", with: "-")
@@ -192,7 +192,7 @@ final class FeelUITests: XCTestCase {
                     XCTFail("\(screen.name): its way in was not on screen, so it was not checked")
                     continue
                 }
-                door.tap()
+                Self.tap(door, in: app)
             }
             Thread.sleep(forTimeInterval: 2.5)
             Self.keepScreenshot(app, named: screen.name)
@@ -263,11 +263,26 @@ final class FeelUITests: XCTestCase {
     /// a More menu, which this opens.
     static func inBar(_ key: String, _ labels: String...) -> (XCUIApplication) -> XCUIElement? {
         { app in
+            isInMoreMenu = false
             let button = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", key, labels)).firstMatch
             let more = app.buttons["BottomOverflowBarButtonItem"].firstMatch
-            if !button.waitForExistence(timeout: 5), more.exists { more.tap() }
+            if !button.waitForExistence(timeout: 5), more.exists {
+                OuroFeel(app).tap(more)
+                isInMoreMenu = true
+            }
             return button
         }
+    }
+
+    /// The button ``inBar(_:_:)`` found last is in the More menu it opened.
+    private static var isInMoreMenu = false
+
+    /// Taps a screen's way in. From the More menu it goes through Ouro Feel, because XCTest's own tap waits a whole minute
+    /// there for animations that never end (ourostack/ouro-ui-apple#640). Anywhere else that wait is wanted: it lets the
+    /// page land on a busy Mac.
+    static func tap(_ door: XCUIElement, in app: XCUIApplication) {
+        if isInMoreMenu { OuroFeel(app).tap(door) } else { door.tap() }
+        isInMoreMenu = false
     }
 
     static func tab(_ title: String) -> (XCUIApplication) -> XCUIElement? { { ShellNavigationDriver(app: $0).tab(title) } }
@@ -275,7 +290,7 @@ final class FeelUITests: XCTestCase {
     static func tapTab(_ title: String) -> (XCUIApplication) -> Void { { open(tab(title), in: $0) } }
 
     static func open(_ door: (XCUIApplication) -> XCUIElement?, in app: XCUIApplication) {
-        if let button = door(app), button.waitForExistence(timeout: 30) { button.tap() }
+        if let button = door(app), button.waitForExistence(timeout: 30) { tap(button, in: app) }
         Thread.sleep(forTimeInterval: 1)
     }
 
