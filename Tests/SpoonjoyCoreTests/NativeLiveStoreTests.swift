@@ -6545,7 +6545,7 @@ struct NativeLiveStoreTests {
                 directory: directory,
                 vault: vault,
                 syncStore: syncStore,
-                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
+                transport: OneSyncThenOfflineTransport(bootstrap: .syncData(syncData))
             )
 
             await liveStore.bootstrap()
@@ -6564,17 +6564,12 @@ struct NativeLiveStoreTests {
             ))
 
             #expect(try await liveStore.performShoppingMutation(plan) == .queuedForSync)
-            let persisted = try await syncStore.loadQueue()
-            #expect(persisted.mutations.map(\.clientMutationID) == ["cm_live_offline_add"])
-            guard case .queuedWork(let queuedContent) = liveStore.bootstrapState else {
-                Issue.record("Expected queued work after persisting the offline plan.")
-                return
-            }
+            // The sync this asks for finds no connection, so the add stays saved and on screen.
+            await liveStore.waitForSync()
+            #expect(try await syncStore.loadQueue().mutations.map(\.clientMutationID) == ["cm_live_offline_add"])
+            let queuedContent = liveStore.bootstrapState.contentState
+            #expect(queuedContent.queuedMutations.map(\.clientMutationID) == ["cm_live_offline_add"])
             #expect(queuedContent.shoppingList?.activeItems.contains { $0.name == "mint" } == true)
-            #expect(queuedContent.offlineIndicatorState.display == .queuedWork(
-                count: 1,
-                oldestClientMutationID: "cm_live_offline_add"
-            ))
         }
     }
 

@@ -535,6 +535,36 @@ struct ShoppingMutationCoordinatorTests {
     }
 
     @MainActor
+    @Test("a sync is asked for each time waiting changes are saved, so the ones made during a sync are sent too")
+    func everySaveAsksForASync() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        var visible = baseline
+        var saves = 0
+        var syncRequests: [Int] = []
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { _ in
+                saves += 1
+                if saves == 2 { throw ShoppingMutationCoordinatorTestError.persistenceFailed }
+            },
+            executeRemote: { _ in },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 },
+            requestSync: { syncRequests.append(saves) }
+        )
+        func queue(_ name: String) async throws -> ShoppingSurfaceMutationOutcome {
+            try await coordinator.submit(viewModel(visible, connectivity: .offline).plan(.addItem(
+                name: name, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_\(name)"
+            )))
+        }
+        #expect(try await queue("mint") == .queuedForSync)
+        #expect(syncRequests == [1])
+        await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await queue("sage") }
+        #expect(syncRequests == [1])
+        #expect(try await coordinator.retryCurrentRecovery() == .queuedForSync)
+        #expect(syncRequests == [1, 3])
+    }
+
+    @MainActor
     @Test("scope reset cancels in-flight work before another environment can emit")
     func scopeResetCancelsInFlightJournal() async throws {
         let baseline = try ShoppingListState.decodeFromBundle()
