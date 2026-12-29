@@ -583,7 +583,7 @@ struct PlatformNavigationView: View {
     private func splitDetailNavigationStack(spotlightPayload: SpotlightIndexPayload) -> some View {
         shellLifecycle(
             NavigationStack(path: splitDetailPath) {
-                splitDetailPage(for: splitDetail.root)
+                splitDetailPage(for: splitDetail.root, isHidden: splitDetail.hidesRoot)
                     // Must stay inside this NavigationStack's closure (see swappingRouteNavigationStack).
                     .navigationDestination(for: AppRoute.self) { route in
                         splitDetailPage(for: route)
@@ -601,10 +601,16 @@ struct PlatformNavigationView: View {
         }
     }
 
-    private func splitDetailPage(for route: AppRoute) -> some View {
+    private func splitDetailPage(for route: AppRoute, isHidden: Bool = false) -> some View {
         VStack(spacing: 0) {
-            destinationContent(for: route)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                if isHidden {
+                    Color.clear
+                } else {
+                    destinationContent(for: route)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if shouldShowShellOfflineStatus && route == navigation.route {
                 shellOfflineStatusBar
             }
@@ -1618,7 +1624,12 @@ struct PlatformNavigationView: View {
                 isOnScreen: navigation.route == route,
                 actions: householdActions,
                 openList: { list in
+                    let highlighted = sharedShoppingPage.list?.id
                     chosenSharedList = list
+                    if !usesCompactMobileShell {
+                        // Before the route changes, so the column finds the list already on top of this page.
+                        splitDetail.pushSharedList(highlighted: highlighted)
+                    }
                     openRoute(.shoppingList)
                 },
                 close: {
@@ -1880,7 +1891,7 @@ struct PlatformNavigationView: View {
                     route: splitDetail.sidebarRoute,
                     sidebarSection: splitDetail.sidebarRoute.section ?? navigation.sidebarSelection,
                     cookbookEntries: sidebarCookbookEntries,
-                    sharedList: sharedShoppingPage.list?.id
+                    sharedList: splitDetail.sidebarList(shown: sharedShoppingPage.list?.id)
                 )
             },
             set: { destination in
@@ -1930,6 +1941,8 @@ struct PlatformNavigationView: View {
         case .cookbooks:
             navigation.navigate(to: .cookbooks)
         case .shoppingList:
+            // A household's list may be the page on top, and then the route doesn't change.
+            splitDetail.showRoot(.shoppingList)
             navigation.navigate(to: .shoppingList)
         case .chefs:
             navigation.navigate(to: .chefs)
