@@ -59,8 +59,8 @@ public struct RecipeOrganizeForm: Equatable, Sendable {
                 }
                 continue
             }
-            if !(choices[kind] ?? []).contains(where: { $0.key == organizer.key }) {
-                choices[kind, default: []].insert(organizer, at: 0)
+            if choices[kind]?.contains(where: { $0.key == organizer.key }) == false {
+                choices[kind]?.insert(organizer, at: 0)
             }
             chosen.insert(organizer.key)
         }
@@ -69,14 +69,14 @@ public struct RecipeOrganizeForm: Equatable, Sendable {
 
     /// Why what is typed for `kind` can't be added, or nil.
     public func problem(_ kind: OrganizerKind) -> String? {
-        let isTooLong = (typed[kind] ?? "").split(separator: ",").contains { part in
+        let isTooLong = typed[kind]?.split(separator: ",").contains { part in
             !part.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && OrganizerName.normalized(String(part)) == nil
         }
-        if isTooLong {
+        if isTooLong == true {
             return "Use \(OrganizerName.maximumLength) characters or fewer."
         }
-        let count = (choices[kind] ?? []).filter(isChosen).count
-        return count > Self.maximumPerKind ? "A recipe can have \(Self.maximumPerKind) \(kind.pluralTitle.lowercased()) at most." : nil
+        let isOverfull = choices[kind].map { $0.filter(isChosen).count > Self.maximumPerKind } == true
+        return isOverfull ? "A recipe can have \(Self.maximumPerKind) \(kind.pluralTitle.lowercased()) at most." : nil
     }
 
     /// The most of one kind the server takes on a recipe.
@@ -92,7 +92,7 @@ public struct RecipeOrganizeForm: Equatable, Sendable {
             return nil
         }
         let before = Set(original.map(\.key))
-        let picked = OrganizerKind.allCases.flatMap { form.choices[$0] ?? [] }.filter(form.isChosen)
+        let picked = OrganizerKind.allCases.compactMap { form.choices[$0] }.joined().filter(form.isChosen)
         return RecipeOrganizerChange(
             added: picked.filter { !before.contains($0.key) },
             removed: original.filter { !form.isChosen($0) }

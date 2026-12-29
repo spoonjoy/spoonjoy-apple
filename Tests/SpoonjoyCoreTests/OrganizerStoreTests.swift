@@ -19,6 +19,8 @@ struct OrganizerStoreTests {
         let transport = try OrganizerSyncTransport(recipes: [Self.soup, Self.curry], answers: [.changed(KitchenOrganizersTests.kitchen)])
         let store = try await Self.store(directory, transport)
         #expect(store.bootstrapState.contentState.myRecipesFiltering(OrganizerFilter()) == nil, "nothing to filter before the kitchen is read")
+        let unread = store.bootstrapState.contentState
+        #expect(unread.myRecipesCatalog(filteredBy: OrganizerFilter()) == unread.myRecipesCatalog)
 
         await store.bootstrap()
         await store.waitForSync()
