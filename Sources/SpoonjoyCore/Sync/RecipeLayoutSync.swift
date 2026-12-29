@@ -80,10 +80,12 @@ public enum RecipeLayoutRequests {
         return try APIRequestSupport.privateJSON(method: .patch, pathComponents: path, body: body)
     }
 
-    /// What the server said when it refused a change for good. Nil when sending it again later can work: no connection,
-    /// a busy server, a session to renew, or a server from before the layout was kept on the account.
+    /// What Spoonjoy said when it refused a change for good. Nil when sending it again later can work: no connection, an
+    /// error page from something in between, a busy server, a session to renew, or a server from before the layout was
+    /// kept on the account.
     static func refusal(in error: any Error) -> String? {
-        guard let error = error as? APITransportError, error.retryDecision == .doNotRetry, let answer = error.apiError,
+        guard let error = error as? APITransportError, error.kind == .apiError, error.retryDecision == .doNotRetry,
+              let answer = error.apiError,
               (400..<500).contains(answer.status), ![404, 405, 408].contains(answer.status) else {
             return nil
         }

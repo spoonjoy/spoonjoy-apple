@@ -85,7 +85,7 @@ struct RecipeLayoutStoreTests {
             await kitchen.sync()
             await kitchen.server.holdSaves()
             kitchen.choose(.notes, false)
-            await kitchen.server.waitForHeldSave()
+            try await kitchen.server.waitForHeldSave()
 
             try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
             #expect(kitchen.store.recipeLayout == .standard)
@@ -96,6 +96,18 @@ struct RecipeLayoutStoreTests {
 
             #expect(kitchen.store.recipeLayout == .standard)
             #expect(await kitchen.server.saves.map(\.token) == ["sj_ari"], "nothing was sent as the next cook")
+            #expect(await kitchen.server.layout(of: "bea")["notes"] == true)
+        }
+    }
+
+    @Test("a choice made while another cook's session is already stored isn't sent as them")
+    func anotherSessionIsStored() async throws {
+        try await Self.withKitchen { kitchen in
+            await kitchen.sync()
+            try await kitchen.vault.saveSession(try Self.session("bea"))
+            kitchen.choose(.notes, false)
+            await kitchen.store.requestRecipeLayoutSync()?.value
+            #expect(await kitchen.server.saves.isEmpty)
             #expect(await kitchen.server.layout(of: "bea")["notes"] == true)
         }
     }
@@ -187,13 +199,49 @@ struct RecipeLayoutStoreTests {
         }
     }
 
+    @Test("an error page from something in between is no refusal, and the choice goes out once Spoonjoy answers", arguments: [
+        (403, "<html><body>Blocked by this network</body></html>"),
+        (400, "{\"ok\":fal"),
+    ])
+    func notSpoonjoysAnswer(status: Int, text: String) async throws {
+        try await Self.withKitchen { kitchen in
+            await kitchen.sync()
+            await kitchen.server.answerInstead((status, text))
+            kitchen.choose(.notes, false)
+            await kitchen.store.requestRecipeLayoutSync()?.value
+            #expect(!kitchen.store.recipeLayout.notes)
+            #expect(kitchen.store.recipeLayoutRefusal == nil)
+
+            await kitchen.server.answerInstead(nil)
+            await kitchen.store.requestRecipeLayoutSync()?.value
+            #expect(await kitchen.server.layout(of: "ari")["notes"] == false)
+            #expect(!kitchen.store.recipeLayout.notes)
+        }
+    }
+
+    @Test("a refusal of a choice the cook has since changed again isn't shown against the new one")
+    func refusedAfterChangingAgain() async throws {
+        try await Self.withKitchen { kitchen in
+            await kitchen.sync()
+            await kitchen.server.refuse("notes", status: 403)
+            await kitchen.server.holdSaves()
+            kitchen.choose(.notes, false)
+            try await kitchen.server.waitForHeldSave()
+            kitchen.choose(.notes, true)
+            await kitchen.server.acceptAfterHeldSaves("notes")
+            await kitchen.store.requestRecipeLayoutSync()?.value
+            #expect(kitchen.store.recipeLayoutRefusal == nil)
+            #expect(kitchen.store.recipeLayout.notes)
+        }
+    }
+
     @Test("a choice changed again while the first is on its way ends as the cook last left it, here and on the account")
     func changedWhileSending() async throws {
         try await Self.withKitchen { kitchen in
             await kitchen.sync()
             await kitchen.server.holdSaves()
             kitchen.choose(.notes, false)
-            await kitchen.server.waitForHeldSave()
+            try await kitchen.server.waitForHeldSave()
             kitchen.choose(.largeText, true)
             kitchen.choose(.miseEnPlace, false)
             kitchen.choose(.miseEnPlace, true)
@@ -214,6 +262,8 @@ private actor FakeLayoutServer: URLSessionPerforming {
     private var layouts: [String: [String: Bool]] = [:]
     private var ended = Set<String>()
     private var refusals: [String: Int] = [:]
+    private var page: (status: Int, text: String)?
+    private var acceptsAfterRefusal = Set<String>()
     private var isOnline = true
     private var losesAnswer = false
     private var holdsSaves = false
@@ -234,6 +284,8 @@ private actor FakeLayoutServer: URLSessionPerforming {
     /// Every save of this choice is answered with `status`.
     func refuse(_ choice: String, status: Int) { refusals[choice] = status }
     func accept(_ choice: String) { refusals[choice] = nil }
+    /// Something between the app and Spoonjoy answers every request with this instead. Nil: Spoonjoy answers.
+    func answerInstead(_ page: (status: Int, text: String)?) { self.page = page }
     /// The next save is taken, but its answer never arrives.
     func loseNextAnswer() { losesAnswer = true }
     /// The token is worth nothing any more, as after a sign-out.
@@ -246,15 +298,25 @@ private actor FakeLayoutServer: URLSessionPerforming {
         heldSaves.forEach { $0.resume() }
         heldSaves = []
     }
-    func waitForHeldSave() async {
+    /// The saves already held are refused, and this choice is accepted from then on.
+    func acceptAfterHeldSaves(_ choice: String) {
+        acceptsAfterRefusal.insert(choice)
+        answerSaves()
+    }
+    func waitForHeldSave() async throws {
+        let deadline = ContinuousClock.now + .seconds(60)
         while heldSaves.isEmpty {
-            await Task.yield()
+            try #require(ContinuousClock.now < deadline, "the choice was never sent")
+            try await Task.sleep(for: .milliseconds(5))
         }
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         guard isOnline else {
             throw URLError(.notConnectedToInternet)
+        }
+        if let page {
+            return (Data(page.text.utf8), HTTPURLResponse(url: request.url!, statusCode: page.status, httpVersion: nil, headerFields: ["Content-Type": page.text.hasPrefix("<") ? "text/html" : "application/json"])!)
         }
         let token = String((request.value(forHTTPHeaderField: "Authorization") ?? "").dropFirst("Bearer ".count))
         let sent = request.httpMethod == "PATCH"
@@ -271,6 +333,9 @@ private actor FakeLayoutServer: URLSessionPerforming {
             return Self.respond(["ok": false, "requestId": "req", "error": ["code": "invalid_token", "message": "Sign in again.", "status": 401]], 401, request)
         }
         if let (choice, status) = refusals.first(where: { choices[$0.key] != nil }) {
+            if acceptsAfterRefusal.remove(choice) != nil {
+                refusals[choice] = nil
+            }
             return Self.respond(["ok": false, "requestId": "req", "error": ["code": "refused", "message": "No \(choice).", "status": status]], status, request)
         }
         // A renewed token is the first cook's.
