@@ -41,6 +41,8 @@ enum JourneyID {
 
     /// "Add a recipe" on the Shopping List.
     static let shoppingCreateRecipe = "shopping.createRecipe"
+    /// Need, Basket and All, at the leading edge of the list.
+    static let shoppingSegments = "shopping.segments"
 
     /// The persistent Add a recipe button: the Kitchen and Recipes toolbars and the wide layout's toolbar.
     static let addRecipe = "kitchen.addRecipe"
@@ -61,6 +63,7 @@ enum JourneyID {
 
     /// The Plan page, its buttons, and the sheets that plan and move a meal.
     static let planRoot = "plan.root"
+    static let planWeek = "plan.week"
     static let planMeal = "plan.meal"
     static let planMealMore = "plan.meal.more"
     static let planShop = "plan.shop"
@@ -102,6 +105,11 @@ enum JourneyID {
     static func editorPasteRowName(_ row: Int) -> String { "editor.paste.row.\(row).name" }
     static func editorPasteRowQuantity(_ row: Int) -> String { "editor.paste.row.\(row).quantity" }
     static func editorPasteRowUnit(_ row: Int) -> String { "editor.paste.row.\(row).unit" }
+
+    /// The heading a page draws itself, rather than leaving its title to the bar (`KitchenTableHeader`).
+    static let pageTitle = "page.title"
+    /// The system's own back button.
+    static let systemBackButton = "BackButton"
 
     /// Every recipe row (lead and index) in My Recipes.
     static let recipesRow = "recipes.row"

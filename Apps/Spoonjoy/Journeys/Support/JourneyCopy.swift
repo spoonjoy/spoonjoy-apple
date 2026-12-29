@@ -22,6 +22,10 @@ enum JourneyCopy {
     /// Under the week's name until the server's copy of it arrives.
     static let planReading = "Getting this week"
     static let shoppingTab = "Shopping"
+    // Page titles.
+    static let myRecipes = "My Recipes"
+    static let cookbooks = "Cookbooks"
+    static let shoppingList = "Shopping List"
     static let searchTab = "Search"
     static let mineScope = "Mine"
     static let everyoneScope = "Everyone"

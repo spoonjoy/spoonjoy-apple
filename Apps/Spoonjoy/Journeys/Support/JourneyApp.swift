@@ -353,6 +353,20 @@ final class JourneyApp {
         scope.tap()
     }
 
+    /// Shows or hides the iPad's sidebar with the system's own button, "Show Sidebar" or "Hide Sidebar".
+    func setSidebar(shown: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let button = { (label: String) in
+            self.app.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+        }
+        let (wanted, other) = shown ? ("Hide Sidebar", "Show Sidebar") : ("Show Sidebar", "Hide Sidebar")
+        if button(wanted).exists {
+            return
+        }
+        XCTAssertTrue(button(other).waitForExistence(timeout: Self.interactionTimeout), "There is no sidebar button. Screen: \(screen)", file: file, line: line)
+        button(other).tap()
+        XCTAssertTrue(button(wanted).waitForExistence(timeout: Self.interactionTimeout), "The sidebar button did nothing. Screen: \(screen)", file: file, line: line)
+    }
+
     /// Taps the navigation bar's back button and waits for the page above to go away.
     func goBack(file: StaticString = #filePath, line: UInt = #line) {
         let back = app.navigationBars.buttons.element(boundBy: 0)

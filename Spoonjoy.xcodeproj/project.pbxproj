@@ -108,6 +108,7 @@
 		3DF0DDA71F0A5EC99F2B3ADB22777C1A /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1C18BD4BEAD04E7990748E85FD4294F /* SpoonjoyCore */; };
 		3F2606031EA30F30E0A7FC07F64E4750 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24204825F5815D295CB2FF1ED4110764 /* JourneyQA.swift */; };
 		3F33FD06306558EC793E220AC95CEAE2 /* PlanJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2438A172F11F8A738CD8C01EC88BEB57 /* PlanJourney.swift */; };
+		F1F03A2E5075D06EA91FC6D390693DDD /* LandscapeTitleJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B5E1BDDDC53C00DB74D13CBD7078903 /* LandscapeTitleJourney.swift */; };
 		40385E1AAA68471758D8BBE55AE66CE6 /* WindowWidthJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A6C5C0DAA704A8642185C7FEBFCB4C /* WindowWidthJourney.swift */; };
 		403FA632E93B2DC619DF26695F6A8741 /* JourneyQuietMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A89498E40287044EDEC31DB27EA6E61E /* JourneyQuietMode.swift */; };
 		4244C1E97B14C76BF331D5A165B1D964 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C18956F66B2A214D7F95B6E714586A /* JourneySelfHostedServer.swift */; };
@@ -630,6 +631,7 @@
 		CF0FACE1217B442BC2001379A9529A83 /* OFL-SourceSerif4.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = "OFL-SourceSerif4.txt"; sourceTree = "<group>"; };
 		D123E349DDF9C16E3B935F119CA44F1F /* VerifyAfterRelaunch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VerifyAfterRelaunch.swift; sourceTree = "<group>"; };
 		D134035EB81502FE77F35C8F26BCC24D /* KitchenIngredientAddToList.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenIngredientAddToList.swift; sourceTree = "<group>"; };
+		6B5E1BDDDC53C00DB74D13CBD7078903 /* LandscapeTitleJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LandscapeTitleJourney.swift; sourceTree = "<group>"; };
 		D1A6C5C0DAA704A8642185C7FEBFCB4C /* WindowWidthJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowWidthJourney.swift; sourceTree = "<group>"; };
 		D226168F2E0BC169F3BFCECA471B63A0 /* IBMPlexSansCondensed-SemiBold.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "IBMPlexSansCondensed-SemiBold.ttf"; sourceTree = "<group>"; };
 		D28EDCBACA103308F17B011DFBF3F825 /* CookbooksView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CookbooksView.swift; sourceTree = "<group>"; };
@@ -937,6 +939,7 @@
 		544F274318DF66CFB43A1FDD602356D4 /* Window */ = {
 			isa = PBXGroup;
 			children = (
+				6B5E1BDDDC53C00DB74D13CBD7078903 /* LandscapeTitleJourney.swift */,
 				D1A6C5C0DAA704A8642185C7FEBFCB4C /* WindowWidthJourney.swift */,
 			);
 			name = Window;
@@ -1934,6 +1937,7 @@
 				A3F05B8E0374B417F5BABB4B11D8765C /* LayoutAuditCollector.swift in Sources */,
 				9CD6B00E5B311A9210745F2DB64EC1E5 /* ParityCapture.swift in Sources */,
 				D44D82302929189E8C3FF5222A5CFE9B /* VerifyAfterRelaunch.swift in Sources */,
+				F1F03A2E5075D06EA91FC6D390693DDD /* LandscapeTitleJourney.swift in Sources */,
 				40385E1AAA68471758D8BBE55AE66CE6 /* WindowWidthJourney.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

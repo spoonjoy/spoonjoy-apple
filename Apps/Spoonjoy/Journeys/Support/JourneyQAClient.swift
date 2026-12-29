@@ -124,6 +124,13 @@ struct JourneyQAClient: Sendable {
         return id
     }
 
+    /// Creates `count` one-step recipes, "<title> 1" and on.
+    func createRecipes(_ count: Int, titled title: String) async throws {
+        guard count > 0 else { return }
+        _ = try await createRecipe(title: "\(title) \(count)", steps: Array(JourneyRecipes.pastaSteps.prefix(1)))
+        try await createRecipes(count - 1, titled: title)
+    }
+
     /// Renames a recipe as this account without naming a version, the way another device saving over it would.
     func renameRecipe(_ recipeID: String, to title: String) async throws {
         let builder = try RecipeWriteRequests.updateRecipe(
