@@ -80,9 +80,14 @@ public struct HouseholdForm: Equatable, Sendable {
 
     // MARK: Sending
 
-    /// The id to send `change` with: the same one as last time if it is being tried again.
-    public mutating func begin(_ change: HouseholdChange) -> String {
-        isLeaving = question == .leave
+    /// The id to send `change` with: the same one as last time if it is being tried again. The page counts as being left
+    /// only when `change` takes `accountID`, the cook, out of the household.
+    public mutating func begin(_ change: HouseholdChange, by accountID: String? = nil) -> String {
+        if case .removeMember(_, let userID) = change {
+            isLeaving = userID == accountID
+        } else {
+            isLeaving = false
+        }
         failure = nil
         question = nil
         if let earlier = unfinished.first(where: { $0.change == change }) {
