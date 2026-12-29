@@ -44,7 +44,7 @@ module RerunUnplacedMacJobs
   # Counted from when Ari's Mac last worked on a job of ours, if that is later: until then the others wait their turn,
   # however long a loaded Mac takes. If it dies partway, that job's time limit ends it.
   LOCAL_STUCK_MINUTES = 45
-  # The queue builds one entry at a time, so everything behind a stuck one waits: #747's stood for over two hours on
+  # Nothing merges past a stuck entry, so everything behind it waits: #747's stood for over two hours on
   # 2026-12-27 with Ari's Mac idle. Its pull request goes to the back of the queue, and the next entry starts at once.
   # Counted from the run's start, as queue-wait's one sweep is: #720's App bundle was only queued 7 minutes into its run.
   QUEUE_STUCK_MINUTES = 20

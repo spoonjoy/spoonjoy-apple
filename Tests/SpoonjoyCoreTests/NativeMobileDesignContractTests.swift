@@ -387,7 +387,7 @@ struct NativeMobileDesignContractTests {
                 "TabView(selection: compactTabSelection)",
                 "Tab(\"Kitchen\", systemImage: \"house\", value: CompactTab.kitchen)",
                 "Tab(\"Recipes\", systemImage: \"book\", value: CompactTab.recipes)",
-                "Tab(\"Cookbooks\", systemImage: \"books.vertical\", value: CompactTab.cookbooks)",
+                "Tab(\"Plan\", systemImage: \"calendar\", value: CompactTab.plan)",
                 "Tab(\"Shopping\", systemImage: \"cart\", value: CompactTab.shopping)",
                 "Tab(\"Search\", systemImage: \"magnifyingglass\", value: CompactTab.search, role: .search)",
                 "NavigationStack(path: compactPath(for: tab))",
@@ -482,7 +482,7 @@ struct NativeMobileDesignContractTests {
                 ".lineLimit(1)",
                 ".fixedSize(horizontal: false, vertical: true)",
                 "Rectangle()",
-                ".frame(maxWidth: .infinity, maxHeight: 1)"
+                ".frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)"
             ],
             forbids: [
                 ".layoutPriority(-1)"
@@ -1614,7 +1614,7 @@ struct NativeMobileDesignContractTests {
                 "private var compactTabSelection: Binding<CompactTab>",
                 "compactTabStack(for: .kitchen)",
                 "compactTabStack(for: .recipes)",
-                "compactTabStack(for: .cookbooks)",
+                "compactTabStack(for: .plan)",
                 "compactTabStack(for: .shopping)",
                 "compactTabStack(for: .search)",
                 "Text(\"Mine\").tag(AppRoute.recipes)",

@@ -66,7 +66,7 @@ struct UnitsJourneyTests {
 
             // Cook mode opens in metric, with Units beside Scale in More.
             try await app.journey.do("startCooking", until: { $0.focus == "cook" })
-            #expect(app.screen.state["more"] == ["Scale", "Units", "Add to list"])
+            #expect(app.screen.state["more"] == ["Scale", "Units", "Layout", "Add to list"])
             #expect(cookAmount(app.screen, Self.milk) == "235 ml", "cook mode keeps the recipe page's units")
 
             // Imperial, then metric again, from cook mode's More menu.

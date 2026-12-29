@@ -7,9 +7,9 @@ struct CompactTabNavigationTests {
     private let pasta = AppRoute.recipeDetail(id: "pasta", presentation: .detail)
     private let pastaCook = AppRoute.recipeDetail(id: "pasta", presentation: .cook)
 
-    @Test("tabs are Kitchen, Recipes, Cookbooks, Shopping and the search tab, in that order")
+    @Test("tabs are Kitchen, Recipes, Plan, Shopping and the search tab, in that order")
     func tabOrder() {
-        #expect(CompactTab.allCases == [.kitchen, .recipes, .cookbooks, .shopping, .search])
+        #expect(CompactTab.allCases == [.kitchen, .recipes, .plan, .shopping, .search])
     }
 
     // On a closed Duo held sideways, UIKit stacks the page's bar buttons and the dock in one 466 pt side column. A
@@ -30,7 +30,8 @@ struct CompactTabNavigationTests {
         #expect(CompactTabNavigation.placement(for: .recipes) == .root(.recipes))
         #expect(CompactTabNavigation.placement(for: .savedRecipes) == .root(.recipes))
         #expect(CompactTabNavigation.placement(for: .everyoneRecipes) == .root(.recipes))
-        #expect(CompactTabNavigation.placement(for: .cookbooks) == .root(.cookbooks))
+        #expect(CompactTabNavigation.placement(for: .cookbooks) == .root(.recipes))
+        #expect(CompactTabNavigation.placement(for: .plan(week: nil)) == .root(.plan))
         #expect(CompactTabNavigation.placement(for: .shoppingList) == .root(.shopping))
         #expect(CompactTabNavigation.placement(for: .search(query: "basil", scope: .recipes)) == .root(.search))
         #expect(CompactTabNavigation.placement(for: pastaCook) == .fullScreen)
@@ -63,7 +64,7 @@ struct CompactTabNavigationTests {
         }
         #expect(fresh.root(for: .kitchen) == .kitchen)
         #expect(fresh.root(for: .recipes) == .recipes)
-        #expect(fresh.root(for: .cookbooks) == .cookbooks)
+        #expect(fresh.root(for: .plan) == .plan(week: nil))
         #expect(fresh.root(for: .shopping) == .shoppingList)
         #expect(fresh.root(for: .search) == .search(query: "", scope: .all))
 
@@ -78,11 +79,12 @@ struct CompactTabNavigationTests {
         var tabs = CompactTabNavigation()
         tabs.apply(.cookbooks)
         tabs.apply(.cookbookDetail(id: "weeknights"))
-        #expect(tabs.path(for: .cookbooks) == [.cookbookDetail(id: "weeknights")])
+        #expect(tabs.path(for: .recipes) == [.cookbookDetail(id: "weeknights")])
 
         tabs.apply(.cookbooks)
-        #expect(tabs.selectedTab == .cookbooks)
-        #expect(tabs.path(for: .cookbooks).isEmpty)
+        #expect(tabs.selectedTab == .recipes)
+        #expect(tabs.recipesRoot == .cookbooks)
+        #expect(tabs.path(for: .recipes).isEmpty)
         #expect(tabs.route == .cookbooks)
 
         tabs.apply(.savedRecipes)
@@ -219,8 +221,8 @@ struct CompactTabNavigationTests {
         tabs.apply(pasta)
         #expect(tabs == afterSelect)
 
-        #expect(tabs.select(.cookbooks) == .cookbookDetail(id: "weeknights"))
-        #expect(tabs.setPath([], for: .cookbooks) == .cookbooks)
+        #expect(tabs.select(.recipes) == .cookbookDetail(id: "weeknights"))
+        #expect(tabs.setPath([], for: .recipes) == .cookbooks)
         let afterPop = tabs
         tabs.apply(.cookbooks)
         #expect(tabs == afterPop)
@@ -232,5 +234,75 @@ struct CompactTabNavigationTests {
         tabs.apply(pastaCook)
         #expect(tabs.select(.shopping) == .shoppingList)
         #expect(tabs.fullScreenRoute == nil)
+    }
+
+    @Test("Plan keeps the week it shows while other tabs are looked at")
+    func planWeek() {
+        let week = AppRoute.plan(week: MealPlanDay("2026-06-08"))
+        var tabs = CompactTabNavigation()
+        tabs.apply(week)
+        tabs.apply(pasta)
+        #expect(tabs.path(for: .plan) == [pasta], "a planned recipe opens over the week")
+        tabs.select(.shopping)
+        #expect(tabs.select(.plan) == pasta)
+        #expect(tabs.setPath([], for: .plan) == week)
+        tabs.apply(.plan(week: nil))
+        #expect(tabs.root(for: .plan) == .plan(week: nil))
+    }
+
+    @Test("only a page picked on the Recipes tab is remembered: See all and links to Cookbooks show it and pick nothing")
+    func onlyPicksAreRemembered() {
+        var tabs = CompactTabNavigation()
+        tabs.apply(.cookbooks)
+        #expect(tabs.route == .cookbooks)
+        #expect(tabs.pickedRecipesPage == .recipes)
+        tabs.showSidebarCookbook("weeknights")
+        #expect(tabs.pickedRecipesPage == .recipes)
+
+        #expect(tabs.pickRecipesPage(.savedRecipes) == .savedRecipes)
+        #expect(tabs.pickedRecipesPage == .savedRecipes)
+        // Relaunched on the Cookbooks page a link had opened: that page is back, and the pick still stands.
+        let relaunched = CompactTabNavigation(route: .cookbooks, recipesRoot: tabs.pickedRecipesPage)
+        #expect(relaunched.route == .cookbooks)
+        #expect(relaunched.pickedRecipesPage == .savedRecipes)
+    }
+
+    @Test("the Recipes tab opens on the page picked last time, Cookbooks included, and on Mine for anything it can't show")
+    func recipesRootKept() {
+        var relaunched = CompactTabNavigation(recipesRoot: .cookbooks)
+        #expect(relaunched.select(.recipes) == .cookbooks)
+        #expect(CompactTabNavigation(recipesRoot: .savedRecipes).recipesRoot == .savedRecipes)
+        #expect(CompactTabNavigation(recipesRoot: .settings).recipesRoot == .recipes)
+        #expect(CompactTabNavigation(route: .everyoneRecipes, recipesRoot: .cookbooks).recipesRoot == .everyoneRecipes)
+    }
+
+    // Cookbooks was a tab until Plan took its place. Everything that led there still does, with a way back.
+    @Test("a link, Siri, a widget, Spotlight or a page kept from before the update still opens Cookbooks and its books", arguments: [
+        ("https://spoonjoy.app/cookbooks", AppRoute.cookbooks), ("spoonjoy://cookbooks", .cookbooks),
+        ("https://spoonjoy.app/cookbooks/weeknights", .cookbookDetail(id: "weeknights")),
+        ("spoonjoy://cookbooks/weeknights", .cookbookDetail(id: "weeknights"))
+    ])
+    func oldWaysIntoCookbooks(link: String, route: AppRoute) throws {
+        #expect(DeepLinkRouter.spoonjoy.route(for: try #require(URL(string: link))) == route)
+        #expect(AppRoute(stateIdentifier: route.stateIdentifier) == route)
+        #expect(SceneRestoration.remembers(route))
+
+        // Opened as the app starts, and while another page shows.
+        var later = SpoonjoyShell(route: .shoppingList)
+        later.navigate(to: route)
+        for start in [SpoonjoyShell(route: route), later] {
+            var shell = start
+            #expect(shell.compactTabs.visibleRoute == route)
+            if route == .cookbooks {
+                #expect(shell.compactTabs.selectedTab == .recipes)
+                shell.openCookbook("weeknights")
+                shell.goBack()
+                #expect(shell.route == .cookbooks)
+            } else {
+                let tab = shell.compactTabs.selectedTab
+                shell.goBack()
+                #expect(shell.route == shell.compactTabs.root(for: tab))
+            }
+        }
     }
 }

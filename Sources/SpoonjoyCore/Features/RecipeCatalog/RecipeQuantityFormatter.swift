@@ -1,8 +1,8 @@
 import Foundation
 
 /// The one way Spoonjoy writes an amount, everywhere: the recipe page, cook mode and the shopping list. It is a port
-/// of web's `app/lib/quantity.ts` (`formatQuantity`, `formatAmount`), so native and web write "¼ cup", "2 cups" and
-/// "2" for two lemons the same way.
+/// of web's `app/domains/food-knowledge/model/quantity.ts` (`formatQuantity`, `formatAmount`, `judgedAmount`,
+/// `ingredientLine`), so native and web write "¼ cup", "2 cups", "2" for two lemons and "salt, to taste" the same way.
 public enum RecipeQuantityFormatter {
     private static let unicodeFractions: [String: String] = [
         "1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾",
@@ -30,8 +30,12 @@ public enum RecipeQuantityFormatter {
 
     /// An amount as web's `formatAmount` writes it: a rounded, Unicode-fraction quantity followed by its unit, with
     /// the unit in the plural past one. "whole" is how a counted ingredient is stored, not a word a cook writes, so
-    /// it is left out. `roundCountsUp` rounds counted units up to a whole number, for the shopping list.
+    /// it is left out. An amount the cook judges ("to taste") has no number to show. `roundCountsUp` rounds counted units
+    /// up to a whole number, for the shopping list.
     public static func amountText(quantity: Double?, unit: String?, roundCountsUp: Bool = false) -> String {
+        if let unit, judgedWords(unit) != nil {
+            return unit.trimmingCharacters(in: UnitConversion.javaScriptWhitespace)
+        }
         let hasQuantity = quantity.map(\.isFinite) ?? false
         let trimmedUnit = unit?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var value = quantity ?? 0
@@ -84,6 +88,15 @@ public enum RecipeQuantityFormatter {
             return nil
         }
         return ""
+    }
+
+    /// An ingredient as one line of a list: "2 cups flour", "flour" with no amount, and an amount the cook judges after
+    /// the name, once: "salt, to taste". Web's `ingredientLine`.
+    public static func ingredientLine(amount: String, unit: String?, name: String) -> String {
+        if let judged = judgedAmount(unit: unit, name: name) {
+            return judged.isEmpty ? name : "\(name), \(judged)"
+        }
+        return amount.isEmpty ? name : "\(amount) \(name)"
     }
 
     /// The recipe page's and cook mode's amount: `amountText` for a quantity the recipe always has.
