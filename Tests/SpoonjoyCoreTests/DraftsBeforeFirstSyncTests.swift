@@ -340,6 +340,11 @@ struct DraftsBeforeFirstSyncTests {
         /// What happens once the next read of who is signed in has its answer, before the app has used it.
         func afterNextRead(_ action: @escaping @Sendable () async throws -> Void) { afterNextRead = action }
 
+        private var beforeNextClear: (@Sendable () async -> Void)?
+
+        /// What happens the next time the session is about to go, while it is still there.
+        func beforeNextClear(_ action: @escaping @Sendable () async -> Void) { beforeNextClear = action }
+
         func loadSession() async throws -> AuthSession? {
             let session = try await saved.loadSession()
             let action = afterNextRead
@@ -353,6 +358,9 @@ struct DraftsBeforeFirstSyncTests {
         }
         func clearSession() async throws {
             guard forgets else { throw Refusal() }
+            let action = beforeNextClear
+            beforeNextClear = nil
+            await action?()
             try await saved.clearSession()
         }
     }
@@ -371,7 +379,7 @@ struct DraftsBeforeFirstSyncTests {
         /// The sync file as it was each time the app cleared an account's drafts out of Spotlight, which it does while it
         /// forgets the account. Nil when it couldn't be read.
         var syncFilesWhileForgetting: [String?] = []
-        /// What the person does the next time that happens, while they are still on screen.
+        /// What the person does the next time that happens, while they are still on screen but their session is gone.
         var whileForgetting: (@MainActor () async throws -> Void)?
 
         var appStateFile: URL { directory.appendingPathComponent("native-app-state.json") }
@@ -426,6 +434,15 @@ struct DraftsBeforeFirstSyncTests {
         private func actWhileForgetting() async {
             let action = whileForgetting
             whileForgetting = nil
+            await Self.recordingFailure(of: action)
+        }
+
+        /// What the person does the next time the app is about to drop their session, once their saved work is gone.
+        func beforeTheSessionGoes(_ action: @escaping @MainActor () async throws -> Void) async {
+            await vault.beforeNextClear { await Self.recordingFailure(of: action) }
+        }
+
+        private static func recordingFailure(of action: (@MainActor () async throws -> Void)?) async {
             do {
                 try await action?()
             } catch {
@@ -1005,7 +1022,6 @@ struct DraftsBeforeFirstSyncTests {
         var hasActed = false
         phone.whileForgetting = { [weak phone] in
             guard let phone else { return }
-            // An account signed out everywhere still has its older work in the file here, as its removal has only begun.
             let before = try Self.appState(phone)
             try work.record(in: phone.app)
             #expect(try Self.appState(phone) == before)

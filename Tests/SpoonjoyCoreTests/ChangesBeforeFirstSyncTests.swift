@@ -923,27 +923,46 @@ struct ChangesBeforeFirstSyncTests {
         try await Self.expectOnlyLaterChangesAreKept(phone)
     }
 
-    @Test("a change made while the app is removing its maker's account isn't kept", arguments: [true, false], [true, false])
-    func changeMadeWhileTheAccountIsRemoved(isDeleted: Bool, endsMeanwhile: Bool) async throws {
+    /// Where a shopping change is when its maker's account is being removed. The session goes between emptying the account's
+    /// saved work and clearing it from Spotlight.
+    enum LateShoppingChange: CaseIterable, Sendable {
+        case answerLost, stillOut, madeOnceTheSessionIsGone
+
+        var isSent: Bool { self != .madeOnceTheSessionIsGone }
+    }
+
+    @Test("a change made while the app is removing its maker's account isn't kept", arguments: [true, false], LateShoppingChange.allCases)
+    func changeMadeWhileTheAccountIsRemoved(isDeleted: Bool, change: LateShoppingChange) async throws {
         let phone = try Phone()
         defer { phone.erase() }
         try await phone.signIn(as: "chef_ari")
         let plan = try Self.shoppingAdd("milk")
         let tap = SecondChange()
-        phone.whileForgetting = { [weak phone] in
+        let act: @MainActor () async throws -> Void = { [weak phone] in
             guard let phone else { return }
+            let session = try await phone.vault.loadSession()
+            #expect((session != nil) == change.isSent)
             let sentBefore = await phone.server.sentDirectly.count
-            await phone.server.answerNextDirect(with: nil) {
-                if !endsMeanwhile { try await Waiting.wait(for: "the sign-in screen to call off the request") { false } }
+            if change.isSent {
+                await phone.server.answerNextDirect(with: nil) {
+                    if change == .stillOut { try await Waiting.wait(for: "the sign-in screen to call off the request") { false } }
+                }
             }
             tap.task = Task { try await phone.app.performShoppingMutation(plan) }
-            if endsMeanwhile {
-                _ = await tap.task?.result
-            } else {
+            if change == .stillOut {
                 try await Waiting.wait(for: "the shopping change to reach the server") { await phone.server.sentDirectly.count > sentBefore }
+            } else {
+                _ = await tap.task?.result
             }
+            let sent = await Array(phone.server.sentDirectly.dropFirst(sentBefore))
+            #expect(sent == (change.isSent ? ["chef_ari"] : []))
             await #expect(throws: TokenRefreshError.missingSession) { try await phone.app.queueMutations([Self.milk()]) }
             #expect(try !String(contentsOf: phone.syncFile, encoding: .utf8).contains("cm_milk"))
+        }
+        if change.isSent {
+            await phone.beforeTheSessionGoes(act)
+        } else {
+            phone.whileForgetting = act
         }
         try await Self.endAccount(phone, isDeleted: isDeleted)
         await #expect(throws: CancellationError.self) { try await tap.task?.value }
