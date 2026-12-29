@@ -66,7 +66,7 @@ public struct OrganizerFilter: Equatable, Sendable {
         }
         let has = Set(active.filter { $0.choice == .has }.map(\.organizer.id))
         let leavesOut = Set(active.filter { $0.choice == .leavesOut }.map(\.organizer.id))
-        let carried = Dictionary(organizers.recipes.map { ($0.recipeID, Set($0.organizerIDs)) }, uniquingKeysWith: { _, last in last })
+        let carried = organizers.recipes.reduce(into: [String: Set<String>]()) { $0[$1.recipeID] = Set($1.organizerIDs) }
         return rows.filter { row in
             let ids = carried[row.id] ?? []
             return has.isSubset(of: ids) && leavesOut.isDisjoint(with: ids)
