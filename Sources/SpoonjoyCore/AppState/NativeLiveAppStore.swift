@@ -1885,8 +1885,12 @@ public final class NativeLiveAppStore: ObservableObject {
     /// The Print and layout choices on show, for every recipe: the signed-in cook's own, on this device and their account.
     /// Someone signed out has theirs while the app is open.
     @Published public private(set) var recipeLayout = RecipeLayout.standard
+    /// Why the account refused the last layout change, in the server's words, until the cook changes the layout again.
+    @Published public private(set) var recipeLayoutRefusal: String?
     /// Whose choices those are.
     private var recipeLayoutOwner: String?
+    /// What this device keeps of them, saved with their kitchen. When it can't be saved, it still holds while the app is open.
+    private var recipeLayoutRecord = RecipeLayoutRecord()
 
     private let dependencies: NativeLiveAppStoreDependencies
     private var configuration: APIClientConfiguration
@@ -2766,16 +2770,12 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// The cook changed their layout. It shows at once, and is sent to their account when there is a connection.
     public func chooseRecipeLayout(_ layout: RecipeLayout) {
-        guard let owner = recipeLayoutOwner else {
+        recipeLayoutRefusal = nil
+        guard recipeLayoutOwner != nil else {
             recipeLayout = layout
             return
         }
-        let now = dependencies.now()
-        guard updateRecipeLayout(of: owner, { $0.choosing(layout, at: now) }) else {
-            // It couldn't be kept on this device, so it lasts until the next answer from the account.
-            recipeLayout = layout
-            return
-        }
+        keepRecipeLayout(recipeLayoutRecord.choosing(layout, at: dependencies.now()))
         requestRecipeLayoutSync()
     }
 
@@ -2786,35 +2786,29 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
         recipeLayoutOwner = owner
-        recipeLayout = owner.flatMap { _ in
+        recipeLayoutRefusal = nil
+        recipeLayoutRecord = owner.flatMap { _ in
             loadAppSnapshot(
                 authSessionState: currentContentState.authSessionState,
                 savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())
-            )?.recipeLayout?.layout
-        } ?? .standard
+            )?.recipeLayout
+        } ?? RecipeLayoutRecord()
+        recipeLayout = recipeLayoutRecord.layout
     }
 
-    /// Changes what is kept of this account's choices, and shows the result. False if they are no longer here or it
-    /// couldn't be kept.
-    private func updateRecipeLayout(of owner: String, _ change: (RecipeLayoutRecord) -> RecipeLayoutRecord) -> Bool {
-        guard !isStaleSyncPass, owner == recipeLayoutOwner,
-              let appStateStore = dependencies.appStateStoreProvider(),
-              let snapshot = try? scopedAppSnapshot(appStateStore) else {
-            return false
-        }
-        let record = change(snapshot.recipeLayout ?? RecipeLayoutRecord())
-        if record != snapshot.recipeLayout {
-            let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
-            do {
-                try appStateStore.save(snapshot.completingFirstRun(savedAt: savedAt).updatingRecipeLayout(record, savedAt: savedAt))
-            } catch {
-                return false
-            }
-        }
+    /// Shows the signed-in cook's choices and saves them with their kitchen. One that can't be saved now is saved with
+    /// the next change or answer.
+    private func keepRecipeLayout(_ record: RecipeLayoutRecord) {
+        recipeLayoutRecord = record
         if recipeLayout != record.layout {
             recipeLayout = record.layout
         }
-        return true
+        guard let appStateStore = dependencies.appStateStoreProvider(),
+              let snapshot = try? scopedAppSnapshot(appStateStore), snapshot.recipeLayout != record else {
+            return
+        }
+        let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
+        try? appStateStore.save(snapshot.completingFirstRun(savedAt: savedAt).updatingRecipeLayout(record, savedAt: savedAt))
     }
 
     /// Sends the layout changes made here, then takes what the account holds. Runs on its own after each sync and each
@@ -2833,10 +2827,7 @@ public final class NativeLiveAppStore: ObservableObject {
             repeat {
                 versionAtStart = layoutSyncVersion
                 await Self.$syncPassAuthGeneration.withValue(authGeneration) {
-                    try? await syncRecipeLayout(over: makeTransport(NativeAuthSessionAPIRefresher(
-                        authSessionRepository: dependencies.authSessionRepository,
-                        baseURL: dependencies.configuration.baseURL
-                    )))
+                    try? await syncRecipeLayout(over: makeTransport)
                 }
             } while layoutSyncVersion != versionAtStart
             activeLayoutSync = nil
@@ -2845,25 +2836,52 @@ public final class NativeLiveAppStore: ObservableObject {
         return task
     }
 
-    private func syncRecipeLayout(over transport: any SpoonjoyAPITransport) async throws {
-        guard let owner = recipeLayoutOwner, let appStateStore = dependencies.appStateStoreProvider() else {
+    private func syncRecipeLayout(
+        over makeTransport: @Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport
+    ) async throws {
+        guard let owner = recipeLayoutOwner else {
             return
         }
+        // Someone else may sign in while the token or an answer is on its way. A choice goes only to the account of the
+        // cook who made it, so each session is checked, a renewed one too.
         let session = try await dependencies.authSessionRepository.validSession()
+        guard session.accountID == owner else {
+            return
+        }
+        let transport = makeTransport(NativeAuthSessionAPIRefresher(
+            authSessionRepository: dependencies.authSessionRepository,
+            baseURL: dependencies.configuration.baseURL,
+            accountID: owner
+        ))
         let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken)
         var hasAnswer = false
-        // Someone else may have signed in while the token or an answer was on its way.
         while !isStaleSyncPass, owner == recipeLayoutOwner {
-            let sent = try scopedAppSnapshot(appStateStore).recipeLayout?.nextToSend ?? [:]
+            let sent = recipeLayoutRecord.nextToSend
             if sent.isEmpty, hasAnswer {
                 return
             }
             let request = sent.isEmpty ? RecipeLayoutRequests.read() : try RecipeLayoutRequests.save(sent, at: dependencies.now())
-            let answer = try await transport.send(request, configuration: configuration, decode: RecipeLayoutData.self).data.layout
-            guard updateRecipeLayout(of: owner, { $0.answered(answer, to: sent) }) else {
+            let answer: RecipeLayout?
+            var refusal: String?
+            do {
+                answer = try await transport.send(request, configuration: configuration, decode: RecipeLayoutData.self).data.layout
+            } catch {
+                guard !sent.isEmpty, let message = RecipeLayoutRequests.refusal(in: error) else {
+                    throw error
+                }
+                answer = nil
+                refusal = message
+            }
+            guard !isStaleSyncPass, owner == recipeLayoutOwner else {
                 return
             }
-            hasAnswer = true
+            if let answer {
+                keepRecipeLayout(recipeLayoutRecord.answered(answer, to: sent))
+                hasAnswer = true
+            } else {
+                keepRecipeLayout(recipeLayoutRecord.refused(sent))
+                recipeLayoutRefusal = refusal
+            }
         }
     }
 
@@ -5103,10 +5121,13 @@ extension URLSessionNativeSyncTransport {
 public struct NativeAuthSessionAPIRefresher: APIAuthenticationRefresher {
     let authSessionRepository: NativeAuthSessionRepository
     let baseURL: URL
+    /// The one account these requests belong to. If another has signed in meanwhile, a refused request is not sent again.
+    let accountID: String?
 
-    public init(authSessionRepository: NativeAuthSessionRepository, baseURL: URL) {
+    public init(authSessionRepository: NativeAuthSessionRepository, baseURL: URL, accountID: String? = nil) {
         self.authSessionRepository = authSessionRepository
         self.baseURL = baseURL
+        self.accountID = accountID
     }
 
     public func refreshedConfiguration(
@@ -5114,6 +5135,9 @@ public struct NativeAuthSessionAPIRefresher: APIAuthenticationRefresher {
         configuration: APIClientConfiguration
     ) async throws -> APIClientConfiguration {
         let session = try await authSessionRepository.sessionAfterRejecting(accessToken: configuration.bearerToken)
+        guard accountID == nil || session.accountID == accountID else {
+            throw TokenRefreshError.missingSession
+        }
         return APIClientConfiguration(baseURL: baseURL, bearerToken: session.accessToken)
     }
 }

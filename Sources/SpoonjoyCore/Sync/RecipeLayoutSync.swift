@@ -2,7 +2,9 @@ import Foundation
 
 /// The cook's Print and layout choices as this device keeps them: what their account last answered, and the changes made
 /// here that it hasn't taken yet. A change shows at once and is sent when there is a connection. The server keeps the
-/// newest change of each choice, so each goes with how long ago it was made, and sending one twice does no harm.
+/// newest change of each choice, so each goes with how long ago it was made. It takes two made within five seconds of
+/// each other as made together, and keeps the one that arrives last: a change sent again after a lost answer can undo
+/// one made elsewhere in those seconds.
 public struct RecipeLayoutRecord: Codable, Equatable, Sendable {
     public struct Change: Codable, Equatable, Sendable {
         public let on: Bool
@@ -56,6 +58,11 @@ public struct RecipeLayoutRecord: Codable, Equatable, Sendable {
         }
         return record
     }
+
+    /// The account refused `sent` for good, so what it holds stands again, unless the cook changed the choice meanwhile.
+    public func refused(_ sent: [String: Change]) -> RecipeLayoutRecord {
+        answered(account, to: sent)
+    }
 }
 
 /// `/api/v1/me/recipe-layout`: the layout choices on the cook's account, which the website shows too.
@@ -71,6 +78,16 @@ public enum RecipeLayoutRequests {
         var body: [String: Any] = changes.mapValues { $0.on }
         body["changedSecondsAgo"] = max(0, changes.values.map { now.timeIntervalSince($0.madeAt) }.max() ?? 0)
         return try APIRequestSupport.privateJSON(method: .patch, pathComponents: path, body: body)
+    }
+
+    /// What the server said when it refused a change for good. Nil when sending it again later can work: no connection,
+    /// a busy server, a session to renew, or a server from before the layout was kept on the account.
+    static func refusal(in error: any Error) -> String? {
+        guard let error = error as? APITransportError, error.retryDecision == .doNotRetry, let answer = error.apiError,
+              (400..<500).contains(answer.status), ![404, 405, 408].contains(answer.status) else {
+            return nil
+        }
+        return answer.message
     }
 }
 
