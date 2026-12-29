@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "35F91E0D5F8CC2AFAB8F2D2246DC59B7"
+               BlueprintIdentifier = "D0E3B612911D173249E6AF4E44336BAA"
                BuildableName = "Spoonjoy macOS.app"
                BlueprintName = "Spoonjoy macOS"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -30,7 +30,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "35F91E0D5F8CC2AFAB8F2D2246DC59B7"
+            BlueprintIdentifier = "D0E3B612911D173249E6AF4E44336BAA"
             BuildableName = "Spoonjoy macOS.app"
             BlueprintName = "Spoonjoy macOS"
             ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -53,7 +53,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "35F91E0D5F8CC2AFAB8F2D2246DC59B7"
+            BlueprintIdentifier = "D0E3B612911D173249E6AF4E44336BAA"
             BuildableName = "Spoonjoy macOS.app"
             BlueprintName = "Spoonjoy macOS"
             ReferencedContainer = "container:Spoonjoy.xcodeproj">
@@ -70,7 +70,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "35F91E0D5F8CC2AFAB8F2D2246DC59B7"
+            BlueprintIdentifier = "D0E3B612911D173249E6AF4E44336BAA"
             BuildableName = "Spoonjoy macOS.app"
             BlueprintName = "Spoonjoy macOS"
             ReferencedContainer = "container:Spoonjoy.xcodeproj">
