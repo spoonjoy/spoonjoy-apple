@@ -19,7 +19,7 @@ struct ShoppingMutationCoordinatorTests {
             },
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
@@ -104,7 +104,7 @@ struct ShoppingMutationCoordinatorTests {
             },
             recordShoppingList: { visible = $0 },
             recordFeedback: { feedback = $0 },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
@@ -164,7 +164,7 @@ struct ShoppingMutationCoordinatorTests {
                 return baseline
             },
             recordShoppingList: { visible = $0 },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
@@ -271,7 +271,7 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { visible },
             recordShoppingList: { visible = $0 },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
@@ -328,7 +328,7 @@ struct ShoppingMutationCoordinatorTests {
             },
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
@@ -410,7 +410,7 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { visible },
             recordShoppingList: { visible = $0 },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
@@ -463,7 +463,7 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { baseline },
             recordShoppingList: { _ in },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
@@ -900,7 +900,7 @@ struct ShoppingMutationCoordinatorTests {
                 return baseline
             },
             recordShoppingList: { _ in },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let plan = try withoutSavedCopies(baseline).plan(.addItem(name: "mint", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_retry"))
         #expect(try await coordinator.submit(plan) == .recovering)
@@ -977,7 +977,7 @@ struct ShoppingMutationCoordinatorTests {
             },
             fetchShoppingList: { server },
             recordShoppingList: { _ in },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let mint = try withoutSavedCopies(baseline).plan(.addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_settled"))
         #expect(try await coordinator.submit(mint) == .recovering)
@@ -2451,7 +2451,7 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 },
-            sleep: neverRunsOut
+            sleep: ShoppingAddTestDeadline().sleep
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
