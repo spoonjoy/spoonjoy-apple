@@ -6,12 +6,21 @@ import Foundation
 /// A sidebar destination is the column's root. Any other page (a recipe, a cookbook, a chef) is pushed on top of the
 /// page it was opened from, so it comes with the system back button, the edge swipe and, on the Mac, the toolbar back
 /// button. The column used to swap one page for the next, which left every page opened from another with no way back.
+/// Shopping is a root when chosen in the sidebar, and pushed when a household opens one of its lists (`pushSharedList`).
 ///
 /// It follows the same loop as `CompactTabNavigation`: route changes come in through `apply(_:)`; a back tap or swipe
 /// comes in through `setPath(_:)`, whose returned `route` the shell writes back, and that write then changes nothing.
 public struct SplitDetailNavigation: Equatable, Sendable {
     public private(set) var root: AppRoute
-    public private(set) var path: [AppRoute]
+    public private(set) var path: [AppRoute] {
+        didSet {
+            if path.isEmpty {
+                sidebarListUnderneath = nil
+            }
+        }
+    }
+    /// The list the sidebar highlighted when a household's list was pushed: `.some(nil)` when it highlighted none.
+    private var sidebarListUnderneath: SharedShoppingList.ID??
 
     public init(route: AppRoute = .kitchen) {
         root = .kitchen
@@ -90,6 +99,27 @@ public struct SplitDetailNavigation: Equatable, Sendable {
     public mutating func showRoot(_ route: AppRoute) {
         root = route
         path = []
+    }
+
+    /// Pushes Shopping on the household page one of its lists was opened from. `highlighted` is the shared list the
+    /// sidebar shows as selected now.
+    public mutating func pushSharedList(highlighted: SharedShoppingList.ID?) {
+        if route != .shoppingList {
+            path.append(.shoppingList)
+            sidebarListUnderneath = .some(highlighted)
+        }
+    }
+
+    /// The shared list the sidebar shows as selected. While a household's list is pushed it stays the one from before,
+    /// as `sidebarRoute` does and for the same reason.
+    public func sidebarList(shown: SharedShoppingList.ID?) -> SharedShoppingList.ID? {
+        sidebarListUnderneath ?? shown
+    }
+
+    /// Whether Shopping is both the root and pushed over it, for a household opened by a link while Shopping showed.
+    /// The root is then left empty, since two live copies would both add a recipe the cook picks.
+    public var hidesRoot: Bool {
+        path.contains(root)
     }
 
     /// The route the sidebar shows as selected: the column's root, never a page pushed on it. When the sidebar's
