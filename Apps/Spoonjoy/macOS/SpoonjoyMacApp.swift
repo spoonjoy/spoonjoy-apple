@@ -274,7 +274,16 @@ final class SpoonjoyMacMainWindowCoordinator {
         )
         window.title = "Spoonjoy"
         window.minSize = NSSize(width: 900, height: 620)
-        window.contentViewController = NSHostingController(rootView: SpoonjoyMacWindowRoot())
+        let windowID = UUID()
+        window.contentViewController = NSHostingController(
+            rootView: SpoonjoyMacWindowRoot().environment(\.spoonjoyMacWindowID, windowID)
+        )
+        // Closed, it is kept for the Dock icon to bring back, so its page is still there but nobody sees it.
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                SpoonjoyMacWindow.closed(windowID)
+            }
+        }
         window.isReleasedWhenClosed = false
         window.center()
         fallbackWindow = window

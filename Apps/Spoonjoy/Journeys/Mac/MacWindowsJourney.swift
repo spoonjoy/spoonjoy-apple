@@ -36,17 +36,55 @@ final class MacWindowsJourney: JourneyTestCase {
         }
     }
 
+    /// Nobody who signs in next gets a page from before: not on the window that stayed behind on Settings, and not on
+    /// the one New Window opens from it (#840).
+    func testSigningInAgainStartsEveryWindowAfreshJourney() throws {
+        let account = try JourneyAccounts.account(1)
+        let journey = JourneyApp.launchFresh()
+        journey.signIn(as: account.username, password: account.password)
+        journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
+
+        journey.openSecondWindow()
+        journey.openShoppingListInFrontWindow()
+        journey.openSettingsInFrontWindow()
+        journey.signOutInFrontWindow()
+        journey.app.activate()
+
+        journey.showOtherWindow()
+        journey.waitFor(journey.element(JourneyID.passwordSignIn, in: journey.frontWindow), timeout: JourneyApp.interactionTimeout, "The window that was on the kitchen is not in front.")
+        journey.signIn(as: account.username, password: account.password)
+        journey.waitForWindows(1, showing: JourneyID.kitchenRoot, timeout: JourneyApp.networkTimeout, "Signing in again did not open the kitchen, or took the other window off Settings.")
+
+        journey.showOtherWindow()
+        journey.waitFor(journey.element(JourneyID.settingsSignOut, in: journey.frontWindow), timeout: JourneyApp.interactionTimeout, "The window on Settings is not in front.")
+        journey.app.typeKey("n", modifierFlags: [.command, .shift])
+        journey.waitForWindows(3, timeout: JourneyApp.launchTimeout, "New Window opened no third window.")
+        journey.waitForWindows(2, showing: JourneyID.kitchenRoot, timeout: JourneyApp.interactionTimeout, "New Window opened a page from before the sign-out.")
+        journey.attachScreenshot(named: "mac-windows-4-signed-in-again", to: self)
+
+        verifyAfterRelaunch(journey) {
+            journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.launchTimeout, "The app reopened on a page from before the sign-out.")
+        }
+    }
+
     /// New Window opens on the page of the window in front, not on the last page any window turned to (#840).
     func testNewWindowOpensOnThePageOfTheWindowInFrontJourney() throws {
-        try checkNewWindow(launchBringsNoWindow: false)
+        let journey = try openNewWindows(launchBringsNoWindow: false)
+        verifyAfterRelaunch(journey) {
+            journey.waitFor(journey.element(JourneyID.shoppingCreateRecipe), timeout: JourneyApp.launchTimeout, "The app did not reopen on the page of its last window.")
+        }
     }
 
     /// The same when the launch brings up no window and the app opens one itself, which the menus' own focus misses.
     func testNewWindowOpensOnThePageOfAWindowTheAppOpenedItselfJourney() throws {
-        try checkNewWindow(launchBringsNoWindow: true)
+        let journey = try openNewWindows(launchBringsNoWindow: true)
+        verifyAfterRelaunch(journey) {
+            journey.waitFor(journey.element(JourneyID.shoppingCreateRecipe), timeout: JourneyApp.launchTimeout, "The app did not reopen on the page of its last window.")
+        }
     }
 
-    private func checkNewWindow(launchBringsNoWindow: Bool) throws {
+    /// Before each New Window, the window in front shows one page and the last page any window turned to is the other.
+    private func openNewWindows(launchBringsNoWindow: Bool) throws -> JourneyApp {
         let account = try JourneyAccounts.account(1)
         let journey = JourneyApp.launchFresh(bringingNoWindow: launchBringsNoWindow)
         journey.signIn(as: account.username, password: account.password)
@@ -54,21 +92,21 @@ final class MacWindowsJourney: JourneyTestCase {
 
         journey.openSecondWindow()
         journey.openShoppingListInFrontWindow()
-        journey.app.typeKey("`", modifierFlags: .command)
+        journey.showOtherWindow()
+        journey.waitFor(journey.element(JourneyID.kitchenRoot, in: journey.frontWindow), timeout: JourneyApp.interactionTimeout, "The first window is not in front.")
         journey.app.typeKey("n", modifierFlags: [.command, .shift])
         journey.waitForWindows(3, timeout: JourneyApp.launchTimeout, "New Window opened no third window.")
         journey.waitForWindows(2, showing: JourneyID.kitchenRoot, timeout: JourneyApp.interactionTimeout, "The third window did not open on the kitchen of the window in front.")
 
-        // With About Spoonjoy in front, the third window is still the last of Spoonjoy's own to have been there.
-        journey.openShoppingListInFrontWindow()
+        journey.app.typeKey("w", modifierFlags: .command)
+        journey.waitForWindows(2, timeout: JourneyApp.interactionTimeout, "The third window did not close.")
+        journey.showOtherWindow()
+        journey.waitFor(journey.element(JourneyID.shoppingCreateRecipe, in: journey.frontWindow), timeout: JourneyApp.interactionTimeout, "The window on the Shopping List is not in front.")
         journey.openAbout()
         journey.app.typeKey("n", modifierFlags: [.command, .shift])
-        journey.waitForWindows(3, showing: JourneyID.shoppingCreateRecipe, timeout: JourneyApp.launchTimeout, "New Window behind About Spoonjoy did not open on the Shopping List of the window last in front.")
+        journey.waitForWindows(2, showing: JourneyID.shoppingCreateRecipe, timeout: JourneyApp.launchTimeout, "New Window behind About Spoonjoy did not open on the Shopping List of the window last in front.")
         journey.waitForWindows(1, showing: JourneyID.kitchenRoot, timeout: JourneyApp.interactionTimeout, "A window other than the first shows the kitchen.")
         journey.attachScreenshot(named: "mac-windows-3-front-page", to: self)
-
-        verifyAfterRelaunch(journey) {
-            journey.waitFor(journey.element(JourneyID.shoppingCreateRecipe), timeout: JourneyApp.launchTimeout, "The app did not reopen on the page of its last window.")
-        }
+        return journey
     }
 }

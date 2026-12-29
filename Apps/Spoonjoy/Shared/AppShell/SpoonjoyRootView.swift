@@ -33,9 +33,14 @@ struct SpoonjoyRootView: View {
     /// Holds the page this window opened until the system names the window, as for the link that launched the app.
     @State private var pageRecorder = OpenedPageRecorder()
 #if os(macOS)
-    /// This window's own last page worth reopening on, which New Window opens when this window is in front.
-    @State private var lastSavedPage = AppRoute.kitchen
-    @State private var macWindowID = UUID()
+    /// This window's own last page worth reopening on, which New Window opens when this window is in front. Nil until the
+    /// window has opened on its first page.
+    @State private var lastSavedPage: AppRoute?
+    /// Whose pages this window has shown since its last sign-out.
+    @State private var pagesOwner: String?
+    @State private var ownWindowID = UUID()
+    @Environment(\.spoonjoyMacWindowID) private var appKitWindowID
+    private var macWindowID: UUID { appKitWindowID ?? ownWindowID }
     @Environment(\.appearsActive) private var appearsActive
 #endif
 #if os(iOS)
@@ -170,6 +175,9 @@ struct SpoonjoyRootView: View {
             .environment(\.ouroAction, KitchenTableTheme.ouroAction)
             .onChange(of: liveStore.bootstrapState.whoIsHere, initial: true) { _, here in
                 moderation.useAccount(liveStore.bootstrapState.contentState.trustedAccountID)
+#if os(macOS)
+                leavePagesOfAccountSignedOut()
+#endif
                 // Step timers are the signed-in account's, or a guest's: another account on this device neither sees nor
                 // stops them.
                 CookModeSessionCenter.shared.setOwner(here.timerOwner)
@@ -244,13 +252,20 @@ struct SpoonjoyRootView: View {
                 applyURL(url)
             }
 #if os(macOS)
-            .onChange(of: appearsActive, initial: true) { _, active in
+            .onChange(of: appearsActive, initial: true) { wasActive, active in
+                // A window loses its place in front as it closes too, and must not be listed again for it.
+                guard active || !wasActive else {
+                    return
+                }
                 SpoonjoyMacWindow.showed(SpoonjoyMacWindow(
                     id: macWindowID,
                     openSettings: { navigation.navigate(to: .settings) },
                     openNewWindowHere: {
+                        guard let lastSavedPage, !liveStore.bootstrapState.isGuest else {
+                            return
+                        }
                         rememberWindowPage(lastSavedPage)
-                        SpoonjoyMacWindow.pageForNewWindow = liveStore.bootstrapState.isGuest ? nil : lastSavedPage
+                        SpoonjoyMacWindow.pagesForNewWindows.append(lastSavedPage)
                     }
                 ), inFront: active)
             }
@@ -1030,9 +1045,11 @@ struct SpoonjoyRootView: View {
         )
 #else
         // New Window says which page. It can be a recipe that isn't in the saved kitchen, which the app's last page can't.
-        let newWindowPage = SpoonjoyMacWindow.pageForNewWindow
-        SpoonjoyMacWindow.pageForNewWindow = nil
-        let restored = navigation.route == .kitchen ? newWindowPage ?? liveStore.lastOpenedRoute() : nil
+        let pagesForNewWindows = SpoonjoyMacWindow.pagesForNewWindows
+        SpoonjoyMacWindow.pagesForNewWindows = Array(pagesForNewWindows.dropFirst())
+        let restored = navigation.route == .kitchen ? pagesForNewWindows.first ?? liveStore.lastOpenedRoute() : nil
+        let firstPage = restored ?? navigation.route
+        lastSavedPage = SceneRestoration.remembers(firstPage) ? firstPage : lastSavedPage ?? .kitchen
         // Every Mac window shows the same store, which reads the app's last page again on each sync. A window takes it
         // only when its kitchen first shows, so a page opened in another window never moves this one.
         hasAppliedRestoredRoute = true
@@ -1055,6 +1072,27 @@ struct SpoonjoyRootView: View {
         return OpenInNewWindowAction(open: { route in
             openWindow(value: WindowRoute(route))
         })
+    }
+#endif
+
+#if os(macOS)
+    /// Signing out in one window signs out every window, and nobody who signs in next, in any of them, gets a page from
+    /// before. Settings stays, because it is the same page for everyone.
+    private func leavePagesOfAccountSignedOut() {
+        let account = liveStore.bootstrapState.contentState.trustedAccountID
+        guard account != pagesOwner, account != nil || liveStore.bootstrapState.isGuest else {
+            return
+        }
+        defer { pagesOwner = account }
+        guard pagesOwner != nil else {
+            return
+        }
+        SpoonjoyMacWindow.pagesForNewWindows = []
+        lastSavedPage = .kitchen
+        search = SearchState()
+        if navigation.route != .settings {
+            navigation.navigate(to: .kitchen)
+        }
     }
 #endif
 
@@ -1651,6 +1689,11 @@ private enum OAuthURLSessionSupport {
 }
 
 #if os(macOS)
+extension EnvironmentValues {
+    /// Set for a window AppKit opened, which says itself when it closes: SwiftUI need not hear of it.
+    @Entry var spoonjoyMacWindowID: UUID?
+}
+
 /// What the Mac's menus ask of the window in front. The menus' own focus (`focusedSceneValue`) doesn't cover a window
 /// AppKit opened, nor the time another panel, such as About Spoonjoy, is in front of them all.
 @MainActor
@@ -1662,8 +1705,8 @@ struct SpoonjoyMacWindow {
 
     /// The open windows, the one last in front first.
     private static var open: [SpoonjoyMacWindow] = []
-    /// Set by New Window, for the window it opens.
-    static var pageForNewWindow: AppRoute?
+    /// Added by New Window, one for each window that has yet to open on its page.
+    static var pagesForNewWindows: [AppRoute] = []
 
     static var front: SpoonjoyMacWindow? { open.first }
 

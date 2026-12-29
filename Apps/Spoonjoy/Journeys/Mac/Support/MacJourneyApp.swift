@@ -129,6 +129,11 @@ struct JourneyApp {
         waitForWindows(kitchens - 1, showing: JourneyID.kitchenRoot, timeout: Self.interactionTimeout, "Another window left its kitchen, or the front one did not.")
     }
 
+    /// Of two windows, brings the one behind to the front.
+    func showOtherWindow() {
+        app.typeKey("`", modifierFlags: .command)
+    }
+
     /// Puts the About Spoonjoy panel in front of every window.
     func openAbout() {
         click(app.menuBars.menuBarItems[JourneyMacCopy.appMenu], "The Spoonjoy menu")
