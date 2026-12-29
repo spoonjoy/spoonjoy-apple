@@ -1,5 +1,5 @@
 ---
-testflight: "Kitchen has Cook together: start a household, invite people with a link, choose what each can do, add shared lists, rename it or leave. Needs a connection. The invite link opens the website."
+testflight: "Kitchen has Cook together: start a household, invite people by link, set what each can do, add shared lists, or leave. The link opens the website."
 platforms: [ios, mac]
 order: 11
 ---
