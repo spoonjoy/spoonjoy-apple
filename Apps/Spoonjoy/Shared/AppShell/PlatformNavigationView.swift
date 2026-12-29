@@ -106,6 +106,7 @@ struct PlatformNavigationView: View {
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
     private let performShoppingMutationHandler: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     private let refreshSharedLists: @MainActor @Sendable () async throws -> Void
+    private let householdActions: HouseholdActions
     private let shoppingMutationFeedback: ShoppingMutationFeedback?
     private let retryShoppingMutationRecovery: @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome
     private let performSettingsSessionOperation: @MainActor @Sendable (SettingsSessionOperation) async throws -> Void
@@ -161,6 +162,7 @@ struct PlatformNavigationView: View {
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
         performShoppingMutation: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
         refreshSharedLists: @escaping @MainActor @Sendable () async throws -> Void = {},
+        householdActions: HouseholdActions = HouseholdActions(),
         shoppingMutationFeedback: ShoppingMutationFeedback?,
         retryShoppingMutationRecovery: @escaping @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome,
         performSettingsSessionOperation: @escaping @MainActor @Sendable (SettingsSessionOperation) async throws -> Void,
@@ -215,6 +217,7 @@ struct PlatformNavigationView: View {
         self.executeCaptureImportRequest = executeCaptureImportRequest
         self.performShoppingMutationHandler = performShoppingMutation
         self.refreshSharedLists = refreshSharedLists
+        self.householdActions = householdActions
         self.shoppingMutationFeedback = shoppingMutationFeedback
         self.retryShoppingMutationRecovery = retryShoppingMutationRecovery
         self.performSettingsSessionOperation = performSettingsSessionOperation
@@ -1405,7 +1408,7 @@ struct PlatformNavigationView: View {
     private func compactPushedTitle(for route: AppRoute) -> String {
         switch route {
         // These pages open with their own masthead, so the bar stays quiet.
-        case .recipeDetail, .cookbookDetail, .profile, .chefs, .capture, .settings:
+        case .recipeDetail, .cookbookDetail, .profile, .household, .chefs, .capture, .settings:
             ""
         case .recipeEditor(nil):
             "Add a recipe"
@@ -1446,6 +1449,7 @@ struct PlatformNavigationView: View {
              .search:
             true
         case .kitchen,
+             .household,
              .recipes,
              .savedRecipes,
              .everyoneRecipes,
@@ -1697,8 +1701,29 @@ struct PlatformNavigationView: View {
                 createRecipe: createRecipe,
                 importRecipe: { openRoute(.capture) },
                 seeAllRecipes: { openRoute(.recipes) },
-                seeAllCookbooks: { openRoute(.cookbooks) }
+                seeAllCookbooks: { openRoute(.cookbooks) },
+                households: contentState.households,
+                householdActions: householdActions,
+                openHousehold: { openRoute(.household(id: $0)) }
             )
+        case .household(let id):
+            HouseholdView(
+                id: id,
+                households: contentState.households,
+                accountID: contentState.trustedAccountID,
+                isOnScreen: navigation.route == route,
+                actions: householdActions,
+                openList: { list in
+                    chosenSharedList = list
+                    openRoute(.shoppingList)
+                },
+                close: {
+                    if navigation.route == route {
+                        openRoute(.kitchen)
+                    }
+                }
+            )
+            .id(id)
         case .recipes:
             RecipesView(
                 viewModel: myRecipesCatalogViewModel,
@@ -2054,6 +2079,8 @@ struct PlatformNavigationView: View {
             direction == .fellowChefs ? "Fellow Chefs" : "Kitchen Visitors"
         case .plan:
             "Plan"
+        case .household:
+            "Household"
         case .shoppingList:
             shoppingPageTitle
         case .search:
@@ -3063,6 +3090,7 @@ struct PlatformNavigationView: View {
                 )
             )
         case .kitchen,
+             .household,
              .recipes,
              .savedRecipes,
              .everyoneRecipes,
