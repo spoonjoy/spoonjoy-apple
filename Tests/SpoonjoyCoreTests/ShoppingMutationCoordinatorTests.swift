@@ -2962,6 +2962,112 @@ struct ShoppingMutationCoordinatorTests {
         await #expect(throws: CancellationError.self) { try await check.value }
     }
 
+    /// How a change made after an add the server took ends.
+    enum LaterChange: CaseIterable, Sendable {
+        case made, refused, lost
+    }
+
+    @MainActor
+    @Test("an add the server took doesn't come back once the list has been read without it", arguments: LaterChange.allCases)
+    func readSettlesTakenAdd(later: LaterChange) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let cleared = try #require(try viewModel(baseline).plan(.clearAll(clientMutationID: "cm_server", confirmation: .confirmed)).updatedShoppingList)
+        var visible = baseline
+        var writes = 0
+        var reads = 0
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in
+                writes += 1
+                guard writes > 1 else { return }
+                switch later {
+                case .made: break
+                case .refused: throw Self.refusal(status: 404)
+                case .lost: throw Self.cancelled
+                }
+            },
+            fetchShoppingList: {
+                reads += 1
+                if reads == 1 { throw ShoppingMutationCoordinatorTestError.readFailed }
+                return later == .made ? cleared : baseline
+            },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 },
+            sleep: ShoppingAddTestDeadline().sleep
+        )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
+        #expect(try await coordinator.submit(addPlan("mint", to: baseline)) == .recovering)
+        #expect(visible.receiptItems.contains { $0.name == "mint" })
+
+        switch later {
+        case .made:
+            let clear = try viewModel(visible).plan(.clearAll(clientMutationID: "cm_clear", confirmation: .confirmed))
+            #expect(try await coordinator.submit(clear) == .synced)
+            #expect(visible.receiptItems.isEmpty)
+            #expect(feedback == nil)
+        case .refused:
+            await #expect(throws: APITransportError.self) { try await coordinator.submit(checkLemons(in: visible, id: "cm_lemons")) }
+            #expect(feedback?.state == .failed)
+        case .lost:
+            let check = try checkLemons(in: visible, id: "cm_lemons")
+            #expect(try await coordinator.submit(check) == .recovering)
+            #expect(feedback?.identity == check.identity)
+        }
+        #expect(!visible.receiptItems.contains { $0.name == "mint" })
+        #expect(writes == 2)
+    }
+
+    @MainActor
+    @Test("a change waiting for an item another device altered goes out once the list is read", arguments: [true, false], [false, true])
+    func changeAwaitingAlteredItemGoesOut(isDeleted: Bool, firstRetryReadFails: Bool) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let add = try addPlan("mint", to: baseline)
+        let mint = try #require(add.updatedShoppingList?.item(id: "item_local_cm_mint"))
+        let more = ShoppingListItem(
+            id: "item_server_mint", name: mint.name, quantity: 3, unit: mint.unit, checked: false, checkedAt: nil, deletedAt: nil,
+            categoryKey: mint.categoryKey, iconKey: mint.iconKey, sortIndex: mint.sortIndex, updatedAt: mint.updatedAt
+        )
+        let server = isDeleted ? baseline : ShoppingListState(
+            id: baseline.id, chef: baseline.chef, items: baseline.items + [more], nextCursor: baseline.nextCursor, updatedAt: baseline.updatedAt
+        )
+        var visible = baseline
+        var paths: [String] = []
+        var saved: [String] = []
+        var failingReads = firstRetryReadFails ? 2 : 1
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { saved.append($0.clientMutationID) },
+            executeRemote: { paths.append($0.pathComponents.joined(separator: "/")) },
+            fetchShoppingList: {
+                if failingReads > 0 {
+                    failingReads -= 1
+                    throw ShoppingMutationCoordinatorTestError.readFailed
+                }
+                return server
+            },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 },
+            sleep: ShoppingAddTestDeadline().sleep
+        )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
+        #expect(try await coordinator.submit(add) == .recovering)
+        let plan = try viewModel(visible).plan(.setItemChecked(itemID: mint.id, checked: true, clientMutationID: "cm_check"))
+        let check = Task { try await coordinator.submit(plan) }
+        while visible.item(id: mint.id)?.isEffectivelyChecked != true { await Task.yield() }
+
+        _ = try await coordinator.retryCurrentRecovery()
+
+        #expect(try await check.value == (isDeleted ? .queuedForSync : .synced))
+        // Sent again under its own ID, the add is made once and tells the queue which item the check is for.
+        #expect(saved == (isDeleted ? ["cm_mint", "cm_check"] : []))
+        #expect(paths.count == (isDeleted ? 1 : 2))
+        #expect(isDeleted || paths.last?.contains("item_server_mint") == true)
+        #expect(feedback == nil)
+    }
+
     /// The request Retry is waiting for when an add runs out of time.
     enum RetryStep: CaseIterable, Sendable {
         case notRetrying, firstRead, send, lastRead
