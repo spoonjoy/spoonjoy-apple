@@ -301,7 +301,7 @@ extension SpoonjoyReinsShell {
 
     private func send(_ change: HouseholdChange, in household: Household, _ work: @MainActor (_ clientMutationID: String) async throws -> Void) async {
         var form = page.householdForms[household.id] ?? HouseholdForm()
-        let id = form.begin(change)
+        let id = form.begin(change, by: content.trustedAccountID)
         page.householdForms[household.id] = form
         do {
             try await work(id)
