@@ -2285,16 +2285,26 @@ public final class NativeLiveAppStore: ObservableObject {
         currentContentState = contentLeaving
         await purgeLocalAccountData()
         configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
-        let content = await signedOutContent()
-        // Asked last, so a sign-in during the purge counts too.
-        if let next = try? await dependencies.authSessionRepository.storedSession(), next.refreshToken != revokedRefreshToken {
-            apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
-            // Their sign-in joined the sync that is ending here, so that sync goes once more, or a new one starts.
-            queueVersion += 1
-            requestSync()
+        // Asked before the signed-out restore, which purges whoever the cache is saved for, and again after it.
+        guard await !startedNextSignIn(after: revokedRefreshToken) else {
             return
         }
-        apply(.signedOut(content))
+        let content = await signedOutContent()
+        if await !startedNextSignIn(after: revokedRefreshToken) {
+            apply(.signedOut(content))
+        }
+    }
+
+    /// Starts a sync for whoever signed in while the revoked session was being cleared. False when nobody did.
+    private func startedNextSignIn(after revokedRefreshToken: String?) async -> Bool {
+        guard let next = try? await dependencies.authSessionRepository.storedSession(), next.refreshToken != revokedRefreshToken else {
+            return false
+        }
+        apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
+        // Their sign-in joined the sync that is ending here, so that sync goes once more, or a new one starts.
+        queueVersion += 1
+        requestSync()
+        return true
     }
 
     /// The sign-in screen needs nothing saved, so data that can't be read must not keep anyone from it. Changes an
