@@ -119,6 +119,35 @@ struct HouseholdJourney {
         }
     }
 
+    @Test("an invite made while the page asks about leaving shows its link on the page")
+    func inviteWhileAskedAboutLeaving() async throws {
+        try await headless {
+            let (app, api) = try await Self.launch()
+            let journey = app.journey
+            try await Self.start(journey)
+            try await journey.do("leave", until: { $0.state["question"] == .string("Leave \(Self.home)?") })
+            try await journey.do("makeInvite", until: {
+                $0.focus == "household" && $0.state["link"]?.stringValue?.hasPrefix("https://spoonjoy.app/join/") == true
+            })
+            #expect(await api.householdNames == [Self.home])
+            #expect(await api.unexpected.isEmpty)
+        }
+    }
+
+    @Test("a list added while the page asks about leaving shows on the page, which stays open")
+    func addListWhileAskedAboutLeaving() async throws {
+        try await headless {
+            let (app, api) = try await Self.launch()
+            let journey = app.journey
+            try await Self.start(journey)
+            try await journey.do("typeListName", ["name": "Groceries"], until: { $0.actionNames.contains("addList") })
+            try await journey.do("leave", until: { $0.state["question"] == .string("Leave \(Self.home)?") })
+            try await journey.do("addList", until: { $0.focus == "household" && Self.names($0, "lists") == ["Groceries"] })
+            #expect(await api.householdNames == [Self.home])
+            #expect(await api.unexpected.isEmpty)
+        }
+    }
+
     @Test("a name someone else changed first is shown, and saving again uses the cook's")
     func renamedElsewhere() async throws {
         try await headless {
