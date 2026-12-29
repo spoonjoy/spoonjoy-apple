@@ -69,6 +69,7 @@ struct NativeRecipeEditTests {
         }
         #expect(["public", "household", "private"].map { NativeRecipeEditField.visibility.display($0) } == ["Public", "Household", "Only me"])
         #expect(NativeRecipeEditField.visibility.display(nil) == nil)
+        #expect(NativeRecipeEditField.visibility.display("friends") == "friends", "a level this version doesn't know")
         // Other fields read as written, even when the words are a level's.
         #expect(NativeRecipeEditField.title.display("private") == "private")
         #expect(RecipeVisibility.allCases.map(\.explanation) == [

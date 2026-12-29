@@ -90,8 +90,8 @@ final class EditorJourney: JourneyTestCase {
             journey.assertVisibility(JourneyID.editorVisibility, is: "Only me")
         }
 
-        journey.relaunch()
-        journey.openSettings()
+        let settingsLink = try XCTUnwrap(URL(string: "spoonjoy://settings"))
+        journey.openLink(settingsLink)
         journey.assertVisibility(JourneyID.settingsNewRecipeVisibility, is: "Public")
         journey.chooseVisibility("Household", in: JourneyID.settingsNewRecipeVisibility)
         journey.attachScreenshot(named: "16-settings-new-recipes-household", to: self)
@@ -103,7 +103,7 @@ final class EditorJourney: JourneyTestCase {
         journey.attachScreenshot(named: "17-settings-new-recipes-saved", to: self)
 
         verifyAfterRelaunch(journey) {
-            journey.openSettings()
+            journey.openLink(settingsLink)
             journey.assertVisibility(JourneyID.settingsNewRecipeVisibility, is: "Household")
         }
     }
