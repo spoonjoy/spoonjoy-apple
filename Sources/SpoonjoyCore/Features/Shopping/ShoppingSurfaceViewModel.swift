@@ -201,9 +201,6 @@ public struct ShoppingSurfaceMutationPlan: Equatable {
         self.blockedReason = blockedReason
         self.confirmationPrompt = confirmationPrompt
     }
-
-    /// What the queue keeps to send later.
-    var savedForLater: NativeQueuedMutation? { offlineFallbackMutation ?? queuedMutation }
 }
 
 public enum ShoppingSurfaceMutationOutcome: Equatable, Sendable {
