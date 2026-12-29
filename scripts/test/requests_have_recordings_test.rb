@@ -14,16 +14,27 @@ class RequestsHaveRecordingsTest < Minitest::Test
 
   BUILDERS = <<~SWIFT
     public static func privateRead(
+        method: APIRequestMethod = .get,
         pathComponents: [String],
         query: [String] = []
     ) -> APIRequestBuilder {
-        APIRequestBuilder(method: .get, pathComponents: pathComponents)
+        APIRequestBuilder(method: method, pathComponents: pathComponents)
     }
-    static func privateJSON(method: APIRequestMethod, pathComponents: [String], body: JSONValue) {}
-    static func formRequest(pathComponents: [String], fields: [String]) {}
-    func json(_ method: APIRequestMethod, _ pathComponents: [String], excluding: Set<String> = []) {}
-    func bodyDelete(_ pathComponents: [String], excluding: Set<String>) {}
-    func headerDelete(_ pathComponents: [String]) {}
+    static func privateJSON(method: APIRequestMethod, pathComponents: [String], body: JSONValue) {
+        APIRequestBuilder(method: method, pathComponents: pathComponents)
+    }
+    static func formRequest(pathComponents: [String], fields: [String]) {
+        APIRequestBuilder(method: .post, pathComponents: pathComponents)
+    }
+    func json(_ method: APIRequestMethod, _ pathComponents: [String], excluding: Set<String> = []) {
+        privateJSON(method: method, pathComponents: pathComponents, body: [:])
+    }
+    func bodyDelete(_ pathComponents: [String], excluding: Set<String>) {
+        json(.delete, pathComponents)
+    }
+    func headerDelete(_ pathComponents: [String]) {
+        bodyDelete(pathComponents, excluding: [])
+    }
   SWIFT
 
   def problems(swift, not_recorded: {}, fetches: {})
@@ -65,6 +76,18 @@ class RequestsHaveRecordingsTest < Minitest::Test
       var request = URLRequest(url: baseURL.appending(path: "api/v1/health"))
       request.httpMethod = "POST"
     SWIFT
+  end
+
+  def test_a_builder_sends_the_method_in_its_own_text
+    helper = ->(name, method) { <<~SWIFT }
+      private func #{name}(pathComponents: [String]) { APIRequestBuilder(method: #{method}, pathComponents: pathComponents) }
+      func rename() { #{name}(pathComponents: ["api", "v1", "me"]) }
+    SWIFT
+    assert_match(/PUT \/api\/v1\/me has no/, problems(helper.("putRequest", ".put")).join)
+    assert_empty problems(helper.("readAgain", ".get"))
+    # Shares a name with a builder that sends POST, so the call could be either.
+    assert_match(/can't tell which method and path/, problems(helper.("formRequest", ".get")).join)
+    assert_match(/can't tell which method and path/, problems(helper.("chooses", "isNew ? .post : .get")).join)
   end
 
   def test_a_request_it_cannot_read_is_a_problem

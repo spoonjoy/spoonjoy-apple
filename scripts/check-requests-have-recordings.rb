@@ -28,24 +28,13 @@ class RequestRecordings
   # Files with one fetch straight from an address, and why it needs no recording.
   FETCHES = { "Sources/SpoonjoyCore/Media/ImagePipeline.swift" => "Downloads a picture from the address an answer gave." }.freeze
 
-  # What each builder sends when the call names no `method:`. A new builder belongs here before it can be used.
-  METHODS = {
-    "privateRead" => "GET",
-    "publicRead" => "GET",
-    "privateJSONDelete" => "DELETE",
-    "queryDeleteNoBody" => "DELETE",
-    "queryDeleteWithBody" => "DELETE",
-    "bodyDelete" => "DELETE",
-    "headerDelete" => "DELETE",
-    "formRequest" => "POST",
-    "jsonRequest" => "POST"
-  }.freeze
   # The type every builder ends in, whose own file makes the finished request.
   BUILDER = "APIRequestBuilder"
 
   Request = Struct.new(:endpoint, :place)
-  # A function that takes `pathComponents`: where it takes them and the method when neither is labelled, and its own text.
-  Builder = Struct.new(:name, :private, :path_at, :method_at, :body)
+  # A function that takes `pathComponents`: where it takes them and the method when neither is labelled, where its text is,
+  # its default for `method`, and the method it sends when a call names none.
+  Builder = Struct.new(:name, :private, :path_at, :method_at, :body, :default, :sends)
 
   attr_reader :requests, :unreadable
 
@@ -60,7 +49,13 @@ class RequestRecordings
     texts = files.to_h { |path| [path.delete_prefix("#{root}/"), without_comments(File.read(path))] }
     builders = texts.transform_values { |text| builders(text) }
     shared = builders.values.flatten.reject(&:private)
-    texts.each { |file, text| read(file, text, shared | builders[file]) }
+    # One builder may call another, so each round reads one step further.
+    builders.length.times do
+      before = builders.values.flatten.map(&:sends)
+      texts.each { |file, text| builders[file].each { |builder| builder.sends = sends(builder, text[builder.body], builders[file] | shared) } }
+      break if before == builders.values.flatten.map(&:sends)
+    end
+    texts.each { |file, text| read(file, text, builders[file] | shared) }
   end
 
   def problems
@@ -96,8 +91,29 @@ class RequestRecordings
 
       start = text.index("{", finish)
       Builder.new(found[2], found[1].include?("private"), parameters.index { |parameter| parameter.start_with?("_ pathComponents:") },
-                  parameters.index { |parameter| parameter.start_with?("_ method:") }, start..closing(text, start))
+                  parameters.index { |parameter| parameter.start_with?("_ method:") }, start..closing(text, start),
+                  parameters.filter_map { |parameter| parameter[/\A(?:_ )?method:\s*APIRequestMethod\s*=\s*(\S+)\z/, 1] }.first)
     end
+  end
+
+  # The one method a builder's own text sends, or nil when it takes the method from its caller or could send several.
+  def sends(builder, body, builders)
+    calls = [Builder.new(BUILDER), *builders].group_by(&:name)
+    methods = body.to_enum(:scan, /\b(#{calls.keys.join("|")})\(/).map do
+      open = Regexp.last_match.end(0) - 1
+      method_sent(calls[Regexp.last_match[1]], split(body[open + 1...closing(body, open)]), builder.default)
+    end.uniq
+    methods.first if methods.one?
+  end
+
+  # The method a call names, or else the one every builder of that name sends.
+  def method_sent(builders, arguments, default = nil)
+    named = argument(arguments, "method", builders.first.method_at)
+    named = default if default && named == "method"
+    return named[/\A\.(get|post|put|patch|delete)\z/, 1]&.upcase if named
+
+    methods = builders.map(&:sends).uniq
+    methods.first if methods.one?
   end
 
   def read(file, text, builders)
@@ -122,7 +138,7 @@ class RequestRecordings
       next if list == "pathComponents" && own.any? { |function| function.body.cover?(start) }
       next if list&.match?(/\A\w+\.pathComponents\z/) && method == list.sub("pathComponents", "method")
 
-      compare.(method ? method[/\A\.(get|post|put|patch|delete)\z/, 1]&.upcase : METHODS[found[1]], list && path(list), start)
+      compare.(method_sent(calls[found[1]], arguments), list && path(list), start)
     end
 
     text.to_enum(:scan, /\b(\w+)\s*:\s*URLRequest\s*=\s*\.init\(|(?:\b(\w+)\s*(?::\s*URLRequest\s*)?=\s*)?\bURLRequest(?:\.init)?\(/).each do
