@@ -410,6 +410,24 @@ public actor NativeAuthSessionRepository {
         try await refreshCoordinator.disconnect()
     }
 
+    /// The refresh token of the sign-in the server just revoked. Read it before doing anything slow, because someone else
+    /// can sign in meanwhile. When no refresh was refused here, the revoked sign-in is the stored one.
+    func revokedRefreshToken() async -> String? {
+        if let revoked = await refreshCoordinator.revokedRefreshToken {
+            return revoked
+        }
+        return try? await vault.loadSession()?.refreshToken
+    }
+
+    /// `clearLocalSession`, but only while the stored session still has `refreshToken`: a sign-in saved since stays.
+    func clearLocalSession(withRefreshToken refreshToken: String?) async throws {
+        guard let refreshToken, try await refreshCoordinator.disconnect(refreshToken: refreshToken) else {
+            return
+        }
+        pendingAppleLink = nil
+        appleConnectedOnLastSignIn = false
+    }
+
     /// Signs this device out. The local session and saved client ID are always
     /// cleared, even when the server revoke fails (offline, outage, or a client ID
     /// the server no longer recognises), so a shared device can always be signed out.
