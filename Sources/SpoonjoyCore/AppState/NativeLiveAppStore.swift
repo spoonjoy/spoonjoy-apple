@@ -2868,8 +2868,19 @@ public final class NativeLiveAppStore: ObservableObject {
         return RecipeCreateResponse.recipeID(from: envelope.data)
     }
 
-    private func send(_ request: APIRequestBuilder) async throws {
+    /// On a Mac, somebody else can sign in from another window while this one still shows the person before them.
+    /// What was made on this screen is never sent as somebody else.
+    private func sessionOfPersonOnScreen() async throws -> AuthSession {
+        let onScreen = trustedAccountID(for: currentContentState.authSessionState)
         let session = try await dependencies.authSessionRepository.validSession()
+        if let onScreen, let signedIn = session.accountID, signedIn != onScreen {
+            throw TokenRefreshError.missingSession
+        }
+        return session
+    }
+
+    private func send(_ request: APIRequestBuilder) async throws {
+        let session = try await sessionOfPersonOnScreen()
         configuration = APIClientConfiguration(
             baseURL: dependencies.configuration.baseURL,
             bearerToken: session.accessToken
@@ -2883,7 +2894,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
-        let session = try await dependencies.authSessionRepository.validSession()
+        let session = try await sessionOfPersonOnScreen()
         configuration = APIClientConfiguration(
             baseURL: dependencies.configuration.baseURL,
             bearerToken: session.accessToken
