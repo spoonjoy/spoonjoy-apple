@@ -352,7 +352,13 @@ module RerunUnplacedMacJobs
       end
       # An older main commit's run would take the one waiting place TestFlight has from the newest commit's.
       next puts("run #{run['id']}: not stopped: main has a newer commit") if run["event"] == "push" && !newest?(repo, run)
-      next puts("run #{run['id']}: not stopped: its job has a Mac now") if action == :restart && stuck_jobs(gh_jobs(repo, run["id"]), hosted_limit: limit).empty?
+      if action == :restart
+        current_jobs = gh_jobs(repo, run["id"])
+        next puts("run #{run['id']}: not stopped: its job has a Mac now") if stuck_jobs(current_jobs, hosted_limit: limit).empty?
+        if run["event"] == "merge_group" && current_jobs.any? { |job| REQUIRED_MAC_JOBS.include?(job["name"]) && job["status"] == "in_progress" && (hosted_mac?(job) || local_mac?(job)) }
+          next puts("run #{run['id']}: not stopped: a required Mac job is running")
+        end
+      end
 
       gh("run", "cancel", run["id"].to_s, "--repo", repo)
       cancelled << [run, reason] if action == :restart

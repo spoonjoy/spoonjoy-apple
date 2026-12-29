@@ -372,7 +372,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # Sweeps the given runs, each with an App bundle that has waited for the local Mac since 2000 and the other `jobs`.
   # A Hash of `jobs` gives each run, by id, its own.
   # `entries` holds the queue entry's commit at each read of the pull request (nil: not in the queue), then keeps the last.
-  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false, labels: ["spoonjoy-local-mac"], since: "2000-01-01T00:00:00Z", started: since)
+  def sweep_local(runs, env: { "QUEUE_TOKEN" => "app" }, comments: [], jobs: [], entries: ["sha11", "sha11", nil], main: "sha3", main_later: main, placed: false, jobs_later: nil, labels: ["spoonjoy-local-mac"], since: "2000-01-01T00:00:00Z", started: since)
     calls = []
     entries = entries.dup
     runs = runs.map { |run| { "head_sha" => "sha#{run['id']}", "run_attempt" => 1, "path" => ".github/workflows/native.yml", "status" => "queued", "run_started_at" => started }.merge(run) }
@@ -384,11 +384,13 @@ class RerunUnplacedMacJobsTest < Minitest::Test
       when /actions\/runs\?status=(\w+)/ then JSON.generate("workflow_runs" => Regexp.last_match(1) == "queued" ? runs : [])
       when %r{runs/(\d+)/jobs}
         id = Regexp.last_match(1)
+        reads[id] += 1
         state = if calls.include?(["run", "cancel", id, "--repo", "o/r"]) then { "status" => "completed", "conclusion" => "cancelled" }
-                elsif placed && (reads[id] += 1) > 1 then { "status" => "in_progress", "runner_name" => "spoonjoy-local-mac-m1pro" }
+                elsif placed && reads[id] > 1 then { "status" => "in_progress", "runner_name" => "spoonjoy-local-mac-m1pro" }
                 else {}
                 end
-        JSON.generate([{ "jobs" => [{ "id" => 5, "name" => "Mac runner", "status" => "completed", "conclusion" => "success" }, build.merge(state), *(jobs.is_a?(Hash) ? jobs.fetch(id.to_i, []) : jobs)] }])
+        extra = jobs_later && reads[id] > 1 ? jobs_later : (jobs.is_a?(Hash) ? jobs.fetch(id.to_i, []) : jobs)
+        JSON.generate([{ "jobs" => [{ "id" => 5, "name" => "Mac runner", "status" => "completed", "conclusion" => "success" }, build.merge(state), *extra] }])
       when %r{runs/\d+\z} then JSON.generate("status" => "completed")
       when %r{repos/o/r/commits/main\z} then JSON.generate("sha" => calls.any? { |call| call.first(2) == %w[run cancel] } ? main_later : main)
       when %r{repos/o/r/pulls .*head=:g\z} then JSON.generate([{ "head" => { "sha" => "sha7" } }])
@@ -518,7 +520,19 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     _, calls, = sweep_local([QUEUED], jobs: [ended[46]])
     assert_equal ["11"], cancels(calls), "it has stopped taking jobs"
     _, calls, = sweep_local([QUEUED], jobs: [working.first.merge("labels" => ["macos-26-intel"], "runner_name" => "GitHub Actions 1")])
-    assert_equal ["11"], cancels(calls), "a hosted Mac at work says nothing about Ari's"
+    assert_empty cancels(calls), "the queue run is still making progress on a hosted Mac"
+  end
+
+  def test_the_sweep_keeps_queue_runs_with_required_mac_jobs_in_progress
+    idle = { "QUEUE_TOKEN" => "app", "SPOONJOY_LOCAL_MAC" => "v1 #{Time.now.to_i} ready 61 5" }
+    running = [{ "name" => "Swift tests", "status" => "in_progress", "labels" => ["macos-26-intel"], "runner_name" => "GitHub Actions 1" }]
+    [ { jobs: running }, { jobs_later: running } ].each do |state|
+      out, calls, error = sweep_local([QUEUED], env: idle, labels: ["xcode-27"], **state)
+      assert_nil error
+      assert_empty cancels(calls), "a hosted job was already running or started during the sweep"
+      assert_empty requeues(calls)
+      assert_includes out, "required Mac job is running"
+    end
   end
 
   def test_the_sweep_leaves_a_build_that_just_got_a_mac
