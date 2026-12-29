@@ -7252,10 +7252,12 @@ private actor ScriptedLiveStoreSyncTransport: NativeSyncTransport {
 }
 
 private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
-    private var failsNextRead = true
+    /// A restore reads twice: once for changes made before a sync named the account, and once for the kitchen.
+    private static let readsInARestore = 2
+    private var readsToFail = FlakyRestoreNativeSyncStore.readsInARestore
 
-    func failNextRead() {
-        failsNextRead = true
+    func failNextRestore() {
+        readsToFail = Self.readsInARestore
     }
 
     func loadQueue() throws -> NativeMutationQueue {
@@ -7293,8 +7295,8 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
     }
 
     func loadSnapshot() throws -> NativeSyncSnapshot {
-        if failsNextRead {
-            failsNextRead = false
+        if readsToFail > 0 {
+            readsToFail -= 1
             throw NativeSyncStoreError.unavailable("restore unavailable")
         }
         return .empty
@@ -7318,7 +7320,7 @@ private struct OfflineBeforeRestoreSyncTransport: NativeSyncTransport {
     let error: APITransportError
 
     func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
-        await store.failNextRead()
+        await store.failNextRestore()
         throw error
     }
 
