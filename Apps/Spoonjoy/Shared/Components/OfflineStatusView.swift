@@ -121,6 +121,8 @@ struct OfflineStatusView: View {
                 "Apple Developer Program required"
             case .signInRequired:
                 "Sign in again to sync changes"
+            case .storageFull:
+                "Free up space to sync changes"
             }
         case .destructiveConfirmation:
             "Confirmation required"
@@ -143,6 +145,8 @@ struct OfflineStatusView: View {
             "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90"
         case .conflict:
             "exclamationmark.triangle.fill"
+        case .blocker(.storageFull):
+            "externaldrive.badge.exclamationmark"
         case .blocker:
             "lock.shield.fill"
         case .destructiveConfirmation:
