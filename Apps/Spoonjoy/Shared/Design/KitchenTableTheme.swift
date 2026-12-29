@@ -640,8 +640,7 @@ extension EnvironmentValues {
         set { self[SpoonjoyBarShowsPageTitleEnvironmentKey.self] = newValue }
     }
 
-    /// Where the page's heading reports that it has scrolled under the bar. Nil unless `HeadingStandsInForBarTitle`
-    /// is active.
+    /// Where the page's heading reports that it has scrolled under the bar. Nil outside `HeadingStandsInForBarTitle`.
     var spoonjoyHeadingIsUnderBar: Binding<Bool>? {
         get { self[SpoonjoyHeadingIsUnderBarEnvironmentKey.self] }
         set { self[SpoonjoyHeadingIsUnderBarEnvironmentKey.self] = newValue }
@@ -659,7 +658,9 @@ struct HeadingStandsInForBarTitle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.spoonjoyHeadingIsUnderBar, isActive ? $headingIsUnderBar : nil)
+            // Inactive too: a heading that scrolls away at an accessibility size is still away when this
+            // becomes active, and it reports only a change.
+            .environment(\.spoonjoyHeadingIsUnderBar, $headingIsUnderBar)
             .toolbar(removing: isActive && !headingIsUnderBar ? .title : nil)
     }
 }
