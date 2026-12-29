@@ -28,11 +28,12 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         /// When the timer ran to its end; nil while it runs.
         public fileprivate(set) var rangAt: Date?
 
-        public init(owner: String, recipeID: String, cook: String, at: Date) {
+        public init(owner: String, recipeID: String, cook: String, at: Date, rangAt: Date? = nil) {
             self.owner = owner
             self.recipeID = recipeID
             self.cook = cook
             self.at = at
+            self.rangAt = rangAt
         }
     }
 
@@ -122,7 +123,7 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
     /// registry stopped instead, because `to` already timed that step, is dropped as `end(alarmID:now:)` does.
     public mutating func takeOver(from: String, to: String, runningAlarmIDs: Set<UUID>, now: Date) {
         for (id, start) in cookStarts where start.owner == from {
-            cookStarts[id] = CookStart(owner: to, recipeID: start.recipeID, cook: start.cook, at: start.at)
+            cookStarts[id] = CookStart(owner: to, recipeID: start.recipeID, cook: start.cook, at: start.at, rangAt: start.rangAt)
             if let alarmID = UUID(uuidString: id), !runningAlarmIDs.contains(alarmID) {
                 end(alarmID: alarmID, now: now)
             }
