@@ -532,7 +532,6 @@ public final class ShoppingMutationCoordinator {
         }
         let unsavable = pendingRecoveries.filter { $0.plan.savedForLater == nil }
         await persist(entries.filter { $0.plan.savedForLater != nil && !depends($0.plan, on: unsavable) })
-        requestSync?()
     }
 
     private func drain(scopeEpoch drainEpoch: UInt64) async {
@@ -644,6 +643,8 @@ public final class ShoppingMutationCoordinator {
                 clearRetainedFeedback(matching: pendingPersistenceIdentity)
                 pendingPersistenceIdentity = nil
             }
+            // Asked for once a save, so a sync that finds no connection starts no other.
+            requestSync?()
         } catch {
             if epoch == scopeEpoch { pendingPersistenceBatch = unsaved }
             throw error
