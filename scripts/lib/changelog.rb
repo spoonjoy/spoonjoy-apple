@@ -173,12 +173,14 @@ module Changelog
   end
 
   # TestFlight's What to Test for a platform's build, or for both when no platform is given. Tales this build adds come
-  # first; the other waiting tales follow (the ones not yet live on every platform they are for), so a tester who
-  # skipped a build still sees everything new. added_slugs is :unknown when there is no earlier build to compare with:
-  # every tale then counts as new.
-  def self.testflight_notes(fragments, added_slugs:, subject:, platform: nil)
+  # first; the other waiting tales follow, so a tester who skipped a build still sees everything new. added_slugs is
+  # :unknown when there is no earlier build to compare with: every tale then counts as new. A tale stays in changes/
+  # until every platform it is for has it, so not_live_slugs names the ones this platform's App Store lacks; :all
+  # when nothing is live there.
+  def self.testflight_notes(fragments, added_slugs:, subject:, platform: nil, not_live_slugs: :all)
     tales = sorted(fragments.select { |f| f.kind == "tale" && (platform.nil? || f.for?(platform)) })
     fresh, earlier = tales.partition { |f| added_slugs == :unknown || added_slugs.include?(f.slug) }
+    earlier = earlier.select { |f| not_live_slugs.include?(f.slug) } unless not_live_slugs == :all
     line = ->(f) { "• #{f.testflight}#{platform || f.platforms == PLATFORMS ? '' : " (#{f.platforms.map { |p| p == 'ios' ? 'iPhone and iPad' : 'Mac' }.join(', ')} only)"}" }
     out = []
     if fresh.empty? && added_slugs == :unknown

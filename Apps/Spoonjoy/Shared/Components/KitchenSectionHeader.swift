@@ -50,7 +50,7 @@ struct KitchenSectionHeader<Action: View>: View {
             Rectangle()
                 .fill(KitchenTableTheme.lineStrong)
                 // Web's 1 px border-strong rule.
-                .frame(maxWidth: .infinity, maxHeight: 1)
+                .frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

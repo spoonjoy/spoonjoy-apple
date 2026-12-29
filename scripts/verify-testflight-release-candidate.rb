@@ -6,6 +6,7 @@ require "json"
 require "open3"
 require "optparse"
 require "time"
+require_relative "lib/app_store_live"
 require_relative "lib/changelog"
 require_relative "lib/github_outage"
 require_relative "lib/green_commit"
@@ -32,7 +33,10 @@ class CommandRunner
 end
 
 class LiveCandidateEvidence
-  def initialize(repository:, output_dir:, runner: CommandRunner.new, sleeper: ->(seconds) { sleep(seconds) })
+  # live_build answers with the number of the build that is live for App Store Connect's IOS or MAC_OS, or nil for none.
+  def initialize(repository:, output_dir:, runner: CommandRunner.new, sleeper: ->(seconds) { sleep(seconds) },
+                 live_build: ->(store_platform) { AppStoreLive.from_env.live_build(store_platform) })
+    @live_build = live_build
     @sleeper = sleeper
     @repository = repository
     @output_dir = File.expand_path(output_dir)
@@ -95,24 +99,75 @@ class LiveCandidateEvidence
   # alone says too little (#689). With no recorded build, every waiting line is new, and with none waiting the note
   # says it can't tell what changed.
   def changelog_notes(platform)
-    records = gh_json("repos/#{@repository}/deployments", "-f", "environment=#{TestflightBuilds::ENVIRONMENT}",
-                      "-f", "task=#{TestflightBuilds::TASK}", "-f", "per_page=100")
     # By build number: rerunning an older run records its build a second time.
-    newest_first = TestflightBuilds.builds(records).select { |built_for, _, _| built_for == platform }.sort_by { |_, build, _| -build }
+    newest_first = recorded_builds(1).select { |built_for, _, _| built_for == platform }.sort_by { |_, build, _| -build }
     _, _, last = newest_first.find { |_, _, sha| commit_present?(sha) }
     fragments = Changelog.load!("changes")
-    added = if last
-              Changelog.added_slugs(@runner.capture("git", "diff", "--name-status", "--no-renames", last, "HEAD", "--", "changes").stdout)
-            else
-              :unknown
-            end
+    added = last ? changed_since(last) : :unknown
     subject = @runner.capture("git", "log", "-1", "--format=%s", "HEAD").stdout
-    Changelog.testflight_notes(fragments, added_slugs: added, subject: subject, platform: platform)
+    Changelog.testflight_notes(fragments, added_slugs: added, subject: subject, platform: platform,
+                                          not_live_slugs: not_live(platform, fragments))
   rescue Changelog::Error => error
     raise CandidateVerificationError, "the changelog has no notes for this build: #{error.message}"
   end
 
   private
+
+  # GitHub lists the newest records first, a hundred to a page.
+  RECORDS_PER_PAGE = 100
+  RECORD_PAGES = 20
+
+  def recorded_builds(page)
+    (@records ||= {})[page] ||= gh_json("repos/#{@repository}/deployments", "-f", "environment=#{TestflightBuilds::ENVIRONMENT}",
+                                        "-f", "task=#{TestflightBuilds::TASK}", "-f", "per_page=#{RECORDS_PER_PAGE}", "-f", "page=#{page}")
+    TestflightBuilds.builds(@records[page])
+  end
+
+  def changed_since(sha)
+    Changelog.added_slugs(@runner.capture("git", "diff", "--name-status", "--no-renames", sha, "HEAD", "--", "changes").stdout)
+  end
+
+  # The tales whose TestFlight line the platform's live build doesn't have; :all when nothing is live. When that can't
+  # be found out, none: the note then says less rather than something untrue, and never holds a release back (#807).
+  def not_live(platform, fragments)
+    build = @live_build.call(Changelog::STORE_PLATFORMS.key(platform))
+    return :all unless build
+
+    sha = commit_of(platform, build)
+    if sha
+      changed = changed_since(sha)
+      return fragments.select { |tale| changed.include?(tale.slug) && !line_at?(sha, tale, platform) }.map(&:slug)
+    end
+
+    without_waiting_list(platform, "build #{build}, which is live, has no record whose commit is here")
+  rescue StandardError => error
+    without_waiting_list(platform, "the live build could not be read: #{error.message}")
+  end
+
+  # Whether the commit tells the platform this same line. Only the line goes in the note, so an edit to the rest of the
+  # file, such as adding the Mac to a tale the iPhone already has, doesn't make it wait again.
+  def line_at?(sha, tale, platform)
+    path = "changes/#{tale.slug}.md"
+    copy = @runner.capture("git", "show", "#{sha}:#{path}", allowed_statuses: [0, 128])
+    return false unless copy.status.zero?
+
+    then_told = Changelog.parse(path, copy.stdout)
+    then_told.for?(platform) && then_told.testflight == tale.testflight
+  end
+
+  def commit_of(platform, build)
+    (1..RECORD_PAGES).each do |page|
+      found = recorded_builds(page).find { |built_for, number, sha| built_for == platform && number.to_s == build && commit_present?(sha) }
+      return found.last if found
+      return if @records[page].length < RECORDS_PER_PAGE
+    end
+    nil
+  end
+
+  def without_waiting_list(platform, reason)
+    puts "::warning::What to Test for #{platform} leaves out what isn't on the App Store yet: #{reason.lines.first.to_s.strip}"
+    []
+  end
 
   def commit_present?(sha)
     @runner.capture("git", "cat-file", "-e", "#{sha}^{commit}", allowed_statuses: [0, 1, 128]).status.zero?

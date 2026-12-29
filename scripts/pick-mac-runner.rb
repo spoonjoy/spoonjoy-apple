@@ -11,9 +11,10 @@
 # commit that merges. On 2026-12-27 pull requests took 12 of the 22 xcode-27 Macs GitHub gave this repository and
 # TestFlight got 3, so merged changes didn't reach testers (#739).
 #
-# Swift tests, Reins journeys and Native scenario verifier go there only from a merge-queue run with no run ahead of it.
-# On 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle; all four jobs took
-# 15 minutes here (run 52056359957), so the next run's App bundle can still wait.
+# Swift tests, Reins journeys and Native scenario verifier go there only from a merge-queue run, by App bundle's rule. On
+# 2026-12-27 the queue stood still for 50 minutes waiting for Intel Macs while this Mac was idle. The queue tests two
+# entries at once so that the second one's small jobs wait for a Linux runner while this Mac works on the first: on
+# 2026-12-28 the Mac stood idle for up to 19 minutes at the start of each run (#811).
 #
 # On a push to main it first asks whether the merge queue already passed every required check on this very commit, as it had
 # for all 74 pushes from 24 to 27 December 2026. Then it answers "tested" and the Mac jobs skip: repeating them took 15 hours of
@@ -145,7 +146,7 @@ module PickMacRunner
     nil
   end
 
-  # `swift` picks for the three Swift jobs instead of App bundle: a merge-queue run with no run ahead of it there.
+  # `swift` picks for the three Swift jobs instead of App bundle: only a merge-queue run's go there.
   def main(env = ENV, out: $stdout, swift: false)
     event = env.fetch("GITHUB_EVENT_NAME", "")
     ref = env.fetch("GITHUB_REF", "")
@@ -169,7 +170,6 @@ module PickMacRunner
     end
     runner, reason = choose(trusted: trusted, heartbeat: env["SPOONJOY_LOCAL_MAC"], now: Time.now.to_i,
                             active_local_runs: active, run_started: run_started, merge_queue: event == "merge_group")
-    runner, reason = "hosted", "#{active} run(s) ahead of it on the local Mac" if swift && runner == "local" && active.positive?
     if event == "pull_request" && runner == "hosted" && !swift
       return answer("queue", "App bundle: skipped, because the merge queue builds it before this merges (#{reason}).", env, out)
     end
