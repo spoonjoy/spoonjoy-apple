@@ -45,6 +45,7 @@ extension SpoonjoyReinsShell {
             "nextTime": .array(parts.nextTimeNotes.map(ReinsValue.string)),
             "stepAmounts": .bool(parts.stepAmounts),
             "largeText": .bool(parts.largeText),
+            "refusal": store.recipeLayoutRefusal.map(ReinsValue.string) ?? .null,
             "notice": parts.ingredientsHidden ? .string(RecipeLayoutParts.ingredientsHiddenMessage) : .null,
         ]
     }
