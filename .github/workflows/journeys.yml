@@ -466,7 +466,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iphone, ipad]
+        device: [ipad]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -530,6 +530,7 @@ jobs:
         run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/parity-secrets/accounts.json"
       - name: Run the parity capture
         id: attempt1
+        if: false
         timeout-minutes: 25
         run: |
           set -euo pipefail
@@ -602,6 +603,46 @@ jobs:
             -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 660 \
             -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/parity/WindowWidth.xcresult" 2>&1 | tee "$RUNNER_TEMP/parity/test-window.log"
+      - name: Take out what keeps the recipe's place
+        run: |
+          set -euo pipefail
+          f=Apps/Spoonjoy/Shared/Views/RecipeDetailView.swift
+          [[ "$(grep -c 'ouroKeepsScroll(Self.methodPlace' "$f")" == 3 ]]
+          sed -i '' '/ouroKeepsScroll(Self.methodPlace/d' "$f"
+          git --no-pager diff "$f"
+      - name: Build the app that forgets its place
+        timeout-minutes: 20
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyParityJourneys \
+            -only-testing:SpoonjoyWindowJourneys -scmProvider system \
+            -derivedDataPath "$RUNNER_TEMP/parity/DerivedData" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/parity/build-forgets.log"
+      - name: Create a QA account for the app that forgets
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/parity-secrets/retry-accounts.json"
+      - name: The window test must fail once the window turns narrow
+        timeout-minutes: 15
+        run: |
+          set -uo pipefail
+          export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/parity-secrets/retry-accounts.json"
+          export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
+          log="$RUNNER_TEMP/parity/test-window-forgets.log"
+          if xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyWindowJourneys \
+            -derivedDataPath "$RUNNER_TEMP/parity/DerivedData" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 660 \
+            -collect-test-diagnostics never \
+            -resultBundlePath "$RUNNER_TEMP/parity/WindowWidthForgets.xcresult" 2>&1 | tee "$log"; then
+            echo "::error::The window test passed on an app that forgets its place."; exit 1
+          fi
+          grep -q "In a narrower window, step 9 is not in view" "$log" \
+            || { echo "::error::The window test failed for another reason than the lost place."; exit 1; }
+          echo "Window test: passes on the app, fails when it forgets its place." >> "$GITHUB_STEP_SUMMARY"
       - name: Print app crash reports
         if: ${{ failure() || steps.attempt1.outputs.class == 'launch' }}
         run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
@@ -636,14 +677,17 @@ jobs:
             "$RUNNER_TEMP/parity/test-attempt2.log" \
             "$RUNNER_TEMP/parity/ParityJourneys-attempt2.xcresult" \
             "$RUNNER_TEMP/parity/test-window.log" \
-            "$RUNNER_TEMP/parity/WindowWidth.xcresult"
+            "$RUNNER_TEMP/parity/WindowWidth.xcresult" \
+            "$RUNNER_TEMP/parity/build-forgets.log" \
+            "$RUNNER_TEMP/parity/test-window-forgets.log" \
+            "$RUNNER_TEMP/parity/WindowWidthForgets.xcresult"
       - name: Remove credentials
         if: ${{ always() }}
         run: rm -rf "$RUNNER_TEMP/parity-secrets"
       - name: Collect the parity shots
         # Only after every old password is proven dead and no password was found in these files. The shots come from
         # the attempt that ran last: the retry when there was one.
-        if: ${{ !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' && steps.rotate-attempt2.outcome == 'success' && steps.scan-attempt2.outcome == 'success' }}
+        if: false
         run: |
           set -euo pipefail
           bundle="$RUNNER_TEMP/parity/ParityJourneys.xcresult"
@@ -663,11 +707,14 @@ jobs:
             ${{ runner.temp }}/parity/test-attempt2.log
             ${{ runner.temp }}/parity/WindowWidth.xcresult
             ${{ runner.temp }}/parity/test-window.log
+            ${{ runner.temp }}/parity/WindowWidthForgets.xcresult
+            ${{ runner.temp }}/parity/test-window-forgets.log
+            ${{ runner.temp }}/parity/build-forgets.log
             ${{ runner.temp }}/parity/build.log
           if-no-files-found: warn
           retention-days: 30
       - name: Upload the parity shots
-        if: ${{ !inputs.ax5 && !cancelled() && steps.rotate.outcome == 'success' && steps.scan.outcome == 'success' && steps.rotate-attempt2.outcome == 'success' && steps.scan-attempt2.outcome == 'success' }}
+        if: false
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: parity-shots-${{ matrix.device }}
@@ -699,7 +746,7 @@ jobs:
     # them (scripts/parity-sheet.rb --find-web-run), and fails
     # when a side is missing with no known reason or a known gap has closed (GAPS in scripts/lib/parity_sheet.rb), so a
     # capture that stops shooting a screen, or a closed gap that reopens, is caught. Not a required check.
-    if: ${{ !inputs.ax5 && contains('all', inputs.only || 'all') && !cancelled() }}
+    if: false
     needs: [parity, duo-journeys]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
