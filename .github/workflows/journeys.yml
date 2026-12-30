@@ -462,7 +462,7 @@ jobs:
       group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
     # Room for one retry after an infrastructure failure: a rebooted simulator and a second capture, and for the iPad's window test.
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -643,6 +643,52 @@ jobs:
           grep -q "In a narrower window, step 9 is not in view" "$log" \
             || { echo "::error::The window test failed for another reason than the lost place."; exit 1; }
           echo "Window test: passes on the app, fails when it forgets its place." >> "$GITHUB_STEP_SUMMARY"
+      - name: Make the wide page name each step as the one before it
+        run: |
+          set -euo pipefail
+          f=Apps/Spoonjoy/Shared/Views/RecipeDetailView.swift
+          git checkout -- "$f"
+          python3 - "$f" <<'PY'
+          import sys
+          path = sys.argv[1]
+          text = open(path).read()
+          old = "spreadMethodStep(section, index: index)\n                        .ouroScrollMark(section.id)"
+          assert text.count(old) == 1
+          new = old.replace("section.id)", "viewModel.stepSections.last { $0.stepNumber < section.stepNumber }?.id ?? section.id)")
+          open(path, "w").write(text.replace(old, new))
+          PY
+          git --no-pager diff "$f"
+      - name: Build the app that comes back one step off
+        timeout-minutes: 20
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyParityJourneys \
+            -only-testing:SpoonjoyWindowJourneys -scmProvider system \
+            -derivedDataPath "$RUNNER_TEMP/parity/DerivedData" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/parity/build-off.log"
+      - name: The window test must fail when the app comes back one step off
+        timeout-minutes: 15
+        run: |
+          set -uo pipefail
+          export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/parity-secrets/retry-accounts.json"
+          export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
+          log="$RUNNER_TEMP/parity/test-window-off.log"
+          if xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyWindowJourneys \
+            -derivedDataPath "$RUNNER_TEMP/parity/DerivedData" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 660 \
+            -collect-test-diagnostics never \
+            -resultBundlePath "$RUNNER_TEMP/parity/WindowWidthOff.xcresult" 2>&1 | tee "$log"; then
+            echo "::error::The window test passed on an app that comes back one step off."; exit 1
+          fi
+          grep -q "After narrowing the window, the recipe is not at its place" "$log" \
+            || { echo "::error::The window test failed for another reason than the step it is off by."; exit 1; }
+          echo "Window test: fails when the app comes back one step off." >> "$GITHUB_STEP_SUMMARY"
       - name: Print app crash reports
         if: ${{ failure() || steps.attempt1.outputs.class == 'launch' }}
         run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports"
@@ -680,7 +726,10 @@ jobs:
             "$RUNNER_TEMP/parity/WindowWidth.xcresult" \
             "$RUNNER_TEMP/parity/build-forgets.log" \
             "$RUNNER_TEMP/parity/test-window-forgets.log" \
-            "$RUNNER_TEMP/parity/WindowWidthForgets.xcresult"
+            "$RUNNER_TEMP/parity/WindowWidthForgets.xcresult" \
+            "$RUNNER_TEMP/parity/build-off.log" \
+            "$RUNNER_TEMP/parity/test-window-off.log" \
+            "$RUNNER_TEMP/parity/WindowWidthOff.xcresult"
       - name: Remove credentials
         if: ${{ always() }}
         run: rm -rf "$RUNNER_TEMP/parity-secrets"
@@ -708,6 +757,9 @@ jobs:
             ${{ runner.temp }}/parity/WindowWidth.xcresult
             ${{ runner.temp }}/parity/test-window.log
             ${{ runner.temp }}/parity/WindowWidthForgets.xcresult
+            ${{ runner.temp }}/parity/WindowWidthOff.xcresult
+            ${{ runner.temp }}/parity/test-window-off.log
+            ${{ runner.temp }}/parity/build-off.log
             ${{ runner.temp }}/parity/test-window-forgets.log
             ${{ runner.temp }}/parity/build-forgets.log
             ${{ runner.temp }}/parity/build.log
