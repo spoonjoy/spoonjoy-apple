@@ -11,6 +11,12 @@ enum JourneyCopy {
     /// The end of the server sheet's problem when an address answers but is not Spoonjoy (`SpoonjoyServerCheckError`).
     static let notSpoonjoyServer = "answered, but it isn't a Spoonjoy server."
 
+    /// The Kitchen's own title (`KitchenMasthead`), and the line an empty one invites with (`KitchenEmptyHero`).
+    static let kitchenTitle = "My Kitchen"
+    static let kitchenEmptyTitle = "The table is set"
+    /// The line over a chef's handle on their page (`ProfileHero`).
+    static let chefEyebrow = "Chef profile"
+
     // Tab bar items cannot carry accessibility identifiers, so tabs are found by their titles.
     static let kitchenTab = "Kitchen"
     static let recipesTab = "Recipes"

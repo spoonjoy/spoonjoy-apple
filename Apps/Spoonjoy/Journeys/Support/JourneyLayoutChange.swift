@@ -11,16 +11,31 @@ extension JourneyApp {
     }
 
     /// Scrolls the recipe page to `step` and drags it near the top. What is kept is the top of the screen: lower down, a
-    /// shorter screen leaves the step out.
+    /// shorter screen leaves the step out. A step at the bottom is first brought higher: a drag that starts at the bottom edge
+    /// goes to the Home Screen.
     func scrollRecipe(to step: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(comesIntoView(element(JourneyID.recipeDetailCover)), "The recipe did not open at its photo. Screen: \(screen)", file: file, line: line)
         swipeUpUntilHittable(step, swipesLeft: 14)
         XCTAssertTrue(step.isHittable, "The step did not scroll into view. Screen: \(screen)", file: file, line: line)
+        if step.frame.midY > app.frame.height * 0.75 {
+            dragUpAThird()
+        }
         step.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
             forDuration: 0.1,
             thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)),
             withVelocity: .slow,
             thenHoldForDuration: 0.5
+        )
+        XCTAssertEqual(app.state, .runningForeground, "Dragging the step up left Spoonjoy. Screen: \(screen)", file: file, line: line)
+    }
+
+    /// Drags the page up a third of the screen, holding at the end so it doesn't fling.
+    func dragUpAThird() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(
+            forDuration: 0.05,
+            thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
+            withVelocity: .default,
+            thenHoldForDuration: 0.2
         )
     }
 

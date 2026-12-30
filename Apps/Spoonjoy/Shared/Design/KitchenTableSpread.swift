@@ -64,7 +64,163 @@ struct KitchenTableSpread<Leading: View, Trailing: View>: View {
     }
 }
 
+/// A page that reads as one column, except on a foldable held open like a book: there `leading` takes the left page
+/// and `trailing` the right, split where the system says the fold is (`BookSpreadLayout.atFold`), so nothing sits on
+/// the hinge, and each page scrolls on its own. Phones, iPads and a closed Duo keep the one column, `leading` above
+/// `trailing`.
+struct KitchenTableFoldPage<Leading: View, Trailing: View>: View {
+    private let maxContentWidth: CGFloat
+    private let bottomReserve: CGFloat
+    private let leading: (Bool) -> Leading
+    private let trailing: (Bool) -> Trailing
+
+    /// Each side is told whether the page is split, so a page can move a section to the other side, or narrow one, on
+    /// the spread and leave the one column as it is.
+    init(
+        maxContentWidth: CGFloat = 720,
+        bottomReserve: CGFloat = KitchenTableTheme.compactDockReserve,
+        @ViewBuilder leading: @escaping (_ isSpread: Bool) -> Leading,
+        @ViewBuilder trailing: @escaping (_ isSpread: Bool) -> Trailing
+    ) {
+        self.maxContentWidth = maxContentWidth
+        self.bottomReserve = bottomReserve
+        self.leading = leading
+        self.trailing = trailing
+    }
+
+    init(
+        maxContentWidth: CGFloat = 720,
+        bottomReserve: CGFloat = KitchenTableTheme.compactDockReserve,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.init(maxContentWidth: maxContentWidth, bottomReserve: bottomReserve, leading: { _ in leading() }, trailing: { _ in trailing() })
+    }
+
+    var body: some View {
+        FoldLayoutReader { layout in
+            if layout.isSpread {
+                KitchenTableSpread(layout: layout) {
+                    KitchenTableSpreadPage(.leading, bottomReserve: bottomReserve) { leading(true) }
+                } trailing: {
+                    KitchenTableSpreadPage(.trailing, bottomReserve: bottomReserve) { trailing(true) }
+                }
+            } else {
+                KitchenTablePage(maxContentWidth: maxContentWidth, bottomReserve: bottomReserve) {
+                    leading(false)
+                    trailing(false)
+                }
+            }
+        }
+    }
+}
+
+/// One scrolling page of a spread, set as `KitchenTablePage` sets its one column.
+struct KitchenTableSpreadPage<Content: View>: View {
+    private let side: SpreadPageSide
+    private let bottomReserve: CGFloat
+    private let content: () -> Content
+
+    init(_ side: SpreadPageSide, bottomReserve: CGFloat = KitchenTableTheme.compactDockReserve, @ViewBuilder content: @escaping () -> Content) {
+        self.side = side
+        self.bottomReserve = bottomReserve
+        self.content = content
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: KitchenTableTheme.pageSpacing) {
+                content()
+            }
+            .spreadPagePadding(side, top: 20, bottom: bottomReserve)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // The right page holds most of what the one column scrolls through, so it takes that column's place when the phone
+        // is folded or opened, and gives it back (`KitchenTablePage`): to the row where the page marks its rows
+        // (`marksPlace`), and to about as far down where it doesn't.
+        .ouroKeepsScroll(side == .trailing ? "page" : "page.leading")
+        .background(KitchenTableTheme.page.ignoresSafeArea())
+        .paperTopEdge()
+    }
+}
+
+/// Resolves `BookSpreadLayout.atFold` for the space it is given: a spread only where the system reports a fold, and one
+/// page, laid out as if this reader weren't there, everywhere else. What is inside keeps its state as the phone folds.
+struct FoldLayoutReader<Content: View>: View {
+    @ViewBuilder let content: (BookSpreadLayout) -> Content
+    @State private var division: SpreadDivision?
+
+    var body: some View {
+        Group {
+            if let division {
+                GeometryReader { proxy in
+                    let layout = BookSpreadLayout.atFold(width: Double(proxy.size.width), height: Double(proxy.size.height), division: division)
+                    content(layout)
+                        // A sidebar can leave too little room for two pages, which is a change of layout too.
+                        .ouroKeepsState(layout: layout.isSpread)
+                }
+            } else {
+                content(.singlePage)
+            }
+        }
+        .ouroKeepsState(layout: division != nil)
+        .readingHingeDivision($division)
+    }
+}
+
+/// A row's or a list's place on the page, for `ouroKeepsScroll`. On iPhone alone: iPad and Mac keep how far down the page is.
+private struct PlaceMark<ID: Hashable & Sendable>: ViewModifier {
+    let start: ID
+    let end: ID?
+    @State private var isShown = false
+    @State private var visit = 0
+
+    private static var isOnPhone: Bool {
+#if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+#else
+        false
+#endif
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background(alignment: .top) { mark(start) }
+            .background(alignment: .bottom) {
+                if let end { mark(end) }
+            }
+            .onAppear {
+                isShown = Self.isOnPhone
+                visit += 1
+            }
+            .onDisappear { isShown = false }
+    }
+
+    /// Drawn again each time the row is. Ouro forgets a mark as its page goes under another, and learns it again only when
+    /// it moves, so one that stayed would be missing after Back until the cook scrolled.
+    @ViewBuilder private func mark(_ id: ID) -> some View {
+        if isShown {
+            Color.clear
+                .frame(height: 0)
+                .ouroScrollMark(id)
+                // A new mark even where SwiftUI never drew the page without it.
+                .id(visit)
+        }
+    }
+}
+
 extension View {
+    /// Marks this row, so the page comes back to it when the phone is folded or opened.
+    func marksPlace(_ id: String) -> some View {
+        modifier(PlaceMark(start: id, end: nil))
+    }
+
+    /// Marks where a list starts and ends. A lazy list drops the rows out of sight, so without these a place above or below
+    /// it would be measured from whichever row happened to be there.
+    func marksList(_ name: String) -> some View {
+        modifier(PlaceMark(start: "\(name).start", end: "\(name).end"))
+    }
+
     /// Pads one page of a spread: a wider margin on the gutter side keeps text and tap targets off the fold.
     func spreadPagePadding(_ side: SpreadPageSide, top: CGFloat = 24, bottom: CGFloat = 40) -> some View {
         let insets = BookSpreadLayout.pageInsets(for: side)
@@ -201,6 +357,19 @@ extension View {
         readingFold(Binding(
             get: { FoldReading(division: division.wrappedValue) },
             set: { division.wrappedValue = $0.division }
+        ))
+    }
+
+    /// Turns `isFoldable` on once the system reports a hinge or a fold, and leaves it on. An iPhone without one, an iPad
+    /// and a Mac never do.
+    func noticingHinge(_ isFoldable: Binding<Bool>) -> some View {
+        readingFold(Binding(
+            get: { FoldReading() },
+            set: { reading in
+                if !isFoldable.wrappedValue, reading != FoldReading() {
+                    isFoldable.wrappedValue = true
+                }
+            }
         ))
     }
 

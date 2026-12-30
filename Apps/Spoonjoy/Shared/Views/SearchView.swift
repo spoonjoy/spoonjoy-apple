@@ -2,6 +2,9 @@ import SpoonjoyCore
 import Foundation
 import OuroHX
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct SearchView: View {
     private static let screenshotAccountIDEnvironmentKey = "SPOONJOY_SCREENSHOT_ACCOUNT_ID"
@@ -11,14 +14,22 @@ struct SearchView: View {
     @Binding private var search: SearchState
     @State private var inFlightRequest: SearchSurfaceRequest?
     @FocusState private var isSearchFieldFocused: Bool
+    /// The field the page draws on a spread. It has a flag of its own: the system field's can still read true as that
+    /// field goes, and setting a flag to what it already is moves no caret.
+    @FocusState private var isPageFieldFocused: Bool
+    /// Whether the page draws the field, so focus is asked for the one field there is.
+    @State private var drawsField = false
 
     private let viewModel: SearchSurfaceViewModel
     private let openRoute: (AppRoute) -> Void
     private let recipeCovers: [String: URL]
     private let cookbookCovers: [String: URL]
-    /// False when the page opens on a query (a link, Siri's Search Spoonjoy): it shows those results, which the
-    /// keyboard would cover. The shell passes it from the route, so it is right before `search` catches up.
-    private let focusesFieldOnOpen: Bool
+    /// The caret that opening Search asks for. The shell keeps it, as folding builds this page again.
+    @Binding private var focusRequest: SearchFocusRequest
+    /// The caret of the Search tab's field, which the shell owns on iPhone.
+    private let searchTabFieldFocus: FocusState<Bool>.Binding?
+    /// Whether this is an iPhone that folds, however it is held.
+    private let isFoldable: Bool
     private let searchTask: @MainActor @Sendable (SearchState) async -> Void
     private let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
     private let debounce = SearchSurfaceDebouncePolicy(delayMilliseconds: 350, defaultLimit: 20)
@@ -33,7 +44,9 @@ struct SearchView: View {
         openRoute: @escaping (AppRoute) -> Void,
         recipeCovers: [String: URL] = [:],
         cookbookCovers: [String: URL] = [:],
-        focusesFieldOnOpen: Bool = true,
+        focusRequest: Binding<SearchFocusRequest> = .constant(SearchFocusRequest()),
+        searchTabFieldFocus: FocusState<Bool>.Binding? = nil,
+        isFoldable: Bool = false,
         searchTask: @escaping @MainActor @Sendable (SearchState) async -> Void = { _ in },
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {}
     ) {
@@ -42,70 +55,56 @@ struct SearchView: View {
         self.openRoute = openRoute
         self.recipeCovers = recipeCovers
         self.cookbookCovers = cookbookCovers
-        self.focusesFieldOnOpen = focusesFieldOnOpen
+        _focusRequest = focusRequest
+        self.searchTabFieldFocus = searchTabFieldFocus
+        self.isFoldable = isFoldable
         self.searchTask = searchTask
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
     }
 
     var body: some View {
-        KitchenTablePage {
-            KitchenTableHeader(
-                title: "Search",
-                subtitle: search.query.isEmpty ? "Find something cookable." : "Results for \(search.query)",
-                hidesTitleInCompactNavigation: true
-            )
-
-            if viewModel.offlineIndicator.display.isVisible {
-                OfflineStatusView(display: viewModel.offlineIndicator.display, onDismiss: onDismissOfflineIndicator)
-            }
-
-            if let errorState = viewModel.errorState {
-                OuroEmptyState(
-                    errorState.title,
-                    systemImage: errorState.systemImage,
-                    description: errorState.message,
-                    alignment: .leading
-                )
-            }
-
-            if viewModel.sections.isEmpty, let emptyState = viewModel.emptyState {
-                OuroEmptyState(
-                    emptyState.title,
-                    systemImage: emptyState.systemImage,
-                    description: emptyState.message,
-                    alignment: .leading
-                ) {
-                    // A narrowed search that finds nothing offers the whole of Spoonjoy as its one way on.
-                    if !search.query.isEmpty, search.scope != .all {
-                        OuroButton("Search everything", systemImage: "magnifyingglass", variant: .soft) {
-                            searchScopeBinding.wrappedValue = .all
-                        }
-                        .accessibilityIdentifier("search.empty.searchEverything")
+        Group {
+            if usesCompactNavigation {
+                // As a Duo opens, the fold can be reported while the Search tab is still up. The page is about to go, and
+                // built again it would take the caret back.
+                onePage
+            } else {
+                FoldLayoutReader { layout in
+                    if layout.isSpread {
+                        spread(layout)
+                    } else {
+                        onePage
                     }
                 }
-            } else {
-                ForEach(viewModel.sections) { section in
-                    SearchSurfaceSectionView(section: section, recipeCovers: recipeCovers, cookbookCovers: cookbookCovers, openRoute: openRoute)
-                }
             }
         }
-#if os(iOS)
-        .safeAreaBar(edge: .top) {
-            scopePicker
-        }
-#endif
-        .tint(KitchenTableTheme.herb)
         .navigationTitle("Search")
-        .modifier(SearchFieldChrome(
-            ownsSearchField: !usesCompactNavigation,
-            text: searchTextBinding,
-            scope: searchScopeBinding,
-            scopes: searchableScopeOrder,
-            isFocused: $isSearchFieldFocused
-        ))
         .onAppear {
             focusSearchFieldIfNeeded()
         }
+        // The shell's request can come just after the page.
+        .onChange(of: focusRequest.isPending) {
+            focusSearchFieldIfNeeded()
+        }
+#if os(iOS)
+        // The field says itself that it has the caret, which uses the request up. A focus flag can't: it reads true from when
+        // the caret is asked for, field or no field.
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { _ in
+            focusRequest.end()
+        }
+        // A field asked before it is in a window doesn't take the caret, and asking again changes nothing until the flag
+        // has gone back, so ask anew for a few seconds.
+        .task(id: focusRequest.isPending) {
+            for _ in 0..<10 where focusRequest.isPending {
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, focusRequest.isPending else { return }
+                (isSearchFieldFocused, isPageFieldFocused) = (false, false)
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+                focusSearchFieldIfNeeded()
+            }
+        }
+#endif
         .onSubmit(of: .search) {
             Task {
                 await searchTask(search)
@@ -118,6 +117,11 @@ struct SearchView: View {
         .accessibilityValue(searchableScopeOrder.map(\.rawValue).joined(separator: ", "))
         .task(id: search.route.stateIdentifier) {
             focusSearchFieldIfNeeded()
+#if !os(iOS)
+            // A Mac field doesn't say that it has the caret until the first letter. Its bar comes with the page, so asking as
+            // the page appears and once more here is the whole request.
+            focusRequest.end()
+#endif
             await writeScreenshotProofIfNeeded()
             await ScreenshotAccessibilityProofWriter.writeIfNeeded(
                 route: "search",
@@ -125,6 +129,144 @@ struct SearchView: View {
                 runtimeContext: screenshotAccessibilityRuntimeContext
             )
             await debounceSearch()
+        }
+    }
+
+    private var onePage: some View {
+        KitchenTablePage {
+            resultsHeader
+            offlineStatus
+            results
+        }
+#if os(iOS)
+        .safeAreaBar(edge: .top) {
+            scopePicker
+                .padding(.horizontal, KitchenTableTheme.pagePadding)
+                .padding(.bottom, 8)
+                .frame(maxWidth: 720)
+        }
+#endif
+        .tint(KitchenTableTheme.herb)
+        .modifier(SearchFieldChrome(
+            ownsSearchField: !usesCompactNavigation,
+            text: searchTextBinding,
+            scope: searchScopeBinding,
+            scopes: searchableScopeOrder,
+            isFocused: $isSearchFieldFocused
+        ))
+        .ouroKeepsFocus(systemFieldFocus, systemFieldName)
+    }
+
+    /// The name OuroTextField keeps its own focus by, so a caret in the system's field, the bar's or the Search tab's,
+    /// moves to the page's own when the phone is opened mid-search, and back when it is folded. On a device that doesn't
+    /// fold, a wide page has a name of its own: an iPad window or a turned iPhone that changes width neither gives nor
+    /// takes the caret.
+    private var systemFieldName: String {
+        usesCompactNavigation || isFoldable ? "OuroTextField.Search Spoonjoy" : "Search.wide"
+    }
+
+    private var systemFieldFocus: FocusState<Bool>.Binding {
+        if usesCompactNavigation, let searchTabFieldFocus {
+            return searchTabFieldFocus
+        }
+        return $isSearchFieldFocused
+    }
+
+    /// Held open like a book, the field takes the left page and the scopes and results the right, as on the web, so
+    /// nothing sits on the hinge (spoonjoy-apple#654). The system's field spans the whole bar, across the hinge, so here
+    /// the page draws the field.
+    private func spread(_ layout: BookSpreadLayout) -> some View {
+        KitchenTableSpread(layout: layout) {
+            KitchenTableSpreadPage(.leading) {
+                pageField
+                offlineStatus
+            }
+        } trailing: {
+            KitchenTableSpreadPage(.trailing) {
+                resultsHeader
+                results
+            }
+#if os(iOS)
+            .safeAreaBar(edge: .top) {
+                scopePicker
+                    .spreadPagePadding(.trailing, top: 0, bottom: 8)
+            }
+#endif
+        }
+        .tint(KitchenTableTheme.herb)
+#if os(iOS)
+        // The shell offers a search field in the bar on every wide page; here it would be a second one.
+        .toolbar(removing: .search)
+#endif
+    }
+
+    private var pageField: some View {
+        OuroTextField("Search Spoonjoy", text: searchTextBinding, type: .search, hideLabel: true, clearable: true) {
+            Task {
+                await searchTask(search)
+            }
+        }
+        .focused($isPageFieldFocused)
+        .accessibilityIdentifier("search.field")
+        // The page is laid out as one before it knows of the fold, so this field comes after the page has asked for focus.
+        .onAppear {
+            drawsField = true
+            if isSearchFieldFocused {
+                // The one page drawn first had the caret, or had been asked to take it.
+                isSearchFieldFocused = false
+                focusRequest.handOver()
+            }
+            focusSearchFieldIfNeeded(drawsField: true)
+        }
+        .onDisappear {
+            drawsField = false
+            isPageFieldFocused = false
+        }
+    }
+
+    private var resultsHeader: some View {
+        KitchenTableHeader(
+            title: "Search",
+            subtitle: search.query.isEmpty ? "Find something cookable." : "Results for \(search.query)",
+            hidesTitleInCompactNavigation: true
+        )
+    }
+
+    @ViewBuilder private var offlineStatus: some View {
+        if viewModel.offlineIndicator.display.isVisible {
+            OfflineStatusView(display: viewModel.offlineIndicator.display, onDismiss: onDismissOfflineIndicator)
+        }
+    }
+
+    @ViewBuilder private var results: some View {
+        if let errorState = viewModel.errorState {
+            OuroEmptyState(
+                errorState.title,
+                systemImage: errorState.systemImage,
+                description: errorState.message,
+                alignment: .leading
+            )
+        }
+
+        if viewModel.sections.isEmpty, let emptyState = viewModel.emptyState {
+            OuroEmptyState(
+                emptyState.title,
+                systemImage: emptyState.systemImage,
+                description: emptyState.message,
+                alignment: .leading
+            ) {
+                // A narrowed search that finds nothing offers the whole of Spoonjoy as its one way on.
+                if !search.query.isEmpty, search.scope != .all {
+                    OuroButton("Search everything", systemImage: "magnifyingglass", variant: .soft) {
+                        searchScopeBinding.wrappedValue = .all
+                    }
+                    .accessibilityIdentifier("search.empty.searchEverything")
+                }
+            }
+        } else {
+            ForEach(viewModel.sections) { section in
+                SearchSurfaceSectionView(section: section, recipeCovers: recipeCovers, cookbookCovers: cookbookCovers, openRoute: openRoute)
+            }
         }
     }
 
@@ -140,21 +282,41 @@ struct SearchView: View {
     }
 
     private func focusSearchFieldIfNeeded() {
+        focusSearchFieldIfNeeded(drawsField: drawsField)
+    }
+
+    private func focusSearchFieldIfNeeded(drawsField: Bool) {
         // On iPhone the search tab owns the field; selecting the tab activates it.
         guard shouldAutoFocusSearchField, !usesCompactNavigation else {
             isSearchFieldFocused = false
+            isPageFieldFocused = false
             return
         }
-        // This runs again on every keystroke, so a query leaves focus where the cook has it instead of taking it away.
-        guard focusesFieldOnOpen else { return }
-        isSearchFieldFocused = true
+        // This runs again on every keystroke and whenever the field is drawn anew, and asks only for the caret that opening
+        // Search asked for and no field has had yet.
+        guard focusRequest.isPending else { return }
+        if drawsField {
+            isPageFieldFocused = true
+        } else {
+            isSearchFieldFocused = true
+        }
     }
 
     private var searchTextBinding: Binding<String> {
         Binding(
             get: { search.text },
             set: { text in
+                if text != search.text {
+                    focusRequest.end()
+                }
+                let hadQuery = search.hasQuery
                 search.update(query: text, scope: search.scope)
+                // The debounce plans nothing for an empty field, so its old results would stay.
+                if hadQuery && !search.hasQuery {
+                    Task {
+                        await searchTask(search)
+                    }
+                }
             }
         )
     }
@@ -163,6 +325,7 @@ struct SearchView: View {
         Binding(
             get: { search.scope },
             set: { scope in
+                focusRequest.end()
                 search.update(query: search.text, scope: scope)
                 Task {
                     await searchTask(search)
@@ -187,9 +350,6 @@ struct SearchView: View {
         }
         .pickerStyle(.segmented)
         .accessibilityIdentifier("search.scopes")
-        .padding(.horizontal, KitchenTableTheme.pagePadding)
-        .padding(.bottom, 8)
-        .frame(maxWidth: 720)
     }
 #endif
 

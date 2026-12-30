@@ -42,3 +42,92 @@ public struct SearchState: Equatable, Hashable, Sendable {
         return true
     }
 }
+
+/// Keeps the letters typed since the last search when the Search page is built again, as it is when a Duo folds.
+///
+/// A search runs a moment after the last letter, so for that moment the page's route is behind its field. A route the
+/// field has already had is not put back over what was typed since; any other route, such as a link's, is.
+public struct SearchFieldSync: Equatable, Sendable {
+    private var route: AppRoute?
+
+    public init() {}
+
+    /// Whether the cook is in Search: a page that appears then is the same visit, laid out anew.
+    public var isVisiting: Bool {
+        route != nil
+    }
+
+    /// Whether a page that appears on `route` fills the field from it.
+    public mutating func fills(from route: AppRoute) -> Bool {
+        defer { self.route = route }
+        return self.route != route
+    }
+
+    /// The field's own words were searched, as `route`.
+    public mutating func searched(_ route: AppRoute) {
+        self.route = route
+    }
+
+    /// Whether the field holds newer words than `route`, whose own search is on its way.
+    public func isBehind(_ route: AppRoute, field: SearchState) -> Bool {
+        self.route == route && field.route != route
+    }
+
+    /// The cook left Search: the next visit fills the field from its route.
+    public mutating func leave() {
+        route = nil
+    }
+}
+
+/// The caret that opening Search asks for: one request, however long the field takes to be drawn.
+///
+/// The first field to take the caret uses it up, and the cook typing, picking a scope or leaving ends it. Cancelling the
+/// search or putting the keyboard away comes after a field has had the caret, so neither brings it back. As a Duo opens, the
+/// field that had the caret can be gone before the next one is drawn, so the caret is asked for again (`handOver`).
+public struct SearchFocusRequest: Equatable, Sendable {
+    /// Whether the caret is still wanted, so a field drawn now asks for it.
+    public private(set) var isPending = false
+
+    public init() {}
+
+    /// A page built again during a visit, by a fold or a turn, asks for nothing new.
+    public mutating func pageAppeared(isNewVisit: Bool, wantsCaret: Bool) {
+        if isNewVisit {
+            isPending = wantsCaret
+        }
+    }
+
+    /// The field that had the caret went with its layout, so the one that takes its place asks for it.
+    public mutating func handOver() {
+        isPending = true
+    }
+
+    /// A field took the caret, or the cook went on to something else.
+    public mutating func end() {
+        isPending = false
+    }
+}
+
+/// Whether the Search tab's field had the caret as the Duo opened. Opening can take the caret just before the app hears of
+/// its new width, so one that left a moment ago counts. One the cook put away before that doesn't.
+public struct SearchTabCaret: Equatable, Sendable {
+    public static let moment: TimeInterval = 1
+
+    private var isInField = false
+    private var leftAt: Date?
+
+    public init() {}
+
+    public mutating func came() {
+        (isInField, leftAt) = (true, nil)
+    }
+
+    public mutating func left(at date: Date) {
+        guard isInField else { return }
+        (isInField, leftAt) = (false, date)
+    }
+
+    public func wasInField(at date: Date) -> Bool {
+        isInField || leftAt.map { date.timeIntervalSince($0) < Self.moment } ?? false
+    }
+}
