@@ -38,7 +38,64 @@ struct NativeRecipeEditTests {
         #expect(fields[.title] == "Soup")
         #expect(fields[.description] == nil)
         #expect(fields[.servings] == "4")
-        #expect(NativeRecipeEditField.allCases.map(\.label) == ["Title", "Description", "Servings"])
+        #expect(NativeRecipeEditField.allCases.map(\.label) == ["Title", "Description", "Servings", "Who can see this recipe"])
+    }
+
+    @Test("changing who can see a recipe sends only that, conflicts only with another level, and reads in the web's words")
+    func visibilityEdits() throws {
+        func fields(_ level: RecipeVisibility?) -> NativeRecipeFields {
+            NativeRecipeFields(title: "Soup", description: "Warm.", servings: "2", visibility: level)
+        }
+        let edit = NativeRecipeEdit(from: fields(.public), to: fields(.private), expectedUpdatedAt: Self.baseUpdatedAt)
+        #expect(try Self.body(RecipeWriteRequests.updateRecipe(id: "recipe_soup", clientMutationID: "cm_edit", edit: edit)) == [
+            "clientMutationId": "cm_edit",
+            "visibility": "private",
+            "expectedUpdatedAt": Self.baseUpdatedAt
+        ])
+        guard case .conflict = edit.merged(with: NativeRecipeServerVersion(fields: fields(.household), updatedAt: Self.serverUpdatedAt)) else {
+            Issue.record("a level changed elsewhere too is a conflict")
+            return
+        }
+        // A server version that doesn't say its level can't disagree with the cook's.
+        guard case .resend = edit.merged(with: NativeRecipeServerVersion(fields: fields(nil), updatedAt: Self.serverUpdatedAt)) else {
+            Issue.record("an unknown level is no conflict")
+            return
+        }
+        // Nor can an edit begun before the app knew the level say that somebody changed it.
+        let unread = NativeRecipeEdit(from: fields(nil), to: fields(.private), expectedUpdatedAt: Self.baseUpdatedAt)
+        guard case .resend = unread.merged(with: NativeRecipeServerVersion(fields: fields(.public), updatedAt: Self.serverUpdatedAt)) else {
+            Issue.record("an edit begun from an unknown level is no conflict")
+            return
+        }
+        #expect(["public", "household", "private"].map { NativeRecipeEditField.visibility.display($0) } == ["Public", "Household", "Only me"])
+        #expect(NativeRecipeEditField.visibility.display(nil) == nil)
+        #expect(NativeRecipeEditField.visibility.display("friends") == "friends", "a level this version doesn't know")
+        // Other fields read as written, even when the words are a level's.
+        #expect(NativeRecipeEditField.title.display("private") == "private")
+        #expect(RecipeVisibility.allCases.map(\.explanation) == [
+            "Anyone can find it, cook it and save it.",
+            "Only you and the people in your household.",
+            "Hidden from everyone else, in search and on your profile."
+        ])
+    }
+
+    @Test("a recipe made or edited offline shows the level the cook chose, and an edit that leaves it alone keeps it")
+    func offlineVisibility() throws {
+        let chef = ChefSummary(id: "chef_ari", username: "ari")
+        let create = try NativeQueuedMutation.recipeCreate(clientMutationID: "cm_create", title: "Soup", description: nil, servings: nil, visibility: .private, steps: [], createdAt: Self.createdAt)
+        let created = create.applyingOptimisticRecipeMutation(to: [], fallbackChef: chef, now: Self.createdAt)
+        let id = try #require(created.first?.id)
+        #expect(created.map(\.visibility) == [.private])
+
+        func applying(_ fields: NativeRecipeFields) throws -> Recipe {
+            let edit = NativeRecipeEdit(from: NativeRecipeFields(recipe: created[0]), to: fields, expectedUpdatedAt: Self.createdAt)
+            let mutation = NativeQueuedMutation.recipeUpdate(recipeID: id, clientMutationID: "cm_edit", edit: edit, createdAt: Self.createdAt)
+            return try #require(mutation.applyingOptimisticRecipeMutation(to: created, fallbackChef: chef, now: Self.createdAt).first)
+        }
+        let renamed = try applying(NativeRecipeFields(title: "Better Soup", description: nil, servings: nil, visibility: .private))
+        #expect(renamed.title == "Better Soup")
+        #expect(renamed.visibility == .private)
+        #expect(try applying(NativeRecipeFields(title: "Soup", description: nil, servings: nil, visibility: .household)).visibility == .household)
     }
 
     @Test("an edit holds only the changed fields, each with the value it started from")
@@ -135,7 +192,7 @@ struct NativeRecipeEditTests {
     func recordedConflictDecodes() throws {
         let apiError = try Self.recordedConflictError()
         let server = try #require(NativeRecipeServerVersion(editConflict: apiError))
-        #expect(server.fields == NativeRecipeFields(title: "Lemon Pantry Pasta", description: "Bright weeknight pasta from the pantry.", servings: "4"))
+        #expect(server.fields == NativeRecipeFields(title: "Lemon Pantry Pasta", description: "Bright weeknight pasta from the pantry.", servings: "4", visibility: .public))
         #expect(server.updatedAt == "2026-01-01T00:00:00.000Z")
         let transportError = APITransportError(kind: .apiError, requestID: apiError.requestID, statusCode: 409, apiError: apiError, retryDecision: APIRetryPolicy.decision(for: apiError))
         #expect(transportError.isRecipeEditConflict)

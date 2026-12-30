@@ -2468,6 +2468,7 @@ struct NativeSyncEngineTests {
         let onlineOnlyCases: [(NativeOfflineAction, String)] = [
             (.oauthSignIn, "OAuth sign-in is online-only and was not queued."),
             (.oauthCallback, "OAuth callback exchange is online-only and was not queued."),
+            (.newRecipeVisibilityChange, "Changing who can see new recipes is online-only and was not queued."),
             (.apiTokenCreate, "Access key creation is online-only and was not queued."),
             (.apiTokenRevoke, "Access key revocation is online-only and was not queued."),
             (.providerConnectionDisconnect, "Provider disconnect is online-only and was not queued."),

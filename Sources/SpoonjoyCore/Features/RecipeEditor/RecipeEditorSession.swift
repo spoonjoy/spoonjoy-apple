@@ -111,6 +111,8 @@ extension NativeShellContentState {
                 connectivity: connectivity,
                 conflict: nil,
                 queuedRecipeMutations: queuedMutations,
+                currentVisibility: settingsSurfaceData?.newRecipeVisibility,
+                offersVisibility: settingsSurfaceData?.offersRecipeVisibility ?? true,
                 now: now
             )
         }
@@ -122,6 +124,8 @@ extension NativeShellContentState {
             connectivity: connectivity,
             conflict: recipeEditorConflict(for: recipeID),
             queuedRecipeMutations: queuedMutations,
+            currentVisibility: recipe.visibility,
+            offersVisibility: settingsSurfaceData?.offersRecipeVisibility ?? true,
             now: now
         )
     }
