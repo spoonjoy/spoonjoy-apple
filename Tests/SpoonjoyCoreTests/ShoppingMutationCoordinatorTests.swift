@@ -678,6 +678,152 @@ struct ShoppingMutationCoordinatorTests {
         #expect(sends == sentBeforeReset, "the last cook's change is sent again")
     }
 
+    /// Where a change can be when the person on screen changes.
+    enum WaitingPoint: CaseIterable, Sendable {
+        case readAfterSending, failedReadAfterSending, readAfterRefusal, readAfterLostAnswer, saving, failedSaving
+    }
+
+    @MainActor
+    @Test("a change the reset overtakes ends there, and nothing of it comes back", arguments: WaitingPoint.allCases)
+    func resetOvertakesAChange(point: WaitingPoint) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let fails = [.failedReadAfterSending, .failedSaving].contains(point)
+        let gate = ShoppingMutationTestGate(firstResult: fails ? .failure(ShoppingMutationCoordinatorTestError.readFailed) : .success(()))
+        let kind: APITransportErrorKind = [.saving, .failedSaving].contains(point) ? .offline : .cancelled
+        var shown = 0
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { _ in try await gate.wait() },
+            executeRemote: { _ in
+                if point == .readAfterRefusal { throw ShoppingMutationCoordinatorTestError.rejected }
+                if ![.readAfterSending, .failedReadAfterSending].contains(point) {
+                    throw APITransportError(kind: kind, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+                }
+            },
+            fetchShoppingList: {
+                try await gate.wait()
+                return baseline
+            },
+            recordShoppingList: { _ in shown += 1 },
+            recordFeedback: { feedback = $0 },
+            sleep: ShoppingAddTestDeadline().sleep
+        )
+        let plans = try ["cm_first", "cm_second"].map {
+            try viewModel(baseline).plan(.addItem(name: $0, quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: $0))
+        }
+        let tasks = plans.map { plan in Task { try await coordinator.submit(plan) } }
+        await gate.waitUntilEntered(count: 1)
+        let shownBefore = shown
+        coordinator.resetScope()
+        await gate.resumeNext()
+        for task in tasks {
+            await #expect(throws: (any Error).self) { try await task.value }
+        }
+        #expect(shown == shownBefore)
+        #expect(feedback == nil)
+        #expect(try await coordinator.retryCurrentRecovery() == .synced)
+    }
+
+    @MainActor
+    @Test("a retry the reset overtakes stops, whichever answer it waits for", arguments: 1...3)
+    func resetOvertakesARetry(waitingFor step: Int) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate()
+        var steps: Int?
+        let pause: @MainActor () async throws -> Void = {
+            guard let done = steps else { return }
+            steps = done + 1
+            if done + 1 == step { try await gate.wait() }
+        }
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in
+                guard steps != nil else {
+                    throw APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+                }
+                try await pause()
+            },
+            fetchShoppingList: {
+                try await pause()
+                return baseline
+            },
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
+        )
+        let plan = try withoutSavedCopies(baseline).plan(.addItem(name: "mint", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_retry"))
+        #expect(try await coordinator.submit(plan) == .recovering)
+        steps = 0
+        let retry = Task { try await coordinator.retryCurrentRecovery() }
+        await gate.waitUntilEntered(count: 1)
+        coordinator.resetScope()
+        await gate.resumeNext()
+        await #expect(throws: CancellationError.self) { try await retry.value }
+        #expect(steps == step)
+        #expect(try await coordinator.retryCurrentRecovery() == .synced)
+    }
+
+    @MainActor
+    @Test("a retry whose change was settled while it was sent again leaves the others alone", arguments: [false, true])
+    func retryOfASettledChange(anotherWaits: Bool) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate()
+        var server = baseline
+        var sentAgain: Int?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyApplied: { _ in },
+            executeRemote: { _ in
+                guard let sent = sentAgain else {
+                    throw APITransportError(kind: .cancelled, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+                }
+                sentAgain = sent + 1
+                if sent == 0 { try await gate.wait() }
+            },
+            fetchShoppingList: { server },
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
+        )
+        let mint = try withoutSavedCopies(baseline).plan(.addItem(name: "mint", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_settled"))
+        #expect(try await coordinator.submit(mint) == .recovering)
+        if anotherWaits {
+            let basil = try withoutSavedCopies(baseline).plan(.addItem(name: "basil", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: nil, clientMutationID: "cm_waits"))
+            #expect(try await coordinator.submit(basil) == .recovering)
+        }
+        sentAgain = 0
+        let first = Task { try await coordinator.retryCurrentRecovery() }
+        await gate.waitUntilEntered(count: 1)
+        server = try #require(mint.updatedShoppingList)
+        #expect(try await coordinator.retryCurrentRecovery() == .synced)
+        await gate.resumeNext()
+        #expect(try await first.value == .synced)
+        #expect(try await coordinator.retryCurrentRecovery() == (anotherWaits ? .recovering : .synced))
+        #expect(sentAgain == (anotherWaits ? 2 : 1))
+    }
+
+    @MainActor
+    @Test("saving again what couldn't be saved stops at a reset too")
+    func resetOvertakesSavingAgain() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate(firstResult: .failure(ShoppingMutationCoordinatorTestError.persistenceFailed))
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { _ in try await gate.wait() },
+            executeRemote: { _ in throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry) },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
+        )
+        let plan = try viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_save_again"))
+        let change = Task { try await coordinator.submit(plan) }
+        await gate.waitUntilEntered(count: 1)
+        await gate.resumeNext()
+        await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await change.value }
+        let retry = Task { try await coordinator.retryPendingPersistence() }
+        await gate.waitUntilEntered(count: 2)
+        coordinator.resetScope()
+        await gate.resumeNext()
+        await #expect(throws: CancellationError.self) { try await retry.value }
+        #expect(try await coordinator.retryPendingPersistence() == .synced)
+    }
+
     @MainActor
     @Test("blocked and local-only plans fail or settle without transport")
     func blockedAndLocalOnlyPlans() async throws {
@@ -3056,31 +3202,6 @@ struct ShoppingMutationCoordinatorTests {
         #expect(feedback == nil)
     }
 
-    @MainActor
-    @Test("saving again what couldn't be saved stops at a reset too")
-    func resetOvertakesSavingAgain() async throws {
-        let baseline = try ShoppingListState.decodeFromBundle()
-        let gate = ShoppingMutationTestGate(firstResult: .failure(ShoppingMutationCoordinatorTestError.persistenceFailed))
-        let coordinator = ShoppingMutationCoordinator(
-            persistAlreadyAppliedBatch: { _ in try await gate.wait() },
-            executeRemote: { _ in throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry) },
-            fetchShoppingList: { baseline },
-            recordShoppingList: { _ in },
-            sleep: neverRunsOut
-        )
-        let plan = try viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_save_again"))
-        let change = Task { try await coordinator.submit(plan) }
-        await gate.waitUntilEntered(count: 1)
-        await gate.resumeNext()
-        await #expect(throws: ShoppingMutationCoordinatorTestError.persistenceFailed) { try await change.value }
-        let retry = Task { try await coordinator.retryPendingPersistence() }
-        await gate.waitUntilEntered(count: 2)
-        coordinator.resetScope()
-        await gate.resumeNext()
-        await #expect(throws: CancellationError.self) { try await retry.value }
-        #expect(try await coordinator.retryPendingPersistence() == .synced)
-    }
-
     /// Ends every change still waiting after 5 minutes. One that is never finished would otherwise hang the test run: its
     /// wait ignores cancellation, so a time limit on the test couldn't end it. The whole run shares the main actor, so a
     /// test that takes no time by itself can take a minute there.
@@ -3171,7 +3292,7 @@ private func neverRunsOut(_: Duration) async {
 
 /// An add's time limit that passes when a test says so.
 @MainActor
-private final class ShoppingAddTestDeadline {
+final class ShoppingAddTestDeadline {
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
     func sleep(_: Duration) async {
