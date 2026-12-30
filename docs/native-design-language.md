@@ -49,7 +49,8 @@ Source pin: this brief mirrors `spoonjoy/spoonjoy-v2` `docs/design-language.md` 
 The native app mirrors the web kitchen drawer model while using platform navigation:
 
 - `Kitchen` -> `/`
-- `My Recipes` -> `/recipes`
+- `My Recipes` -> `/my-recipes`
+- `Everyone` -> `/recipes`, the Recipes tab's switch to everyone's public recipes
 - `Saved Recipes` -> `/saved-recipes`
 - `Cookbooks` -> `/cookbooks`
 - `Plan` -> `/plan`

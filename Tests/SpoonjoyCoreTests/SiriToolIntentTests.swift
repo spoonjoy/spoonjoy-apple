@@ -4,13 +4,13 @@ import Testing
 /// The Siri AI Developer Preview calls only the intents an app marks as tools. Spoonjoy marks them in one file, behind
 /// the same 27.3 SDK fence ouro-ui-apple uses for `OuroAXToolIntent`, so builds with Xcode 27.2 and earlier never see
 /// `ToolIntent`. These tests read the sources, because no SDK on CI can compile the fenced side yet.
-@Suite("Siri tool intents are the cooking and shopping actions, fenced to the 27.3 SDK")
+@Suite("Siri tool intents are the cooking, planning and shopping actions, fenced to the 27.3 SDK")
 struct SiriToolIntentTests {
     static let toolFile = "Apps/Spoonjoy/Shared/Native/SpoonjoySiriToolIntents.swift"
     static let fence = "#if OURO_SIRI_AI_SDK || canImport(AppIntents, _version: 301.2)"
     static let availability = "@available(iOS 27.3, macOS 27.3, *)"
 
-    /// The actions people ask Siri for while cooking and shopping.
+    /// The actions people ask Siri for while cooking, planning and shopping.
     static let tools: Set<String> = [
         "StartCookModeIntent",
         "ContinueCookModeIntent",
@@ -22,7 +22,10 @@ struct SiriToolIntentTests {
         "OpenRecipeIntent",
         "AddRecipeIngredientsToShoppingListIntent",
         "AddShoppingListItemIntent",
-        "SetShoppingListItemCheckedIntent"
+        "SetShoppingListItemCheckedIntent",
+        "ReadMealPlanIntent",
+        "PlanRecipeIntent",
+        "ShopForWeekIntent"
     ]
 
     /// Destructive and account actions stay out of Siri AI's reach, whatever the tool list says.

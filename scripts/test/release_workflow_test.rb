@@ -47,6 +47,15 @@ class ReleaseWorkflowTest < Minitest::Test
     end
   end
 
+  # A phone GitHub never gave a Mac leaves the called workflow cancelled after it passed on a fresh one, and a condition
+  # with no status check of its own then skips the iPhone upload (#836, run 52469347123).
+  def test_the_iphone_upload_goes_by_whether_feel_passed_in_the_end
+    condition = workflow("testflight.yml").fetch("jobs").fetch("publish-internal").fetch("if")
+    assert_match(/\A!cancelled\(\) && /, condition)
+    assert_includes condition, "needs.release-gate.outputs.publish == 'true'"
+    assert_includes condition, "needs.feel.outputs.passed == 'true'"
+  end
+
   # A rollback to a main commit from before the Mac App Store target (#154) has no Mac export options. Its dispatch
   # publishes iOS and skips the Mac upload with a notice instead of failing the run (#255).
   def test_mac_job_skips_a_source_without_a_mac_app_store_target

@@ -110,7 +110,6 @@ final class LaunchSafeModeUITests: XCTestCase {
         app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_FIXTURE"] = "1"
         app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_PLATFORM"] = "1"
         app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_STATE"] = Self.shoppingStateJSON
-        app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", Self.armed] + extra
     }
 

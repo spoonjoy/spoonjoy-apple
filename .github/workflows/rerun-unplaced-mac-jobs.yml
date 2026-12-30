@@ -6,7 +6,8 @@ name: Rerun unplaced macOS jobs
 # that fails that way can't merge, so the Ouro Current app puts its pull request back in the queue instead.
 # A job whose Mac died partway is treated the same (#558); a run that has one usually ends as cancelled, not failure.
 # main's TestFlight run is retried too, while its commit is still main's newest (#594), but never after an upload job that
-# started or a Launch smoke that failed. So is the Feel run of a build, unless a newer build has one.
+# started or a Launch smoke that failed, and up to attempt 20 unless 3 attempts each lost a Mac. So is the Feel run of a build,
+# unless a newer build has one.
 #
 # Sometimes GitHub neither places such a job nor cancels it (#460's Reins journeys, over an hour on 2026-11-24).
 # Whenever a Native run finishes, the sweep restarts a pull request's Native run whose required macOS job has waited
@@ -19,6 +20,8 @@ name: Rerun unplaced macOS jobs
 # A merge-queue run also starts a sweep 21 minutes later: if GitHub still hasn't placed one of its
 # Mac jobs and Ari's Mac is idle, its pull request goes back in the queue and picks a Mac again. Nothing else runs while
 # the queue stands still: on 2026-12-27 #747's run waited over two hours, and 43 minutes went by without a sweep (#739).
+# A run with a required job at work on a hosted Mac is left alone until 60 minutes in (#811). Such a job can finish at any
+# time and leave the run stuck, so a sweep follows every 10 minutes, the last at 61.
 # If Ari's Mac is busy then, the pull request waits for the next sweep: usually when the run using that Mac finishes.
 on:
   merge_group:
@@ -68,14 +71,20 @@ jobs:
   queue-wait:
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 65
     steps:
       - name: Give GitHub 21 minutes to place the queue run's Mac jobs
         run: sleep 1260
-      - name: Start the sweep
+      - name: Start a sweep now and every 10 minutes until 61 minutes in
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run rerun-unplaced-mac-jobs.yml --repo "$GITHUB_REPOSITORY" --ref main
+        run: |
+          failed=0
+          for wait in 0 600 600 600 600; do
+            sleep "$wait"
+            gh workflow run rerun-unplaced-mac-jobs.yml --repo "$GITHUB_REPOSITORY" --ref main || failed=1
+          done
+          exit "$failed"
 
   sweep:
     if: github.event_name != 'merge_group'

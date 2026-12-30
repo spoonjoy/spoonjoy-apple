@@ -33,14 +33,23 @@ struct CookModeMovedRulesTests {
         var scheduled = 0
         let alarms = CookStepAlarms(schedule: { _, _, _ in scheduled += 1; return UUID() }, cancel: { _ in })
         let now = Date(timeIntervalSince1970: 1000)
-        let first = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms, now: { now }) { $0(&clock) }
-        let second = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms, now: { now }) { $0(&clock) }
+        let first = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: "a", cook: "t", registry: registry, alarms: alarms, now: { now }) { $0(&clock) }
+        let second = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: "a", cook: "t", registry: registry, alarms: alarms, now: { now }) { $0(&clock) }
         guard case .started(let id) = first else { Issue.record("not started"); return }
         #expect(second == .alreadyRunning(id))
         #expect(scheduled == 1)
         #expect(clock.records[id.uuidString]?.endsAt == now.addingTimeInterval(600))
-        #expect(try CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms))
-        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms))
+        #expect(clock.cookStarts[id.uuidString] == CookTimerClock.CookStart(owner: "a", recipeID: Self.recipe.id, cook: "t", at: now))
+
+        // A cancel the system refuses leaves the timer on the clock; one it takes drops it at once.
+        let refusing = CookStepAlarms(schedule: { _, _, _ in UUID() }, cancel: { _ in throw Refused() })
+        #expect(throws: Refused.self) {
+            try CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: refusing, now: { now }) { $0(&clock) }
+        }
+        #expect(!clock.records.isEmpty)
+        #expect(try CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms, now: { now }) { $0(&clock) })
+        #expect(clock == CookTimerClock())
+        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "a", registry: registry, alarms: alarms, now: { now }) { $0(&clock) })
     }
 
     @Test func eachAccountHasItsOwnTimerForAStepAndStopsOnlyIt() async throws {
@@ -48,15 +57,15 @@ struct CookModeMovedRulesTests {
         var cancelled: [UUID] = []
         let alarms = CookStepAlarms(schedule: { _, _, _ in UUID() }, cancel: { cancelled.append($0) })
         func start(_ owner: String) async throws -> CookStepTimerStartOutcome {
-            try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: owner, registry: registry, alarms: alarms, now: { Date() }) { _ in }
+            try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: owner, cook: "t", registry: registry, alarms: alarms, now: { Date() }) { _ in }
         }
         guard case .started(let first) = try await start("a") else { Issue.record("a's timer did not start"); return }
 
-        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "b", registry: registry, alarms: alarms), "b stopped a's timer")
+        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "b", registry: registry, alarms: alarms, now: { Date() }, updateClock: { _ in }), "b stopped a's timer")
         #expect(cancelled.isEmpty)
         guard case .started(let second) = try await start("b") else { Issue.record("a's timer kept b's from starting"); return }
         #expect(first != second)
-        #expect(try CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "b", registry: registry, alarms: alarms))
+        #expect(try CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: "b", registry: registry, alarms: alarms, now: { Date() }, updateClock: { _ in }))
         #expect(cancelled == [second])
         #expect(registry.runningStepIDs(forRecipe: Self.recipe.id, owner: "a") == [Self.timed.id])
         #expect(Set(registry.alarmIDsByStep.values) == [first])
@@ -71,9 +80,9 @@ struct CookModeMovedRulesTests {
         let alarms = CookStepAlarms(schedule: { _, _, _ in scheduled += 1; return UUID() }, cancel: { cancelled.append($0) })
 
         await #expect(throws: CookStepTimerOwnershipError.noTrustedOwner) {
-            _ = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: nil, registry: registry, alarms: alarms, now: { Date() }) { _ in }
+            _ = try await CookStepTimers.start(Self.timer, recipe: Self.recipe, step: Self.timed, owner: nil, cook: "t", registry: registry, alarms: alarms, now: { Date() }) { _ in }
         }
-        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: nil, registry: registry, alarms: alarms))
+        #expect(try !CookStepTimers.cancel(recipe: Self.recipe, step: Self.timed, owner: nil, registry: registry, alarms: alarms, now: { Date() }, updateClock: { _ in }))
         #expect(scheduled == 0)
         #expect(cancelled.isEmpty)
         #expect(registry.alarmIDsByStep.count == 2)

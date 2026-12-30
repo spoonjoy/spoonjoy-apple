@@ -2717,7 +2717,7 @@ public final class NativeLiveAppStore: ObservableObject {
               let snapshot = try? await dependencies.syncStore.loadSnapshot() else {
             return false
         }
-        return MealPlanSync.savedPlan(in: snapshot)?.cursor == nil
+        return snapshot.holdsNewMeals
     }
 
     /// Reads the plan on its own, after a sync. A failed read leaves the saved plan on screen; the next sync asks again
@@ -3167,6 +3167,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 // The session can be gone all the same, so the purge still runs.
                 failure = error
             }
+            // A sync that began while the server was told still had the session, so it is dropped the same way.
+            authGeneration += 1
+            queueVersion += 1
             // The purge waits until the session is gone: a sync can finish while the server answers, and the app then
             // indexes this account again. If that sync already found nobody signed in, purge the account that was.
             if case .signedOut = currentContentState.authSessionState {

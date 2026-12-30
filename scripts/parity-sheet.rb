@@ -3,7 +3,8 @@
 # Usage: ruby scripts/parity-sheet.rb --web-run <spoonjoy-v2 Journeys run id> --native-run <spoonjoy-apple run id> --out <dir>
 #        (the native run is the After TestFlight run on main, or a Journeys run started by hand on a branch)
 #        ruby scripts/parity-sheet.rb --web-dir <dir> --native-dir <dir> --out <dir>
-#        add --strict to fail on a side missing with no known reason or a known gap that has closed (GAPS), and
+#        add --strict to fail on a side missing with no known reason, a known gap that has closed (GAPS) or a screen
+#        the web shoots that SCREENS doesn't list, and
 #        --no-images to classify the shots without composing the sheet (no ImageMagick needed)
 #        ruby scripts/parity-sheet.rb --export-xcresult <bundle> --out <dir>
 #        ruby scripts/parity-sheet.rb --check-shots <dir>
@@ -109,7 +110,8 @@ if options[:native_run]
   run!("gh", "run", "download", options[:native_run], "-R", NATIVE_REPO, "-p", "parity-shots*", "-D", native_dir)
 end
 
-web = ParitySheet.index(Dir.glob(File.join(web_dir, "**", "parity-*.png")), side: :web)
+web_paths = Dir.glob(File.join(web_dir, "**", "parity-*.png"))
+web = ParitySheet.index(web_paths, side: :web)
 native = ParitySheet.index(Dir.glob(File.join(native_dir, "**", "parity-*.png")))
 Dir.glob(File.join(native_dir, "**", "*.xcresult")).sort.each_with_index do |bundle, number|
   native.merge!(export(bundle, File.join(out, "exports", "#{number}-#{File.basename(bundle, ".xcresult")}")))
@@ -129,14 +131,17 @@ pairs.reject(&:complete?).each do |pair|
   missing = [pair.web ? nil : "web", pair.native ? nil : "native"].compact.join(" and ")
   puts "  #{pair.key}: no #{missing} (#{ParitySheet.classify(pair)})"
 end
+unlisted = ParitySheet.unlisted_web_screens(web_paths)
+unlisted.each { |line| puts "  #{line}" }
 puts File.join(out, "index.html") unless options[:no_images]
 
 if options[:strict]
-  failures = ParitySheet.strict_failures(pairs) + ParitySheet.device_mismatches(pairs)
+  failures = unlisted + ParitySheet.strict_failures(pairs) + ParitySheet.device_mismatches(pairs)
   unless failures.empty?
     warn "parity sheet: #{failures.size} strict failure(s):"
     failures.each { |failure| warn "  #{failure}" }
     exit 1
   end
-  puts "parity sheet: strict, every missing side has a known reason, no known gap has closed, and both sides of every pair are the same size in points"
+  puts "parity sheet: strict, every web screen is listed, every missing side has a known reason, no known gap has closed, " \
+       "and both sides of every pair are the same size in points"
 end

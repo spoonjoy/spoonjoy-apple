@@ -1003,27 +1003,27 @@ struct NativeSessionExpiryStoreTests {
         let soup = try cook("soup", on: "two")
         guest.record(soup)
         guest.signingIn(from: "soup")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(guest.progress(for: "soup") == soup, "it waits until the account is open")
 
         await fixture.store.bootstrap()
         func theirs(_ id: String) -> CookModeProgress? {
             fixture.store.bootstrapState.contentState.cookProgress(for: id)
         }
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("soup") == soup)
         #expect(guest.progress(for: "soup") == nil)
 
         // Signed in from the sign-in screen, nothing goes.
         guest.record(try cook("bread", on: "two"))
         guest.signingIn(from: nil)
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("bread") == nil)
 
         // The account is already cooking the soup.
         guest.record(try cook("soup", on: "three"))
         guest.signingIn(from: "soup")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("soup") == soup)
 
         // The account cleared its cook of the soup, so there is none to keep.
@@ -1031,7 +1031,7 @@ struct NativeSessionExpiryStoreTests {
         let later = try cook("soup", on: "three")
         guest.record(later)
         guest.signingIn(from: "soup")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("soup") == later)
 
         // A cook the guest cleared is none to go on with. Only its servings go: a step would be a cook under way to the
@@ -1039,11 +1039,11 @@ struct NativeSessionExpiryStoreTests {
         let cleared = try cook("beans", on: "two").clearingProgress(at: stamp)
         guest.record(cleared)
         guest.signingIn(from: "beans")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("beans") == nil)
         guest.record(cleared.settingScaleFactor(3, updatedAt: stamp))
         guest.signingIn(from: "beans")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         let beans = try #require(theirs("beans"))
         #expect(beans.scaleFactor == 3)
         #expect(!beans.syncProgress.holdsACook)
@@ -1053,15 +1053,55 @@ struct NativeSessionExpiryStoreTests {
         fixture.store.recordCookProgress(cleared)
         guest.record(CookModeProgress(recipeID: "beans", stepIDs: ["one", "two", "three"], startedAt: stamp).settingScaleFactor(2, updatedAt: stamp))
         guest.signingIn(from: "beans")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("beans")?.currentStepID == "two")
         #expect(theirs("beans")?.scaleFactor == 2)
 
         // A finished cook is over, so there is nothing to take.
         guest.record(try cook("stock", on: "two").finishing(at: stamp))
         guest.signingIn(from: "stock")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("stock") == nil)
+    }
+
+    /// A step timer starts a cook with nothing checked and no page turned (#728).
+    @MainActor
+    @Test("a cook with only its timer started goes with the account too, and is kept when it is the account's")
+    func timedCookGoesWithTheAccount() async throws {
+        let fixture = try await Self.fixture(outcomes: [.success])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        await fixture.store.bootstrap()
+        let account = try #require(fixture.store.bootstrapState.contentState.trustedAccountID)
+        func cook(_ id: String, startedAt: String) -> CookModeProgress {
+            CookModeProgress(recipeID: id, stepIDs: ["one", "two"], startedAt: startedAt)
+        }
+        func theirs(_ id: String) -> CookModeProgress? {
+            fixture.store.bootstrapState.contentState.cookProgress(for: id)
+        }
+        let guest = GuestRecipeStore(directory: nil, server: URL(string: "https://spoonjoy.app")!)
+        var clock = CookTimerClock()
+        func time(_ cook: CookModeProgress, for owner: String) {
+            clock.start(alarmID: UUID(), duration: 600, now: Self.now, startedIn: .init(owner: owner, recipeID: cook.recipeID, cook: cook.startedAt, at: Self.now))
+        }
+
+        // Whether the timers have gone to the account yet or not.
+        for (id, owner) in [("soup", GuestRecipeStore.timerOwner), ("beans", account)] {
+            let timed = cook(id, startedAt: "2026-06-02T00:00:00Z")
+            time(timed, for: owner)
+            guest.record(timed)
+            guest.signingIn(from: id)
+            guest.handOver(to: fixture.store, clock: clock)
+            #expect(theirs(id) == timed)
+            #expect(guest.progress(for: id) == nil)
+        }
+
+        let kept = cook("rice", startedAt: "2026-06-01T00:00:00Z")
+        fixture.store.recordCookProgress(kept)
+        time(kept, for: account)
+        guest.record(try cook("rice", startedAt: "2026-06-02T00:00:00Z").selectingStep(id: "two", updatedAt: "2026-06-02T00:00:00Z"))
+        guest.signingIn(from: "rice")
+        guest.handOver(to: fixture.store, clock: clock)
+        #expect(theirs("rice") == kept)
     }
 
     // A link that cold-launches the app (a Live Activity tap, a Siri result, a universal link) records its route
