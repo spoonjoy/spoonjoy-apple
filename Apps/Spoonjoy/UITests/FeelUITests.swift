@@ -230,10 +230,13 @@ final class FeelUITests: XCTestCase {
             openApp()
             screen.parent(app)
             guard let door = wayIn(to: screen) else { XCTFail("\(name): its way in was not on screen"); continue }
+            let before = Set(Self.texts(app).map(\.label))
             Self.tap(door, in: app)
             guard Self.landed(on: screen, in: app) else { continue }
             // The screen under it goes on showing for a moment.
             Thread.sleep(forTimeInterval: 2.5)
+            // Never the screen under it, saved by this one's name.
+            if Set(Self.texts(app).map(\.label)).isSubset(of: before) { XCTFail("\(name): it didn't open, so it was not saved"); continue }
             save { $0.savePage(name) }
         }
 
@@ -242,8 +245,11 @@ final class FeelUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.buttons["signin.settings"].firstMatch.waitForExistence(timeout: 60), "the first screen isn't signing in")
-        save { $0.savePage("First run 1: Sign in") }
+        if app.buttons["signin.settings"].firstMatch.waitForExistence(timeout: 60) {
+            save { $0.savePage("First run 1: Sign in") }
+        } else {
+            XCTFail("the first screen isn't signing in")
+        }
 
         // What people open Spoonjoy to do, a page at a time, so the review can count the taps. Last, because the
         // kitchen then offers to keep cooking.
@@ -251,10 +257,10 @@ final class FeelUITests: XCTestCase {
         openApp()
         save { $0.savePage("Main job 1: Kitchen") }
         let cook = app.buttons["kitchen.recipe.cook"].firstMatch
-        XCTAssertTrue(cook.waitForExistence(timeout: 30), "nothing on the kitchen starts cooking")
+        guard cook.waitForExistence(timeout: 30) else { return XCTFail("nothing on the kitchen starts cooking") }
         cook.tap()
         // The step's own line: a recipe with one step has no Next.
-        XCTAssertTrue(app.staticTexts["cook.step.meta"].firstMatch.waitForExistence(timeout: 30), "cooking didn't start")
+        guard app.staticTexts["cook.step.meta"].firstMatch.waitForExistence(timeout: 30) else { return XCTFail("cooking didn't start") }
         save { $0.savePage("Main job 2: Cooking") }
 
         func save(_ pages: (OuroFeel) -> FeelResult) {
