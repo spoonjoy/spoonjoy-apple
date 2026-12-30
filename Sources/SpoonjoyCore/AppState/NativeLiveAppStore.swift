@@ -2847,11 +2847,8 @@ public final class NativeLiveAppStore: ObservableObject {
         ))
         let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken)
         var hasAnswer = false
-        while true {
+        repeat {
             let sent = recipeLayoutRecord.nextToSend
-            if sent.isEmpty, hasAnswer {
-                return
-            }
             let request = sent.isEmpty ? RecipeLayoutRequests.read() : try RecipeLayoutRequests.save(sent, at: dependencies.now())
             let answer: RecipeLayout?
             var refusal: String?
@@ -2878,7 +2875,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     recipeLayoutRefusal = refusal
                 }
             }
-        }
+        } while !hasAnswer || !recipeLayoutRecord.nextToSend.isEmpty
     }
 
     /// Takes a meal off the plan. One the server refused, or one planned on a server with no planner, was never on it, so
