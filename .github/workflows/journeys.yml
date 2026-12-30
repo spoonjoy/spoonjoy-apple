@@ -34,7 +34,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 135
     steps:
@@ -209,7 +209,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 105
     steps:
@@ -338,7 +338,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 85
     steps:
@@ -459,7 +459,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
     # Room for one retry after an infrastructure failure: a rebooted simulator and a second capture, and for the iPad's window test.
     timeout-minutes: 120
@@ -732,7 +732,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 92
     steps:
