@@ -610,6 +610,10 @@ struct RecipeDetailView: View {
         )
     }
 
+    private var hasIngredients: Bool {
+        viewModel.recipe.steps.contains { !$0.ingredients.isEmpty }
+    }
+
     private var showsStepAmounts: Bool {
         layoutSetting.layout.stepAmounts
     }
@@ -1884,13 +1888,9 @@ extension RecipeDetailView {
                     }
                     if let selected {
                         spreadIngredientGroup(selected, isHighlighted: true)
-                    } else if !showsStepAmounts {
-                        EmptyView()
-                    } else if index.isEmpty {
-                        Text("No ingredients added yet")
-                            .font(KitchenTableTheme.uiLabel)
-                            .foregroundStyle(KitchenTableTheme.ink2)
-                    } else {
+                    } else if showsStepAmounts ? index.isEmpty : !hasIngredients {
+                        noIngredients
+                    } else if showsStepAmounts {
                         Text("Tap a step to see what it needs")
                             .font(KitchenTableTheme.uiLabel)
                             .foregroundStyle(KitchenTableTheme.ink2)
@@ -1957,10 +1957,18 @@ extension RecipeDetailView {
             RecipeLayoutPartsView(parts: layoutParts, part: .ingredients, place: .page)
             if showsStepAmounts {
                 spreadIngredientList(index: index)
+            } else if !hasIngredients {
+                noIngredients
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .coordinateSpace(name: Self.spreadContentSpace)
+    }
+
+    private var noIngredients: some View {
+        Text("No ingredients added yet")
+            .font(KitchenTableTheme.uiLabel)
+            .foregroundStyle(KitchenTableTheme.ink2)
     }
 
     private var spreadIngredientHeading: some View {

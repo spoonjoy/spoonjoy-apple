@@ -60,6 +60,27 @@ struct CookSessionSnapshotTests {
         #expect(CookSessionIslandLayout.compact(for: off, limitedWidth: false).trailing == .steps(current: 1, total: 3))
     }
 
+    @Test("Check is offered for ingredients, for earlier steps' outputs and for both, and never with the amounts off")
+    func checkIsOfferedForWhateverCanBeChecked() throws {
+        let onion = RecipeIngredient(id: "i1", name: "Onion", quantity: 1, unit: nil)
+        let output = RecipeStepOutputUse(id: "u1", inputStepNum: 2, outputStepNum: 1, outputOfStep: .init(stepNum: 1, stepTitle: "Chop"))
+        func offers(_ ingredients: [RecipeIngredient], _ outputs: [RecipeStepOutputUse], amounts: Bool) -> Bool {
+            let recipe = Self.recipe(steps: [
+                RecipeStep(id: "s1", stepNum: 1, stepTitle: "Chop", description: "Chop.", duration: nil, ingredients: ingredients),
+                RecipeStep(id: "s2", stepNum: 2, stepTitle: nil, description: "Simmer.", duration: nil, ingredients: [], usingSteps: outputs),
+            ])
+            return CookSessionIslandLayout.offersCheck(in: .make(
+                recipe: recipe, progress: .starting(recipe: recipe, startedAt: "t"), board: Self.board, showsStepAmounts: amounts
+            ))
+        }
+        let checkable: [([RecipeIngredient], [RecipeStepOutputUse])] = [([onion], []), ([], [output]), ([onion], [output])]
+        for (ingredients, outputs) in checkable {
+            #expect(offers(ingredients, outputs, amounts: true))
+            #expect(!offers(ingredients, outputs, amounts: false))
+        }
+        #expect(!offers([], [], amounts: true))
+    }
+
     @Test func sessionFinishesWithFinishCooking() throws {
         let recipe = Self.recipe(steps: Self.steps)
         let start = CookModeProgress.starting(recipe: recipe, startedAt: "t")
@@ -183,6 +204,7 @@ struct CookSessionSnapshotTests {
         """#
         let snap = try JSONDecoder().decode(CookSessionSnapshot.self, from: Data(json.utf8))
         #expect(snap.timerCount == nil)
+        #expect(CookSessionIslandLayout.offersCheck(in: snap))
         #expect(snap.timers.count == 1)
         #expect(CookSessionIslandLayout.totalTimerCount(in: snap) == 1)
     }

@@ -1090,7 +1090,7 @@ struct CookModeView: View {
         let parts = layoutParts(for: step)
         if parts.ingredientsHidden || !parts.miseEnPlace.isEmpty || !parts.nextTimeNotes.isEmpty {
             VStack(alignment: .leading, spacing: 20) {
-                RecipeLayoutPartsView(parts: parts, part: .ingredients, place: .cook)
+                RecipeLayoutPartsView(parts: parts, part: .ingredients, place: .cook, allowsTap: { pageTurnTapGuard.allowsTap() })
                 RecipeLayoutPartsView(parts: parts, part: .nextTime, place: .cook)
             }
             .padding(16)
@@ -1461,11 +1461,11 @@ extension CookModeView {
                 // At accessibility sizes the whole head shows, so a long title can't cut off the step count.
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
             Text(step.stepTitle ?? "Step \(step.stepNum)")
-                .font(KitchenTypeRole.displayTitle.fixedFont(size: min(coverGlanceTitleSize, 88)))
+                .font(KitchenTypeRole.displayTitle.fixedFont(size: min(coverGlanceTitleSize, 88) * layoutSetting.typeScale))
                 .foregroundStyle(KitchenTableTheme.ink)
                 .lineLimit(4)
-                // A long word shrinks rather than breaking across lines on the narrow cover.
-                .minimumScaleFactor(0.5)
+                // A long word shrinks rather than breaking across lines on the narrow cover, as far with Larger text as without.
+                .minimumScaleFactor(0.5 / layoutSetting.typeScale)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityLabel("Current cooking step \(step.stepNum), \(step.stepTitle ?? "Step")")
                 .accessibilityIdentifier("cookMode.coverGlance.title")

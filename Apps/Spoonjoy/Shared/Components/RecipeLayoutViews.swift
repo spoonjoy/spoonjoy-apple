@@ -84,6 +84,8 @@ struct RecipeLayoutPartsView: View {
     let parts: RecipeLayoutParts
     let part: Part
     let place: Place
+    /// False for a touch that turned the page, so a swipe that starts on Show ingredients doesn't also change the layout.
+    var allowsTap: @MainActor () -> Bool = { true }
 
     @Environment(\.recipeLayoutSetting) private var setting
 
@@ -138,6 +140,7 @@ struct RecipeLayoutPartsView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("recipeLayout.ingredientsHidden")
             Button("Show ingredients") {
+                guard allowsTap() else { return }
                 setting.choose(setting.layout.showingIngredients)
             }
             .font(KitchenTableTheme.control)

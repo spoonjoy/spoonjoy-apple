@@ -543,6 +543,10 @@ struct NativeLiveStoreTests {
             try await liveStore.keepOwnCooks([mine, theirs], recipeID: recipe.id)
             #expect(shown() == [mine])
 
+            // The next sync sends the recipe again, without its cooks.
+            await liveStore.bootstrap()
+            #expect(shown() == [mine])
+
             // An edit still waiting to be sent isn't replaced by the server's older words.
             try await liveStore.queueMutations([.spoonUpdate(
                 recipeID: recipe.id, spoonID: mine.id, clientMutationID: "cm_note", note: nil, nextTime: "Half the salt.",

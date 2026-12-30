@@ -1,6 +1,6 @@
 ---
-testflight: Layout, in the More menu on a recipe and in cook mode, sets mise en place, amounts in each step, next-time notes and larger text.
+testflight: Recipes open with every ingredient in one list and your next-time notes. Change that, or make the text larger, with Layout in the More menu.
 platforms: [ios, mac]
 order: 15
 ---
-You read the step. You scrolled up for the butter. You lost the step. You scrolled down, and by then the butter had opinions of its own. The More menu on every recipe, and in cook mode, now has Layout. Keep every ingredient together under Mise en place, keep the amounts in each step, or both. Bring back the notes you left yourself for next time, make the words larger, and your choice follows your account to the web and back.
+Six steps in, the recipe asked for butter, and the butter was still in the freezer, hard as a doorstop. Now a recipe opens with Mise en place, everything it uses in one list, so you meet the butter before the pan is hot. The note you left yourself for next time (less salt, you wrote) waits there too. If you like your pages another way, Layout in the More menu turns the list, the amounts in each step and your notes on or off, and makes the words larger. When you are signed in, your choice follows you to the web and back.

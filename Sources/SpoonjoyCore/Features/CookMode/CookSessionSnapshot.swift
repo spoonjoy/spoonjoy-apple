@@ -25,6 +25,9 @@ public struct CookSessionSnapshot: Codable, Hashable, Sendable {
     public let timers: [CookTimerEntry]
     /// Every timer in the session, including those past `maxTimers`. Optional so a payload without it still decodes.
     public let timerCount: Int?
+    /// Whether this cook has anything to check off. Optional so a payload without it, from when Check always showed,
+    /// still decodes.
+    public let hasChecks: Bool?
 
     public init(
         recipeID: String,
@@ -37,7 +40,8 @@ public struct CookSessionSnapshot: Codable, Hashable, Sendable {
         checkedCount: Int,
         ingredientCount: Int,
         timers: [CookTimerEntry],
-        timerCount: Int? = nil
+        timerCount: Int? = nil,
+        hasChecks: Bool? = nil
     ) {
         self.recipeID = recipeID
         self.recipeTitle = recipeTitle
@@ -50,5 +54,6 @@ public struct CookSessionSnapshot: Codable, Hashable, Sendable {
         self.ingredientCount = ingredientCount
         self.timers = timers
         self.timerCount = timerCount
+        self.hasChecks = hasChecks
     }
 }

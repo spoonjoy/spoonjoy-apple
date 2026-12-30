@@ -228,7 +228,7 @@ struct KitchenComponentParityTests {
         #expect(!heading.contains("KitchenTableTheme.brass"))
         let eyebrow = try Self.member("private func stepEyebrow(", in: "\(Self.views)/RecipeDetailView.swift")
         #expect(eyebrow.contains(".kitchenEyebrow(KitchenTableTheme.ink2)"))
-        let spreadStep = try Self.member("private func spreadMethodStep(", in: "\(Self.views)/RecipeDetailView.swift")
+        let spreadStep = try Self.member("private func spreadMethodStepText(", in: "\(Self.views)/RecipeDetailView.swift")
         #expect(spreadStep.contains("KitchenTypeRole.stepTitle.font(scaledBy: layoutSetting.typeScale)"))
         #expect(!spreadStep.contains("KitchenTableTheme.objectTitle"))
     }

@@ -34,7 +34,8 @@ extension CookSessionSnapshot {
             checkedCount: Set(progress.checkedIngredientIDs).intersection(ingredientIDs).count,
             ingredientCount: ingredientIDs.count,
             timers: Array(timers),
-            timerCount: board.ordered.count
+            timerCount: board.ordered.count,
+            hasChecks: showsStepAmounts && !(progress.ingredientIDs.isEmpty && progress.stepOutputUseIDs.isEmpty)
         )
     }
 
