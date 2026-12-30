@@ -377,13 +377,46 @@ struct ChangesStayWithTheirCookTests {
         }
     }
 
-    private static func checkLemons() throws -> ShoppingSurfaceMutationPlan {
+    private static func checkLemons(in list: ShoppingListState? = nil) throws -> ShoppingSurfaceMutationPlan {
         ShoppingSurfaceMutationPlan(
             identity: ShoppingSurfaceMutationIdentity(kind: .setItemChecked, clientMutationID: "cm_ari", itemID: "item_lemons"),
             action: .setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_ari"),
             remoteRequestBuilder: try ShoppingListRequests.setItemChecked(id: "item_lemons", checked: true, clientMutationID: "cm_ari"),
-            offlineFallbackMutation: .shoppingCheckItem(itemID: "item_lemons", checked: true, clientMutationID: "cm_ari", createdAt: "2026-06-01T12:00:00.000Z")
+            offlineFallbackMutation: .shoppingCheckItem(itemID: "item_lemons", checked: true, clientMutationID: "cm_ari", createdAt: "2026-06-01T12:00:00.000Z"),
+            originalShoppingList: list
         )
+    }
+
+    @Test("a cook's shopping list isn't shown to the next one when a change is answered after they came in", arguments: [true, false])
+    func shoppingAnsweredForTheNextCook(isAccepted: Bool) async throws {
+        try await Self.withKitchen { kitchen in
+            await kitchen.store.bootstrap()
+            await kitchen.server.hold(.changes)
+            let lemons = ShoppingListItem(
+                id: "item_lemons", name: "lemons", quantity: 2, unit: nil, checked: false, checkedAt: nil, deletedAt: nil,
+                categoryKey: nil, iconKey: nil, sortIndex: 0, updatedAt: "2026-06-01T12:00:00.000Z"
+            )
+            let list = ShoppingListState(
+                id: "list_ari", chef: ChefSummary(id: "ari", username: "ari"), items: [lemons], nextCursor: "", updatedAt: "2026-06-01T12:00:00.000Z"
+            )
+            let plan = try Self.checkLemons(in: list)
+            let sending = Task { @MainActor in try await kitchen.store.performShoppingMutation(plan) }
+            try await kitchen.server.waitUntilHeld()
+            #expect(kitchen.store.bootstrapState.contentState.shoppingList?.items.map(\.id) == ["item_lemons"])
+
+            if isAccepted {
+                try await kitchen.vault.saveSession(try Self.session("bea"))
+            } else {
+                try await kitchen.signInBea()
+            }
+            await kitchen.store.bootstrap()
+            #expect(kitchen.store.bootstrapState.contentState.sessionAccountID == "bea")
+            await kitchen.server.answer()
+
+            await #expect(throws: CancellationError.self) { try await sending.value }
+            #expect(kitchen.store.bootstrapState.contentState.shoppingList?.items.isEmpty ?? true, "Ari's lemons aren't on Bea's list")
+            #expect(kitchen.store.shoppingMutationFeedback == nil)
+        }
     }
 
     @Test("a cook the app loads while their shopping change is being sent keeps it when there's no connection")
@@ -415,7 +448,11 @@ struct ChangesStayWithTheirCookTests {
             await kitchen.server.comeBack()
 
             try await kitchen.signInBea()
-            if when.beaIsIn { await kitchen.store.bootstrap() }
+            #expect(kitchen.store.shoppingMutationFeedback != nil)
+            if when.beaIsIn {
+                await kitchen.store.bootstrap()
+                #expect(kitchen.store.shoppingMutationFeedback == nil, "the next cook isn't told about it")
+            }
             _ = try? await kitchen.store.retryShoppingMutationRecovery()
             #expect(await kitchen.server.changes == ["sj_ari"], "nothing was sent as the next cook")
         }
