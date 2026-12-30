@@ -1,0 +1,90 @@
+name: See 654's Search crash and 728 in the app (throwaway probe)
+# spoonjoy-apple#908. Each iPhone release is built from its exact commit; only its tests are changed. A person reads the results.
+on:
+  push:
+    branches: ['probe/see-908-duo']
+permissions:
+  contents: read
+jobs:
+  see:
+    name: iPhone build ${{ matrix.build }}
+    runs-on: xcode-27
+    # The lane for runs started by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: 284, commit: 105c35aa98158e3ab191feada78d41c6e44e429e }
+          - { build: 283, commit: 78485e81e5cca09992f6201129a63aa2e4eb6250 }
+    env:
+      BUILD: ${{ matrix.build }}
+      QA: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
+      PROBE: ${{ github.workspace }}/probe-src/probe
+      NEW: ${{ github.workspace }}/new
+    defaults:
+      run: { working-directory: app }
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        # Read when the Mac is given, so the scripts can still be mended while this waits.
+        with: { ref: probe/see-908-scripts, path: probe-src, persist-credentials: false }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { ref: 105c35aa98158e3ab191feada78d41c6e44e429e, path: new, persist-credentials: false }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { ref: '${{ matrix.commit }}', path: app, persist-credentials: false }
+      - uses: ./app/.github/actions/select-xcode
+      - name: Put build 197's tests beside the release's app code
+        run: bash "$PROBE/duo.sh" prepare
+      - name: Create and boot an iPhone Duo
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          runtime="$(xcrun simctl list runtimes --json | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and x["isAvailable"] and any(d["name"].startswith("iPhone Duo") for d in x.get("supportedDeviceTypes",[]))]; print(max(r, key=lambda x: [int(p) for p in x["version"].split(".")])["identifier"])')"
+          udid="$(xcrun simctl create see-908-duo com.apple.CoreSimulator.SimDeviceType.iPhone-Duo "$runtime")"
+          echo "Created iPhone Duo $udid on $runtime"
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          echo "DUO=platform=iOS Simulator,arch=$(uname -m),id=$udid" >> "$GITHUB_ENV"
+          echo "BOOTED=$(date +%s)" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+      - name: Build the release and its tests
+        timeout-minutes: 40
+        run: bash "$PROBE/duo.sh" build
+      - name: Wait for the simulator to settle
+        timeout-minutes: 8
+        run: python3 .github/scripts/wait-for-simulator-settle.py "$UDID" --booted-at "$BOOTED"
+      - name: Start Device Hub and the posture driver
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/posture" "$RUNNER_TEMP/out/screens"
+          open -a "$(xcode-select -p)/../Applications/DeviceHub.app"
+          swiftc -O scripts/duo/posture-driver.swift -o "$RUNNER_TEMP/posture-driver"
+          sleep 20
+          nohup "$RUNNER_TEMP/posture-driver" "$RUNNER_TEMP/posture" "$UDID" "$RUNNER_TEMP/out/screens" > "$RUNNER_TEMP/out/driver.log" 2>&1 &
+      - name: Create disposable QA accounts
+        run: mkdir -p "$RUNNER_TEMP/private" && scripts/journey-qa-accounts.sh create --base-url "$QA" --count 3 --out "$RUNNER_TEMP/private/accounts.json"
+      - name: Open and shut the Duo from Search
+        timeout-minutes: 45
+        run: bash "$PROBE/duo.sh" duo
+      - name: Start only a timer in the app
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: bash "$PROBE/duo.sh" phone
+      - name: Print the posture driver log
+        if: always()
+        run: tail -60 "$RUNNER_TEMP/out/driver.log"
+      - name: Retire the accounts
+        id: retire
+        if: always()
+        run: test ! -f "$RUNNER_TEMP/private/accounts.json" || scripts/journey-qa-accounts.sh rotate --base-url "$QA" --accounts "$RUNNER_TEMP/private/accounts.json"
+      - name: Check no password is in the results
+        id: scan
+        if: always()
+        run: test ! -f "$RUNNER_TEMP/private/accounts.json" || scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/private/accounts.json" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ !cancelled() && steps.retire.outcome == 'success' && steps.scan.outcome == 'success' }}
+        with: { name: 'see-908-iphone-${{ matrix.build }}-${{ github.run_attempt }}', path: '${{ runner.temp }}/out', retention-days: 30 }
