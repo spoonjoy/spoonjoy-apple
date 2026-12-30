@@ -1,0 +1,142 @@
+name: Try signing out before the first sync (throwaway probe)
+# Tries spoonjoy-apple #917's list on the two builds see-917-build.yml made. The server and accounts go with the runner.
+on:
+  push:
+    branches: ['probe/see-917-c']
+    paths: ['.github/workflows/see-917-c.yml', 'probe/*']
+permissions:
+  contents: read
+  actions: read
+env:
+  BUILD_RUN: '52727345162'
+jobs:
+  trial:
+    name: Try ${{ matrix.release }}
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [both]
+    runs-on: macos-26
+    timeout-minutes: 150
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - id: server
+        run: echo "sha=$(scripts/released-self-hosted-server.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: spoonjoy/spoonjoy-v2
+          ref: ${{ steps.server.outputs.sha }}
+          path: .ci/spoonjoy-v2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Get the built app
+        run: |
+          mkdir -p "$OUT"
+          for release in before; do
+            mkdir -p "app/$release"
+            gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n "app-$release" -D "app/$release"
+            tar -xzf "app/$release/ios.tgz" -C "app/$release"
+          done
+          ls app; sw_vers; xcodebuild -version
+      - name: Build the server
+        working-directory: .ci/spoonjoy-v2
+        env:
+          VITE_POSTHOG_DISABLED: '1'
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@10.28.1 --activate
+          pnpm install --frozen-lockfile
+          SPOONJOY_SOURCE_SHA="$(git rev-parse HEAD)"
+          export SPOONJOY_SOURCE_SHA
+          pnpm run build
+          (cd self-host && npm ci --omit=dev --no-audit --no-fund)
+          echo '{"type":"module"}' > build/server/package.json
+      - name: Boot a simulator
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-26")) | {os: .key, d: .value[]} | select(.d.name | test("^iPhone 17"))] | sort_by(.os) | last | .d.udid')"
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep "$udid"
+          xcrun simctl bootstatus "$udid" -b
+      - name: Start the server, the accounts and the proxy
+        env:
+          SPOONJOY_PUSH_RELAY_URL: 'off'
+          SPOONJOY_BASE_URL: http://localhost:8080
+          SPOONJOY_SIGNUPS: open
+          ACCOUNTS: ${{ runner.temp }}/accounts.json
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/data" "$RUNNER_TEMP/secret"
+          APP_DIR="$PWD/.ci/spoonjoy-v2" DATA_DIR="$RUNNER_TEMP/data" PORT=8082 NODE_ENV=production \
+            nohup node .ci/spoonjoy-v2/self-host/server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 120); do curl -sf -o /dev/null http://localhost:8082/health/ready && break; sleep 1; done
+          echo '{"accounts":[]}' > "$ACCOUNTS"
+          nohup python3 probe/proxy.py > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -sf -m 2 -o /dev/null http://localhost:8080/__ctl/state && break; sleep 1; done
+          scripts/self-hosted-journey-account.sh --base-url http://localhost:8080 --out "$RUNNER_TEMP/secret/a.json"
+          scripts/self-hosted-journey-account.sh --base-url http://localhost:8080 --out "$RUNNER_TEMP/secret/b.json" \
+            || echo "no second account" | tee -a "$OUT/results.txt"
+          jq -s '{accounts: map(.accounts[])}' "$RUNNER_TEMP"/secret/*.json > "$ACCOUNTS"
+          pkill -f probe/proxy.py; sleep 1
+          nohup python3 probe/proxy.py > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -sf -m 2 -o /dev/null http://localhost:8080/__ctl/state && break; sleep 1; done
+          curl -s http://localhost:8080/__ctl/state
+          curl -s http://localhost:8080/api/v1/health
+      - name: Build the trial
+        run: |
+          set -o pipefail
+          brew install xcodegen > /dev/null
+          (cd probe && xcodegen generate)
+          for try in 1 2 3 4; do
+            xcodebuild build-for-testing -project probe/Trial.xcodeproj -scheme Trial -destination "id=$UDID" \
+              -derivedDataPath "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/trial-build.log" 2>&1 && exit 0
+            grep -E 'error' "$RUNNER_TEMP/trial-build.log" | head -20
+            xcrun simctl list devices booted
+            sleep 30
+          done
+          exit 1
+      - name: Try it
+        run: |
+          for release in before; do
+            app="$(find "app/$release" -maxdepth 1 -name '*.app' | head -1)"
+            { echo "=== $release"; cat "app/$release/built.txt"; } >> "$OUT/results.txt"
+            xcrun simctl uninstall "$UDID" app.spoonjoy || true
+            xcrun simctl install "$UDID" "$app"
+            xcodebuild test-without-building -project probe/Trial.xcodeproj -scheme Trial -destination "id=$UDID" \
+              -derivedDataPath "$RUNNER_TEMP/trial" -parallel-testing-enabled NO -collect-test-diagnostics never \
+              -only-testing:Trial/SignOutTrial/test2KitchenComesBack1 \
+              -only-testing:Trial/SignOutTrial/test2KitchenComesBack2 \
+              -only-testing:Trial/SignOutTrial/test2KitchenComesBack3 \
+              >> "$RUNNER_TEMP/trial.log" 2>&1 || echo "xcodebuild ended with $?"
+          done
+          mkdir -p "$OUT/crashes"
+          find ~/Library/Logs/DiagnosticReports -name 'Spoonjoy*' -exec cp {} "$OUT/crashes/" ';' || true
+          ls "$OUT/crashes"
+          grep -E "error:|Test Case.*(passed|failed)|SUCCEEDED|FAILED" "$RUNNER_TEMP/trial.log" | cut -c1-300 | tail -40
+      - name: Write down what happened
+        if: ${{ !cancelled() }}
+        run: |
+          echo "### ${{ matrix.release }}" >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT/results.txt" >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT/results.txt"
+          tail -20 "$RUNNER_TEMP/proxy.log" || true
+          # The accounts are throwaway, and still nothing uploaded may hold a password.
+          for p in $(jq -r '.accounts[].password' "$RUNNER_TEMP/accounts.json"); do
+            grep -rqF "$p" "$OUT" && { echo "a password is in the results; not uploading"; exit 1; }
+          done
+          true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ success() }}
+        with:
+          name: trial-${{ matrix.release }}
+          path: out
+          retention-days: 7
