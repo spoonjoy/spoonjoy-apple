@@ -892,7 +892,7 @@ struct ChangesBeforeFirstSyncTests {
         // The second is made while the first is being saved.
         let ticks = try [("item_local_cm_milk-ingredient-1", "cm_tick"), ("item_lemons", "cm_lemons")].map { item, id in
             let plan = try ShoppingSurfaceViewModel(
-                shoppingList: #require(phone.content.shoppingList), queuedMutations: [], conflicts: [], connectivity: .online, now: { Self.madeAt }
+                shoppingList: phone.content.shoppingList, queuedMutations: [], conflicts: [], connectivity: .online, now: { Self.madeAt }
             ).plan(.setItemChecked(itemID: item, checked: true, clientMutationID: id))
             return Task { try await phone.app.performShoppingMutation(plan) }
         }
