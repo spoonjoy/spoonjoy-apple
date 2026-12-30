@@ -83,6 +83,26 @@ final class MacWindowsJourney: JourneyTestCase {
         }
     }
 
+    /// The window the app opened itself is kept when it closes. Brought back, it answers the menus again.
+    func testTheAppsOwnWindowAnswersTheMenusOnceItIsBackJourney() throws {
+        let account = try JourneyAccounts.account(1)
+        let journey = JourneyApp.launchFresh(bringingNoWindow: true)
+        journey.signIn(as: account.username, password: account.password)
+        journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
+        journey.openShoppingListInFrontWindow()
+
+        journey.app.typeKey("w", modifierFlags: .command)
+        journey.waitForWindows(0, timeout: JourneyApp.interactionTimeout, "The window did not close.")
+        try journey.reopen()
+        journey.waitForWindows(1, showing: JourneyID.shoppingCreateRecipe, timeout: JourneyApp.launchTimeout, "Opening the app again did not bring its window back on the Shopping List.")
+        journey.app.typeKey(",", modifierFlags: .command)
+        journey.waitFor(journey.element(JourneyID.settingsSignOut, in: journey.frontWindow), timeout: JourneyApp.launchTimeout, "The window that came back did not turn to Settings.")
+
+        verifyAfterRelaunch(journey) {
+            journey.waitFor(journey.element(JourneyID.shoppingCreateRecipe), timeout: JourneyApp.launchTimeout, "The app did not reopen on the last page before Settings.")
+        }
+    }
+
     /// Before each New Window, the window in front shows one page and the last page any window turned to is the other.
     private func openNewWindows(launchBringsNoWindow: Bool) throws -> JourneyApp {
         let account = try JourneyAccounts.account(1)

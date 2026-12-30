@@ -134,6 +134,12 @@ struct JourneyApp {
         app.typeKey("`", modifierFlags: .command)
     }
 
+    /// Opens the running app again, as a click on its Dock icon does.
+    func reopen() throws {
+        let running = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "app.spoonjoy").first, "Spoonjoy is not running.")
+        XCTAssertTrue(NSWorkspace.shared.open(try XCTUnwrap(running.bundleURL)), "macOS did not open Spoonjoy.")
+    }
+
     /// Puts the About Spoonjoy panel in front of every window.
     func openAbout() {
         click(app.menuBars.menuBarItems[JourneyMacCopy.appMenu], "The Spoonjoy menu")

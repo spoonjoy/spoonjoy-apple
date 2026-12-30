@@ -176,6 +176,7 @@ final class SpoonjoyMacMainWindowCoordinator {
     static let shared = SpoonjoyMacMainWindowCoordinator()
 
     private var fallbackWindow: NSWindow?
+    private let fallbackWindowID = UUID()
     private var didScheduleLaunchCheck = false
     private var screenshotResizeObserver: NSObjectProtocol?
 
@@ -260,6 +261,7 @@ final class SpoonjoyMacMainWindowCoordinator {
         }
 
         if let fallbackWindow {
+            SpoonjoyMacWindow.broughtBack(fallbackWindowID)
             fallbackWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             SpoonjoyMacLaunchProof.record("show-main-window-existing visible=\(fallbackWindow.isVisible) windows=\(NSApp.windows.count)")
@@ -274,14 +276,13 @@ final class SpoonjoyMacMainWindowCoordinator {
         )
         window.title = "Spoonjoy"
         window.minSize = NSSize(width: 900, height: 620)
-        let windowID = UUID()
+        let windowID = fallbackWindowID
         window.contentViewController = NSHostingController(
             rootView: SpoonjoyMacWindowRoot().environment(\.spoonjoyMacWindowID, windowID)
         )
-        // Closed, it is kept for the Dock icon to bring back, so its page is still there but nobody sees it.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
             MainActor.assumeIsolated {
-                SpoonjoyMacWindow.closed(windowID)
+                SpoonjoyMacWindow.putAway(windowID)
             }
         }
         window.isReleasedWhenClosed = false
