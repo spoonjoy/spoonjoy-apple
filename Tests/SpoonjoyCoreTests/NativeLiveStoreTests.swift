@@ -533,7 +533,7 @@ struct NativeLiveStoreTests {
                 syncStore: try FileBackedNativeSyncStore(fileURL: syncStoreURL),
                 transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
             )
-            func shown() -> [RecipeDetailRecentSpoon]? {
+            @MainActor func shown() -> [RecipeDetailRecentSpoon]? {
                 liveStore.bootstrapState.contentState.recipe(id: recipe.id)?.recentSpoons
             }
 
