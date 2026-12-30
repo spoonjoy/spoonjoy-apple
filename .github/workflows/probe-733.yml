@@ -1,0 +1,207 @@
+name: Shopping changes keep their order (throwaway probe)
+# spoonjoy-apple#914, on top of #886, #904 and #905. Gates nothing. The run always ends green: each job's real result is in the run's summary and in
+# outcome.txt in its probe-logs artifact.
+on:
+  push:
+    branches: [probe/meal-plan-shop-1]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-26-intel
+    continue-on-error: true
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        output: [file]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-swift-toolchain
+      - name: Watch for a stop
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cat > "$RUNNER_TEMP/watch.sh" <<'W'
+          out="$1"
+          while sleep 20; do
+            helper="$(pgrep -f swiftpm-testing-helper | head -1)"
+            [ -n "$helper" ] && [ -s "$out/tests.log" ] || continue
+            quiet=$(( $(date +%s) - $(stat -f %m "$out/tests.log") ))
+            echo "$(date -u) helper $helper quiet for ${quiet}s"
+            [ "$quiet" -gt 900 ] || continue
+            ps -axo pid,ppid,stat,etime,%cpu,rss,command > "$out/processes.txt"
+            for pid in $(pgrep -f swiftpm-testing-helper) $(pgrep -x swift-package) $(pgrep -x swift-test) $(pgrep -x tee); do
+              sample "$pid" 3 -file "$out/sample-$pid.txt" > /dev/null 2>&1
+              lsof -p "$pid" > "$out/files-$pid.txt" 2>&1
+            done
+            pkill -9 -f swiftpm-testing-helper
+            pkill -9 -x swift-package
+            pkill -9 -x swift-test
+            exit 0
+          done
+          W
+          nohup bash "$RUNNER_TEMP/watch.sh" "$RUNNER_TEMP/out" > "$RUNNER_TEMP/out/watch.log" 2>&1 &
+      - name: Swift tests and coverage
+        timeout-minutes: 50
+        env:
+          OUTPUT: ${{ matrix.output }}
+        run: |
+          set -euo pipefail
+          run() {
+            swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests
+          }
+          passed=true
+          if [ "$OUTPUT" = pipe ]; then
+            run 2>&1 | tee "$RUNNER_TEMP/out/tests.log" || passed=false
+          else
+            run > "$RUNNER_TEMP/out/tests.log" 2>&1 || passed=false
+          fi
+          grep -E "recorded an issue|Test run with|error:" "$RUNNER_TEMP/out/tests.log" || true
+          ruby scripts/enforce-swift-coverage.rb --coverage-json "$(swift test --show-codecov-path)" --minimum 100 --include 'Sources/SpoonjoyCore' 2>&1 | tee "$RUNNER_TEMP/out/coverage.log" || passed=false
+          "$passed"
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## Swift tests and coverage: $RESULT"
+            echo '```'
+            grep -hE "recorded an issue|Test run with|error:" "$RUNNER_TEMP/out/tests.log" 2>/dev/null | head -100 || true
+            tail -n 40 "$RUNNER_TEMP/out/coverage.log" 2>/dev/null || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-${{ matrix.output }}
+          path: ${{ runner.temp }}/out
+  reins:
+    runs-on: macos-26-intel
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-swift-toolchain
+      - name: Reins journeys
+        timeout-minutes: 38
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          swift test --disable-xctest --filter SpoonjoyReinsTests -Xswiftc -warnings-as-errors 2>&1 | tee "$RUNNER_TEMP/out/tests.log"
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## Reins journeys: $RESULT"
+            echo '```'
+            grep -hE "recorded an issue|Test run with|error:" "$RUNNER_TEMP/out/tests.log" 2>/dev/null | head -100 || true
+            tail -n 40 "$RUNNER_TEMP/out/coverage.log" 2>/dev/null || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-reins
+          path: ${{ runner.temp }}/out
+  without-the-fix:
+    runs-on: macos-26-intel
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-swift-toolchain
+      - name: New tests with the fix switched off (they should fail)
+        timeout-minutes: 38
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          python3 - <<'P'
+          for p, a, b in [
+              ('Sources/SpoonjoyCore/AppState/NativeLiveAppStore.swift', 'if maker != nil, let change', 'if maker != nil, mutations.isEmpty, let change'),
+          ]:
+              s = open(p).read()
+              assert s.count(a) == 1, a
+              open(p, 'w').write(s.replace(a, b))
+          P
+          swift test --disable-xctest --filter 'mealPlanShopsBehindAClearUnderWay|mealPlanShoppingStaysWithItsServer' 2>&1 | tee "$RUNNER_TEMP/out/tests.log"
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## New tests with the fix switched off (they should fail): $RESULT"
+            grep -q "Test run with" "$RUNNER_TEMP/out/tests.log" || echo "THE TESTS NEVER RAN, so this proves nothing"
+            echo '```'
+            grep -hE "recorded an issue|Test run with|error:" "$RUNNER_TEMP/out/tests.log" 2>/dev/null | head -100 || true
+            tail -n 40 "$RUNNER_TEMP/out/coverage.log" 2>/dev/null || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-without-the-fix
+          path: ${{ runner.temp }}/out
+  mac-app:
+    runs-on: xcode-27
+    # Lane c, by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    continue-on-error: true
+    timeout-minutes: 45
+    env:
+      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-xcode
+      - name: Build the Mac app
+        timeout-minutes: 38
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$RUNNER_TEMP/out/build.log"
+          ruby scripts/fail-on-warning.rb --log "$RUNNER_TEMP/out/build.log"
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## Mac app build: $RESULT"
+            echo '```'
+            grep -hE "error:|warning:|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/out/build.log" 2>/dev/null | head -100 || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-mac-app
+          path: ${{ runner.temp }}/out
