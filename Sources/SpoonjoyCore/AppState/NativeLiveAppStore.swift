@@ -2448,6 +2448,8 @@ public final class NativeLiveAppStore: ObservableObject {
         // The wipe forgot the saved notifications setting. When the same person signs back in, the device looks set up already.
         dependencies.deviceNotifications?.needsSettingUp()
         apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
+        // The same person signing back in never left the screen, and what they make under this sign-in is kept.
+        arrival = forgottenPeople.count
         // Their sign-in joined the sync that is ending here, so that sync goes once more, or a new one starts.
         queueVersion += 1
         requestSync()
