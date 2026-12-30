@@ -994,6 +994,54 @@ struct NativeSessionExpiryStoreTests {
     }
 
     @MainActor
+    @Test("what someone makes after signing back in while their old session is wiped is saved")
+    func sameSignInDuringTheWipeKeepsWhatTheyMakeNext() async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let next = try Self.nextSignIn(accountID: "chef_ari")
+        let vault = fixture.vault
+        await fixture.meanwhile.at(.beforeTheSessionIsCleared) { try await vault.saveSession(next) }
+        await fixture.store.bootstrap()
+        try await Self.expectSignedIn(next, in: fixture)
+
+        let stamp = ISO8601DateFormatter().string(from: Self.now)
+        let progress = CookModeProgress(recipeID: "recipe_cached", stepIDs: ["step_recipe_cached"], startedAt: stamp)
+        fixture.store.recordCookProgress(progress)
+
+        #expect(fixture.store.bootstrapState.contentState.cookProgress(for: "recipe_cached") == progress)
+        let saved = try fixture.appStateStore.loadOrCreate(fallback: NativeAppSnapshot.bootstrap(
+            shoppingList: nil, accountID: "chef_ari", environment: .production, savedAt: stamp
+        )).value
+        #expect(saved.cookProgress(for: "recipe_cached") == progress)
+    }
+
+    @MainActor
+    @Test("a layout chosen while a revoked session is wiped shows, and is not saved for the account that left")
+    func layoutChosenDuringTheWipeIsNotSaved() async throws {
+        let fixture = try await Self.fixture(outcomes: [.success])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let store = fixture.store
+        await store.bootstrap()
+        #expect(store.bootstrapState.contentState.trustedAccountID == "chef_ari")
+        let chosen = RecipeLayout(miseEnPlace: false, stepAmounts: true, notes: true, largeText: true)
+        await fixture.meanwhile.at(.beforeTheSessionIsCleared) {
+            await store.chooseRecipeLayout(chosen)
+            let shown = await store.recipeLayout
+            #expect(shown == chosen)
+        }
+
+        fixture.failure.set(TokenRefreshError.sessionRevoked)
+        await store.bootstrap()
+
+        #expect(store.bootstrapState.isGuest)
+        #expect(store.recipeLayout != chosen)
+        let nothingSaved = NativeAppSnapshot.bootstrap(
+            shoppingList: nil, accountID: "chef_ari", environment: .production, savedAt: ISO8601DateFormatter().string(from: Self.now)
+        )
+        #expect(try fixture.appStateStore.loadOwn(fallback: nothingSaved) == nothingSaved)
+    }
+
+    @MainActor
     @Test("a cook and a page waiting for the first sync go with a revoked session, whether or not someone signs in during the wipe", arguments: [true, false])
     func pendingLaunchRecordsGoWithTheRevokedSession(someoneSignsIn: Bool) async throws {
         let fixture = try await Self.fixture(outcomes: [.revoked], lastOpenedRoute: .kitchen)
