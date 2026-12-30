@@ -897,6 +897,45 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent.count == 2)
     }
 
+    @Test("ticks made after a recipe add got no answer outlive the app closing, and go out behind it")
+    func ticksFollowALostRecipeAdd() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.answerNextDirect(with: nil) { throw try #require(MilkEnds.calledOff.error) }
+        #expect(try await phone.app.performShoppingMutation(Self.shoppingAddFromRecipe("milk")) == .recovering)
+        let sentDirectly = await phone.server.sentDirectly
+        await phone.server.fail(with: URLError(.badServerResponse))
+
+        // The second is made while the first is being saved.
+        let ticks = try [("item_local_cm_milk-ingredient-1", "cm_tick"), ("item_lemons", "cm_lemons")].map { item, id in
+            let plan = try ShoppingSurfaceViewModel(
+                shoppingList: phone.content.shoppingList, queuedMutations: [], conflicts: [], connectivity: .online, now: { Self.madeAt }
+            ).plan(.setItemChecked(itemID: item, checked: true, clientMutationID: id))
+            return Task { try await phone.app.performShoppingMutation(plan) }
+        }
+        // Nobody taps Retry before the app closes.
+        try await Waiting.wait(for: "the ticks to be saved") {
+            try await FileBackedNativeSyncStore(fileURL: phone.syncFile).loadQueue().mutations.map(\.clientMutationID) == ["cm_milk", "cm_tick", "cm_lemons"]
+        }
+        for tick in ticks { #expect(try await tick.value == .queuedForSync) }
+        #expect(phone.app.shoppingMutationFeedback == nil)
+        await phone.app.waitForSync()
+        #expect(await phone.server.sent.isEmpty)
+
+        await phone.server.answer(for: "chef_ari")
+        await phone.server.answerChanges(with: .success(
+            serverRevision: nil,
+            idRemaps: [NativeSyncIDRemap(localID: "item_local_cm_milk-ingredient-1", serverID: "item_milk")]
+        ))
+        try phone.launch()
+        await phone.app.bootstrap()
+        await phone.app.waitForSync()
+        #expect(await phone.server.sent == ["chef_ari: cm_milk", "chef_ari: cm_tick", "chef_ari: cm_lemons"])
+        #expect(await phone.server.sentDirectly == sentDirectly)
+        #expect(await phone.server.clashes.isEmpty)
+    }
+
     @Test("a change that isn't for the shopping list, or is in another queue, leaves a shopping change under way alone", arguments: [true, false])
     func otherChangesLeaveAShoppingChangeAlone(isForTheList: Bool) async throws {
         let phone = try Phone()
