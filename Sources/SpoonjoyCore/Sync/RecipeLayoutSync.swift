@@ -76,7 +76,7 @@ public enum RecipeLayoutRequests {
     /// `changes` were all made at the same time. A clock set back since then counts as no time at all.
     public static func save(_ changes: [String: RecipeLayoutRecord.Change], at now: Date) throws -> APIRequestBuilder {
         var body: [String: Any] = changes.mapValues { $0.on }
-        body["changedSecondsAgo"] = max(0, changes.values.map { now.timeIntervalSince($0.madeAt) }.max() ?? 0)
+        body["changedSecondsAgo"] = changes.values.reduce(0) { max($0, now.timeIntervalSince($1.madeAt)) }
         return try APIRequestSupport.privateJSON(method: .patch, pathComponents: path, body: body)
     }
 
