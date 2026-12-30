@@ -1,0 +1,27 @@
+# Throwaway: does testTypingIsClearAndWhole pass on a folded Duo? pages-only never goes red, so read the log.
+name: Typing trial
+on:
+  push:
+    branches: [arimendelow/typing-trial]
+permissions:
+  contents: read
+jobs:
+  feel:
+    uses: ourostack/ouro-ui-apple/.github/workflows/feel-phones.yml@main
+    permissions: { contents: read, issues: write }
+    with:
+      tooling-ref: v1.27.0
+      name: Spoonjoy typing trial
+      project: Spoonjoy.xcodeproj
+      scheme: Spoonjoy iOS
+      only-testing: SpoonjoyShoppingUITests/FeelUITests/testTypingIsClearAndWhole
+      pages-only: true
+      build-arguments: |
+        -configuration
+        BootstrapDebug
+      runner: xcode-27
+      phones: '["iPhone Duo"]'
+      before-tests: |
+        mkdir -p "$RUNNER_TEMP/dd/Build" && ln -sfn "$PRODUCTS" "$RUNNER_TEMP/dd/Build/Products"
+        scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only
+        for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done
