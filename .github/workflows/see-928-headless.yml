@@ -1,0 +1,39 @@
+name: See 731 in two releases (throwaway probe)
+# spoonjoy-apple#928. A person reads the results. Nothing here publishes or changes anything.
+on:
+  push:
+    branches: ['probe/see-928-headless']
+permissions:
+  contents: read
+jobs:
+  timer:
+    name: Timers in Mac build ${{ matrix.build }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: '203', sha: bc2c4a27 }
+          - { build: '202', sha: 590d9fd2 }
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { path: probe-src, persist-credentials: false }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { path: release, fetch-depth: 0, persist-credentials: false }
+      - name: Take the release's commit
+        run: |
+          git -C release checkout -q ${{ matrix.sha }}
+          echo "SEEN build ${{ matrix.build }} is $(git -C release log -1 --format='%H %cI')"
+          cp probe-src/probe/See928*.swift release/Tests/SpoonjoyReinsTests/
+      - name: Select the newest Xcode 26
+        run: |
+          pick="$(ls -d /Applications/Xcode_26.*.app | grep -Eiv 'beta|rc' | sort -V | tail -1)"
+          sudo xcode-select -s "$pick" && xcodebuild -version && swift --version
+      - name: Try it
+        working-directory: release
+        run: |
+          scripts/fetch-swift-packages.sh || true
+          swift test --disable-xctest --filter See928 > out.txt 2>&1 || echo "swift test ended with $?"
+          grep -E "error:|SEEN|✘|Test run" out.txt | cut -c1-400
+          { echo "### Mac build ${{ matrix.build }}"; echo '```'; grep SEEN out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
