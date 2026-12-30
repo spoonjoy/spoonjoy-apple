@@ -4,8 +4,15 @@ import XCTest
 /// proxy, and a trial that can't be set up says so and is not counted either way.
 @MainActor
 final class SignOutTrial: XCTestCase {
+#if os(macOS)
+    private let app = XCUIApplication(url: URL(fileURLWithPath: ProcessInfo.processInfo.environment["APP_PATH"] ?? "/nowhere"))
+    private let safari = XCUIApplication(bundleIdentifier: "com.apple.Safari")
+    private let kitchenMark = "kitchen.root"
+#else
     private let app = XCUIApplication(bundleIdentifier: "app.spoonjoy")
     private let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    private let kitchenMark = "kitchen.account"
+#endif
     private let base = "http://localhost:8080"
     private struct SetupFailed: Error { let why: String }
 
@@ -170,11 +177,11 @@ final class SignOutTrial: XCTestCase {
         try await ctl("seed")
         try await ctl("fail", ["n": "1"])
         try await launch()
-        let settings = app.buttons.matching(NSPredicate(format: "label == 'Settings'")).firstMatch
+        let settings = app.buttons.matching(NSPredicate(format: "label == 'Settings' OR title == 'Settings'")).firstMatch
         guard app.staticTexts["We couldn't load your kitchen"].waitForExistence(timeout: 30), settings.exists else {
             throw SetupFailed(why: "no failed-first-load screen. \(screen())")
         }
-        settings.tap()
+        press(settings)
         guard find("settings.signout").waitForExistence(timeout: 10) else {
             throw SetupFailed(why: "no Sign Out in Settings. \(screen())")
         }
@@ -184,8 +191,8 @@ final class SignOutTrial: XCTestCase {
         }
         try await ctl("fail", ["n": "0"])
         try await ctl("arm", ["k": "1", "revoke": "1"])
-        for _ in 0..<6 where !retry.isHittable { app.swipeUp() }
-        retry.tap()
+        for _ in 0..<6 where !retry.isHittable { scrollDown() }
+        press(retry)
         try await until("the first sync to ask") { ($0["held"] as? Int ?? 0) > 0 }
         try confirmSignOut()
         try await until("sign-out to reach the server") { ($0["revoke_waiting"] as? Bool) == true }
@@ -195,14 +202,18 @@ final class SignOutTrial: XCTestCase {
         app.terminate()
         try await ctl("seed")
         try await launch()
-        guard find("kitchen.account").waitForExistence(timeout: 45) else {
+        guard find(kitchenMark).waitForExistence(timeout: 45) else {
             throw SetupFailed(why: "the kitchen did not open. \(screen())")
         }
         try await waitQuiet()
     }
 
     private func openSettingsFromKitchen() async throws {
+#if os(macOS)
+        app.typeKey(",", modifierFlags: .command)
+#else
         find("kitchen.account").tap()
+#endif
         guard find("settings.signout").waitForExistence(timeout: 15) else {
             throw SetupFailed(why: "Settings did not open. \(screen())")
         }
@@ -214,18 +225,38 @@ final class SignOutTrial: XCTestCase {
         guard signOut.waitForExistence(timeout: 10) else {
             throw SetupFailed(why: "Sign Out is gone. \(screen())")
         }
-        for _ in 0..<6 where !signOut.isHittable { app.swipeUp() }
-        signOut.tap()
+        for _ in 0..<6 where !signOut.isHittable { scrollDown() }
+        press(signOut)
         let confirm = app.buttons
-            .matching(NSPredicate(format: "label == 'Sign Out' AND identifier != 'settings.signout'")).firstMatch
+            .matching(NSPredicate(format: "(label == 'Sign Out' OR title == 'Sign Out') AND identifier != 'settings.signout'")).firstMatch
         guard confirm.waitForExistence(timeout: 10) else {
             throw SetupFailed(why: "no confirmation. \(screen())")
         }
-        confirm.tap()
+        press(confirm)
+    }
+
+    private func press(_ element: XCUIElement) {
+#if os(macOS)
+        element.click()
+#else
+        element.tap()
+#endif
+    }
+
+    private func scrollDown() {
+#if os(macOS)
+        app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -240)
+#else
+        app.swipeUp()
+#endif
     }
 
     private func leaveAndReturn() async throws {
+#if os(macOS)
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+#else
         XCUIDevice.shared.press(.home)
+#endif
         try await Task.sleep(for: .seconds(1.5))
         app.activate()
         _ = app.wait(for: .runningForeground, timeout: 15)
@@ -254,17 +285,17 @@ final class SignOutTrial: XCTestCase {
         let who = try await ctl("account", ["i": "\(account)"])
         let name = find("native sign-in email or username"), password = find("native sign-in password")
         guard name.waitForExistence(timeout: 30) else { throw SetupFailed(why: "no sign-in form. \(screen())") }
-        for _ in 0..<4 where !name.isHittable { app.swipeUp() }
-        name.tap()
+        for _ in 0..<4 where !name.isHittable { scrollDown() }
+        press(name)
         name.typeText(who["username"] as? String ?? "")
         app.typeText("\n")
-        for _ in 0..<4 where !password.isHittable { app.swipeUp() }
-        password.tap()
+        for _ in 0..<4 where !password.isHittable { scrollDown() }
+        press(password)
         password.typeText(who["password"] as? String ?? "")
         let button = find("native password sign-in")
-        if !button.isHittable { app.swipeUp() }
-        button.tap()
-        guard find("kitchen.account").waitForExistence(timeout: 60) else {
+        if !button.isHittable { scrollDown() }
+        press(button)
+        guard find(kitchenMark).waitForExistence(timeout: 60) else {
             await shot("typing-failed")
             throw SetupFailed(why: "typing a sign-in did not open the kitchen. \(screen())")
         }

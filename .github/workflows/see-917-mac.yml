@@ -1,0 +1,129 @@
+name: Try two releases on the Mac (throwaway probe)
+# Tries spoonjoy-apple #917's list on the two builds see-917-build.yml made. The server and accounts go with the runner.
+on:
+  push:
+    branches: ['probe/see-917-mac']
+    paths: ['.github/workflows/see-917-mac.yml', 'probe/**']
+permissions:
+  contents: read
+  actions: read
+env:
+  BUILD_RUN: '52727345162'
+jobs:
+  trial:
+    name: Try ${{ matrix.release }} on the Mac
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [before, after]
+    runs-on: macos-26
+    timeout-minutes: 150
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - id: server
+        run: echo "sha=$(scripts/released-self-hosted-server.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: spoonjoy/spoonjoy-v2
+          ref: ${{ steps.server.outputs.sha }}
+          path: .ci/spoonjoy-v2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Get the built app
+        run: |
+          mkdir -p "$OUT" app
+          gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n "app-${{ matrix.release }}" -D app || echo "NO APP YET" | tee -a "$OUT/results.txt"
+          [ -f app/mac.tgz ] && tar -xzf app/mac.tgz -C app && cat app/built.txt >> "$OUT/results.txt"
+          ls app; sw_vers; xcodebuild -version
+      - name: Build the server
+        working-directory: .ci/spoonjoy-v2
+        env:
+          VITE_POSTHOG_DISABLED: '1'
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@10.28.1 --activate
+          pnpm install --frozen-lockfile
+          SPOONJOY_SOURCE_SHA="$(git rev-parse HEAD)"
+          export SPOONJOY_SOURCE_SHA
+          pnpm run build
+          (cd self-host && npm ci --omit=dev --no-audit --no-fund)
+          echo '{"type":"module"}' > build/server/package.json
+      - name: Note where the Mac app keeps its state
+        run: |
+          echo "MAC_STATE=$HOME/Library/Application Support/Spoonjoy" >> "$GITHUB_ENV"
+          automationmodetool || true
+      - name: Start the server, the accounts and the proxy
+        env:
+          SPOONJOY_PUSH_RELAY_URL: 'off'
+          SPOONJOY_BASE_URL: http://localhost:8080
+          SPOONJOY_SIGNUPS: open
+          ACCOUNTS: ${{ runner.temp }}/accounts.json
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/data" "$RUNNER_TEMP/secret"
+          APP_DIR="$PWD/.ci/spoonjoy-v2" DATA_DIR="$RUNNER_TEMP/data" PORT=8082 NODE_ENV=production \
+            nohup node .ci/spoonjoy-v2/self-host/server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 120); do curl -sf -o /dev/null http://localhost:8082/health/ready && break; sleep 1; done
+          echo '{"accounts":[]}' > "$ACCOUNTS"
+          nohup python3 probe/proxy.py > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -sf -m 2 -o /dev/null http://localhost:8080/__ctl/state && break; sleep 1; done
+          scripts/self-hosted-journey-account.sh --base-url http://localhost:8080 --out "$RUNNER_TEMP/secret/a.json"
+          scripts/self-hosted-journey-account.sh --base-url http://localhost:8080 --out "$RUNNER_TEMP/secret/b.json" \
+            || echo "no second account" | tee -a "$OUT/results.txt"
+          jq -s '{accounts: map(.accounts[])}' "$RUNNER_TEMP"/secret/*.json > "$ACCOUNTS"
+          pkill -f probe/proxy.py; sleep 1
+          nohup python3 probe/proxy.py > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -sf -m 2 -o /dev/null http://localhost:8080/__ctl/state && break; sleep 1; done
+          curl -s http://localhost:8080/__ctl/state
+          curl -s http://localhost:8080/api/v1/health
+      - name: Build the trial
+        run: |
+          set -o pipefail
+          brew install xcodegen > /dev/null
+          (cd probe && xcodegen generate --spec mac/project.yml --project mac)
+          xcodebuild build-for-testing -project probe/mac/TrialMac.xcodeproj -scheme TrialMac -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/trial-build.log" 2>&1 \
+            || { grep -E 'error' "$RUNNER_TEMP/trial-build.log" | head -20; exit 1; }
+      - name: Try it
+        run: |
+          app="$(find app -maxdepth 1 -name '*.app' | head -1)"
+          [ -n "$app" ] || exit 0
+          rm -rf "$MAC_STATE"
+          export TEST_RUNNER_APP_PATH="$PWD/$app"
+          codesign -dv "$app" 2>&1 | head -5
+          export TEST_RUNNER_SWEEP_MINUTES=10
+          xcodebuild test-without-building -project probe/mac/TrialMac.xcodeproj -scheme TrialMac -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/trial" -parallel-testing-enabled NO -collect-test-diagnostics never \
+            -skip-testing:TrialMac/SignOutTrial/test1Discover -skip-testing:TrialMac/SignOutTrial/test5SomeoneElseSignsIn \
+            > "$RUNNER_TEMP/trial.log" 2>&1 || echo "xcodebuild ended with $?"
+          mkdir -p "$OUT/crashes"
+          find ~/Library/Logs/DiagnosticReports -name 'Spoonjoy*' -exec cp {} "$OUT/crashes/" ';' || true
+          ls "$OUT/crashes"
+          grep -E "error:|Test Case.*(passed|failed)|SUCCEEDED|FAILED" "$RUNNER_TEMP/trial.log" | cut -c1-300 | tail -40
+      - name: Write down what happened
+        if: ${{ !cancelled() }}
+        run: |
+          echo "### ${{ matrix.release }}" >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT/results.txt" >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT/results.txt"
+          tail -20 "$RUNNER_TEMP/proxy.log" || true
+          # The accounts are throwaway, and still nothing uploaded may hold a password.
+          for p in $(jq -r '.accounts[].password' "$RUNNER_TEMP/accounts.json"); do
+            grep -rqF "$p" "$OUT" && { echo "a password is in the results; not uploading"; exit 1; }
+          done
+          true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ success() }}
+        with:
+          name: trial-mac-${{ matrix.release }}
+          path: out
+          retention-days: 7
