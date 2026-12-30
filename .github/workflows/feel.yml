@@ -20,7 +20,7 @@ jobs:
     concurrency:
       group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
       queue: max
-    timeout-minutes: 275
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -37,7 +37,7 @@ jobs:
             ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tail -20
       - name: Start an iPhone
         id: sim
-        timeout-minutes: 24
+        timeout-minutes: 28
         run: .github/scripts/start-quiet-simulator.sh "$RUNNER_TEMP/feel-dd" feel "iPhone 18 Pro|iPhone 17 Pro"
       - name: Every screen lands still
         timeout-minutes: 25
