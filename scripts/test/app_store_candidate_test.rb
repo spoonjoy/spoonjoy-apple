@@ -2,8 +2,9 @@
 
 # Run: ruby scripts/test/app_store_candidate_test.rb
 #
-# Before the App Store workflow sends a build, it leaves out a build TestFlight counted a crash on, and writes the
-# What's New for the build it will send: the tales added or changed since the build that is live now.
+# Before the App Store workflow sends a build, it leaves out a build TestFlight counted a crash on, or that failed
+# "Feel of each build" on a phone, and writes the What's New for the build it will send: the tales added or changed since
+# the build that is live now.
 require "minitest/autorun"
 require "fileutils"
 require "json"
@@ -270,8 +271,84 @@ class AppStoreCandidateTest < Minitest::Test
     assert_equal "send=true\nsha=#{@newest}\nlive_sha=#{@live}\nlive_crashed=\n", out
   end
 
+  SE = "iPhone SE (3rd generation)"
+
+  # Run 52377847876: the iPhone SE failed its test, and three phones that got no Mac passed on a fresh runner (#758).
+  def test_a_build_that_failed_feel_on_a_phone_is_left_out_and_the_one_before_it_is_sent
+    text, = run_feel(attempt("failure", phone(SE, "failure"), phone("iPhone 17", "success"), phone("iPhone Air", nil),
+                             phone("iPhone Air", "success", again: true)))
+    assert_match(/Build 12 is not sent: build 12 failed "Feel of each build" on iPhone SE \(3rd generation\)$/, text)
+    assert_match(/build 11 is the newest fit/, text)
+  end
+
+  # Run 52524470479: every phone passed, and only the job that saves the pages had no Mac.
+  def test_a_failed_job_that_tested_no_phone_does_not_count
+    pages = phone("iPhone 17", "failure").merge("name" => "Pages / Spoonjoy pages from iPhone 17 at #{@newest}")
+    assert_sent run_feel(attempt("failure", phone(SE, "success"), pages))
+    assert_sent run_feel(attempt("failure", phone(SE, "success"), phone("iPhone 17", nil).merge("conclusion" => "failure")))
+  end
+
+  def test_a_cancelled_or_unfinished_feel_run_holds_nothing_back
+    assert_sent run_feel(attempt("cancelled", phone(SE, "failure")))
+    assert_sent run_feel(attempt(nil, phone(SE, "failure")))
+    assert_sent run_feel
+  end
+
+  # A rerun takes hours to get a Mac, and it must not hide the failure that it is there to check.
+  def test_a_failure_stands_until_the_phone_passes
+    failed = attempt("failure", phone(SE, "failure", at: 1))
+    refute_sent run_feel(failed, attempt(nil, phone(SE, nil)))
+    refute_sent run_feel(failed, attempt("cancelled", phone(SE, nil)))
+    assert_sent run_feel(failed, attempt("success", phone(SE, "success", at: 2)))
+  end
+
+  def test_another_builds_failure_does_not_count
+    assert_sent run_feel(attempt("failure", phone(SE, "failure")), sha: @live)
+  end
+
+  # Ouro names the jobs and the step, so a new name there must not switch this off unseen.
+  def test_a_failed_run_with_no_phones_result_is_said
+    text, = assert_sent(run_feel(attempt("failure", phone(SE, "failure").merge("name" => "Feel / A new name"))))
+    assert_match(/^::warning::IOS: build 12: no phone's result was found in .*runs\/7/, text)
+  end
+
+  def test_when_github_cannot_say_nothing_is_sent_until_the_next_hour
+    text, status = run_script(crashes: 0, github: nil, expect: false)
+    refute status.success?
+    assert_match(/::error::IOS: GitHub could not be read: .*HTTP 403/, text)
+  end
+
+  def assert_sent(result)
+    assert_match(/build 12 is the newest fit/, result.first)
+    result
+  end
+
+  def refute_sent(result) = assert_match(/build 11 is the newest fit/, result.first)
+
+  # A phone's job as GitHub lists it. result is how its test step ended; nil when it never got a Mac.
+  def phone(name, result, again: false, at: 1)
+    { "name" => "Feel / Spoonjoy on #{name}#{', on a fresh runner' if again} at #{@newest}", "conclusion" => result || "cancelled",
+      "steps" => result ? [{ "name" => "The app's Ouro Feel tests", "conclusion" => result, "completed_at" => "2026-12-29T0#{at}:00:00Z" }] : [] }
+  end
+
+  # conclusion is nil while the attempt runs.
+  def attempt(conclusion, *jobs) = { "conclusion" => conclusion, "jobs" => jobs }
+
+  # Runs the script when build 12 has one Feel run with these attempts.
+  def run_feel(*attempts, sha: @newest)
+    run = { "id" => 7, "display_title" => "Feel of TestFlight #{sha}", "run_attempt" => attempts.size, "html_url" => "https://github.example/runs/7",
+            "conclusion" => attempts.last&.fetch("conclusion") }
+    github = { "runs" => { "workflow_runs" => attempts.empty? ? [] : [run] } }
+    attempts.each.with_index(1) do |found, number|
+      github["runs/7/attempts/#{number}"] = found.slice("conclusion")
+      github["runs/7/attempts/#{number}/jobs"] = found.slice("jobs")
+    end
+    run_script(crashes: 0, github: github)
+  end
+
   # crashes: what TestFlight counts on the live build 10; nil when App Store Connect can't say. Other builds have none.
-  def run_script(crashes:, mac_review: false, ios_rejected: false, expired: nil)
+  # github: what GitHub answers about "Feel of each build", by the end of the path asked for; nil when it refuses.
+  def run_script(crashes:, mac_review: false, ios_rejected: false, expired: nil, github: { "runs" => { "workflow_runs" => [] } }, expect: true)
     FileUtils.cp_r(File.expand_path("../../scripts", __dir__), @dir)
     listing = JSON.parse(File.read(File.join(@dir, AppStoreCandidate::LISTING))).merge("bundleId" => "app.example")
     File.write(File.join(@dir, AppStoreCandidate::LISTING), JSON.generate(listing))
@@ -307,10 +384,26 @@ class AppStoreCandidateTest < Minitest::Test
         def get_all(*) = []
       end
     RUBY
+    File.write(File.join(@dir, "github.json"), JSON.generate(github))
+    FileUtils.mkdir_p(File.join(@dir, "bin"))
+    File.write(File.join(@dir, "bin/gh"), <<~RUBY)
+      #!#{RbConfig.ruby}
+      require "json"
+      github = JSON.parse(File.read("#{@dir}/github.json"))
+      abort "gh: Forbidden (HTTP 403)" unless github
+      path = ARGV.find { |word| word.start_with?("repos/owner/app/actions/") }
+      puts JSON.generate([github.fetch(path[%r{runs[^?]*}])])
+    RUBY
+    File.chmod(0o755, File.join(@dir, "bin/gh"))
     out = File.join(@dir, "out")
-    text, status = Open3.capture2e({ "ASC_KEY_ID" => "x", "ASC_ISSUER_ID" => "x", "ASC_KEY_BASE64" => "eA==", "GITHUB_STEP_SUMMARY" => nil },
+    FileUtils.rm_f(out)
+    %w[11 12].zip([@middle, @newest]).each { |build, sha| git("tag", "-f", "testflight/ios/#{build}", sha) }
+    text, status = Open3.capture2e({ "ASC_KEY_ID" => "x", "ASC_ISSUER_ID" => "x", "ASC_KEY_BASE64" => "eA==", "GITHUB_STEP_SUMMARY" => nil,
+                                     "GITHUB_REPOSITORY" => "owner/app", "PATH" => "#{@dir}/bin:#{ENV.fetch('PATH')}" },
                                    RbConfig.ruby, "-r", fake, File.join(@dir, "scripts/app-store-candidate.rb"),
                                    "--platform", "IOS", "--output", File.join(@dir, "listing.out"), "--github-output", out)
+    return [text, status] unless expect
+
     assert status.success?, text
     [text, File.read(out)]
   end

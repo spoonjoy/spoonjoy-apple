@@ -7,7 +7,7 @@
 #   ruby scripts/app-store-candidate.rb --platform IOS|MAC_OS --output PATH [--github-output PATH]
 #
 # Run it in a whole clone after `ruby scripts/testflight-builds.rb tags`. ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_BASE64
-# must be set. SPOONJOY_REVIEW_DEMO_USERNAME, SPOONJOY_REVIEW_DEMO_PASSWORD and APP_REVIEW_CONTACT_PHONE join the App
+# must be set, and GH_TOKEN and GITHUB_REPOSITORY for the iPhone. SPOONJOY_REVIEW_DEMO_USERNAME, SPOONJOY_REVIEW_DEMO_PASSWORD and APP_REVIEW_CONTACT_PHONE join the App
 # Review details when they are set, so the file at --output is as secret as they are. With --github-output it writes send=true when a build of this platform is tagged, so the workflow can
 # skip a platform that has none yet, sha: the commit the listing and its screenshots come from, and live_sha and live_version: the commit and version number of the build that
 # is live now (empty when unknown), which `changelog.rb retire` takes. It also writes live_crashed: the live version and
@@ -18,9 +18,10 @@ require "json"
 require "optparse"
 require_relative "lib/app_store_candidate"
 require_relative "lib/app_store_live"
+require_relative "lib/feel_each_build"
 require_relative "lib/testflight_crash_gate"
 
-# Reads the live build and each build's crash facts from App Store Connect.
+# Reads the live build and each build's crash facts from App Store Connect, and how it did on the phones from GitHub.
 class Store < AppStoreLive
   # The states in which Apple keeps what both platforms share closed: sent, being reviewed, or approved but not live yet.
   WITH_APP_REVIEW = %w[WAITING_FOR_REVIEW IN_REVIEW ACCEPTED WAITING_FOR_EXPORT_COMPLIANCE PENDING_CONTRACT PENDING_APPLE_RELEASE
@@ -52,7 +53,15 @@ class Store < AppStoreLive
   def reasons_against(platform, build)
     return ["build #{build} is expired in TestFlight"] if find(platform, build)&.dig("attributes", "expired")
 
-    crash_reasons(platform, build)
+    crash_reasons(platform, build) + (platform == "IOS" ? feel_reasons(build) : [])
+  end
+
+  # "Feel of each build" tests the iPhone's builds only.
+  def feel_reasons(build)
+    sha, time = AppStoreCandidate.run_git(File.expand_path("..", __dir__), "log", "-1", "--format=%H %ct", "testflight/ios/#{build}").split
+    result = FeelEachBuild.new(ENV.fetch("GITHUB_REPOSITORY")).result(sha, since: Time.at(time.to_i).utc.strftime("%F"))
+    result.unread.each { |url| puts "::warning::IOS: build #{build}: no phone's result was found in #{url}. If its phones were tested, scripts/lib/feel_each_build.rb has an old name for their jobs." }
+    result.phones.empty? ? [] : ["build #{build} failed \"Feel of each build\" on #{result.phones.join(', ')}"]
   end
 
   def find(platform, build)
@@ -80,7 +89,7 @@ root = File.expand_path("..", __dir__)
 begin
   store = Store.from_env
   plan = AppStoreCandidate.plan(platform: options[:platform], store: store, root: root)
-rescue AppStoreCandidate::Error, AppStoreListing::Error => e
+rescue AppStoreCandidate::Error, AppStoreListing::Error, FeelEachBuild::Error => e
   abort "::error::#{options[:platform]}: #{e.message}"
 end
 plan.warnings.each { |warning| puts "::warning::#{options[:platform]}: #{warning}" }
