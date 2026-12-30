@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum AuthSessionError: Error, Equatable, Sendable {
@@ -29,6 +30,14 @@ public struct AuthSession: Equatable, Codable, Sendable {
     /// The origin of the server that issued these tokens (`https://spoonjoy.app`). Nil for a session stored before
     /// the app kept it.
     public let serverOrigin: String?
+    /// Kept once the tokens this session signed in with have been renewed. Nil until then.
+    private let keptSignInID: String?
+
+    /// Names the sign-in this session came from. It stays the same when the tokens are renewed, and a new sign-in, by the
+    /// same cook too, has another.
+    public var signInID: String {
+        keptSignInID ?? SHA256.hash(data: Data(refreshToken.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 
     public var authorizationHeader: String {
         "\(tokenType) \(accessToken)"
@@ -43,6 +52,30 @@ public struct AuthSession: Equatable, Codable, Sendable {
         scope: String,
         accountID: String? = nil,
         serverOrigin: String? = nil
+    ) throws {
+        try self.init(
+            clientID: clientID,
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            tokenType: tokenType,
+            expiresAt: expiresAt,
+            scope: scope,
+            accountID: accountID,
+            serverOrigin: serverOrigin,
+            keptSignInID: nil
+        )
+    }
+
+    private init(
+        clientID: String,
+        accessToken: String,
+        refreshToken: String,
+        tokenType: String,
+        expiresAt: Date,
+        scope: String,
+        accountID: String?,
+        serverOrigin: String?,
+        keptSignInID: String?
     ) throws {
         let clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         let accessToken = accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,6 +114,7 @@ public struct AuthSession: Equatable, Codable, Sendable {
         self.scope = scope
         self.accountID = accountID?.isEmpty == true ? nil : accountID
         self.serverOrigin = serverOrigin
+        self.keptSignInID = keptSignInID
     }
 
     /// True when another server issued this session than the one at `serverBaseURL`. A session without a stored
@@ -121,7 +155,8 @@ public struct AuthSession: Equatable, Codable, Sendable {
             expiresAt: receivedAt.addingTimeInterval(TimeInterval(response.expiresIn)),
             scope: response.scope,
             accountID: accountID,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            keptSignInID: signInID
         )
     }
 
@@ -134,7 +169,8 @@ public struct AuthSession: Equatable, Codable, Sendable {
             expiresAt: expiresAt,
             scope: scope,
             accountID: accountID,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            keptSignInID: keptSignInID
         )
     }
 
@@ -147,7 +183,32 @@ public struct AuthSession: Equatable, Codable, Sendable {
             expiresAt: expiresAt,
             scope: scope,
             accountID: accountID,
-            serverOrigin: serverOrigin
+            serverOrigin: serverOrigin,
+            keptSignInID: keptSignInID
         )
+    }
+}
+
+/// Whoever is signed in, so that what they start can be kept from the next cook. Right after signing in the account isn't
+/// known yet, and only the sign-in tells one cook from another.
+public struct SignedInCook: Equatable, Sendable {
+    public let accountID: String?
+    public let signInID: String?
+
+    public init(accountID: String?, signInID: String? = nil) {
+        self.accountID = accountID
+        self.signInID = signInID
+    }
+
+    public init(_ session: AuthSession) {
+        self.init(accountID: session.accountID, signInID: session.signInID)
+    }
+
+    /// False when nothing says whether they are the same.
+    public func isSame(as other: SignedInCook) -> Bool {
+        if let accountID, let otherAccountID = other.accountID {
+            return accountID == otherAccountID
+        }
+        return signInID != nil && signInID == other.signInID
     }
 }

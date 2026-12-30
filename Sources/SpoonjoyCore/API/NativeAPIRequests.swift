@@ -1344,7 +1344,7 @@ public enum CookbookWriteRequests {
     }
 }
 
-public struct RecipeImportResponse: Decodable, Equatable {
+public struct RecipeImportResponse: Decodable, Equatable, Sendable {
     public let recipe: Recipe?
     public let importCode: String?
     public let blockers: [JSONValue]?
