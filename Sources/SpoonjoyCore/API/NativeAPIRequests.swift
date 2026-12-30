@@ -707,8 +707,11 @@ public enum RecipeWriteRequests {
 
     private static func validateCreateRecipeSteps(_ steps: [RecipeStepDraft]) throws {
         for (stepIndex, step) in steps.enumerated() {
-            for (ingredientIndex, ingredient) in step.ingredients.enumerated() where ingredient.unit == nil {
-                throw APIRequestBuildError.missingRequiredField("steps.\(stepIndex).ingredients.\(ingredientIndex).unit")
+            // An `if`, because with `where` the coverage count for the end of this function can come out as zero.
+            for (ingredientIndex, ingredient) in step.ingredients.enumerated() {
+                if ingredient.unit == nil {
+                    throw APIRequestBuildError.missingRequiredField("steps.\(stepIndex).ingredients.\(ingredientIndex).unit")
+                }
             }
         }
     }
@@ -1344,7 +1347,7 @@ public enum CookbookWriteRequests {
     }
 }
 
-public struct RecipeImportResponse: Decodable, Equatable {
+public struct RecipeImportResponse: Decodable, Equatable, Sendable {
     public let recipe: Recipe?
     public let importCode: String?
     public let blockers: [JSONValue]?

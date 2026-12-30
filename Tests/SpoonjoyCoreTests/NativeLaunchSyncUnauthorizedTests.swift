@@ -273,7 +273,9 @@ struct NativeLaunchSyncUnauthorizedTests {
 
         let result = try await fixture.transport.send(
             Self.checkMilk,
-            configuration: APIClientConfiguration(baseURL: APIClientConfiguration.spoonjoyProduction.baseURL, bearerToken: "sj_access_unknown")
+            configuration: APIClientConfiguration(
+                baseURL: APIClientConfiguration.spoonjoyProduction.baseURL, session: try #require(try await fixture.vault.loadSession())
+            )
         )
 
         #expect(result == .success(serverRevision: nil))
@@ -289,7 +291,9 @@ struct NativeLaunchSyncUnauthorizedTests {
 
         let result = try await fixture.transport.send(
             Self.checkMilk,
-            configuration: APIClientConfiguration(baseURL: APIClientConfiguration.spoonjoyProduction.baseURL, bearerToken: "sj_access_unknown")
+            configuration: APIClientConfiguration(
+                baseURL: APIClientConfiguration.spoonjoyProduction.baseURL, session: try #require(try await fixture.vault.loadSession())
+            )
         )
 
         #expect(result == .authFailure(message: "Unknown token"))

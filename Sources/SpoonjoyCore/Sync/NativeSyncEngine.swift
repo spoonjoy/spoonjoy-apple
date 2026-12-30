@@ -4883,7 +4883,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         let previousSnapshot = try await store.loadSnapshot()
         let previousCheckpoint = Self.reusableCheckpoint(from: previousSnapshot, scope: scope)
         let bootstrapApplication = try await applyBootstrap(
-            configuration: configuration,
+            configuration: configuration.belonging(to: scope.expectedAccountID),
             trigger: trigger,
             startingCursor: previousCheckpoint?.globalCursor,
             previousCheckpoint: previousCheckpoint,
@@ -5117,7 +5117,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     result = .conflict(kind: .validation, serverRevision: nil, message: NativeQueuedMutation.missingStagedPhotoMessage)
                 } else {
                     do {
-                        result = try await transport.send(mutation, configuration: configuration)
+                        result = try await transport.send(mutation, configuration: configuration.belonging(to: queueAccountID))
                     } catch is RecipeCoverImageNormalizationError {
                         result = .conflict(
                             kind: .validation,

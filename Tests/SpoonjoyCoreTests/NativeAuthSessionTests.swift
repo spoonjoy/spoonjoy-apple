@@ -180,7 +180,7 @@ struct NativeAuthSessionTests {
         #expect(try await repository.restoreState() == .refreshRequired(expired))
         let refreshed = try await repository.validSession()
         #expect(refreshed.accessToken == "sj_access_rotated")
-        let bound = try await repository.bindAccountID("chef_ari")
+        let bound = try await repository.bindAccountID("chef_ari", to: refreshed)
         #expect(bound.accountID == "chef_ari")
         #expect(try await vault.loadSession()?.accountID == "chef_ari")
         try await repository.revokeAndLogout()
