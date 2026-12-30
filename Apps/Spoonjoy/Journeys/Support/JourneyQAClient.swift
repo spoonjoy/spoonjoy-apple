@@ -9,7 +9,7 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
     case missingIngredient(String)
     case seededRecipe(String)
     case missingRecipeTitle(String)
-    case recipeTitleNotSynced(expected: String, last: String)
+    case recipeTitleNotSynced(expected: String, last: String, server: String, moment: String)
     case cookSessionNotSynced(String)
     case blockNotStored(username: String)
     case cookNotStored(username: String)
@@ -33,8 +33,8 @@ enum JourneyQAClientError: Error, CustomStringConvertible {
             "QA never listed a cook of the recipe by @\(username)."
         case .mealNotPlanned(let last):
             "QA never had the expected meal planned. Last reading: \(last)."
-        case .recipeTitleNotSynced(let expected, let last):
-            "QA's recipe title never became \"\(expected)\". Last reading: \"\(last)\"."
+        case .recipeTitleNotSynced(let expected, let last, let server, let moment):
+            "The recipe on \(server) never took the title \"\(expected)\", saved in the app \(moment). Last reading: \"\(last)\"."
         case .missingIngredient(let name):
             "The recipe QA returned has no ingredient named \(name)."
         case .seededRecipe(let mismatch):
@@ -165,18 +165,30 @@ struct JourneyQAClient: Sendable {
         return title
     }
 
-    /// Waits for the app's queued edit to reach QA: reads the recipe once a second, up to `attempts` times,
-    /// until its title is `expected`. Recursion instead of a loop keeps the journey rules simple.
-    func recipeTitle(_ recipeID: String, waitingFor expected: String, attempts: Int = 30) async throws -> String {
+    /// Waits for the app's queued edit to reach this client's server: reads the recipe once a second, up to `attempts`
+    /// times, until its title is `expected`. If it never is, the error names the server and `moment`, when the edit was
+    /// saved. Recursion instead of a loop keeps the journey rules simple.
+    @discardableResult
+    func recipeTitle(
+        _ recipeID: String,
+        waitingFor expected: String,
+        savedInApp moment: String = "just now",
+        attempts: Int = 30
+    ) async throws -> String {
         let title = try await recipeTitle(recipeID)
         if title == expected {
             return title
         }
         guard attempts > 1 else {
-            throw JourneyQAClientError.recipeTitleNotSynced(expected: expected, last: title)
+            throw JourneyQAClientError.recipeTitleNotSynced(
+                expected: expected,
+                last: title,
+                server: configuration.baseURL.absoluteString,
+                moment: moment
+            )
         }
         try await Task.sleep(for: .seconds(1))
-        return try await recipeTitle(recipeID, waitingFor: expected, attempts: attempts - 1)
+        return try await recipeTitle(recipeID, waitingFor: expected, savedInApp: moment, attempts: attempts - 1)
     }
 
     /// Waits for a cook the app logged to reach QA, then returns who QA says cooked the recipe: reads its cooks once a

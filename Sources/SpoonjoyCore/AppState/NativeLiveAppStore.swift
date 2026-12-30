@@ -1913,6 +1913,10 @@ public final class NativeLiveAppStore: ObservableObject {
         },
         recordFeedback: { [weak self] feedback in
             self?.shoppingMutationFeedback = feedback
+        },
+        requestSync: { [weak self] in
+            self?.queueVersion += 1
+            self?.requestSync()
         }
     )
 
@@ -2525,6 +2529,8 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func persistAlreadyAppliedShoppingBatch(_ mutations: [NativeQueuedMutation]) async throws {
+        let generation = authGeneration
+        let environment = cacheEnvironment
         let scope = currentQueueScope()
         for mutation in mutations {
             try mutation.saveStagedMedia(to: dependencies.stagedMediaDirectory)
@@ -2535,6 +2541,8 @@ public final class NativeLiveAppStore: ObservableObject {
             accountID: scope.accountID,
             environment: scope.environment
         )
+        // After a sign-out or a change of server, the saved changes don't belong on the screen that came next.
+        guard generation == authGeneration, environment == cacheEnvironment else { throw CancellationError() }
         let indicator = OfflineIndicatorState(
             display: .queuedWork(
                 count: nextQueue.mutations.count,
@@ -3020,8 +3028,19 @@ public final class NativeLiveAppStore: ObservableObject {
         return RecipeCreateResponse.recipeID(from: envelope.data)
     }
 
-    private func send(_ request: APIRequestBuilder) async throws {
+    /// On a Mac, somebody else can sign in from another window while this one still shows the person before them.
+    /// What was made on this screen is never sent as somebody else.
+    private func sessionOfPersonOnScreen() async throws -> AuthSession {
+        let onScreen = trustedAccountID(for: currentContentState.authSessionState)
         let session = try await dependencies.authSessionRepository.validSession()
+        if let onScreen, let signedIn = session.accountID, signedIn != onScreen {
+            throw TokenRefreshError.missingSession
+        }
+        return session
+    }
+
+    private func send(_ request: APIRequestBuilder) async throws {
+        let session = try await sessionOfPersonOnScreen()
         configuration = APIClientConfiguration(
             baseURL: dependencies.configuration.baseURL,
             bearerToken: session.accessToken
@@ -3035,7 +3054,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
-        let session = try await dependencies.authSessionRepository.validSession()
+        let session = try await sessionOfPersonOnScreen()
         configuration = APIClientConfiguration(
             baseURL: dependencies.configuration.baseURL,
             bearerToken: session.accessToken
@@ -3263,6 +3282,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 // The session can be gone all the same, so the purge still runs.
                 failure = error
             }
+            // A sync that began while the server was told still had the session, so it is dropped the same way.
+            authGeneration += 1
+            queueVersion += 1
             // The purge waits until the session is gone: a sync can finish while the server answers, and the app then
             // indexes this account again. If that sync already found nobody signed in, purge the account that was.
             if case .signedOut = currentContentState.authSessionState {

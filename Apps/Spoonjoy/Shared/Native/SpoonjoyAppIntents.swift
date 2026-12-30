@@ -154,16 +154,16 @@ struct UpdateNotificationPreferencesIntent: AppIntent {
     static let title: LocalizedStringResource = "Update Notification Preferences"
     static let description = IntentDescription("Update your Spoonjoy notification preferences.")
 
-    @Parameter(title: "Spoons", description: "On to be notified when someone logs a cook of one of your recipes; off to stop. Leave empty to keep it as it is.")
+    @Parameter(title: "Someone cooks my recipe", description: "On to be notified when someone logs a cook of one of your recipes; off to stop. Leave empty to keep it as it is.")
     var spoons: Bool?
 
-    @Parameter(title: "Forks", description: "On to be notified when someone makes a variation of one of your recipes; off to stop. Leave empty to keep it as it is.")
+    @Parameter(title: "Someone forks my recipe", description: "On to be notified when someone makes a variation of one of your recipes; off to stop. Leave empty to keep it as it is.")
     var forks: Bool?
 
-    @Parameter(title: "Cookbook Saves", description: "On to be notified when someone saves your recipe to a cookbook; off to stop. Leave empty to keep it as it is.")
+    @Parameter(title: "Someone saves my recipe to a cookbook", description: "On to be notified when someone saves your recipe to a cookbook; off to stop. Leave empty to keep it as it is.")
     var cookbookSaves: Bool?
 
-    @Parameter(title: "Fellow-Chef Cooks", description: "On to be notified when a fellow chef cooks a new recipe of their own; off to stop. Leave empty to keep it as it is.")
+    @Parameter(title: "A fellow chef cooks a new recipe of their own", description: "On to be notified when a fellow chef cooks a new recipe of their own; off to stop. Leave empty to keep it as it is.")
     var fellowChefCooks: Bool?
 
     init() {
@@ -1913,7 +1913,15 @@ struct SpoonjoyIntentTelemetry {
         await record(NativeIntentTelemetryDescriptor.failed(intentName: intentName, error: error))
     }
 
+    /// Sends the event without making Siri wait for it: renewing the sign-in and sending can outlast Siri's deadline.
     private static func record(_ descriptor: NativeIntentTelemetryDescriptor) async {
+        let sending = Task {
+            await send(descriptor)
+        }
+        await AppLeavingForegroundWork.finish(sending, named: "Send Siri telemetry")
+    }
+
+    private static func send(_ descriptor: NativeIntentTelemetryDescriptor) async {
         do {
             let refresher = SpoonjoyIntentAPIRefresher(vault: SpoonjoyAppTokenVault.current())
             let configuration = try await refresher.validConfiguration()
@@ -2004,7 +2012,11 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
                 )
             },
             serverBaseURL: baseURL,
-            refreshLock: .keychain
+            refreshLock: .keychain,
+            // Siri can answer before the refresh ends, and iOS may then suspend the app before the new token is stored.
+            keepRunning: { refresh in
+                Task { @MainActor in AppLeavingForegroundWork.finish(refresh, named: "Renew sign-in") }
+            }
         )
     }
 
