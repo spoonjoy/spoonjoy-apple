@@ -67,17 +67,15 @@ public struct RecipeLayoutRecord: Codable, Equatable, Sendable {
 
 /// `/api/v1/me/recipe-layout`: the layout choices on the cook's account, which the website shows too.
 public enum RecipeLayoutRequests {
-    static let path = ["api", "v1", "me", "recipe-layout"]
-
     public static func read() -> APIRequestBuilder {
-        APIRequestSupport.privateRead(pathComponents: path)
+        APIRequestSupport.privateRead(pathComponents: ["api", "v1", "me", "recipe-layout"])
     }
 
     /// `changes` were all made at the same time. A clock set back since then counts as no time at all.
     public static func save(_ changes: [String: RecipeLayoutRecord.Change], at now: Date) throws -> APIRequestBuilder {
         var body: [String: Any] = changes.mapValues { $0.on }
         body["changedSecondsAgo"] = changes.values.reduce(0) { max($0, now.timeIntervalSince($1.madeAt)) }
-        return try APIRequestSupport.privateJSON(method: .patch, pathComponents: path, body: body)
+        return try APIRequestSupport.privateJSON(method: .patch, pathComponents: ["api", "v1", "me", "recipe-layout"], body: body)
     }
 
     /// What Spoonjoy said when it refused a change for good. Nil when sending it again later can work: no connection, an

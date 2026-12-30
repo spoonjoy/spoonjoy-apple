@@ -33,8 +33,8 @@ public actor AppProof {
     }
 
     private enum Failure: Error { case unreachable, refused }
-    private struct Challenge: Decodable, Equatable { var challenge: String; var expiresInSeconds: Double }
-    private struct Kept: Decodable, Equatable { var kept: Bool }
+    struct Challenge: Decodable, Equatable { var challenge: String; var expiresInSeconds: Double }
+    struct Kept: Decodable, Equatable { var kept: Bool }
     private struct Key: Encodable { var key: String; var challenge: String; var attestation: Data }
     private struct Proof: Encodable { var key: String; var challenge: String; var assertion: Data }
 
@@ -217,7 +217,7 @@ public actor AppProof {
                 defaults.set(key, forKey: newKeyName)
             }
             let attestation = try await attester.attest(key, hash: Data(SHA256.hash(data: Data(challenge.utf8))))
-            let answer: Kept = try await post("app-key", Key(key: key, challenge: challenge, attestation: attestation))
+            let answer: Kept = try await post(pathComponents: ["api", "v1", "native", "app-key"], Key(key: key, challenge: challenge, attestation: attestation))
             guard answer.kept else { throw Failure.refused }
             guard turn == self.turn else { return }
             defaults.set(key, forKey: keyName)
@@ -237,15 +237,15 @@ public actor AppProof {
 
     private func challenge() async throws -> (challenge: String, until: Date) {
         let sent = Date.now
-        let answer: Challenge = try await post("app-challenge", nil)
+        let answer: Challenge = try await post(pathComponents: ["api", "v1", "native", "app-challenge"], nil)
         // A minute early, so it can't run out on the way.
         return (answer.challenge, sent.addingTimeInterval(answer.expiresInSeconds - 60))
     }
 
-    private func post<Answer: Decodable & Equatable & Sendable>(_ name: String, _ key: Key?) async throws -> Answer {
+    private func post<Answer: Decodable & Equatable & Sendable>(pathComponents: [String], _ key: Key?) async throws -> Answer {
         let request = APIRequestBuilder(
             method: .post,
-            pathComponents: ["api", "v1", "native", name],
+            pathComponents: pathComponents,
             queryItems: [],
             headers: key == nil ? [:] : ["Content-Type": "application/json"],
             body: try key.map { try JSONEncoder().encode($0) },
