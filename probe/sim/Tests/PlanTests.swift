@@ -53,7 +53,8 @@ final class PlanTests: XCTestCase {
         await step("find the recipes by name")
         var found: [String: AnyAppEntity] = [:]
         for name in ["Quokkaplan Bean Stew", "Quokkaplan Leek Soup"] {
-            for _ in 1...20 {
+            // App Intents can take minutes to know a freshly installed app (#301), so this allows about five.
+            for _ in 1...50 {
                 do {
                     let hits = try await dishes.entities(matching: name)
                     print("SEE   \(name): \(hits.map(\.identifier.instanceIdentifier))")
