@@ -40,7 +40,7 @@ jobs:
       - name: Get the built app
         run: |
           mkdir -p "$OUT"
-          for release in before; do
+          for release in before after; do
             mkdir -p "app/$release"
             gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n "app-$release" -D "app/$release"
             tar -xzf "app/$release/ios.tgz" -C "app/$release"
@@ -106,16 +106,18 @@ jobs:
           exit 1
       - name: Try it
         run: |
-          for release in before; do
+          for release in before after; do
             app="$(find "app/$release" -maxdepth 1 -name '*.app' | head -1)"
             { echo "=== $release"; cat "app/$release/built.txt"; } >> "$OUT/results.txt"
+            only=(-only-testing:Trial/SignOutTrial/test6SignOutThenFirstSync)
+            if [ "$release" = before ]; then
+              for k in 1 2 3; do only+=("-only-testing:Trial/SignOutTrial/test2KitchenComesBack$k"); done
+            fi
             xcrun simctl uninstall "$UDID" app.spoonjoy || true
             xcrun simctl install "$UDID" "$app"
             xcodebuild test-without-building -project probe/Trial.xcodeproj -scheme Trial -destination "id=$UDID" \
               -derivedDataPath "$RUNNER_TEMP/trial" -parallel-testing-enabled NO -collect-test-diagnostics never \
-              -only-testing:Trial/SignOutTrial/test2KitchenComesBack1 \
-              -only-testing:Trial/SignOutTrial/test2KitchenComesBack2 \
-              -only-testing:Trial/SignOutTrial/test2KitchenComesBack3 \
+              "${only[@]}" \
               >> "$RUNNER_TEMP/trial.log" 2>&1 || echo "xcodebuild ended with $?"
           done
           mkdir -p "$OUT/crashes"

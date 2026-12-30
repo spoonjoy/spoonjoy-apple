@@ -208,7 +208,7 @@ final class SignOutTrial: XCTestCase {
     private func firstSyncRunningInSettings() async throws {
         try await ctl("reset")
         app.terminate()
-        try await ctl("seed")
+        try await seed()
         try await ctl("fail", ["n": "1"])
         try await launch()
         let settings = app.buttons.matching(NSPredicate(format: "label == 'Settings' OR title == 'Settings'")).firstMatch
@@ -236,7 +236,7 @@ final class SignOutTrial: XCTestCase {
     private func signOutMeetsFirstSync(_ way: String) async throws {
         try await ctl("reset")
         app.terminate()
-        try await ctl("seed")
+        try await seed()
         try await ctl("fail", ["n": "1"])
         try await launch()
         let settings = app.buttons.matching(NSPredicate(format: "label == 'Settings' OR title == 'Settings'")).firstMatch
@@ -264,9 +264,21 @@ final class SignOutTrial: XCTestCase {
         }
     }
 
+    /// The app makes the folder its session goes in the first time it opens.
+    private func seed() async throws {
+        do {
+            try await ctl("seed")
+        } catch {
+            try await launch(reset: true)
+            try await Task.sleep(for: .seconds(3))
+            app.terminate()
+            try await ctl("seed")
+        }
+    }
+
     private func signedInKitchen() async throws {
         app.terminate()
-        try await ctl("seed")
+        try await seed()
         try await launch()
         guard find(kitchenMark).waitForExistence(timeout: 45) else {
             throw SetupFailed(why: "the kitchen did not open. \(screen())")
