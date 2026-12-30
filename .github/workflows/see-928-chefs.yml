@@ -1,0 +1,77 @@
+name: See Ouro Feel's drag on the Chefs page with two kits (throwaway probe)
+on:
+  push:
+    branches: [probe/see-928-chefs]
+permissions:
+  contents: read
+jobs:
+  chefs:
+    name: Chefs with Ouro UI for Apple ${{ matrix.kit }}
+    runs-on: xcode-27
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: ['1.25.0', '1.26.0']
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 07e64ff5bb292cd6eea2363bb08e4f5bd4b53327
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Use this kit
+        run: |
+          set -euo pipefail
+          sed -i '' 's/exact: "1.26.0"/exact: "${{ matrix.kit }}"/' Package.swift
+          sed -i '' 's/version = 1.26.0;/version = ${{ matrix.kit }};/' Spoonjoy.xcodeproj/project.pbxproj
+          git --no-pager diff --stat
+          grep -n 'exact: "${{ matrix.kit }}"' Package.swift
+          grep -n 'version = ${{ matrix.kit }};' Spoonjoy.xcodeproj/project.pbxproj
+      - name: Build for testing
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination 'generic/platform=iOS Simulator' -only-testing:SpoonjoyShoppingUITests -derivedDataPath "$RUNNER_TEMP/feel-dd" \
+            ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/build.log" 2>&1 \
+            || { grep -E 'error' "$RUNNER_TEMP/build.log" | head -30; exit 1; }
+          echo "KIT ${{ matrix.kit }} built from $(git -C "$RUNNER_TEMP/feel-dd/SourcePackages/checkouts/ouro-ui-apple" describe --tags --always)"
+      - name: Create an iPhone on the newest iOS runtime
+        id: sim
+        timeout-minutes: 26
+        run: |
+          set -euo pipefail
+          .github/scripts/create-and-boot-simulator.sh "iPhone" "feel" "$RUNNER_TEMP/sim.udid"
+          echo "udid=$(cat "$RUNNER_TEMP/sim.udid")" >> "$GITHUB_OUTPUT"
+          echo "booted-at=$(cat "$RUNNER_TEMP/sim.udid.booted-at")" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices booted
+      - name: Wait for the simulator to settle
+        timeout-minutes: 8
+        run: python3 .github/scripts/wait-for-simulator-settle.py "${{ steps.sim.outputs.udid }}" --booted-at "${{ steps.sim.outputs.booted-at }}"
+      - name: Chefs, three times
+        timeout-minutes: 40
+        run: |
+          for n in 1 2 3; do
+            FEEL_REPORT_DIR="$RUNNER_TEMP/reports/chefs-$n" FEEL_RESULT_BUNDLE="$RUNNER_TEMP/reports/chefs-$n.xcresult" \
+            TEST_RUNNER_FEEL_LANDING_ONLY=Chefs scripts/check-feel.sh "${{ steps.sim.outputs.udid }}" "$RUNNER_TEMP/feel-dd" testEveryScreenHoldsItsCanvas \
+              > "$RUNNER_TEMP/chefs-$n.log" 2>&1 && r=passed || r=failed
+            echo "SEEN kit ${{ matrix.kit }} | Chefs | try $n | $r" | tee -a "$GITHUB_STEP_SUMMARY"
+            grep -E " error: |^  - |Test Case .*(passed|failed|skipped)" "$RUNNER_TEMP/chefs-$n.log" | cut -c1-600 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          done
+      - name: Every screen, with the kit that has the fix
+        if: ${{ matrix.kit == '1.26.0' }}
+        timeout-minutes: 50
+        run: |
+          FEEL_REPORT_DIR="$RUNNER_TEMP/reports/all" scripts/check-feel.sh "${{ steps.sim.outputs.udid }}" "$RUNNER_TEMP/feel-dd" testEveryScreenHoldsItsCanvas \
+            > "$RUNNER_TEMP/all.log" 2>&1 && r=passed || r=failed
+          echo "SEEN kit ${{ matrix.kit }} | every screen | $r" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E " error: |^  - |Test Case .*(passed|failed|skipped)" "$RUNNER_TEMP/all.log" | cut -c1-600 | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: chefs-${{ matrix.kit }}
+          path: ${{ runner.temp }}/reports
+          retention-days: 7
+          if-no-files-found: ignore
