@@ -282,8 +282,8 @@ final class FeelUITests: XCTestCase {
     }
 
     /// The same with the keyboard up, wherever a cook types on a main screen, and the page before signing in: a Duo folded
-    /// shut keeps little room above the keys. Nothing is sent or saved. The walk above is near its time limit, so this is
-    /// a test of its own.
+    /// shut keeps little room above the keys. Nothing is sent or saved. `look()` doesn't yet fail on a field the keys cover
+    /// (ourostack/ouro-ui-apple#765). It's a test of its own so that feel.yml can give it its own time limit.
     func testTypingIsClearAndWhole() {
         func look(_ name: String) {
             Thread.sleep(forTimeInterval: 1.5)
@@ -291,14 +291,28 @@ final class FeelUITests: XCTestCase {
             let feel = OuroFeel(app)
             XCTContext.runActivity(named: name) { _ in feel.expect(feel.look()) }
         }
+        /// Waits for the keyboard. Once on a new simulator iOS covers it with a tip about sliding to type, and no
+        /// keyboard is found under that, so this closes the tip.
+        func keyboardIsUp(within seconds: TimeInterval) -> Bool {
+            let end = Date(timeIntervalSinceNow: seconds)
+            repeat {
+                if app.descendants(matching: .any)["UIContinuousPathIntroductionView"].firstMatch.exists {
+                    app.buttons["Continue"].firstMatch.tap()
+                } else if app.keyboards.firstMatch.waitForExistence(timeout: 1) {
+                    return true
+                }
+            } while Date() < end
+            return false
+        }
         /// Types into `field`, then looks while the keyboard is still up.
         func look(_ name: String, typing words: String, into field: XCUIElement) {
             guard field.waitForExistence(timeout: 30) else { return XCTFail("\(name): its field was not on screen, so it was not checked") }
             field.tap()
-            guard app.keyboards.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("\(name): no keyboard, so it was not checked") }
+            guard keyboardIsUp(within: 60) else { return XCTFail("\(name): no keyboard, so it was not checked") }
             field.typeText(words)
+            XCTAssertTrue(keyboardIsUp(within: 5), "\(name): the keyboard left before the look")
             look(name)
-            XCTAssertTrue(app.keyboards.firstMatch.exists, "\(name): the keyboard left before the look")
+            XCTAssertTrue(app.keyboards.firstMatch.exists, "\(name): the keyboard left during the look")
         }
         func field(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
