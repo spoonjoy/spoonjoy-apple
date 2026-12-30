@@ -1,0 +1,23 @@
+name: Trial
+options:
+  bundleIdPrefix: app.spoonjoy.probe
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  SWIFT_VERSION: "5.0"
+  CODE_SIGNING_ALLOWED: "NO"
+  GENERATE_INFOPLIST_FILE: "YES"
+targets:
+  Trial:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SignOutTrial.swift]
+    settings:
+      TEST_TARGET_NAME: ""
+schemes:
+  Trial:
+    build:
+      targets:
+        Trial: [test]
+    test:
+      targets: [Trial]
