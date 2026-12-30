@@ -3024,7 +3024,7 @@ public final class NativeLiveAppStore: ObservableObject {
             return
         }
         let records = try changed.map {
-            NativeSyncCachedRecord(kind: .spoon, resourceID: $0.id, payload: try Self.encodedPayload($0), serverRevision: .updatedAt($0.updatedAt))
+            NativeSyncCachedRecord(kind: .spoon, resourceID: $0.id, payload: try NativeShellContentState.encodedPayload($0), serverRevision: .updatedAt($0.updatedAt))
         }
         try await dependencies.syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
             NativeQueueUpdate(queue: snapshot.queue, upsertingCachedRecords: records, deletingCachedRecordKeys: [])
