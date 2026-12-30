@@ -96,9 +96,14 @@ jobs:
           set -o pipefail
           brew install xcodegen > /dev/null
           (cd probe && xcodegen generate)
-          xcodebuild build-for-testing -project probe/Trial.xcodeproj -scheme Trial -destination "id=$UDID" \
-            -derivedDataPath "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/trial-build.log" 2>&1 \
-            || { grep -E 'error' "$RUNNER_TEMP/trial-build.log" | head -20; exit 1; }
+          for try in 1 2 3 4; do
+            xcodebuild build-for-testing -project probe/Trial.xcodeproj -scheme Trial -destination "id=$UDID" \
+              -derivedDataPath "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/trial-build.log" 2>&1 && exit 0
+            grep -E 'error' "$RUNNER_TEMP/trial-build.log" | head -20
+            xcrun simctl list devices booted
+            sleep 30
+          done
+          exit 1
       - name: Try it
         run: |
           for release in before after; do
