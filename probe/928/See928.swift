@@ -165,6 +165,30 @@ final class See928: XCTestCase {
         }
     }
 
+    // MARK: #810, signing in with a typed password; the proxy notes what the app says about itself
+
+    func test10SignIn() async {
+        await report("810 typed sign-in") {
+            self.app.terminate()
+            try await self.launch(reset: true)
+            let who = try await self.ctl("account")
+            let name = self.find("native sign-in email or username"), password = self.find("native sign-in password")
+            guard name.waitForExistence(timeout: 30) else { await self.dump("no-sign-in"); throw Stop(why: "no sign-in form") }
+            for _ in 0..<4 where !name.isHittable { self.app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -240) }
+            name.click(); name.typeText(who["username"] as? String ?? "")
+            for _ in 0..<4 where !password.isHittable { self.app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -240) }
+            password.click(); password.typeText(who["password"] as? String ?? "")
+            let go = self.find("native password sign-in")
+            for _ in 0..<4 where !go.isHittable { self.app.windows.firstMatch.scroll(byDeltaX: 0, deltaY: -240) }
+            let began = Date()
+            go.click()
+            let opened = self.find("kitchen.root").waitForExistence(timeout: 60)
+            let took = String(format: "%.1f", Date().timeIntervalSince(began))
+            await self.shot("810-signed-in")
+            return "kitchen opened=\(opened) after \(took) s | \(try await self.ctl("proofs")["proofs"] ?? "?")"
+        }
+    }
+
     // MARK: Steps
 
     private func list() async throws {
@@ -232,9 +256,10 @@ final class See928: XCTestCase {
         return "Cooking now shown=\(find("kitchen.cookingNow").exists) | roast: \(here("Probe Roast")) | salad: \(here("Probe Salad"))"
     }
 
-    private func launch() async throws {
+    private func launch(reset: Bool = false) async throws {
         let e = ProcessInfo.processInfo.environment
         app.launchEnvironment = ["SPOONJOY_API_BASE_URL": base, "SPOONJOY_JOURNEY_SYNC_LOG": "1", "SEE928_DIR": e["SEE928_DIR"] ?? "", "OS_ACTIVITY_DT_MODE": "NO"]
+        if reset { app.launchEnvironment["SPOONJOY_JOURNEY_RESET_STATE"] = "1" }
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         guard find("journey.syncLog").waitForExistence(timeout: 30) else { await dump("no-launch"); throw Stop(why: "the app started without the test settings") }

@@ -8,7 +8,7 @@ ACCOUNTS = json.load(open(os.environ["ACCOUNTS"]))["accounts"]
 HOP = {"connection", "transfer-encoding", "content-length", "keep-alive", "content-encoding"}
 cond, loglock = threading.Condition(), threading.Lock()
 rules, seen, tokens, last = [], [], {}, [0.0]
-began = [None]
+began, proofs = [None], []
 
 
 def log(text):
@@ -163,6 +163,8 @@ def control(cmd, q):
     if cmd == "start":
         began[0] = time.time()
         return {"ok": True}
+    if cmd == "proofs": return {"proofs": proofs[-6:]}
+    if cmd == "account": return {k: ACCOUNTS[0][k] for k in ("username", "password")}
     if cmd == "started": return {"at": began[0]}
     if cmd == "seed": return seed()
     if cmd == "session": return session()
@@ -211,7 +213,8 @@ class Handler(BaseHTTPRequestHandler):
                 log(f"control {url.path[7:]} failed: {type(e).__name__}: {e}")
             return self.answer(status, [("Content-Type", "application/json")], json.dumps(out).encode())
         what = f"{self.command} {url.path}"
-        proof = " | proof header" if any("proof" in k.lower() or "attest" in k.lower() for k in self.headers) else ""
+        about = {k: (v if len(v) < 24 else f"{len(v)} characters") for k, v in self.headers.items() if re.search("proof|attest", k, re.I)}
+        proof = f" | app says {about}" if about else ""
         with cond:
             seen.append(what)
             rule = next((r for r in rules if r["left"] > 0 and r["match"].search(what)), None)
@@ -230,6 +233,9 @@ class Handler(BaseHTTPRequestHandler):
             if "drop" in rule["mode"]:
                 log(f"{what} hung up"); return self.hang_up()
         if not reply: reply = backend(self.command, self.path, headers, body)
+        if re.search("oauth/token|/auth/|proof|attest", url.path):
+            back = {k: v for k, v in reply[1] if re.search("proof|attest", k, re.I)}
+            proofs.append(f"{what} -> {reply[0]}, app says {about or 'nothing'}, server says {back or 'nothing'}")
         self.answer(*reply); last[0] = time.time()
         log(f"{what} -> {reply[0]}{proof}")
 
