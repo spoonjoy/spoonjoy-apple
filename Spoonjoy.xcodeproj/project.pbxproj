@@ -12,7 +12,7 @@
 		00DF1151B56A40539C433557D64F0B45 /* PlanJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9001B173630CDEE0DFE9B7596225DABA /* PlanJourney.swift */; };
 		0101B8A4695A79F8CA3FEF3301C7EEED /* SpoonjoySiriToolIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8527BC0BBE757B88CFDC72AB7B50435 /* SpoonjoySiriToolIntents.swift */; };
 		01601A1A25851FB5C16703803A58DBBE /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947914115B498BDCC9C45CB61D846F8F /* LayoutAuditCollector.swift */; };
-		01E311D3B53184A27AFBE423B3322234 /* OuroFeel in Frameworks */ = {isa = PBXBuildFile; productRef = 3A1290062AF0C37D163C630AB9F0AB32 /* OuroFeel */; };
+		01E311D3B53184A27AFBE423B3322234 /* OuroFeel in Frameworks */ = {isa = PBXBuildFile; productRef = DAA19229FA9EDF58294EEC9683956DF4 /* OuroFeel */; };
 		023C3E2F637A282D01C8119E273C52C4 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1C69EBC814F4965F915BA8EFB0132389 /* SpoonjoyCore */; };
 		044B948E935B9570B7B4B924D98D2367 /* GuestRecipeJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EB9419A35359FE454746AD080E86AF5 /* GuestRecipeJourney.swift */; };
 		051768FEA9E64BBD6CDBE509DEF75915 /* DuoHinge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75C79372CD6474B2782D962361CF4525 /* DuoHinge.swift */; };
@@ -56,7 +56,7 @@
 		213BBBB82B6794F76354FF5F4778F8A8 /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947914115B498BDCC9C45CB61D846F8F /* LayoutAuditCollector.swift */; };
 		22ADE3710018B2C217A298EB5E9A2D17 /* KitchenTableTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9735B5FD651939AB18FE9C48FC6CBAA5 /* KitchenTableTheme.swift */; };
 		2301719B43EBFB238E380A8DC769B7D2 /* RecipeIndexRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86BA64F26946F32FC4E8BDA1891D838 /* RecipeIndexRow.swift */; };
-		237EA280D0A6F266C025B480EEAF8278 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = 5209F5F1E6624ACE96D61848125B7B83 /* OuroHX */; };
+		237EA280D0A6F266C025B480EEAF8278 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = 53005020BF6904E17F5194EF003BC91E /* OuroHX */; };
 		23FBFDA8E2DEF74628CD548E98E5D778 /* CookingNowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D133BD8B69A0FC4C4F24907F0F189FCA /* CookingNowViews.swift */; };
 		26D6424CBE774BF984F56CA12CE5AA4B /* IBMPlexSansCondensed-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C69FA0C1B336388D278734327585E74F /* IBMPlexSansCondensed-Medium.ttf */; };
 		2754924812DC2E6B7E96E2896BB22AB6 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85B6A0F0DA0F1923481AFD0403138A08 /* JourneyQA.swift */; };
@@ -162,7 +162,7 @@
 		63449AD47F03FECE47B979C86DF36125 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD9839DACAD941583BCC26EEA11F9BA8 /* JourneySelfHostedServer.swift */; };
 		640D12AC35D192E7AD714400E50A9A08 /* IBMPlexSansCondensed-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = ABB9E101C272CA908DD61B89405A97DD /* IBMPlexSansCondensed-SemiBold.ttf */; };
 		6466896BCAB46F7375CA336CD327EC12 /* AddRecipeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66703B861D4ED3809127F70736746A70 /* AddRecipeSheet.swift */; };
-		67489D91C3377CF8FEABCF8B32CFFA48 /* OuroFeelRecorderInjectable in Frameworks */ = {isa = PBXBuildFile; productRef = 776786D33318E73CD6DD7C858D14B6E4 /* OuroFeelRecorderInjectable */; };
+		67489D91C3377CF8FEABCF8B32CFFA48 /* OuroFeelRecorderInjectable in Frameworks */ = {isa = PBXBuildFile; productRef = D10D04DE459444B30C5EC61F34A0B8CA /* OuroFeelRecorderInjectable */; };
 		67E7A146E6F718B38576031B4E6689BE /* NativeAppleSignInTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8441D3DE72A1B2D746B6C0F5EDAD44F4 /* NativeAppleSignInTelemetry.swift */; };
 		692DACB396A859AE840CF271970F6BE3 /* JourneyTruncation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B2F6D5D5233EFD8A036C8B5FB46EFBD /* JourneyTruncation.swift */; };
 		6993E253611D0B70E3E264DC800DDE7D /* VerifyAfterRelaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 744F86647AA4AE9ED9AB7D159D9D7043 /* VerifyAfterRelaunch.swift */; };
@@ -251,7 +251,7 @@
 		A097B4233FCE9641010124C3BC9DB6A5 /* LayoutAuditFixtureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C28EEB8203A74800A6623605480875 /* LayoutAuditFixtureView.swift */; };
 		A13FB1D867D5B7719F07085246E0F263 /* ThirdPartyAIConsentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BB6090406BA764A7F871AA87084ADE4 /* ThirdPartyAIConsentSheet.swift */; };
 		A153406041D14B7E9CD7B08DF9AEA5D4 /* SettingsAfterFailedSyncUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD45AEB685C1A87AADCA3BD20C5AD74 /* SettingsAfterFailedSyncUITests.swift */; };
-		A1CF1C48736553A3B97B421B2F9E72D3 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = 4D18304177D815BC9AE8ADD794F3AAC1 /* OuroHX */; };
+		A1CF1C48736553A3B97B421B2F9E72D3 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = 0E9F94C9D0163BE10C10E63CBF7BFDCA /* OuroHX */; };
 		A270ED59A10CFD21DC76E138DF9A9DA3 /* MealPlanSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7150C74803C252744B481331D591C9A0 /* MealPlanSheets.swift */; };
 		A3F05B8E0374B417F5BABB4B11D8765C /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947914115B498BDCC9C45CB61D846F8F /* LayoutAuditCollector.swift */; };
 		A4E3A5E06FBCA17348EF1A88BACA0C00 /* ModerationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AC7DA832DBE57C3316C6A1781C0F86B /* ModerationViews.swift */; };
@@ -348,7 +348,7 @@
 		DBDE62CBE6AF2CCDF3E50031FA39B7C9 /* OFL-Fraunces.txt in Resources */ = {isa = PBXBuildFile; fileRef = 8BC306BB4B5B43757DC4D102811BDCB1 /* OFL-Fraunces.txt */; };
 		DC49FF4895CE9054F7C317FA6E9156F6 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 084746DE270D98DF23A3BAEE34DB76D1 /* JourneyWindows.swift */; };
 		DD5EF9CCBDA59DA24C9D58B0E3298188 /* LayoutAuditUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B46E9E6253FEE714C4297D87F61CD2 /* LayoutAuditUITests.swift */; };
-		DE3B1484E279A8D4F4634A80F04F2566 /* OuroHXTesting in Frameworks */ = {isa = PBXBuildFile; productRef = 35FA62450EE645F4928AB5C49BAA9E71 /* OuroHXTesting */; };
+		DE3B1484E279A8D4F4634A80F04F2566 /* OuroHXTesting in Frameworks */ = {isa = PBXBuildFile; productRef = 1D7155848E62E33DCD4421C162B8A628 /* OuroHXTesting */; };
 		DE63C41EDBCB088FF031FA346453EEEA /* GuestPagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578E5BA3EC1C99C64E4B78B8E14AF096 /* GuestPagesView.swift */; };
 		DF2EBBE043339155C88C777D66F31912 /* PullToRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 958DDCB5FEBBA5D4DADAF9790A088C59 /* PullToRefresh.swift */; };
 		DF6B17800DFAC46636E8995F9D4281C8 /* ParityJourneys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75CDB7E10C8372CD3BD6A6A61A9A136A /* ParityJourneys.swift */; };
@@ -363,7 +363,7 @@
 		E346D0F187C5D0976BE5458774AEF464 /* JourneyLayoutChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 659DA222D4900BB79BA7374E1E9A993F /* JourneyLayoutChange.swift */; };
 		E5E416BC8CD24122C999E04D2B669090 /* RecipesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B46B11F9D104687DABC31BD65B0024E /* RecipesView.swift */; };
 		E721DAB12066EC4BD2B03FA12DA49EB6 /* RecipeCoverControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEA00023849037A6A5D671E2A858137D /* RecipeCoverControlsView.swift */; };
-		E754D104340A41BF0A611B1F89B8A6E8 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = 9BA887FFA918142727D42BF681DBFFCC /* OuroHX */; };
+		E754D104340A41BF0A611B1F89B8A6E8 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = 999C3BC19C52677A003B03F7937F7A1A /* OuroHX */; };
 		E7B439259B6654C75CD8D84961CA0D6B /* SpoonjoyDiagnosticsReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59DCC2E74DDCBD9CEEEC8A2B078E897A /* SpoonjoyDiagnosticsReporter.swift */; };
 		E7CB740E13C8B2C772A8A2C958F60ABA /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6A5D26C28813903B1AB53AD6AB19BE2 /* JourneyTestCase.swift */; };
 		E7EC8D2A969B29C6C5E94C9965C8CDF4 /* HeldChangeBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B93338B899C134A4DF798BBEDE4C563 /* HeldChangeBanner.swift */; };
@@ -1319,7 +1319,7 @@
 			);
 			name = "Spoonjoy macOS";
 			packageProductDependencies = (
-				4D18304177D815BC9AE8ADD794F3AAC1 /* OuroHX */,
+				0E9F94C9D0163BE10C10E63CBF7BFDCA /* OuroHX */,
 				BDEE7925E4C433F8B5DF5C1AA1B3E944 /* SpoonjoyCore */,
 			);
 			productName = "Spoonjoy macOS";
@@ -1340,7 +1340,7 @@
 			);
 			name = SpoonjoyCookTimerWidget;
 			packageProductDependencies = (
-				9BA887FFA918142727D42BF681DBFFCC /* OuroHX */,
+				999C3BC19C52677A003B03F7937F7A1A /* OuroHX */,
 			);
 			productName = SpoonjoyCookTimerWidget;
 			productReference = F5816F7756590A0F5423BE9985769037 /* SpoonjoyCookTimerWidget.appex */;
@@ -1361,8 +1361,8 @@
 			);
 			name = SpoonjoyShoppingUITests;
 			packageProductDependencies = (
-				3A1290062AF0C37D163C630AB9F0AB32 /* OuroFeel */,
-				776786D33318E73CD6DD7C858D14B6E4 /* OuroFeelRecorderInjectable */,
+				DAA19229FA9EDF58294EEC9683956DF4 /* OuroFeel */,
+				D10D04DE459444B30C5EC61F34A0B8CA /* OuroFeelRecorderInjectable */,
 				16742401BAFC3DD7EE5B482AF14A1E49 /* SpoonjoyCore */,
 			);
 			productName = SpoonjoyShoppingUITests;
@@ -1406,7 +1406,7 @@
 			);
 			name = "Spoonjoy iOS";
 			packageProductDependencies = (
-				5209F5F1E6624ACE96D61848125B7B83 /* OuroHX */,
+				53005020BF6904E17F5194EF003BC91E /* OuroHX */,
 				1C69EBC814F4965F915BA8EFB0132389 /* SpoonjoyCore */,
 			);
 			productName = "Spoonjoy iOS";
@@ -1512,7 +1512,7 @@
 			);
 			name = SpoonjoyTwoPhonesJourneys;
 			packageProductDependencies = (
-				35FA62450EE645F4928AB5C49BAA9E71 /* OuroHXTesting */,
+				1D7155848E62E33DCD4421C162B8A628 /* OuroHXTesting */,
 				F1C18BD4BEAD04E7990748E85FD4294F /* SpoonjoyCore */,
 			);
 			productName = SpoonjoyTwoPhonesJourneys;
@@ -1582,7 +1582,7 @@
 			minimizedProjectReferenceProxies = 0;
 			packageReferences = (
 				0284A1A9421FB3CB184DA740729DC47E /* XCLocalSwiftPackageReference "." */,
-				4B8052EEDC553DFC4F91CA8BD8F56513 /* XCRemoteSwiftPackageReference "ouro-ui-apple" */,
+				3FC87BF9399B37AA6C3201262387D3DC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 186DFD53487DA9B6407A842F47CF6DC0 /* Products */;
@@ -3289,7 +3289,7 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		4B8052EEDC553DFC4F91CA8BD8F56513 /* XCRemoteSwiftPackageReference "ouro-ui-apple" */ = {
+		3FC87BF9399B37AA6C3201262387D3DC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/ourostack/ouro-ui-apple.git";
 			requirement = {
@@ -3305,6 +3305,11 @@
 			package = 0284A1A9421FB3CB184DA740729DC47E /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
 		};
+		0E9F94C9D0163BE10C10E63CBF7BFDCA /* OuroHX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3FC87BF9399B37AA6C3201262387D3DC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroHX;
+		};
 		16742401BAFC3DD7EE5B482AF14A1E49 /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 0284A1A9421FB3CB184DA740729DC47E /* XCLocalSwiftPackageReference "." */;
@@ -3315,24 +3320,14 @@
 			package = 0284A1A9421FB3CB184DA740729DC47E /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
 		};
-		35FA62450EE645F4928AB5C49BAA9E71 /* OuroHXTesting */ = {
+		1D7155848E62E33DCD4421C162B8A628 /* OuroHXTesting */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 4B8052EEDC553DFC4F91CA8BD8F56513 /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			package = 3FC87BF9399B37AA6C3201262387D3DC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
 			productName = OuroHXTesting;
 		};
-		3A1290062AF0C37D163C630AB9F0AB32 /* OuroFeel */ = {
+		53005020BF6904E17F5194EF003BC91E /* OuroHX */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 4B8052EEDC553DFC4F91CA8BD8F56513 /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
-			productName = OuroFeel;
-		};
-		4D18304177D815BC9AE8ADD794F3AAC1 /* OuroHX */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 4B8052EEDC553DFC4F91CA8BD8F56513 /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
-			productName = OuroHX;
-		};
-		5209F5F1E6624ACE96D61848125B7B83 /* OuroHX */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 4B8052EEDC553DFC4F91CA8BD8F56513 /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			package = 3FC87BF9399B37AA6C3201262387D3DC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
 			productName = OuroHX;
 		};
 		68043871DCC29E02ECC495202270A7F0 /* SpoonjoyCore */ = {
@@ -3345,19 +3340,14 @@
 			package = 0284A1A9421FB3CB184DA740729DC47E /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
 		};
-		776786D33318E73CD6DD7C858D14B6E4 /* OuroFeelRecorderInjectable */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 4B8052EEDC553DFC4F91CA8BD8F56513 /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
-			productName = OuroFeelRecorderInjectable;
-		};
 		94737E55C3FE01A8BF41C1E482F634FC /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 0284A1A9421FB3CB184DA740729DC47E /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
 		};
-		9BA887FFA918142727D42BF681DBFFCC /* OuroHX */ = {
+		999C3BC19C52677A003B03F7937F7A1A /* OuroHX */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 4B8052EEDC553DFC4F91CA8BD8F56513 /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			package = 3FC87BF9399B37AA6C3201262387D3DC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
 			productName = OuroHX;
 		};
 		AE214CB2F40E1341A7FE2765AA6D8FC2 /* SpoonjoyCore */ = {
@@ -3379,6 +3369,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 0284A1A9421FB3CB184DA740729DC47E /* XCLocalSwiftPackageReference "." */;
 			productName = SpoonjoyCore;
+		};
+		D10D04DE459444B30C5EC61F34A0B8CA /* OuroFeelRecorderInjectable */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3FC87BF9399B37AA6C3201262387D3DC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroFeelRecorderInjectable;
+		};
+		DAA19229FA9EDF58294EEC9683956DF4 /* OuroFeel */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3FC87BF9399B37AA6C3201262387D3DC /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroFeel;
 		};
 		F1C18BD4BEAD04E7990748E85FD4294F /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
