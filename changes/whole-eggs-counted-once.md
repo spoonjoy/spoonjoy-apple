@@ -1,5 +1,5 @@
 ---
-testflight: Recipe editor: type or paste "1 whole egg" and the unit is whole and the name is egg. Before, the name said "whole egg" too.
+testflight: Recipe editor: type "1 whole egg" and press Return, or paste it. The unit is whole and the name is egg. Before, the name said "whole egg".
 platforms: [ios, mac]
 order: 60
 ---
