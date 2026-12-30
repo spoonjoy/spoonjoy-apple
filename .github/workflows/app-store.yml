@@ -20,6 +20,8 @@ permissions:
   contents: read
   # Finds the photographs that Store scenes kept, and reads how each build did in Feel of each build.
   actions: read
+  # Reads whether a phone's runner broke during its test.
+  checks: read
   issues: write
   pull-requests: read
   deployments: read

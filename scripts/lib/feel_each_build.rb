@@ -10,14 +10,18 @@ require_relative "github_outage"
 class FeelEachBuild
   class Error < StandardError; end
 
-  # Ouro UI for Apple's feel-phones.yml names the job and the step. The step decides, because a phone's job also fails
-  # when its Mac is lost, and passes untested when its simulator is broken and a fresh runner takes the phone over.
+  # Ouro UI for Apple's feel-phones.yml names the job and the step, and its ci-broken-runner.sh the annotations. The step
+  # decides, because a phone's job also fails when its Mac is lost. When the runner breaks during the test, the step passes
+  # the first time and fails on the fresh runner, and only an annotation says that the app did neither.
   PHONE = /\AFeel \/ Spoonjoy on (.+?)(?:, on a fresh runner)? at \h{40}\z/
   TEST = "The app's Ouro Feel tests"
+  BROKEN_RUNNER = /\A(Broken runner|Runner failed)/
   RESULTS = %w[success failure].freeze
 
   # phones: the names of those that failed. unread: links to failed runs in which no phone has a result.
   Result = Struct.new(:phones, :unread)
+  Attempt = Struct.new(:path, :conclusion, :url)
+  PhoneTest = Struct.new(:phone, :at, :conclusion, :job)
 
   def initialize(repository)
     @repository = repository
@@ -25,44 +29,59 @@ class FeelEachBuild
 
   # since: a UTC day no later than the build's first run, so that only the runs from then on are listed.
   def result(sha, since:)
-    tests = []
-    unread = []
-    runs = get("workflows/feel-each-build.yml/runs?per_page=100&created=%3E%3D#{since}", "workflow_runs")
-    runs.select { |run| run["display_title"] == "Feel of TestFlight #{sha}" }.each do |run|
-      finished = finished_attempts(run)
-      found = finished.keys.flat_map { |path| phone_tests(get("#{path}/jobs?per_page=100", "jobs")) }
-      unread << run["html_url"] if found.empty? && finished.value?("failure")
-      tests.concat(found)
-    end
-    # The newest result of each phone, so a pass on a rerun clears the failure before it.
-    newest = tests.group_by(&:first).map { |_, results| results.max_by { |_, at, _| at } }
-    Result.new(newest.select { |_, _, conclusion| conclusion == "failure" }.map(&:first).sort, unread)
+    runs = get("actions/workflows/feel-each-build.yml/runs?per_page=100&created=%3E%3D#{since}", "workflow_runs")
+    finished, others = runs.select { |run| run["display_title"] == "Feel of TestFlight #{sha}" }.flat_map { |run| attempts(run) }
+                           .partition { |attempt| RESULTS.include?(attempt.conclusion) }
+    tests = finished.to_h { |attempt| [attempt, phone_tests(attempt)] }
+    read = tests.reject { |_, found| found.empty? }.keys.map(&:url)
+    unread = finished.select { |attempt| attempt.conclusion == "failure" }.map(&:url).uniq - read
+    tests = tests.values.flatten
+    return Result.new([], unread) if tests.none? { |test| failed?(test) }
+
+    # A pass clears its phone even in a run that was cancelled or is still going; a failure there doesn't count.
+    others = others.flat_map { |attempt| phone_tests(attempt) }
+    # A rerun lists the jobs it kept again, under new ids and without their annotations, so the first of each is read.
+    tests = (tests + others).group_by { |test| [test.phone, test.at] }.values
+                            .reject { |copies| failed?(copies.first) && (copies - others).empty? }
+                            .map { |copies| copies.min_by(&:job) }
+    Result.new(tests.group_by(&:phone).select { |_, of_phone| failed_last?(of_phone) }.keys.sort, unread)
   end
 
   private
 
-  # The path and conclusion of each attempt that finished. A rerun hides how the attempt before it ended.
-  def finished_attempts(run)
-    last = run["run_attempt"]
-    (1..last).to_h do |number|
-      path = "runs/#{run['id']}/attempts/#{number}"
-      [path, number == last ? run["conclusion"] : get(path).first["conclusion"]]
-    end.select { |_, conclusion| RESULTS.include?(conclusion) }
+  def failed?(test) = test&.conclusion == "failure"
+
+  # Whether the newest result that is the app's own is a failure.
+  def failed_last?(tests)
+    tests.any? { |test| failed?(test) } && failed?(tests.sort_by(&:at).reverse.find { |test| !broken_runner?(test) })
   end
 
-  # [phone, when its test ended, "success" or "failure"] for each job that tested one.
-  def phone_tests(jobs)
-    jobs.filter_map do |job|
+  def broken_runner?(test)
+    get("check-runs/#{test.job}/annotations?per_page=100").flatten.any? { |note| note["title"].to_s.match?(BROKEN_RUNNER) }
+  end
+
+  # A rerun hides how the attempt before it ended.
+  def attempts(run)
+    last = run["run_attempt"]
+    (1..last).map do |number|
+      path = "actions/runs/#{run['id']}/attempts/#{number}"
+      Attempt.new(path, number == last ? run["conclusion"] : get(path).first["conclusion"], run["html_url"])
+    end
+  end
+
+  # The result of each job that tested a phone.
+  def phone_tests(attempt)
+    get("#{attempt.path}/jobs?per_page=100", "jobs").filter_map do |job|
       phone = job["name"][PHONE, 1]
       test = phone && job["steps"].to_a.find { |step| step["name"] == TEST && RESULTS.include?(step["conclusion"]) }
-      [phone.gsub("|", " or "), test["completed_at"], test["conclusion"]] if test
+      PhoneTest.new(phone.gsub("|", " or "), test["completed_at"], test["conclusion"], job["id"]) if test
     end
   end
 
   # Every page of an answer, or with a key, everything in that list.
   def get(path, list = nil)
     pages = GitHubOutage.retrying(Error) do
-      out, err, status = Open3.capture3("gh", "api", "--paginate", "--slurp", "repos/#{@repository}/actions/#{path}")
+      out, err, status = Open3.capture3("gh", "api", "--paginate", "--slurp", "repos/#{@repository}/#{path}")
       raise Error, "GitHub could not be read: #{err.strip}" unless status.success?
 
       JSON.parse(out)
