@@ -1,0 +1,7 @@
+name: TrialMac
+options: { bundleIdPrefix: app.spoonjoy.probe, deploymentTarget: { macOS: "26.0" } }
+settings: { SWIFT_VERSION: "5.0", CODE_SIGN_IDENTITY: "-", CODE_SIGN_STYLE: Manual, GENERATE_INFOPLIST_FILE: "YES" }
+targets:
+  TrialMac: { type: bundle.ui-testing, platform: macOS, sources: [See928.swift] }
+schemes:
+  TrialMac: { build: { targets: { TrialMac: [test] } }, test: { targets: [TrialMac] } }
