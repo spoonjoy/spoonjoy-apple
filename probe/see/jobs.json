@@ -1,0 +1,12 @@
+[
+  {"build":"277, with every fix: own server","commit":"7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a","walks":"server feel","key":"277-own-server","device":"^iPhone Air$","xcode":"27.2"},
+  {"build":"277, with every fix: iPhone Air screens","commit":"7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a","walks":"screens","key":"277-iPhone-Air-screens","device":"^iPhone Air$","xcode":"27.2"},
+  {"build":"277, with every fix: Duo","commit":"7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a","walks":"duo","key":"277-Duo","device":"^iPhone Duo","xcode":"27.1"},
+  {"build":"277, with every fix: finishing a cook","commit":"7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a","walks":"cook","key":"277-finishing-a-cook","device":"^iPhone Air$","xcode":"27.2"},
+  {"build":"277, with every fix: iPhone SE screens","commit":"7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a","walks":"screens","key":"277-iPhone-SE-screens","device":"^iPhone SE","xcode":"27.2"},
+  {"build":"277, with every fix: iPad screens","commit":"7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a","walks":"screens","key":"277-iPad-screens","device":"^iPad Air 11-inch","xcode":"27.2"},
+  {"build":"266, before the own-server fix: own server","commit":"0df6270576454827386b2b6af60d754a566cc48e","walks":"server","key":"266-own-server","device":"^iPhone Air$","xcode":"27.2"},
+  {"build":"271, before the fixes 272 brought: iPhone Air screens","commit":"3570667ad78bed3f27282078b3df8ea226518c70","walks":"screens","key":"271-iPhone-Air-screens","device":"^iPhone Air$","xcode":"27.2"},
+  {"build":"271, before the fixes 272 brought: Duo","commit":"3570667ad78bed3f27282078b3df8ea226518c70","walks":"duo","key":"271-Duo","device":"^iPhone Duo","xcode":"27.1"},
+  {"build":"270, before the finished cook fix: finishing a cook","commit":"3ef0964b5b77ef87156dfe7d80852d582d8d6e32","walks":"cook","key":"270-finishing-a-cook","device":"^iPhone Air$","xcode":"27.2"}
+]

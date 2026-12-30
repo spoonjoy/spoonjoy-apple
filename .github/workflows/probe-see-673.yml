@@ -16,7 +16,25 @@ env:
   SPOONJOY_V2_REF: 6bb7280722a5734b71913b9ad1974c27e5453564
 
 jobs:
+  # The branch ends in a build, as in probe/see-673-fixes-277, and its run has only that build's jobs: GitHub cancels whole
+  # runs, never single jobs, and an older build's jobs may turn out not to be needed.
+  pick:
+    name: Pick the build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.pick.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - id: pick
+        run: |
+          jobs="$(jq -c --arg build "${GITHUB_REF_NAME##*-}-" 'map(select(.key | startswith($build)))' probe/see/jobs.json)"
+          [[ "$jobs" != "[]" ]] || { echo "::error::$GITHUB_REF_NAME names no build"; exit 1; }
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
   see:
+    needs: pick
     name: ${{ matrix.build }}
     runs-on: xcode-27
     # A red probe run emails Ari and says nothing: the verdict is in the summary and the artifact.
@@ -29,79 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - build: '277, with every fix: own server'
-            commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
-            walks: server feel
-            key: 277-own-server
-            device: '^iPhone Air$'
-            xcode: '27.2'
-          - build: '266, before the own-server fix: own server'
-            commit: 0df6270576454827386b2b6af60d754a566cc48e
-            walks: server
-            key: 266-own-server
-            device: '^iPhone Air$'
-            xcode: '27.2'
-          - build: '277, with every fix: iPhone Air screens'
-            commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
-            walks: screens
-            key: 277-iPhone-Air-screens
-            device: '^iPhone Air$'
-            xcode: '27.2'
-          - build: '271, before the fixes 272 brought: iPhone Air screens'
-            commit: 3570667ad78bed3f27282078b3df8ea226518c70
-            walks: screens
-            key: 271-iPhone-Air-screens
-            device: '^iPhone Air$'
-            xcode: '27.2'
-          - build: '277, with every fix: Duo'
-            commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
-            walks: duo
-            key: 277-Duo
-            device: '^iPhone Duo'
-            xcode: '27.1'
-          - build: '271, before the fixes 272 brought: Duo'
-            commit: 3570667ad78bed3f27282078b3df8ea226518c70
-            walks: duo
-            key: 271-Duo
-            device: '^iPhone Duo'
-            xcode: '27.1'
-          - build: '277, with every fix: finishing a cook'
-            commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
-            walks: cook
-            key: 277-finishing-a-cook
-            device: '^iPhone Air$'
-            xcode: '27.2'
-          - build: '270, before the finished cook fix: finishing a cook'
-            commit: 3ef0964b5b77ef87156dfe7d80852d582d8d6e32
-            walks: cook
-            key: 270-finishing-a-cook
-            device: '^iPhone Air$'
-            xcode: '27.2'
-          - build: '277, with every fix: iPhone SE screens'
-            commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
-            walks: screens
-            key: 277-iPhone-SE-screens
-            device: '^iPhone SE'
-            xcode: '27.2'
-          - build: '271, before the fixes 272 brought: iPhone SE screens'
-            commit: 3570667ad78bed3f27282078b3df8ea226518c70
-            walks: screens
-            key: 271-iPhone-SE-screens
-            device: '^iPhone SE'
-            xcode: '27.2'
-          - build: '277, with every fix: iPad screens'
-            commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
-            walks: screens
-            key: 277-iPad-screens
-            device: '^iPad Air 11-inch'
-            xcode: '27.2'
-          - build: '271, before the fixes 272 brought: iPad screens'
-            commit: 3570667ad78bed3f27282078b3df8ea226518c70
-            walks: screens
-            key: 271-iPad-screens
-            device: '^iPad Air 11-inch'
-            xcode: '27.2'
+        include: ${{ fromJSON(needs.pick.outputs.jobs) }}
     env:
       WALKS: ${{ matrix.walks }}
       DEVICE: ${{ matrix.device }}
