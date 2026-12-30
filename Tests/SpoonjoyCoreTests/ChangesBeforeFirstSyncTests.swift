@@ -897,6 +897,69 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.sent.count == 2)
     }
 
+    /// Puts the ingredients of a planned day on the shopping list, as the meal plan's button does.
+    private static func shopForTheDay(on phone: Phone) async throws -> NativeQueuedMutationBatchResult {
+        let day = MealPlanDay(number: 20_606)
+        return try await phone.app.queueMutations(
+            [.planShop(for: MealPlanDays(from: day, to: day), clientMutationID: "cm_shop", createdAt: madeAt)], drainImmediately: true
+        )
+    }
+
+    @MainActor
+    private final class ShoppingForTheDay {
+        var task: Task<NativeQueuedMutationBatchResult, any Error>?
+    }
+
+    @Test("ingredients added from the meal plan while a clear waits for its answer enter the queue behind the clear")
+    func mealPlanShopsBehindAClearUnderWay() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        let clear = try Self.shopping(.clearAll(clientMutationID: "cm_clear", confirmation: .confirmed))
+        await phone.server.fail(with: URLError(.badServerResponse))
+        let shopping = ShoppingForTheDay()
+        await phone.server.answerNextDirect(with: nil) { @MainActor in
+            shopping.task = Task { try await Self.shopForTheDay(on: phone) }
+            // Only then does the clear's request time out.
+            try await Waiting.wait(for: "the ingredients to be queued") { phone.content.queuedMutations.contains { $0.clientMutationID == "cm_shop" } }
+        }
+        #expect(try await phone.app.performShoppingMutation(clear) == .queuedForSync)
+        #expect(try await shopping.task?.value.remainingSubmittedClientMutationIDs == ["cm_shop"])
+        #expect(phone.app.shoppingMutationFeedback == nil)
+
+        await phone.reconnect(as: "chef_ari")
+        await phone.app.waitForSync()
+        // This server keeps no list. Taken in this order, the clear can't remove the ingredients.
+        #expect(await phone.server.sent == ["chef_ari: cm_clear", "chef_ari: cm_shop"])
+        #expect(await phone.server.clashes.isEmpty)
+    }
+
+    @Test("ingredients added from the meal plan just before the server changes are kept, behind the clear, for the server they were made for")
+    func mealPlanShoppingStaysWithItsServer() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        let clear = try Self.shopping(.clearAll(clientMutationID: "cm_clear", confirmation: .confirmed))
+        let shopping = ShoppingForTheDay()
+        await phone.server.answerNextDirect(with: nil) { @MainActor in
+            await phone.server.move(to: .preview)
+            // The server changes while the clear is being saved ahead of the ingredients.
+            shopping.task = Task { try await Self.shopForTheDay(on: phone) }
+            await Task { await phone.app.switchEnvironment(.preview) }.value
+        }
+        await #expect(throws: CancellationError.self) { try await phone.app.performShoppingMutation(clear) }
+        #expect(try await shopping.task?.value.remainingSubmittedClientMutationIDs == ["cm_shop"])
+        await phone.app.bootstrap()
+        #expect(await phone.server.sent.isEmpty)
+        #expect(phone.content.queuedMutations.isEmpty)
+
+        await phone.server.move(to: .production)
+        await phone.app.switchEnvironment(.production)
+        try await Waiting.wait(for: "the changes kept for Ari to go out") { await phone.server.sent.count >= 2 }
+        #expect(await phone.server.sent == ["chef_ari: cm_clear", "chef_ari: cm_shop"])
+        #expect(await phone.server.clashes.isEmpty)
+    }
+
     @Test("ticks made after a recipe add got no answer outlive the app closing, and go out behind it")
     func ticksFollowALostRecipeAdd() async throws {
         let phone = try Phone()

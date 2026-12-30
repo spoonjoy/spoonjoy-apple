@@ -1976,9 +1976,11 @@ public final class NativeLiveAppStore: ObservableObject {
             let waiting = shoppingMutationCoordinator.resetScope()
             guard !waiting.isEmpty else { return }
             let environment = cacheEnvironment
-            Task { await keep(waiting, for: last, since: lastArrival, in: environment) }
+            keepingWaiting = Task { await keep(waiting, for: last, since: lastArrival, in: environment) }
         }
     }
+    /// Saves the shopping changes of the last person to leave while some were still waiting.
+    private var keepingWaiting: Task<Void, Never>?
     /// Everyone this device was told to forget since launch, because their account was deleted or signed out everywhere.
     /// They are added before their data is removed, and nothing they made under that sign-in is saved from then on.
     private var forgottenPeople: [SignedInCook] = []
@@ -2759,10 +2761,10 @@ public final class NativeLiveAppStore: ObservableObject {
     private static var shoppingStores: [ShoppingStore] = []
 
     /// Saves the shopping changes the app still has under way in `syncStore`'s queue, for `mutation`, which was made after
-    /// them and is about to enter that queue without the app, as Siri's changes do. A clear that entered behind an add
-    /// would remove it.
+    /// them and is about to enter that queue another way, as Siri's changes and the meal plan's ingredients do. A clear
+    /// that entered behind an add would remove it.
     public static func saveShoppingChangesUnderWay(before mutation: NativeQueuedMutation, in syncStore: any NativeSyncStore) async {
-        guard mutation.mutatesShoppingCache else { return }
+        guard mutation.changesShoppingList else { return }
         for store in shoppingStores.compactMap(\.store) where store.dependencies.syncStore === syncStore {
             await store.shoppingMutationCoordinator.saveChangesUnderWay()
         }
@@ -2824,12 +2826,28 @@ public final class NativeLiveAppStore: ObservableObject {
                 submittedConflicts: []
             )
         }
-        guard !isForgotten(currentContentState.authSessionState.session, since: arrival) else {
+        let maker = currentContentState.authSessionState.session
+        let makerArrival = arrival
+        let environment = cacheEnvironment
+        let notSentYet = NativeQueuedMutationBatchResult(
+            submittedClientMutationIDs: submittedClientMutationIDs,
+            drainedClientMutationIDs: [],
+            remainingSubmittedClientMutationIDs: submittedClientMutationIDs,
+            submittedConflicts: []
+        )
+        if maker != nil, let change = mutations.first(where: \.changesShoppingList) {
+            await Self.saveShoppingChangesUnderWay(before: change, in: dependencies.syncStore)
+        }
+        guard !isForgotten(maker, since: makerArrival) else {
             throw TokenRefreshError.missingSession
         }
+        guard isOnScreen(maker), environment == cacheEnvironment else {
+            // Their shopping changes still under way were made first.
+            await keepingWaiting?.value
+            await save(mutations, for: maker, since: makerArrival, in: environment)
+            return notSentYet
+        }
 
-        let maker = currentContentState.authSessionState.session
-        let environment = cacheEnvironment
         do {
             // Saved before the app has loaded its cook, the change would belong to nobody and never be sent.
             _ = try await loadedCookIfSignedIn()
@@ -2845,14 +2863,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 seedingShoppingRecords: baseShoppingCacheRecords
             )
             // They are saved for their maker and the server they were made for, and don't belong on any other's screen.
-            guard isOnScreen(maker), environment == cacheEnvironment else {
-                return NativeQueuedMutationBatchResult(
-                    submittedClientMutationIDs: submittedClientMutationIDs,
-                    drainedClientMutationIDs: [],
-                    remainingSubmittedClientMutationIDs: submittedClientMutationIDs,
-                    submittedConflicts: []
-                )
-            }
+            guard isOnScreen(maker), environment == cacheEnvironment else { return notSentYet }
             let indicator = OfflineIndicatorState(
                 display: .queuedWork(
                     count: nextQueue.mutations.count,
