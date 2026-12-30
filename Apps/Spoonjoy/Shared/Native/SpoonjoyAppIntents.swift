@@ -2982,6 +2982,7 @@ private struct SpoonjoyIntentStateWriter {
 
     private func appendNativeMutation(_ mutation: NativeQueuedMutation) async throws {
         let scope = try await trustedIntentScope(from: try await syncStore.loadSnapshot())
+        await NativeLiveAppStore.saveShoppingChangesUnderWay(before: mutation, in: syncStore)
         try await syncStore.appendMutations([mutation], accountID: scope.accountID, environment: scope.environment)
     }
 

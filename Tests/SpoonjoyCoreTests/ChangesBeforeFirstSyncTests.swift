@@ -848,6 +848,55 @@ struct ChangesBeforeFirstSyncTests {
         try await Self.expectMilkOutlivesTheClear(phone)
     }
 
+    @Test("what Siri adds while a clear waits for its answer enters the queue behind the clear, before that answer")
+    func siriAddsBehindAClearUnderWay() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        // Siri runs in the app's process and shares its store.
+        let store = try FileBackedNativeSyncStore(fileURL: phone.syncFile)
+        try phone.launch(syncStore: store)
+        try await phone.signIn(as: "chef_ari")
+        let clear = try Self.shopping(.clearAll(clientMutationID: "cm_clear", confirmation: .confirmed))
+        let siri = SecondChange()
+        await phone.server.answerNextDirect(with: nil) { @MainActor in
+            siri.leaving = Task {
+                await NativeLiveAppStore.saveShoppingChangesUnderWay(before: Self.milk(), in: store)
+                try await store.appendMutations([Self.milk()], accountID: "chef_ari", environment: .production)
+            }
+            try await siri.leaving?.value
+        }
+        #expect(try await phone.app.performShoppingMutation(clear) == .queuedForSync)
+        #expect(phone.app.shoppingMutationFeedback == nil)
+        try await siri.leaving?.value
+        await phone.app.waitForSync()
+        await phone.app.requestSync().value
+
+        #expect(await phone.server.sent == ["chef_ari: cm_clear", "chef_ari: cm_milk"])
+        #expect(await phone.server.clashes.isEmpty)
+        try phone.launch()
+        await phone.app.bootstrap()
+        await phone.app.waitForSync()
+        #expect(await phone.server.sent.count == 2)
+        #expect(phone.content.shoppingList?.items.contains { $0.name == "Oat milk" && $0.deletedAt == nil } == true)
+    }
+
+    @Test("a change that isn't for the shopping list, or is in another queue, leaves a shopping change under way alone", arguments: [true, false])
+    func otherChangesLeaveAShoppingChangeAlone(isForTheList: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        let store = try FileBackedNativeSyncStore(fileURL: phone.syncFile)
+        try phone.launch(syncStore: store)
+        try await phone.signIn(as: "chef_ari")
+        let elsewhere = try FileBackedNativeSyncStore(fileURL: phone.directory.appendingPathComponent("elsewhere.json"))
+        let change = isForTheList ? Self.milk() : .recipeDelete(recipeID: "recipe_soup", clientMutationID: "cm_soup", createdAt: Self.madeAt)
+        await phone.server.answerNextDirect(with: Data("{}".utf8)) {
+            await NativeLiveAppStore.saveShoppingChangesUnderWay(before: change, in: isForTheList ? elsewhere : store)
+        }
+        // The server has it, and only the list couldn't be read after it.
+        #expect(try await phone.app.performShoppingMutation(Self.shoppingAdd("soap")) == .recovering)
+        #expect(await phone.server.sent.isEmpty)
+    }
+
     @Test("a change that couldn't be saved isn't queued, and can be saved again", arguments: ["chef_ari", "unbound:password-ari"])
     func failedAppendIsTakenBack(maker: String) async throws {
         let phone = try Phone()
