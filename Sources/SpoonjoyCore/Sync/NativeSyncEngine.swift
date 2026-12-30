@@ -2499,6 +2499,11 @@ extension NativeQueuedMutation {
         }
     }
 
+    /// Whether the server changes the shopping list for it. What the meal plan adds is known only once the server answers.
+    var changesShoppingList: Bool {
+        mutatesShoppingCache || queueableKind == .planShop
+    }
+
     var mutatesSavedRecipesCache: Bool {
         queueableKind == .savedRecipeKeep || queueableKind == .savedRecipeRemove
     }
