@@ -314,10 +314,10 @@ struct DraftsBeforeFirstSyncTests {
         guest.signingIn(from: "soup")
         try await phone.signIn(as: "chef_ari", thenOffline: true)
         // Before the first sync there is no account to take it.
-        guest.handOver(to: phone.app)
+        guest.handOver(to: phone.app, clock: CookTimerClock())
         phone.app.recordCookProgress(try Self.cook("soup", minutesIn: 3, step: "step_2").clearingProgress(at: Self.stamp(3)))
         await phone.reconnect(as: "chef_ari")
-        guest.handOver(to: phone.app)
+        guest.handOver(to: phone.app, clock: CookTimerClock())
         let soup = try #require(phone.content.cookProgressByRecipeID["soup"])
         #expect(soup.completedStepIDs == (guestCleared ? [] : ["step_1"]))
         #expect(soup.scaleFactor == (guestCleared ? 3 : 1))
