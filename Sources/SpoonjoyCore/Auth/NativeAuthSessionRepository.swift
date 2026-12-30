@@ -412,8 +412,9 @@ public actor NativeAuthSessionRepository {
 
     /// The session to retry with after the server answered 401 to `rejectedAccessToken`: a forced refresh, or
     /// the session another caller already refreshed. A refused refresh ends the session as `validSession` does.
-    public func sessionAfterRejecting(accessToken rejectedAccessToken: String?) async throws -> AuthSession {
-        try await refreshCoordinator.sessionAfterRejecting(accessToken: rejectedAccessToken, at: now())
+    /// `cook` is who the request was made for: nobody else's session is handed back for it.
+    public func sessionAfterRejecting(accessToken rejectedAccessToken: String?, of cook: SignedInCook? = nil) async throws -> AuthSession {
+        try await refreshCoordinator.sessionAfterRejecting(accessToken: rejectedAccessToken, of: cook, at: now())
     }
 
     /// Whether this account's session is on this device now, expired or not. False when the session can't be read.

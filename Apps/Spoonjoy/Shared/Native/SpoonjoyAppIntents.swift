@@ -2045,6 +2045,7 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
     ) async throws -> APIClientConfiguration {
         let session = try await refreshCoordinator.sessionAfterRejecting(
             accessToken: configuration.bearerToken,
+            of: configuration.cook,
             at: Date()
         )
         return try configuration.renewed(by: session)
