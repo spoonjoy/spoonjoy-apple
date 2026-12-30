@@ -1619,7 +1619,7 @@ struct NativeMobileDesignContractTests {
                 "compactTabStack(for: .search)",
                 "Text(\"Mine\").tag(AppRoute.recipes)",
                 "Text(\"Saved\").tag(AppRoute.savedRecipes)",
-                ".navigationDestination(for: AppRoute.self) { route in\n                    compactPushedPage(for: route, tab: tab, recipeZoom: zoom)"
+                ".navigationDestination(for: AppRoute.self) { route in\n                    PushedPage { compactPushedPage(for: route, tab: tab, recipeZoom: zoom) }"
             ],
             forbids: [
                 "compactTabContent(for:",
