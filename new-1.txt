@@ -1,0 +1,15 @@
+> wait 1: done
+1. SpoonjoyMark, image
+2. SPOONJOY
+3. KITCHEN SIGN-IN
+4. Keep the good recipes close.
+5. Sign in to save, fork, and remember the recipes that actually make it to your table. Your spoonjoy.app account works here too.
+6. Sign in with Apple needs a signed Spoonjoy build. This local dogfood copy is not Apple-authorized yet.
+7. Continue with Google, button
+8. Continue with GitHub, button
+9. Email or username, text field
+10. Password, secure text field
+11. Sign in, button, dimmed
+12. Use your Spoonjoy email or username to sign in.
+13. Settings, button
+14. Server, spoonjoy-v2-qa.mendelow-studio.workers.dev, button
