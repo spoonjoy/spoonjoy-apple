@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: '203', sha: bc2c4a27 }
+          - { build: '204', sha: 71d8a419 }
           - { build: '202', sha: 590d9fd2 }
     runs-on: xcode-27
     timeout-minutes: 150
