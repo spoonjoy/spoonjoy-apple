@@ -300,6 +300,28 @@ class AppStoreCandidateTest < Minitest::Test
     refute_sent run_feel(failed, attempt(nil, phone(SE, nil)))
     refute_sent run_feel(failed, attempt("cancelled", phone(SE, nil)))
     assert_sent run_feel(failed, attempt("success", phone(SE, "success", at: 2)))
+    assert_sent run_feel(failed, attempt("cancelled", phone(SE, "success", at: 2)))
+    assert_sent run_feel(failed, attempt(nil, phone(SE, "success", at: 2)))
+    # The cancelled run's own failure doesn't count.
+    assert_sent run_feel(attempt("failure", phone(SE, "success", at: 1), phone("iPhone 17", "failure", at: 1, id: 3)),
+                         attempt("cancelled", phone("iPhone 17", "success", at: 2, id: 4), phone(SE, "failure", at: 2)))
+  end
+
+  # The step fails when the fresh runner breaks too, and passes when the first one does, though the app did neither.
+  def test_a_result_from_a_broken_runner_is_no_result
+    assert_sent run_feel(attempt("failure", phone(SE, "failure", again: true, note: "Runner failed again")))
+    refute_sent run_feel(attempt("failure", phone(SE, "failure", again: true, note: "The same test stopped on two fresh Macs")))
+    refute_sent run_feel(attempt("failure", phone(SE, "failure", at: 1)),
+                         attempt("failure", phone(SE, "success", at: 2, note: "Broken runner (requeued)"), phone(SE, nil, again: true)))
+  end
+
+  # GitHub lists a job that a rerun kept again, under a new id and without what the job said.
+  def test_a_job_that_a_rerun_kept_is_still_from_a_broken_runner
+    broken = { at: 2, note: "Broken runner (requeued)" }
+    refute_sent run_feel(attempt("failure", phone(SE, "failure", at: 1)), attempt("cancelled", phone(SE, "success", **broken)),
+                         attempt("failure", phone(SE, "success", at: 2, id: 9)))
+    assert_sent run_feel(attempt("cancelled", phone(SE, "failure", again: true, note: "Runner failed again")),
+                         attempt("failure", phone(SE, "failure", again: true, id: 9)))
   end
 
   def test_another_builds_failure_does_not_count
@@ -326,8 +348,9 @@ class AppStoreCandidateTest < Minitest::Test
   def refute_sent(result) = assert_match(/build 11 is the newest fit/, result.first)
 
   # A phone's job as GitHub lists it. result is how its test step ended; nil when it never got a Mac.
-  def phone(name, result, again: false, at: 1)
-    { "name" => "Feel / Spoonjoy on #{name}#{', on a fresh runner' if again} at #{@newest}", "conclusion" => result || "cancelled",
+  # note is the title of what the job says about it.
+  def phone(name, result, again: false, at: 1, id: at, note: "Process completed")
+    { "id" => id, "note" => note, "name" => "Feel / Spoonjoy on #{name}#{', on a fresh runner' if again} at #{@newest}", "conclusion" => result || "cancelled",
       "steps" => result ? [{ "name" => "The app's Ouro Feel tests", "conclusion" => result, "completed_at" => "2026-12-29T0#{at}:00:00Z" }] : [] }
   end
 
@@ -339,6 +362,7 @@ class AppStoreCandidateTest < Minitest::Test
     run = { "id" => 7, "display_title" => "Feel of TestFlight #{sha}", "run_attempt" => attempts.size, "html_url" => "https://github.example/runs/7",
             "conclusion" => attempts.last&.fetch("conclusion") }
     github = { "runs" => { "workflow_runs" => attempts.empty? ? [] : [run] } }
+    attempts.flat_map { |found| found["jobs"] }.each { |job| github["check-runs/#{job['id']}/annotations"] = [{ "title" => job["note"] }] if job["steps"].any? }
     attempts.each.with_index(1) do |found, number|
       github["runs/7/attempts/#{number}"] = found.slice("conclusion")
       github["runs/7/attempts/#{number}/jobs"] = found.slice("jobs")
@@ -391,8 +415,10 @@ class AppStoreCandidateTest < Minitest::Test
       require "json"
       github = JSON.parse(File.read("#{@dir}/github.json"))
       abort "gh: Forbidden (HTTP 403)" unless github
-      path = ARGV.find { |word| word.start_with?("repos/owner/app/actions/") }
-      puts JSON.generate([github.fetch(path[%r{runs[^?]*}])])
+      path = ARGV.find { |word| word.start_with?("repos/owner/app/") }
+      answer = github.fetch(path[%r{(check-)?runs[^?]*}])
+      # The runs come on two pages, and what was asked for is on the second.
+      puts JSON.generate(path.include?("/runs?") ? [{ "workflow_runs" => [] }, answer] : [answer])
     RUBY
     File.chmod(0o755, File.join(@dir, "bin/gh"))
     out = File.join(@dir, "out")
