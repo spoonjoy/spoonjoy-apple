@@ -18,7 +18,7 @@ on:
 
 permissions:
   contents: read
-  # Finds the photographs that Store scenes kept.
+  # Finds the photographs that Store scenes kept, and reads how each build did in Feel of each build.
   actions: read
   issues: write
   pull-requests: read
@@ -61,6 +61,7 @@ jobs:
       - name: Choose each platform's build and write its listing
         id: candidate
         env:
+          GH_TOKEN: ${{ github.token }}
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
