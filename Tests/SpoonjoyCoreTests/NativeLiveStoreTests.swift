@@ -565,7 +565,7 @@ struct NativeLiveStoreTests {
                 transport: ThrowingLiveStoreSyncTransport(error: offline)
             )
             await restarted.bootstrap()
-            #expect(restarted.bootstrapState.contentState?.recipe(id: recipe.id)?.recentSpoons.map(\.nextTime) == ["Half the salt."])
+            #expect(restarted.bootstrapState.contentState.recipe(id: recipe.id)?.recentSpoons.map(\.nextTime) == ["Half the salt."])
         }
     }
 
