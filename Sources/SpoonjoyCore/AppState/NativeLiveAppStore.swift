@@ -2993,7 +2993,7 @@ public final class NativeLiveAppStore: ObservableObject {
         if recipeLayout != record.layout {
             recipeLayout = record.layout
         }
-        guard let appStateStore = dependencies.appStateStoreProvider(),
+        guard !isForgettingWhoeverIsOnScreen, let appStateStore = dependencies.appStateStoreProvider(),
               let snapshot = try? scopedAppSnapshot(appStateStore), snapshot.recipeLayout != record else {
             return
         }
