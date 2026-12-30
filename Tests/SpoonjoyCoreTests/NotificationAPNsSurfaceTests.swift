@@ -1008,6 +1008,11 @@ private final class RecordingNotificationAPNsSettingsTransport: SettingsSurfaceT
         )
     }
 
+    func fetchNewRecipeVisibility(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<RecipeVisibility> {
+        requestPaths.append(try request.urlRequest(configuration: configuration).url.path)
+        throw NotificationAPNsTestFailure.unexpectedRequest
+    }
+
     func fetchAPITokens(_ request: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> SettingsTransportEnvelope<[SettingsAPITokenSummary]> {
         requestPaths.append(try request.urlRequest(configuration: configuration).url.path)
         throw NotificationAPNsTestFailure.unexpectedRequest

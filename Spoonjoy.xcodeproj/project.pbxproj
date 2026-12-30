@@ -73,6 +73,7 @@
 		22ADE3710018B2C217A298EB5E9A2D17 /* KitchenTableTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9347583B224ABEA0FFE902C17C6671C /* KitchenTableTheme.swift */; };
 		22CC2EB2A0305F9FDFEEC36FE0F0FD0D /* ModerationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6A4AF0EEE1B9A8A3DAD719ACB470F97 /* ModerationViews.swift */; };
 		23C49AE1B45A1F4A356F4F04BD401B09 /* RecipeIndexRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE9E291C2EADEC9FCB16BEC65AD348B3 /* RecipeIndexRow.swift */; };
+		373849AC35CFB2EE7D88F74B469D0130 /* RecipeVisibilityControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16FA559F54C6ED9464F2D9C93DDC58F /* RecipeVisibilityControl.swift */; };
 		261EFE1A9DD6E3318641C576939751BE /* IngredientPasteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7589698CD2C8075E1632C439C5DF89AE /* IngredientPasteSheet.swift */; };
 		269D5BB0E43DC76847624F28300D3DA7 /* KitchenTableSpread.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8518CBACE5DF6ED7D44E1AE133053605 /* KitchenTableSpread.swift */; };
 		26D6424CBE774BF984F56CA12CE5AA4B /* IBMPlexSansCondensed-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 78767E8C6908B2B19725D6CA756B925C /* IBMPlexSansCondensed-Medium.ttf */; };
@@ -241,6 +242,7 @@
 		95007D2C7C8D1C13276AEADA1A16F9B7 /* OuroHX in Frameworks */ = {isa = PBXBuildFile; productRef = D93ED52021E954BEB0FD820BD94D2C57 /* OuroHX */; };
 		951F7E0EC53A5E080DEDED3DEAB308EB /* JourneyIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40E5B53B92C9EE7E45D8568208607826 /* JourneyIntents.swift */; };
 		9675CD642A845DA9A2A37F96832D444B /* RecipeIndexRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE9E291C2EADEC9FCB16BEC65AD348B3 /* RecipeIndexRow.swift */; };
+		303BA74E0F7737ADD62B3224AC9B7C91 /* RecipeVisibilityControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16FA559F54C6ED9464F2D9C93DDC58F /* RecipeVisibilityControl.swift */; };
 		96E6F6851871F03AD8754965C00EA5CD /* SpoonjoySiriToolIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52C240D1DF7DB5C678FC60B7DE408BEB /* SpoonjoySiriToolIntents.swift */; };
 		975C0EB9466E97FC81124A93BAFB1103 /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C18956F66B2A214D7F95B6E714586A /* JourneySelfHostedServer.swift */; };
 		97E6EC719670BDA25F4F6614A8C6E2A6 /* AddRecipeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2974DA02A4C130F68F5AB1C5D51AFAC4 /* AddRecipeSheet.swift */; };
@@ -664,6 +666,7 @@
 		F99C1B1847A71650E0C944080DF56F0E /* JourneyWindows.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyWindows.swift; sourceTree = "<group>"; };
 		FA80CD9B9D45B01B1CD7CBB5A935BA94 /* LayoutAuditCollector.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LayoutAuditCollector.swift; sourceTree = "<group>"; };
 		FE9E291C2EADEC9FCB16BEC65AD348B3 /* RecipeIndexRow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipeIndexRow.swift; sourceTree = "<group>"; };
+		F16FA559F54C6ED9464F2D9C93DDC58F /* RecipeVisibilityControl.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecipeVisibilityControl.swift; sourceTree = "<group>"; };
 		FEF89DF25F36C393C59664D06F77D176 /* ThirdPartyAIConsentSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ThirdPartyAIConsentSheet.swift; sourceTree = "<group>"; };
 		FF600618A60D89FE1327B185D2F33CD4 /* JourneyAccounts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JourneyAccounts.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -1004,6 +1007,7 @@
 				A4C6C1A1924FB267F0198940BBDB8040 /* ReceiptListView.swift */,
 				56CC5004EF1D4664672AE1AAC9F4387B /* RecipeCoverImage.swift */,
 				FE9E291C2EADEC9FCB16BEC65AD348B3 /* RecipeIndexRow.swift */,
+				F16FA559F54C6ED9464F2D9C93DDC58F /* RecipeVisibilityControl.swift */,
 				32A79F00CD4E3EAA81419AA57593E9B5 /* ScreenshotAccessibilityProofWriter.swift */,
 			);
 			name = Components;
@@ -1831,6 +1835,7 @@
 				DC012025003F2B844F7BD6EB2AD77774 /* RecipeDetailView.swift in Sources */,
 				DA4709EACA362036568B27C5995C0A73 /* RecipeEditorView.swift in Sources */,
 				9675CD642A845DA9A2A37F96832D444B /* RecipeIndexRow.swift in Sources */,
+				303BA74E0F7737ADD62B3224AC9B7C91 /* RecipeVisibilityControl.swift in Sources */,
 				AC08DCFE35BCB251664CB1750716CF29 /* RecipesView.swift in Sources */,
 				F3E5FB7A752C714FA2CF9710F84A631D /* SceneWindows.swift in Sources */,
 				7D1751CC48BF6A00AABC82D9ED4E1DD9 /* ScreenshotAccessibilityProofWriter.swift in Sources */,
@@ -2076,6 +2081,7 @@
 				59709E82087A206DF7998EF79E5570B3 /* RecipeDetailView.swift in Sources */,
 				A0C244962F51116ACC73441C7D6869B3 /* RecipeEditorView.swift in Sources */,
 				23C49AE1B45A1F4A356F4F04BD401B09 /* RecipeIndexRow.swift in Sources */,
+				373849AC35CFB2EE7D88F74B469D0130 /* RecipeVisibilityControl.swift in Sources */,
 				5E28F6EC708F0822C04187C599F88C8D /* RecipesView.swift in Sources */,
 				14FA536F8563BA5AF45DA67C59256445 /* SceneWindows.swift in Sources */,
 				2DF27A5ADEE8BE387F319DAD22B48E0C /* ScreenshotAccessibilityProofWriter.swift in Sources */,

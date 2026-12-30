@@ -116,6 +116,7 @@ struct NativeCacheFreshnessTests {
             .captureDraft(id: "capture_1"),
             .profile(id: "chef_ari"),
             .notificationPreferences,
+            .newRecipeVisibility,
             .tokenMetadata,
             .connectionStatus,
             .apnsStatus,

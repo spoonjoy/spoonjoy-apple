@@ -31,9 +31,17 @@ struct SpoonjoyReinsEditorScratch {
 }
 
 struct EditorText: ReinsInput { let text: String }
+struct VisibilityLevel: ReinsInput { let level: String }
 struct EditorStepText: ReinsInput { let step: Int; let text: String }
 struct EditorStep: ReinsInput { let step: Int }
 struct EditorIngredientText: ReinsInput { let step: Int; let ingredient: Int; let text: String }
+
+extension VisibilityLevel {
+    static let schema = ReinsSchema.object(
+        properties: ["level": .oneOf(RecipeVisibility.allCases.map(\.rawValue))],
+        required: ["level"]
+    )
+}
 
 extension SpoonjoyReinsShell {
     /// The editor plans offline while the shell shows it is offline (`PlatformNavigationView.recipeEditorConnectivity`).
@@ -60,6 +68,7 @@ extension SpoonjoyReinsShell {
             "id": id.map(ReinsValue.string) ?? .null,
             "title": .string(draft.title),
             "servings": draft.servings.map(ReinsValue.string) ?? .null,
+            "visibility": editor.shownVisibility(of: draft).map { .string($0.rawValue) } ?? .null,
             "connectivity": .string(editor.connectivity == .online ? "online" : "offline"),
             "canSave": .bool(editor.canSubmit),
             "hasChanges": .bool(draft != live.draft),
@@ -135,6 +144,12 @@ extension SpoonjoyReinsShell {
             },
             ReinsAction("cancel", "Cancel") { [unowned self] in self.cancelEditor(identity) },
         ]
+        if editor.offersVisibility {
+            actions.append(ReinsAction("setVisibility", "Change who can see this recipe", input: VisibilityLevel.self) { [unowned self] input in
+                guard let level = RecipeVisibility(rawValue: input.level) else { return }
+                self.editDraft(identity) { $0.visibility = level }
+            }.narrowed(VisibilityLevel.schema))
+        }
         if editor.canSubmit {
             actions.append(ReinsAction("save", "Save") { [unowned self] in await self.saveEditor(identity) })
         }

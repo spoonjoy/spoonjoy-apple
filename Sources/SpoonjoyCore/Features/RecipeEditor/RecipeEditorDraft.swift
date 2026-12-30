@@ -82,6 +82,8 @@ public struct RecipeEditorDraft: Equatable, Sendable {
     public var description: String?
     public var servings: String?
     public var steps: [RecipeEditorStepDraft]
+    /// Who can see the recipe. On a new recipe, `nil` until the cook picks a level: it then follows their default.
+    public var visibility: RecipeVisibility?
 
     public init(
         recipeID: String?,
@@ -89,7 +91,8 @@ public struct RecipeEditorDraft: Equatable, Sendable {
         title: String,
         description: String?,
         servings: String?,
-        steps: [RecipeEditorStepDraft]
+        steps: [RecipeEditorStepDraft],
+        visibility: RecipeVisibility? = nil
     ) {
         self.recipeID = recipeID
         self.currentChefID = currentChefID
@@ -97,6 +100,7 @@ public struct RecipeEditorDraft: Equatable, Sendable {
         self.description = description
         self.servings = servings
         self.steps = steps
+        self.visibility = visibility
     }
 
     public static func blank(currentChefID: String) -> RecipeEditorDraft {
@@ -134,7 +138,8 @@ public struct RecipeEditorDraft: Equatable, Sendable {
                     },
                     outputStepNums: step.usingSteps.map(\.outputStepNum)
                 )
-            }
+            },
+            visibility: recipe.visibility
         )
     }
 
