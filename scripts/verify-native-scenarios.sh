@@ -34,16 +34,10 @@ if [[ -z "$output" ]]; then
 fi
 
 # SPOONJOY_SCENARIO_VERIFIER names a verifier that is already built, so CI doesn't compile it again.
-swift_args=(run)
-if [[ -n "${SPOONJOY_SCENARIO_SCRATCH_PATH:-}" ]]; then
-  swift_args+=(--scratch-path "$SPOONJOY_SCENARIO_SCRATCH_PATH")
-fi
-swift_args+=(-Xswiftc -warnings-as-errors SpoonjoyScenarioVerifier --stage "$stage" --output "$output")
-
 if [[ -n "${SPOONJOY_SCENARIO_VERIFIER:-}" ]]; then
   "$SPOONJOY_SCENARIO_VERIFIER" --stage "$stage" --output "$output"
 else
-  swift "${swift_args[@]}"
+  swift run -Xswiftc -warnings-as-errors SpoonjoyScenarioVerifier --stage "$stage" --output "$output"
 fi
 
 ruby -rjson - "$output" "$stage" <<'RUBY'
