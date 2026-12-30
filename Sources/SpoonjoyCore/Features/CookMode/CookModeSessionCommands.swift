@@ -6,7 +6,7 @@ public enum CookModeSessionCommand: Equatable, Sendable {
     case previousStep
     case startTimer
     case readStep
-    /// Checks off every ingredient and earlier-step output the current step uses.
+    /// Checks off every ingredient and earlier-step output the current step uses, while the layout lists them.
     case checkStep
 }
 
@@ -59,6 +59,9 @@ public enum CookModeSessionResolver {
         let number = viewModel.recipe.steps.firstIndex { $0.id == step.id }! + 1
         guard !step.ingredients.isEmpty || !step.usingSteps.isEmpty else {
             return CookModeSessionOutcome(progress: viewModel.progress, message: "Step \(number) has nothing to check.", timerToStart: nil)
+        }
+        guard viewModel.showsStepAmounts else {
+            return CookModeSessionOutcome(progress: viewModel.progress, message: "Amounts in each step are off in Layout, so nothing was checked.", timerToStart: nil)
         }
         var progress = viewModel.progress
         for ingredient in step.ingredients where !progress.checkedIngredientIDs.contains(ingredient.id) {

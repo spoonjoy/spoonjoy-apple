@@ -255,6 +255,12 @@ public enum UnitConversion {
         return "\(text) \(unitText)"
     }
 
+    /// An ingredient's amount beside its name, at a recipe's scale: "1 ½ cups", "to taste" with no number, or "" when the
+    /// name already says it ("salt, to taste"). Web's `formatScaledAmount`.
+    public static func amountText(in system: UnitSystem, quantity: Double, unit: String?, of name: String) -> String {
+        RecipeQuantityFormatter.judgedAmount(unit: unit, name: name) ?? amountText(in: system, quantity: quantity, unit: unit)
+    }
+
     /// `amountText(in:quantity:unit:)` for a quantity written as text, read as web's `Number.parseFloat` reads it.
     public static func amountText(in system: UnitSystem, quantityText: String, unit: String?, roundCountsUp: Bool = false) -> String {
         amountText(in: system, quantity: parseFloat(quantityText), unit: unit, roundCountsUp: roundCountsUp)

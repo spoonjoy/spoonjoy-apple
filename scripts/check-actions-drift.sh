@@ -3,7 +3,7 @@
 #   1. the vendored generator and its claims are the Ouro UI core release SOURCE.md names, by sha256;
 #   2. actions/spoonjoy.actions.mts is spoonjoy-v2's file at the pinned commit, byte for byte;
 #   3. actions/generated is exactly what that generator makes from that declaration.
-# Needs Node 22.18 or later (it runs the .mts generator directly) and curl.
+# Needs Node 22.18 or later (it runs the .mts generator directly) and Ruby.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -39,8 +39,7 @@ if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 upstream="$(mktemp)"
 trap 'rm -f "$upstream"' EXIT
-curl --fail --silent --show-error --location --retry 3 \
-  "https://raw.githubusercontent.com/$repo/$commit/$path" --output "$upstream"
+ruby scripts/lib/v2_file.rb "https://raw.githubusercontent.com/$repo/$commit/$path" > "$upstream"
 if ! cmp -s "$upstream" actions/spoonjoy.actions.mts; then
   echo "::error file=actions/spoonjoy.actions.mts::actions/spoonjoy.actions.mts differs from $repo $path at $commit" >&2
   diff -u "$upstream" actions/spoonjoy.actions.mts >&2 || true

@@ -9,7 +9,7 @@
 //
 // DIR/<set>/<scene>.png in, OUT/<set>/<id>.png out, plus OUT/manifest.json with every frame's SHA-256. A set with
 // "scenes_from" reads its scenes from that checked-in folder instead (the iPhone Duo, whose scenes the Duo tour
-// photographs in each pose). A set's "keep" files are copied as they are from --keep-from, by default
+// photographs in each pose, and the Mac, whose windows Mac capture photographs). A set's "keep" files are copied as they are from --keep-from, by default
 // distribution/app-store/screenshots beside the spec.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -50,7 +50,7 @@ export function validateSpec(spec) {
   const errors = [];
   for (const [name, set] of Object.entries(spec.sets)) {
     if (!Array.isArray(set.size) || set.size.length !== 2) errors.push(`${name}: size is [width, height]`);
-    if (!["iphone", "ipad", "duo"].includes(set.device)) errors.push(`${name}: device is iphone, ipad or duo`);
+    if (!["iphone", "ipad", "duo", "mac"].includes(set.device)) errors.push(`${name}: device is iphone, ipad, duo or mac`);
     if (set.scenes_from !== undefined && !/^distribution\/app-store\/[a-z0-9/-]+$/.test(set.scenes_from)) errors.push(`${name}: scenes_from is a folder under distribution/app-store`);
     if (set.orientation !== undefined && !["portrait", "landscape"].includes(set.orientation)) errors.push(`${name}: orientation is portrait or landscape`);
     // Every shot in a set shows something different: the iPhone Duo listing once showed two pictures twice each.
@@ -132,6 +132,7 @@ function siriCss(u) {
 /** The frame's HTML. Every length scales with the canvas width, so each export size keeps one composition. */
 export function frameHtml(set, shot, palettes, scenePath) {
   if (set.device === "duo") return duoFrameHtml(set, shot, palettes, scenePath);
+  if (set.device === "mac") return macFrameHtml(set, shot, palettes, scenePath);
   const [w, h] = set.size;
   if (set.device === "ipad" && w > h) return landscapeFrameHtml(set, shot, palettes, scenePath);
   const [top, bottom, ink, soft] = palettes[shot.palette];
@@ -211,6 +212,26 @@ ${baseCss(w, h, u, palettes[shot.palette], { head: 128 * u, sub: 46 * u, left: 1
   box-shadow:0 ${40 * u}px ${120 * u}px rgba(0,0,0,.38),0 0 0 ${3 * u}px rgba(255,255,255,.08) inset;z-index:2}
 .device img{display:block;width:100%;border-radius:${radius - bezel}px}
 ${stackCss(u, { copyTop: 120 * u, left: 150 * u, deviceTop: h * 0.34, gap: 60 * u })}
+</style></head><body><div class="canvas"><div class="grain"></div>
+<div class="stack"><div class="copy">${copyHtml(shot)}</div>
+<div class="device"><img src="${pathToFileURL(scenePath).href}"></div></div>
+${siriHtml(shot.siri, u, h * 0.06)}
+</div></body></html>`;
+}
+
+/**
+ * A Mac window under a centred caption, running off the bottom edge. The photograph is the whole window with its own
+ * clear corners, so it gets no bezel, and its shadow follows the window's shape.
+ */
+function macFrameHtml(set, shot, palettes, scenePath) {
+  const [w, h] = set.size;
+  const u = h / 1450;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+${baseCss(w, h, u, palettes[shot.palette], { head: 128 * u, sub: 46 * u, left: 150 * u, top: 100 * u, width: w - 300 * u })}
+.copy{text-align:center}
+.device{width:${w * 0.8}px;z-index:2;filter:drop-shadow(0 ${30 * u}px ${60 * u}px rgba(0,0,0,.36))}
+.device img{display:block;width:100%}
+${stackCss(u, { copyTop: 100 * u, left: 150 * u, deviceTop: h * 0.3, gap: 60 * u })}
 </style></head><body><div class="canvas"><div class="grain"></div>
 <div class="stack"><div class="copy">${copyHtml(shot)}</div>
 <div class="device"><img src="${pathToFileURL(scenePath).href}"></div></div>

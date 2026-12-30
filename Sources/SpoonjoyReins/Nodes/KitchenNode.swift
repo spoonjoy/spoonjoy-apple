@@ -1,3 +1,4 @@
+import Foundation
 import OuroReins
 import SpoonjoyCore
 
@@ -29,8 +30,14 @@ extension SpoonjoyReinsShell {
         KitchenPageLayout(
             recipes: content.recipes,
             cookProgress: { [content] in content.cookProgress(for: $0) },
-            cookingNow: cookingNowEntries
+            cookingNow: cookingNowEntries,
+            timedCooks: timedCooks
         )
+    }
+
+    /// The recipes the signed-in chef started a timer on (CookingNowCenter's `timedCooks`).
+    private var timedCooks: [String: Date] {
+        CookingNowBoard.timedCooks(clock: cook.clock, owner: cook.owner, progress: content.cookProgressByRecipeID)
     }
 
     /// The rows CookingNowCenter publishes, from this device's cooks alone: a headless launch has no server list.
@@ -38,8 +45,10 @@ extension SpoonjoyReinsShell {
         CookingNowBoard.board(
             server: [],
             serverFetchedAt: nil,
-            local: CookingNowBoard.localEntries(progress: content.cookProgressByRecipeID, recipes: content.recipes),
+            local: CookingNowBoard.localEntries(progress: content.cookProgressByRecipeID, recipes: content.recipes, timedCooks: timedCooks),
             ended: CookingNowBoard.endedCooks(progress: content.cookProgressByRecipeID),
+            timerOnly: CookingNowBoard.timerOnlyCooks(timedCooks, progress: content.cookProgressByRecipeID),
+            lastRings: CookingNowBoard.lastRings(clock: cook.clock, owner: cook.owner, progress: content.cookProgressByRecipeID, now: fixtures.now()),
             recipes: content.recipes,
             now: fixtures.now()
         )
@@ -67,6 +76,9 @@ extension SpoonjoyReinsShell {
             actions.append(ReinsAction("resumeCooking", "Go back to a recipe on the stove", input: RecipeID.self) { [unowned self] in
                 self.startCooking($0.id)
             }.narrowed(.object(properties: ["id": .oneOf(resumable)], required: ["id"])))
+        }
+        if !content.recipes.isEmpty || !content.cookbooks.isEmpty {
+            actions.append(ReinsAction("seeAllCookbooks", "See all cookbooks") { [unowned self] in self.navigate(to: .cookbooks) })
         }
         actions.append(ReinsAction("openSettings", "Open account and settings") { [unowned self] in self.navigate(to: .settings) })
         return actions

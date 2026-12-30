@@ -61,7 +61,10 @@ final class ReviewDemoLaunchUITests: XCTestCase {
             goBack()
         }
 
-        openTab("Cookbooks")
+        openTab("Recipes")
+        let cookbooks = app.segmentedControls["recipes.picker"].buttons["Cookbooks"]
+        XCTAssertTrue(cookbooks.waitForExistence(timeout: 30), "The Recipes tab has no Cookbooks page.")
+        cookbooks.tap()
         for (index, title) in kitchen.cookbooks.enumerated() {
             let shelfRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
             XCTAssertTrue(shelfRow.waitForExistence(timeout: Self.networkTimeout), "The Cookbooks shelf does not list \(title).")

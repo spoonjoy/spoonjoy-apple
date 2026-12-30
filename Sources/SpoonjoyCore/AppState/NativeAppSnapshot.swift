@@ -16,6 +16,8 @@ public struct NativeAppSnapshot: Codable, Equatable {
     /// When a cook of each recipe ended on this device, until the server has heard: what it holds from before then is the
     /// ended cook's.
     public let cookEndsByRecipeID: [String: String]
+    /// The cook's layout choices. Nil until their account was read or they changed one.
+    public let recipeLayout: RecipeLayoutRecord?
     public let shoppingList: ShoppingListState?
     public let captureDraft: CaptureDraft?
     public let pendingCaptureImport: NativeQueuedMutation?
@@ -33,6 +35,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState] = [:],
         cookSessionServerByRecipeID: [String: CookServerSnapshot] = [:],
         cookEndsByRecipeID: [String: String] = [:],
+        recipeLayout: RecipeLayoutRecord? = nil,
         shoppingList: ShoppingListState?,
         captureDraft: CaptureDraft?,
         pendingCaptureImport: NativeQueuedMutation? = nil,
@@ -49,6 +52,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
         self.spoonCookLogDraftsByRecipeID = spoonCookLogDraftsByRecipeID
         self.cookSessionServerByRecipeID = cookSessionServerByRecipeID
         self.cookEndsByRecipeID = cookEndsByRecipeID
+        self.recipeLayout = recipeLayout
         self.shoppingList = shoppingList
         self.captureDraft = captureDraft
         self.pendingCaptureImport = pendingCaptureImport
@@ -256,6 +260,10 @@ public struct NativeAppSnapshot: Codable, Equatable {
         )
     }
 
+    public func updatingRecipeLayout(_ recipeLayout: RecipeLayoutRecord, savedAt: String) -> NativeAppSnapshot {
+        copy(recipeLayout: recipeLayout, savedAt: savedAt)
+    }
+
     public func recordingOpenedRoute(_ route: AppRoute, savedAt: String) -> NativeAppSnapshot {
         copy(lastOpenedRoute: route.stateIdentifier, savedAt: savedAt)
     }
@@ -270,6 +278,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]? = nil,
         cookSessionServerByRecipeID: [String: CookServerSnapshot]? = nil,
         cookEndsByRecipeID: [String: String]? = nil,
+        recipeLayout: RecipeLayoutRecord? = nil,
         shoppingList: ShoppingListState?? = nil,
         captureDraft: CaptureDraft?? = nil,
         pendingCaptureImport: NativeQueuedMutation?? = nil,
@@ -287,6 +296,7 @@ public struct NativeAppSnapshot: Codable, Equatable {
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID ?? self.spoonCookLogDraftsByRecipeID,
             cookSessionServerByRecipeID: cookSessionServerByRecipeID ?? self.cookSessionServerByRecipeID,
             cookEndsByRecipeID: cookEndsByRecipeID ?? self.cookEndsByRecipeID,
+            recipeLayout: recipeLayout ?? self.recipeLayout,
             shoppingList: shoppingList ?? self.shoppingList,
             captureDraft: captureDraft ?? self.captureDraft,
             pendingCaptureImport: pendingCaptureImport ?? self.pendingCaptureImport,
@@ -308,6 +318,7 @@ extension NativeAppSnapshot {
         case spoonCookLogDraftsByRecipeID
         case cookSessionServerByRecipeID
         case cookEndsByRecipeID
+        case recipeLayout
         case shoppingList
         case captureDraft
         case pendingCaptureImport
@@ -328,6 +339,7 @@ extension NativeAppSnapshot {
             spoonCookLogDraftsByRecipeID: try container.decodeIfPresent([String: SpoonCookLogDraftState].self, forKey: .spoonCookLogDraftsByRecipeID) ?? [:],
             cookSessionServerByRecipeID: try container.decodeIfPresent([String: CookServerSnapshot].self, forKey: .cookSessionServerByRecipeID) ?? [:],
             cookEndsByRecipeID: try container.decodeIfPresent([String: String].self, forKey: .cookEndsByRecipeID) ?? [:],
+            recipeLayout: try container.decodeIfPresent(RecipeLayoutRecord.self, forKey: .recipeLayout),
             shoppingList: try container.decodeIfPresent(ShoppingListState.self, forKey: .shoppingList),
             captureDraft: try container.decodeIfPresent(CaptureDraft.self, forKey: .captureDraft),
             pendingCaptureImport: try container.decodeIfPresent(NativeQueuedMutation.self, forKey: .pendingCaptureImport),

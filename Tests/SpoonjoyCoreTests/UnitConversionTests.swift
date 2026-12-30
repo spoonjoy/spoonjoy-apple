@@ -242,6 +242,8 @@ struct UnitConversionTests {
         }
         #expect(item(2, "lbs").displayQuantity(in: .metric) == "905 g")
         #expect(item(1.25, "whole").displayQuantity(in: .metric) == "2")
+        #expect(item(1, "to taste").displayQuantity(in: .metric) == "to taste")
+        #expect(item(1, "to taste").displayQuantity == "to taste")
         #expect(item(2, "lbs").displayQuantity == "2 lbs", "Spotlight, sharing and Reminders keep the list as written")
     }
 

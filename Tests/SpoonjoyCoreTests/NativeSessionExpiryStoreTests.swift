@@ -2,6 +2,12 @@ import Foundation
 import Testing
 @testable import SpoonjoyCore
 
+/// When someone else signs in while a revoked session is being wiped.
+enum WipeMoment: CaseIterable, Sendable {
+    case beforeTheSessionIsCleared
+    case duringThePurge
+}
+
 @Suite("Native live store session expiry")
 struct NativeSessionExpiryStoreTests {
     private static let now = Date(timeIntervalSince1970: 1_780_010_000)
@@ -187,6 +193,56 @@ struct NativeSessionExpiryStoreTests {
         let syncStore: any NativeSyncStore
         let failure: FailureSwitch
         let cacheStore: NativeDurableCacheStore
+        let meanwhile: Meanwhile
+    }
+
+    /// Runs a test's step at a moment while the store forgets an account, and keeps the accounts it purged.
+    private actor Meanwhile {
+        private var step: (moment: WipeMoment, run: @Sendable () async throws -> Void)?
+        private(set) var purgedAccountIDs: Set<String> = []
+
+        func at(_ moment: WipeMoment, run: @escaping @Sendable () async throws -> Void) {
+            step = (moment, run)
+        }
+
+        func reached(_ moment: WipeMoment) async throws {
+            guard let step, step.moment == moment else {
+                return
+            }
+            self.step = nil
+            try await step.run()
+        }
+
+        func purge(accountID: String) async {
+            purgedAccountIDs.insert(accountID)
+            do {
+                try await reached(.duringThePurge)
+            } catch {
+                Issue.record(error)
+            }
+        }
+    }
+
+    private struct MeanwhileVault: TokenVault {
+        let vault: InMemoryTokenVault
+        let meanwhile: Meanwhile
+
+        func loadClientID() async throws -> String? { try await vault.loadClientID() }
+        func saveClientID(_ clientID: String) async throws { try await vault.saveClientID(clientID) }
+        func clearClientID() async throws { try await vault.clearClientID() }
+        func loadSession() async throws -> AuthSession? { try await vault.loadSession() }
+        func saveSession(_ session: AuthSession) async throws { try await vault.saveSession(session) }
+        func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+            try await vault.replaceSession(withRefreshToken: refreshToken, by: session)
+        }
+        func clearSession() async throws {
+            try await meanwhile.reached(.beforeTheSessionIsCleared)
+            try await vault.clearSession()
+        }
+        func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+            try await meanwhile.reached(.beforeTheSessionIsCleared)
+            return try await vault.clearSession(withRefreshToken: refreshToken)
+        }
     }
 
     @MainActor
@@ -200,7 +256,8 @@ struct NativeSessionExpiryStoreTests {
         fileBackedSync: Bool = false,
         unreadableCache: Bool = false,
         unreadableSync: Bool = false,
-        lockedSyncFile: Bool = false
+        lockedSyncFile: Bool = false,
+        deviceNotifications: NativeDeviceNotifications? = nil
     ) async throws -> Fixture {
         let directory = try directory()
         let vault = InMemoryTokenVault()
@@ -215,10 +272,11 @@ struct NativeSessionExpiryStoreTests {
             accountID: "chef_ari"
         ))
         let script = RefreshScript(outcomes)
+        let meanwhile = Meanwhile()
         let fixedNow = Self.now
         let clock: @Sendable () -> Date = { fixedNow }
         let repository = NativeAuthSessionRepository(
-            vault: vault,
+            vault: MeanwhileVault(vault: vault, meanwhile: meanwhile),
             clientName: "Spoonjoy Apple Tests",
             registerClient: { _, _ in "client_live" },
             exchangeCode: { _, _, _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
@@ -303,10 +361,12 @@ struct NativeSessionExpiryStoreTests {
             appStateStoreProvider: { appStateStore },
             configuration: configuration,
             cacheEnvironment: .production,
+            shoppingEntityIndexPurge: { await meanwhile.purge(accountID: $0.accountID ?? "none") },
             bootstrapMode: bootstrapMode,
             // Cook sessions stay off: these tests are about the session expiring, and a real client would call the
             // production server from a unit test.
             cookSessionClient: { _ in OffCookSessionClient() },
+            deviceNotifications: deviceNotifications,
             now: clock
         ))
         return Fixture(
@@ -317,7 +377,8 @@ struct NativeSessionExpiryStoreTests {
             appStateStore: appStateStore,
             syncStore: syncStore,
             failure: failure,
-            cacheStore: cacheStore
+            cacheStore: cacheStore,
+            meanwhile: meanwhile
         )
     }
 
@@ -841,6 +902,150 @@ struct NativeSessionExpiryStoreTests {
     }
 
     @MainActor
+    @Test("a session the server refuses to refresh as revoked is cleared, and the sign-in screen shows")
+    func refusedRefreshAsRevokedClearsTheSession() async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+
+        await fixture.store.bootstrap()
+
+        guard case .signedOut(let content) = fixture.store.bootstrapState else {
+            Issue.record("Expected the sign-in screen, got \(fixture.store.bootstrapState)")
+            return
+        }
+        #expect(content.recipes.isEmpty)
+        #expect(try await fixture.vault.loadSession() == nil)
+        #expect(try await fixture.vault.loadClientID() == nil)
+        #expect(await fixture.meanwhile.purgedAccountIDs == ["chef_ari"])
+    }
+
+    private static func nextSignIn(accountID: String = "chef_sam") throws -> AuthSession {
+        try AuthSession(
+            clientID: NativeAuthSession.nativeAppClientID,
+            accessToken: "sj_access_next",
+            refreshToken: "sj_refresh_next",
+            tokenType: "Bearer",
+            expiresAt: now.addingTimeInterval(3_600),
+            scope: NativeAuthSession.defaultScope,
+            accountID: accountID
+        )
+    }
+
+    @MainActor
+    private static func expectSignedIn(_ next: AuthSession, in fixture: Fixture) async throws {
+        #expect(try await fixture.vault.loadSession() == next)
+        guard case .liveSynced(let content) = fixture.store.bootstrapState else {
+            Issue.record("Expected the new sign-in to sync, got \(fixture.store.bootstrapState)")
+            return
+        }
+        #expect(content.authSessionState == .authenticated(next))
+        #expect(content.recipes.isEmpty)
+        // The emptied cache is saved for nobody, so the new account's first restore purges that placeholder too.
+        let purged = await fixture.meanwhile.purgedAccountIDs.subtracting(["signed-out"])
+        #expect(purged == ["chef_ari"])
+    }
+
+    @MainActor
+    @Test("someone who signs in while a revoked session is wiped stays signed in and syncs", arguments: WipeMoment.allCases)
+    func signInDuringTheWipeStays(moment: WipeMoment) async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let next = try Self.nextSignIn()
+        let (vault, store) = (fixture.vault, fixture.store)
+        await fixture.meanwhile.at(moment) {
+            // As the sign-in screen does: save the session, then ask for a sync, which joins the one that is wiping.
+            try await vault.saveClientID(next.clientID)
+            try await vault.saveSession(next)
+            await store.requestSync(trigger: .launch)
+        }
+
+        await store.bootstrap()
+
+        try await Self.expectSignedIn(next, in: fixture)
+        #expect(try await vault.loadClientID() == next.clientID)
+    }
+
+    @MainActor
+    private final class StopCounter {
+        var count = 0
+    }
+
+    /// The wipe removes the saved setting, so Settings shows notifications off. The device has to stop taking them too.
+    @MainActor
+    @Test("signing back in as the same person while the session is wiped sets the device's notifications up again")
+    func sameSignInDuringTheWipeSetsNotificationsUpAgain() async throws {
+        let stops = StopCounter()
+        let device = NativeDeviceNotifications(
+            register: { throw NotificationAPNsNativeBridgeError.deviceTokenUnavailable }, stopAccepting: { stops.count += 1 }
+        )
+        let fixture = try await Self.fixture(outcomes: [.revoked], deviceNotifications: device)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        device.markUpToDate(for: "chef_ari")
+        let next = try Self.nextSignIn(accountID: "chef_ari")
+        let vault = fixture.vault
+        await fixture.meanwhile.at(.beforeTheSessionIsCleared) { try await vault.saveSession(next) }
+
+        await fixture.store.bootstrap()
+        await fixture.store.deviceRenewal?.value
+
+        try await Self.expectSignedIn(next, in: fixture)
+        #expect(stops.count == 1)
+        #expect(device.isUpToDate(for: "chef_ari"))
+    }
+
+    @MainActor
+    @Test("a cook and a page waiting for the first sync go with a revoked session, whether or not someone signs in during the wipe", arguments: [true, false])
+    func pendingLaunchRecordsGoWithTheRevokedSession(someoneSignsIn: Bool) async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked], lastOpenedRoute: .kitchen)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let next = try Self.nextSignIn()
+        let vault = fixture.vault
+        if someoneSignsIn {
+            await fixture.meanwhile.at(.beforeTheSessionIsCleared) { try await vault.saveSession(next) }
+        }
+        let stamp = ISO8601DateFormatter().string(from: Self.now)
+        fixture.store.recordCookProgress(CookModeProgress(recipeID: "recipe_cached", stepIDs: ["step_recipe_cached"], startedAt: stamp))
+        let cookRoute = AppRoute.recipeDetail(id: "recipe_cached", presentation: .cook)
+        fixture.store.recordingOpenedRoute(cookRoute)
+        #expect(fixture.appStateStore.loadPendingLaunchRecords().cookProgress.count == 1)
+
+        await fixture.store.bootstrap()
+
+        if someoneSignsIn {
+            try await Self.expectSignedIn(next, in: fixture)
+        } else {
+            #expect(fixture.store.bootstrapState.isGuest)
+        }
+        #expect(fixture.store.bootstrapState.contentState.cookProgress(for: "recipe_cached") == nil)
+        let saved = try Self.appSnapshot(fixture)
+        #expect(saved.cookProgress(for: "recipe_cached") == nil)
+        #expect(saved.lastOpenedRoute != cookRoute.stateIdentifier)
+        #expect(fixture.appStateStore.loadPendingLaunchRecords() == NativeLaunchPendingRecords())
+    }
+
+    @MainActor
+    @Test("someone who signs in while an environment switch wipes a revoked session stays signed in and syncs", arguments: WipeMoment.allCases)
+    func signInDuringAnEnvironmentSwitchWipeStays(moment: WipeMoment) async throws {
+        let fixture = try await Self.fixture(outcomes: [.success])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let next = try Self.nextSignIn()
+        let (vault, store, failure) = (fixture.vault, fixture.store, fixture.failure)
+        await store.bootstrap()
+        await fixture.meanwhile.at(moment) {
+            failure.set(nil)
+            try await vault.saveSession(next)
+            // No sync is running, so theirs finishes before the wipe does.
+            await store.bootstrap()
+        }
+
+        failure.set(TokenRefreshError.sessionRevoked)
+        await store.switchEnvironment(.production)
+        await store.waitForSync()
+
+        try await Self.expectSignedIn(next, in: fixture)
+    }
+
+    @MainActor
     @Test("an expired chef with queued edits but no cached recipes keeps the kitchen, not the sign-in screen")
     func expiredChefWithOnlyQueuedWorkKeepsTheWork() async throws {
         let queued = NativeQueuedMutation.shoppingAddItem(
@@ -1003,27 +1208,27 @@ struct NativeSessionExpiryStoreTests {
         let soup = try cook("soup", on: "two")
         guest.record(soup)
         guest.signingIn(from: "soup")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(guest.progress(for: "soup") == soup, "it waits until the account is open")
 
         await fixture.store.bootstrap()
         func theirs(_ id: String) -> CookModeProgress? {
             fixture.store.bootstrapState.contentState.cookProgress(for: id)
         }
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("soup") == soup)
         #expect(guest.progress(for: "soup") == nil)
 
         // Signed in from the sign-in screen, nothing goes.
         guest.record(try cook("bread", on: "two"))
         guest.signingIn(from: nil)
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("bread") == nil)
 
         // The account is already cooking the soup.
         guest.record(try cook("soup", on: "three"))
         guest.signingIn(from: "soup")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("soup") == soup)
 
         // The account cleared its cook of the soup, so there is none to keep.
@@ -1031,7 +1236,7 @@ struct NativeSessionExpiryStoreTests {
         let later = try cook("soup", on: "three")
         guest.record(later)
         guest.signingIn(from: "soup")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("soup") == later)
 
         // A cook the guest cleared is none to go on with. Only its servings go: a step would be a cook under way to the
@@ -1039,11 +1244,11 @@ struct NativeSessionExpiryStoreTests {
         let cleared = try cook("beans", on: "two").clearingProgress(at: stamp)
         guest.record(cleared)
         guest.signingIn(from: "beans")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("beans") == nil)
         guest.record(cleared.settingScaleFactor(3, updatedAt: stamp))
         guest.signingIn(from: "beans")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         let beans = try #require(theirs("beans"))
         #expect(beans.scaleFactor == 3)
         #expect(!beans.syncProgress.holdsACook)
@@ -1053,15 +1258,55 @@ struct NativeSessionExpiryStoreTests {
         fixture.store.recordCookProgress(cleared)
         guest.record(CookModeProgress(recipeID: "beans", stepIDs: ["one", "two", "three"], startedAt: stamp).settingScaleFactor(2, updatedAt: stamp))
         guest.signingIn(from: "beans")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("beans")?.currentStepID == "two")
         #expect(theirs("beans")?.scaleFactor == 2)
 
         // A finished cook is over, so there is nothing to take.
         guest.record(try cook("stock", on: "two").finishing(at: stamp))
         guest.signingIn(from: "stock")
-        guest.handOver(to: fixture.store)
+        guest.handOver(to: fixture.store, clock: CookTimerClock())
         #expect(theirs("stock") == nil)
+    }
+
+    /// A step timer starts a cook with nothing checked and no page turned (#728).
+    @MainActor
+    @Test("a cook with only its timer started goes with the account too, and is kept when it is the account's")
+    func timedCookGoesWithTheAccount() async throws {
+        let fixture = try await Self.fixture(outcomes: [.success])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        await fixture.store.bootstrap()
+        let account = try #require(fixture.store.bootstrapState.contentState.trustedAccountID)
+        func cook(_ id: String, startedAt: String) -> CookModeProgress {
+            CookModeProgress(recipeID: id, stepIDs: ["one", "two"], startedAt: startedAt)
+        }
+        func theirs(_ id: String) -> CookModeProgress? {
+            fixture.store.bootstrapState.contentState.cookProgress(for: id)
+        }
+        let guest = GuestRecipeStore(directory: nil, server: URL(string: "https://spoonjoy.app")!)
+        var clock = CookTimerClock()
+        func time(_ cook: CookModeProgress, for owner: String) {
+            clock.start(alarmID: UUID(), duration: 600, now: Self.now, startedIn: .init(owner: owner, recipeID: cook.recipeID, cook: cook.startedAt, at: Self.now))
+        }
+
+        // Whether the timers have gone to the account yet or not.
+        for (id, owner) in [("soup", GuestRecipeStore.timerOwner), ("beans", account)] {
+            let timed = cook(id, startedAt: "2026-06-02T00:00:00Z")
+            time(timed, for: owner)
+            guest.record(timed)
+            guest.signingIn(from: id)
+            guest.handOver(to: fixture.store, clock: clock)
+            #expect(theirs(id) == timed)
+            #expect(guest.progress(for: id) == nil)
+        }
+
+        let kept = cook("rice", startedAt: "2026-06-01T00:00:00Z")
+        fixture.store.recordCookProgress(kept)
+        time(kept, for: account)
+        guest.record(try cook("rice", startedAt: "2026-06-02T00:00:00Z").selectingStep(id: "two", updatedAt: "2026-06-02T00:00:00Z"))
+        guest.signingIn(from: "rice")
+        guest.handOver(to: fixture.store, clock: clock)
+        #expect(theirs("rice") == kept)
     }
 
     // A link that cold-launches the app (a Live Activity tap, a Siri result, a universal link) records its route

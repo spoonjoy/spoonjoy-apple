@@ -24,6 +24,7 @@ struct ReminderIngredientKeyTests {
         ("salt & pepper", "salt and pepper"), ("Crème fraîche", "creme fraiche"),
         ("peas", "pea"), ("oats", "oat"), ("lentils", "lentil"), ("bananas", "banana"),
         ("salt to taste", "salt"), ("Salt, to taste", "salt"), ("salt (to taste)", "salt"), ("to taste", "to taste"),
+        ("Salt (kosher (Diamond)", "salt"), ("tomatoes (2 (14 oz can + 1 cup)", "tomato"), ("(fresh basil", "basil"),
         ("gas", "gas"), ("a", "a"), ("", ""), ("   ", "")
     ])
     func keys(raw: String, expected: String) {
@@ -134,7 +135,9 @@ struct ReminderQuantityParsingTests {
         (0.25, "tsp", "1/4 tsp"), (0.75, "tbsp", "3/4 tbsp"), (1.0 / 3.0, "cup", "1/3 cup"), (2.0 / 3.0, "cup", "2/3 cup"),
         (0.125, "tsp", "1/8 tsp"), (2.3, "lb", "2.3 lb"), (12.0, "", "12"), (3.0, "clove", "3 cloves"), (2.0, "bunch", "2 bunches"),
         (1.0, "pinch", "1 pinch"), (2.0, "pinch", "2 pinches"), (2.0, "oz", "2 oz"), (1.0, "can", "1 can"), (3.0, "can", "3 cans"),
-        (2.0, "gal", "2 gal")
+        (2.0, "gal", "2 gal"), (2.0, "whole", "2"), (0.5, "Whole", "1/2"), (3.0, "each", "3 each"), (2.0, "large", "2 large"),
+        (2.0, "leaf", "2 leaves"), (2.0, "leaves", "2 leaves"), (2.0, "dl", "2 dl"), (2.0, "toes", "2 toes"), (3.0, "rashers", "3 rashers"), (3.0, "Cartons", "3 cartons"), (3.0, "pcs", "3 pcs"), (3.0, "tranches", "3 tranches"), (2.0, "(14 oz) can", "2 (14 oz) can"),
+        (0.999, "cup", "1 cup"), (1.005, "cup", "1 cup"), (1.998, "", "2")
     ])
     func format(value: Double, unit: String, expected: String) {
         let quantity = ReminderQuantity(value: value, unit: unit.isEmpty ? nil : unit)
@@ -586,7 +589,7 @@ struct ReminderSyncPlannerTests {
 
     @Test("brackets Spoonjoy wouldn't have written stay as a person typed them", arguments: [
         "Butter (2-3 tbsp + 1 stick)", "Butter (2 for tonight + 1 for Freezer)", "Butter (1 Oatly + 2 Lidl)",
-        "Butter (1 for the kids + 1 for work)", "Butter (1 - 2 cups)", "Butter (1 tub, salted)"
+        "Butter (1 tub, salted)"
     ])
     func keepsTypedBrackets(title: String) {
         let plan = ReminderSyncPlanner.plan(incoming: [ingredient("butter", 1, "cup")], existing: [existing("a", title)], source: recipe)
@@ -665,10 +668,11 @@ struct ReminderSyncPlannerTests {
     }
 
     @Test("amounts near one, short units and units with a number are written once too", arguments: [
-        ("flour (1.0 cup + 2 tbsp)", 0.999, "cup"), ("flour (1 cups + 2 tbsp)", 1.005, "cup"),
-        ("flour (2 dls + 2 tbsp)", 2, "dl"), ("flour (1 1-inch piece + 2 tbsp)", 1, "1-inch piece"), ("flour (1 1-inch piece)", 1, "1-inch piece"),
+        ("flour (1 cup + 2 tbsp)", 0.999, "cup"), ("flour (1 cup + 2 tbsp)", 1.005, "cup"),
+        ("flour (2 dl + 2 tbsp)", 2, "dl"), ("flour (1 1-inch piece + 2 tbsp)", 1, "1-inch piece"), ("flour (1 1-inch piece)", 1, "1-inch piece"),
         ("flour (1 1/2-inch piece)", 1, "1/2-inch piece"), ("flour (1 cup, packed)", 1, "cup, packed"),
-        ("flour (1.0 + 2 tbsp)", 0.999, ""), ("flour (2.0 + 2 tbsp)", 1.998, "")
+        ("flour (1 + 2 tbsp)", 0.999, ""), ("flour (2 + 2 tbsp)", 1.998, ""),
+        ("flour (2 (14 oz) can + 2 tbsp)", 2, "(14 oz) can"), ("flour (2 (14 oz) can)", 2, "(14 oz) can")
     ] as [(String, Double, String)])
     func resendsAwkwardAmounts(title: String, quantity: Double, unit: String) {
         let second = title.contains("+") ? [ingredient("flour", 2, "tbsp")] : []
@@ -676,6 +680,73 @@ struct ReminderSyncPlannerTests {
         for sends in 1...3 {
             #expect(sendAll(Array(repeating: sent, count: sends)).map(\.title) == [title], "after \(sends)")
         }
+    }
+
+    /// What Spoonjoy wrote when it put an s on any unit: the title and notes it left, and what the next send makes of them.
+    @Test("sending again puts right the units an older send wrote oddly", arguments: [
+        ("lemon (2 wholes)", "2 wholes", 2, "whole", "lemon (2)", "2"),
+        ("lemon (3 eaches)", "3 eaches", 3, "each", "lemon (3 each)", "3 each"),
+        ("lemon (2 larges)", "2 larges", 2, "large", "lemon (2 large)", "2 large"),
+        ("lemon (1.0 cup)", "1.0 cup", 0.999, "cup", "lemon (1 cup)", "1 cup"),
+        ("lemon (2 dls)", "2 dls", 2, "dl", "lemon (2 dl)", "2 dl"),
+        ("lemon (2 (14 oz) cans)", "2 (14 oz) cans", 2, "(14 oz) can", "lemon (2 (14 oz) can)", "2 (14 oz) can")
+    ] as [(String, String, Double, String, String, String)])
+    func correctsOldUnits(title: String, note: String, quantity: Double, unit: String, corrected: String, correctedNote: String) {
+        let lemon = [ingredient("lemon", quantity, unit)]
+        let before = [existing("a", title, notes: "\(note) · Carbonara [sj:recipe-1]")]
+        let after = apply(ReminderSyncPlanner.plan(incoming: lemon, existing: before, source: recipe), to: before)
+        #expect(after == [existing("a", corrected, notes: "\(correctedNote) · Carbonara [sj:recipe-1]")])
+        #expect(ReminderSyncPlanner.plan(incoming: lemon, existing: after, source: recipe).isNoOp)
+    }
+
+    @Test("two recipes that share an unusual unit add up in one reminder, however often they are sent", arguments: [("toe", "2 toe"), ("tranche", "2 tranche"), ("(14 oz) can", "2 (14 oz) can"), ("whole", "2")])
+    func addsUnusualUnits(unit: String, total: String) {
+        let garlic = [ingredient("garlic", 1, unit), ingredient("garlic", 1, "tbsp")]
+        for rounds in 1...3 {
+            let list = sendAll(Array(repeating: [(garlic, recipe), (garlic, otherRecipe)], count: rounds).flatMap { $0 })
+            #expect(list.map(\.title) == ["garlic (\(total) + 2 tbsp)"], "after \(rounds)")
+        }
+    }
+
+    @Test("a person's own words for a unit are kept beside a recipe's amount", arguments: ["3 packs", "2 cartons", "1 for the kids + 1 for work", "1 - 2 cups"])
+    func keepsTypedUnits(typed: String) {
+        let sent = ([ingredient("eggs", 1, "lb")], recipe)
+        var list = [existing("a", "Eggs (\(typed))")]
+        for sends in 1...3 {
+            list = apply(ReminderSyncPlanner.plan(incoming: sent.0, existing: list, source: sent.1), to: list)
+            #expect(list.map(\.title) == ["Eggs (\(typed) + 1 lb)"], "after \(sends)")
+        }
+    }
+
+    @Test("amounts a person typed over Spoonjoy's own title stay when a recipe adds several", arguments: ["1 for the kids + 1 for work", "2 for the kids + 1 for work"])
+    func keepsTypedAmountsOverSeveral(typed: String) {
+        let milk = [ingredient("milk", 1, "cup"), ingredient("milk", 2, "tbsp")]
+        for notes in ["1 cup · Carbonara [sj:recipe-1]", nil] {
+            var list = [existing("a", "Milk (\(typed)) (1 cup + 2 tbsp)", notes: notes)]
+            for sends in 1...3 {
+                list = apply(ReminderSyncPlanner.plan(incoming: milk, existing: list, source: recipe), to: list)
+                #expect(list.count == 1 && list[0].title.contains("(\(typed))"), "after \(sends): \(list.map(\.title))")
+            }
+        }
+    }
+
+    @Test("an ingredient whose name starts with an unclosed bracket is still sent")
+    func sendsNameWithUnclosedBracket() {
+        #expect(sendAll([([ingredient("(fresh basil", 1, "cup")], recipe)]).map(\.title) == ["(fresh basil (1 cup)"])
+    }
+
+    @Test("recipes that spell a unit differently add up, under the shorter spelling, whichever is sent first")
+    func addsDifferentSpellings() {
+        let one = ([ingredient("milk", 1, "carton")], recipe)
+        let three = ([ingredient("milk", 3, "cartons"), ingredient("milk", 1, "cup")], otherRecipe)
+        #expect(sendAll([one, three, one, three]).map(\.title) == ["milk (4 carton + 1 cup)"])
+        #expect(sendAll([three, one, three, one]).map(\.title) == ["milk (4 carton + 1 cup)"])
+    }
+
+    @Test("a whole lemon and one with no unit are the same count")
+    func wholeAddsToACount() {
+        let list = sendAll([([ingredient("lemon", 2, "whole"), ingredient("lemon", 1)], recipe)])
+        #expect(list.map(\.title) == ["lemon (3)"])
     }
 
     @Test("a name with two sets of these words is one reminder, however often it is sent")

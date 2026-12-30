@@ -198,6 +198,9 @@ public struct ShoppingSurfaceMutationPlan: Equatable {
         self.blockedReason = blockedReason
         self.confirmationPrompt = confirmationPrompt
     }
+
+    /// What the queue keeps to send later.
+    var savedForLater: NativeQueuedMutation? { offlineFallbackMutation ?? queuedMutation }
 }
 
 public enum ShoppingSurfaceMutationOutcome: Equatable, Sendable {
@@ -292,16 +295,44 @@ public final class ShoppingMutationCoordinator {
     public typealias FetchShoppingList = @MainActor () async throws -> ShoppingListState
     public typealias RecordShoppingList = @MainActor (ShoppingListState) -> Void
     public typealias RecordFeedback = @MainActor (ShoppingMutationFeedback?) -> Void
+    public typealias RequestSync = @MainActor () -> Void
+    public typealias Sleep = @MainActor (Duration) async -> Void
+
+    /// How long an add waits for the server before it is saved to the queue instead. Siri runs this add while the
+    /// list is on screen, so it answers as soon as Siri's other shopping actions do.
+    public static let addTimeout = NativeIntentWriteSync.defaultTimeout
+
+    /// Thrown in place of a request's own result when an add in the journal has run out of time.
+    private struct OutOfTime: Error {}
+
+    /// Resumes a continuation once and ignores later results.
+    @MainActor
+    private final class Answer<Value: Sendable> {
+        private var continuation: CheckedContinuation<Value, Error>?
+        /// The answer to give if time runs out after the send ended, while the list is still being read.
+        var whenLate: Result<Value, Error>?
+
+        init(_ continuation: CheckedContinuation<Value, Error>) {
+            self.continuation = continuation
+        }
+
+        func give(_ result: Result<Value, Error>) {
+            continuation?.resume(with: result)
+            continuation = nil
+        }
+    }
 
     private struct Entry {
         var plan: ShoppingSurfaceMutationPlan
         let generation: UInt64
         let scopeEpoch: UInt64
-        let continuation: CheckedContinuation<ShoppingSurfaceMutationOutcome, Error>
+        let answer: Answer<ShoppingSurfaceMutationOutcome>
+        var isOutOfTime = false
     }
 
     private struct PendingRecovery {
         let plan: ShoppingSurfaceMutationPlan
+        let generation: UInt64
         var requiresReplay: Bool
         var feedback: ShoppingMutationFeedback
     }
@@ -328,6 +359,8 @@ public final class ShoppingMutationCoordinator {
     private let fetchShoppingList: FetchShoppingList
     private let recordShoppingList: RecordShoppingList
     private let recordFeedback: RecordFeedback
+    private let requestSync: RequestSync?
+    private let sleep: Sleep?
     private var entries: [Entry] = []
     private var isDraining = false
     private var baselineShoppingList: ShoppingListState?
@@ -336,22 +369,30 @@ public final class ShoppingMutationCoordinator {
     private var drainTask: Task<Void, Never>?
     private var pendingPersistenceBatch: [NativeQueuedMutation] = []
     private var pendingPersistenceIdentity: ShoppingSurfaceMutationIdentity?
+    private var isSaving = false
+    private var saveWaiters: [CheckedContinuation<Void, Never>] = []
     private var pendingRecoveries: [PendingRecovery] = []
     private var retainedFeedback: ShoppingMutationFeedback?
     private var recoveryWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Ends the wait for the drain's current request.
+    private var stopWaiting: (@MainActor () -> Void)?
 
     public init(
         persistAlreadyAppliedBatch: @escaping PersistAlreadyAppliedBatch,
         executeRemote: @escaping ExecuteRemote,
         fetchShoppingList: @escaping FetchShoppingList,
         recordShoppingList: @escaping RecordShoppingList,
-        recordFeedback: @escaping RecordFeedback = { _ in }
+        recordFeedback: @escaping RecordFeedback = { _ in },
+        requestSync: RequestSync? = nil,
+        sleep: Sleep? = nil
     ) {
         self.persistAlreadyAppliedBatch = persistAlreadyAppliedBatch
         self.executeRemote = executeRemote
         self.fetchShoppingList = fetchShoppingList
         self.recordShoppingList = recordShoppingList
         self.recordFeedback = recordFeedback
+        self.requestSync = requestSync
+        self.sleep = sleep
     }
 
     public convenience init(
@@ -359,7 +400,9 @@ public final class ShoppingMutationCoordinator {
         executeRemote: @escaping ExecuteRemote,
         fetchShoppingList: @escaping FetchShoppingList,
         recordShoppingList: @escaping RecordShoppingList,
-        recordFeedback: @escaping RecordFeedback = { _ in }
+        recordFeedback: @escaping RecordFeedback = { _ in },
+        requestSync: RequestSync? = nil,
+        sleep: Sleep? = nil
     ) {
         self.init(
             persistAlreadyAppliedBatch: { batch in
@@ -370,7 +413,9 @@ public final class ShoppingMutationCoordinator {
             executeRemote: executeRemote,
             fetchShoppingList: fetchShoppingList,
             recordShoppingList: recordShoppingList,
-            recordFeedback: recordFeedback
+            recordFeedback: recordFeedback,
+            requestSync: requestSync,
+            sleep: sleep
         )
     }
 
@@ -383,12 +428,16 @@ public final class ShoppingMutationCoordinator {
                 baselineShoppingList = plan.originalShoppingList
             }
             nextGeneration &+= 1
-            entries.append(Entry(
+            let entry = Entry(
                 plan: plan,
                 generation: nextGeneration,
                 scopeEpoch: scopeEpoch,
-                continuation: continuation
-            ))
+                answer: Answer(continuation)
+            )
+            entries.append(entry)
+            if case .addItem = plan.action {
+                startTimer(for: entry)
+            }
             reprojectVisibleState()
             guard !isDraining else { return }
             isDraining = true
@@ -403,22 +452,95 @@ public final class ShoppingMutationCoordinator {
         scopeEpoch &+= 1
         drainTask?.cancel()
         drainTask = nil
+        stopWaiting?()
         let cancelledEntries = entries
         entries.removeAll()
         baselineShoppingList = nil
         pendingPersistenceBatch = []
         pendingPersistenceIdentity = nil
+        endSaving()
         pendingRecoveries = []
         signalRecoveryChange()
         retainedFeedback = nil
         isDraining = false
         recordFeedback(nil)
-        cancelledEntries.forEach { $0.continuation.resume(throwing: CancellationError()) }
+        cancelledEntries.forEach { $0.answer.give(.failure(CancellationError())) }
+    }
+
+    private func startTimer(for entry: Entry) {
+        Task { @MainActor [weak self, sleep] in
+            if let sleep {
+                await sleep(Self.addTimeout)
+            } else {
+                try? await Task.sleep(for: Self.addTimeout)
+            }
+            self?.runOutOfTime(entry)
+        }
+    }
+
+    private func runOutOfTime(_ entry: Entry) {
+        guard let index = entries.firstIndex(where: { $0.generation == entry.generation }) else {
+            if let whenLate = entry.answer.whenLate {
+                entry.answer.give(whenLate)
+            }
+            return
+        }
+        entries[index].isOutOfTime = true
+        stopWaiting?()
+        signalRecoveryChange()
+    }
+
+    /// Runs one of the drain's requests, and stops waiting for it when an add in the journal runs out of time.
+    private func beforeTimeRunsOut<Value: Sendable>(
+        _ request: @escaping @MainActor () async throws -> Value
+    ) async throws -> Value {
+        if entries.contains(where: \.isOutOfTime) { throw OutOfTime() }
+        return try await withCheckedThrowingContinuation { continuation in
+            let answer = Answer(continuation)
+            let task = Task { @MainActor in
+                do {
+                    answer.give(.success(try await request()))
+                } catch {
+                    answer.give(.failure(error))
+                }
+            }
+            stopWaiting = {
+                task.cancel()
+                answer.give(.failure(OutOfTime()))
+            }
+        }
+    }
+
+    private func fetchBeforeTimeRunsOut() async throws -> ShoppingListState {
+        try await beforeTimeRunsOut { [fetchShoppingList] in try await fetchShoppingList() }
+    }
+
+    /// Takes the journal's first entry out, with the answer it gets if its time runs out, or already has, before the
+    /// list is read.
+    private func removeFirstEntry(whenLate: Result<ShoppingSurfaceMutationOutcome, Error>) {
+        let entry = entries.removeFirst()
+        entry.answer.whenLate = whenLate
+        if entry.isOutOfTime { entry.answer.give(whenLate) }
+    }
+
+    /// Moves the journal to the queue that survives the app closing, under the same ids, so the server applies each
+    /// change once even if it also received the request given up on. Changes to an item whose own add has no copy to
+    /// save stay, because only that add's confirmation gives them the item's real id.
+    private func saveForLater() async {
+        for index in entries.indices {
+            entries[index].isOutOfTime = false
+        }
+        let unsavable = pendingRecoveries.filter { $0.plan.savedForLater == nil }
+        await persist(entries.filter { $0.plan.savedForLater != nil && !depends($0.plan, on: unsavable) })
     }
 
     private func drain(scopeEpoch drainEpoch: UInt64) async {
         while drainEpoch == scopeEpoch, !entries.isEmpty, !Task.isCancelled {
-            if dependsOnPendingRecovery(entries[0].plan) {
+            if entries.contains(where: \.isOutOfTime) {
+                await saveForLater()
+                continue
+            }
+            if depends(entries[0].plan, on: pendingRecoveries) {
                 await withCheckedContinuation { recoveryWaiters.append($0) }
                 continue
             }
@@ -445,58 +567,95 @@ public final class ShoppingMutationCoordinator {
             commitPlanToBaseline(plan)
             reprojectVisibleState()
             clearRetainedFailureResolved(by: plan)
-            entry.continuation.resume(returning: .synced)
+            entry.answer.give(.success(.synced))
             return
         }
 
         var remoteError: Error?
         do {
-            try await executeRemote(remoteRequest)
+            try await beforeTimeRunsOut { [executeRemote] in try await executeRemote(remoteRequest) }
         } catch {
             remoteError = error
         }
 
-        guard isCurrent(entry) else { return }
+        guard isCurrent(entry), !(remoteError is OutOfTime) else { return }
         if let error = remoteError as? APITransportError, error.isOffline {
             await persistOfflineRemainder(error: error)
             return
         }
         if let error = remoteError as? APITransportError, Self.isIndeterminate(error) {
-            await recoverIndeterminate(entry, error: error)
+            await recoverIndeterminate(entry)
             return
         }
         if let remoteError {
             await rejectDefinite(entry, error: remoteError)
             return
         }
-        entries.removeFirst()
-        do {
-            let reconciled = try await fetchShoppingList()
+        removeFirstEntry(whenLate: .success(.synced))
+        let reconciled = try? await fetchBeforeTimeRunsOut()
+        guard entry.scopeEpoch == scopeEpoch else {
+            entry.answer.give(.success(.synced))
+            return
+        }
+        if let reconciled {
             baselineShoppingList = reconciled
             settleReflectedRecoveries(in: reconciled)
             reprojectVisibleState()
             clearRetainedFailureResolved(by: plan)
-            entry.continuation.resume(returning: .synced)
-        } catch {
-            enqueueRecovery(plan, requiresReplay: false, feedback: ShoppingMutationFeedback(
+            entry.answer.give(.success(.synced))
+        } else {
+            enqueueRecovery(entry, requiresReplay: false, feedback: ShoppingMutationFeedback(
                 identity: plan.identity,
                 state: .recovering,
                 message: "Saved. Refresh the shopping list to confirm the latest server state.",
                 retryIntent: .reconcileOnly(plan.identity)
             ))
             reprojectVisibleState()
-            entry.continuation.resume(returning: .recovering)
+            entry.answer.give(.success(.recovering))
         }
     }
 
     public func retryPendingPersistence() async throws -> ShoppingSurfaceMutationOutcome {
         guard !pendingPersistenceBatch.isEmpty else { return .synced }
-        let batch = pendingPersistenceBatch
-        try await persistAlreadyAppliedBatch(batch)
-        pendingPersistenceBatch = []
-        clearRetainedFeedback(matching: pendingPersistenceIdentity)
-        pendingPersistenceIdentity = nil
+        try await save([])
         return .queuedForSync
+    }
+
+    /// Saves `batch` after the changes that couldn't be saved before it. One save runs at a time, so changes are kept in
+    /// the order they were made.
+    private func save(_ batch: [NativeQueuedMutation]) async throws {
+        let epoch = scopeEpoch
+        while isSaving, epoch == scopeEpoch {
+            await withCheckedContinuation { saveWaiters.append($0) }
+        }
+        guard epoch == scopeEpoch else { throw CancellationError() }
+        let unsaved = pendingPersistenceBatch + batch
+        guard !unsaved.isEmpty else { return }
+        isSaving = true
+        defer {
+            if epoch == scopeEpoch { endSaving() }
+        }
+        do {
+            try await persistAlreadyAppliedBatch(unsaved)
+            guard epoch == scopeEpoch else { throw CancellationError() }
+            if !pendingPersistenceBatch.isEmpty {
+                pendingPersistenceBatch = []
+                clearRetainedFeedback(matching: pendingPersistenceIdentity)
+                pendingPersistenceIdentity = nil
+            }
+            // Asked for once a save, so a sync that finds no connection starts no other.
+            requestSync?()
+        } catch {
+            if epoch == scopeEpoch { pendingPersistenceBatch = unsaved }
+            throw error
+        }
+    }
+
+    private func endSaving() {
+        isSaving = false
+        let waiters = saveWaiters
+        saveWaiters = []
+        waiters.forEach { $0.resume() }
     }
 
     public func retryCurrentRecovery() async throws -> ShoppingSurfaceMutationOutcome {
@@ -505,10 +664,11 @@ public final class ShoppingMutationCoordinator {
         }
         guard let pendingRecovery = pendingRecoveries.first else { return .synced }
         let plan = pendingRecovery.plan
-        if let preflight = try? await fetchShoppingList() {
+        // While Retry waits, a timed-out add can save this change for the next sync, or its cook can sign out.
+        if let preflight = try? await fetchShoppingList(), isPending(pendingRecovery) {
             baselineShoppingList = preflight
             settleReflectedRecoveries(in: preflight)
-            if !pendingRecoveries.contains(where: { $0.plan.identity == plan.identity }) {
+            if !isPending(pendingRecovery) {
                 reprojectVisibleState()
                 return .synced
             }
@@ -516,10 +676,12 @@ public final class ShoppingMutationCoordinator {
                 return settleRecovery(plan, with: preflight) ? .synced : .recovering
             }
         }
+        guard isPending(pendingRecovery) else { return .synced }
         if pendingRecovery.requiresReplay, let request = plan.remoteRequestBuilder {
             try await executeRemote(request)
-            pendingRecoveries[0].requiresReplay = false
-            pendingRecoveries[0].feedback = ShoppingMutationFeedback(
+            guard let index = pendingRecoveries.firstIndex(where: { $0.generation == pendingRecovery.generation }) else { return .synced }
+            pendingRecoveries[index].requiresReplay = false
+            pendingRecoveries[index].feedback = ShoppingMutationFeedback(
                 identity: plan.identity,
                 state: .recovering,
                 message: "Confirming this shopping change…",
@@ -527,6 +689,7 @@ public final class ShoppingMutationCoordinator {
             )
         }
         let reconciled = try await fetchShoppingList()
+        guard isPending(pendingRecovery) else { return .synced }
         guard mutationIsReflected(plan, in: reconciled) else {
             baselineShoppingList = reconciled
             reprojectVisibleState()
@@ -537,50 +700,70 @@ public final class ShoppingMutationCoordinator {
     }
 
     private func persistQueuedPrefix() async {
-        let queuedEntries = entries.prefix { $0.plan.queuedMutation != nil }
-        let batch = queuedEntries.compactMap(\.plan.queuedMutation)
-        await persist(batch: batch, entryCount: queuedEntries.count)
+        await persist(Array(entries.prefix { $0.plan.queuedMutation != nil }))
     }
 
     private func persistOfflineRemainder(error: Error) async {
-        let batch = entries.compactMap { $0.plan.offlineFallbackMutation ?? $0.plan.queuedMutation }
-        guard batch.count == entries.count else {
+        guard entries.allSatisfy({ $0.plan.savedForLater != nil }) else {
             await rejectDefinite(entries[0], error: error)
             return
         }
-        await persist(batch: batch, entryCount: entries.count)
+        await persist(entries)
     }
 
-    private func persist(batch: [NativeQueuedMutation], entryCount: Int) async {
-        let persistedEntries = Array(entries.prefix(entryCount))
-        do {
-            try await persistAlreadyAppliedBatch(batch)
-            entries.removeFirst(entryCount)
-            baselineShoppingList = projectedState(from: baselineShoppingList, applying: persistedEntries.map(\.plan))
-            reprojectVisibleState()
-            persistedEntries.forEach { $0.continuation.resume(returning: .queuedForSync) }
-        } catch {
-            pendingPersistenceBatch = batch
-            pendingPersistenceIdentity = persistedEntries.first?.plan.identity
-            entries.removeFirst(entryCount)
-            baselineShoppingList = projectedState(from: baselineShoppingList, applying: persistedEntries.map(\.plan))
-            reprojectVisibleState()
-            retain(ShoppingMutationFeedback(
-                identity: persistedEntries.first?.plan.identity,
-                state: .failed,
-                message: "Couldn't save queued shopping changes. Try again.",
-                retryIntent: .persistAlreadyAppliedBatch(batch.map(\.clientMutationID))
-            ))
-            persistedEntries.forEach { $0.continuation.resume(throwing: error) }
+    /// Saves `ready` for the next sync, after the earlier changes that still need sending: the ones whose answer was
+    /// lost, and the adds whose items `ready` changes, because sending the add again gives its item the real id and no
+    /// read could confirm it after that change. The server takes a change it already has as the same one.
+    private func persist(_ ready: [Entry]) async {
+        let epoch = scopeEpoch
+        let earlier = pendingRecoveries.filter { recovery in
+            guard recovery.plan.savedForLater != nil else { return false }
+            return recovery.requiresReplay || ready.contains { changesItem($0.plan, addedBy: recovery) }
         }
+        // The server has made these, and they add nothing. The sync after this save reads the list they were waiting for,
+        // and until then they mustn't be shown on top of `ready`, where a clear would hide what was added after it.
+        let made = pendingRecoveries.filter { !ready.isEmpty && !$0.requiresReplay && affectedProductKeys(for: $0.plan).isEmpty }
+        var failure: Error?
+        do {
+            try await save((earlier.map(\.plan) + ready.map(\.plan)).compactMap(\.savedForLater))
+        } catch {
+            failure = error
+        }
+        guard epoch == scopeEpoch else { return }
+        let saved = Set((earlier + made).map(\.generation) + ready.map(\.generation))
+        baselineShoppingList = projectedState(
+            from: projectedState(from: baselineShoppingList, recovering: pendingRecoveries.filter { saved.contains($0.generation) }),
+            applying: ready.map(\.plan)
+        )
+        pendingRecoveries.removeAll { saved.contains($0.generation) }
+        entries.removeAll { saved.contains($0.generation) }
+        reprojectVisibleState()
+        publishCurrentFeedback()
+        guard let failure else {
+            ready.forEach { $0.answer.give(.success(.queuedForSync)) }
+            return
+        }
+        if retainedFeedback?.identity == pendingPersistenceIdentity {
+            retainedFeedback = nil
+        }
+        pendingPersistenceIdentity = pendingPersistenceIdentity ?? ready.first?.plan.identity
+        retain(ShoppingMutationFeedback(
+            identity: pendingPersistenceIdentity,
+            state: .failed,
+            message: "Couldn't save queued shopping changes. Try again.",
+            retryIntent: .persistAlreadyAppliedBatch(pendingPersistenceBatch.map(\.clientMutationID))
+        ))
+        ready.forEach { $0.answer.give(.failure(failure)) }
     }
 
     private func rejectDefinite(_ entry: Entry, error: Error) async {
-        entries.removeFirst()
-        let hadLaterEntries = !entries.isEmpty
-        if hadLaterEntries, let reconciled = try? await fetchShoppingList() {
-            baselineShoppingList = reconciled
+        removeFirstEntry(whenLate: .failure(error))
+        let reconciled = entries.isEmpty ? nil : try? await fetchBeforeTimeRunsOut()
+        guard entry.scopeEpoch == scopeEpoch else {
+            entry.answer.give(.failure(error))
+            return
         }
+        baselineShoppingList = reconciled ?? baselineShoppingList
         let rejectedLocalItemIDs = availabilityCreatedItemIDs(for: entry.plan)
         let dependentEntries = entries.filter { dependsOnRejectedItem($0.plan, rejectedLocalItemIDs: rejectedLocalItemIDs) }
         entries.removeAll { candidate in
@@ -593,41 +776,57 @@ public final class ShoppingMutationCoordinator {
             message: "Couldn't update this shopping item. Try again.",
             retryIntent: .resubmitWithNewID(entry.plan.identity)
         ))
-        entry.continuation.resume(throwing: error)
+        entry.answer.give(.failure(error))
         dependentEntries.forEach {
-            $0.continuation.resume(throwing: ShoppingMutationCoordinatorError.dependencyRejected($0.plan.identity))
+            $0.answer.give(.failure(ShoppingMutationCoordinatorError.dependencyRejected($0.plan.identity)))
         }
     }
 
-    private func recoverIndeterminate(_ entry: Entry, error: Error) async {
+    private func recoverIndeterminate(_ entry: Entry) async {
+        // The entry stays in the journal while the list is read: nobody knows yet whether the server has the change, so
+        // if time runs out it is saved like one that was never sent.
+        var reconciled: ShoppingListState?
+        do {
+            reconciled = try await fetchBeforeTimeRunsOut()
+        } catch is OutOfTime {
+            return
+        } catch {}
+        guard isCurrent(entry) else { return }
+        let isOnTheServer = reconciled.map { mutationIsReflected(entry.plan, in: $0) } ?? false
+        if !isOnTheServer, case .addItem = entry.plan.action, entry.plan.savedForLater != nil {
+            // Siri says this add will sync, so it can't wait only in memory: it is saved now, as if time had run out.
+            baselineShoppingList = reconciled ?? baselineShoppingList
+            entries[0].isOutOfTime = true
+            return
+        }
         entries.removeFirst()
-        if let reconciled = try? await fetchShoppingList() {
+        if let reconciled {
             baselineShoppingList = reconciled
-            if mutationIsReflected(entry.plan, in: reconciled) {
+            if isOnTheServer {
                 guard rebindDependentEntries(createdBy: entry.plan, in: reconciled) else {
-                    enqueueRecovery(entry.plan, requiresReplay: false, feedback: ShoppingMutationFeedback(
+                    enqueueRecovery(entry, requiresReplay: false, feedback: ShoppingMutationFeedback(
                         identity: entry.plan.identity,
                         state: .recovering,
                         message: "Confirming this shopping change…",
                         retryIntent: .reconcileOnly(entry.plan.identity)
                     ))
                     reprojectVisibleState()
-                    entry.continuation.resume(returning: .recovering)
+                    entry.answer.give(.success(.recovering))
                     return
                 }
                 reprojectVisibleState()
-                entry.continuation.resume(returning: .synced)
+                entry.answer.give(.success(.synced))
                 return
             }
         }
-        enqueueRecovery(entry.plan, requiresReplay: true, feedback: ShoppingMutationFeedback(
+        enqueueRecovery(entry, requiresReplay: true, feedback: ShoppingMutationFeedback(
             identity: entry.plan.identity,
             state: .recovering,
             message: "Confirming this shopping change…",
             retryIntent: .reconcileThenReplaySameID(entry.plan.identity)
         ))
         reprojectVisibleState()
-        entry.continuation.resume(returning: .recovering)
+        entry.answer.give(.success(.recovering))
     }
 
     private func settleRecovery(_ plan: ShoppingSurfaceMutationPlan, with reconciled: ShoppingListState) -> Bool {
@@ -686,12 +885,17 @@ public final class ShoppingMutationCoordinator {
     }
 
     private func enqueueRecovery(
-        _ plan: ShoppingSurfaceMutationPlan,
+        _ entry: Entry,
         requiresReplay: Bool,
         feedback: ShoppingMutationFeedback
     ) {
-        guard !pendingRecoveries.contains(where: { $0.plan.identity == plan.identity }) else { return }
-        pendingRecoveries.append(PendingRecovery(plan: plan, requiresReplay: requiresReplay, feedback: feedback))
+        guard !pendingRecoveries.contains(where: { $0.plan.identity == entry.plan.identity }) else { return }
+        pendingRecoveries.append(PendingRecovery(
+            plan: entry.plan,
+            generation: entry.generation,
+            requiresReplay: requiresReplay,
+            feedback: feedback
+        ))
         publishCurrentFeedback()
     }
 
@@ -770,10 +974,16 @@ public final class ShoppingMutationCoordinator {
         }
     }
 
-    private func dependsOnPendingRecovery(_ plan: ShoppingSurfaceMutationPlan) -> Bool {
-        pendingRecoveries.contains { recovery in
+    private func depends(_ plan: ShoppingSurfaceMutationPlan, on recoveries: [PendingRecovery]) -> Bool {
+        recoveries.contains { recovery in
             dependsOnRejectedItem(plan, rejectedLocalItemIDs: additiveTargetItemIDs(for: recovery.plan))
         }
+    }
+
+    private func changesItem(_ plan: ShoppingSurfaceMutationPlan, addedBy recovery: PendingRecovery) -> Bool {
+        let added = affectedProductKeys(for: recovery.plan)
+        if case .clearAll = plan.action { return !added.isEmpty }
+        return depends(plan, on: [recovery]) || !added.isDisjoint(with: affectedProductKeys(for: plan))
     }
 
     private func rebindDependentEntries(createdBy creator: ShoppingSurfaceMutationPlan, in reconciled: ShoppingListState) -> Bool {
@@ -1025,18 +1235,23 @@ public final class ShoppingMutationCoordinator {
     }
 
     private func reprojectVisibleState() {
-        var visible = baselineShoppingList
-        let fetchedBaseline = baselineShoppingList
-        for (index, recovery) in pendingRecoveries.enumerated() {
+        let recovering = projectedState(from: baselineShoppingList, recovering: pendingRecoveries)
+        guard let visible = projectedState(from: recovering, applying: entries.map(\.plan)) else { return }
+        recordShoppingList(visible)
+    }
+
+    private func projectedState(from baseline: ShoppingListState?, recovering recoveries: [PendingRecovery]) -> ShoppingListState? {
+        var visible = baseline
+        for (index, recovery) in recoveries.enumerated() {
             let keys = affectedProductKeys(for: recovery.plan)
             if !keys.isEmpty, let expected = recovery.plan.updatedShoppingList {
-                let laterKeys = pendingRecoveries.dropFirst(index + 1).reduce(into: Set<ProductKey>()) { result, later in
+                let laterKeys = recoveries.dropFirst(index + 1).reduce(into: Set<ProductKey>()) { result, later in
                     result.formUnion(affectedProductKeys(for: later.plan))
                 }
                 var projectionKeys = keys.subtracting(laterKeys)
-                if let fetchedBaseline {
+                if let baseline {
                     projectionKeys = projectionKeys.filter { key in
-                        !productEvidenceMatches(expected, in: fetchedBaseline, keys: [key])
+                        !productEvidenceMatches(expected, in: baseline, keys: [key])
                     }
                 }
                 if let current = visible,
@@ -1047,15 +1262,17 @@ public final class ShoppingMutationCoordinator {
             }
             visible = optimisticShoppingList(for: recovery.plan, baseline: visible) ?? visible
         }
-        visible = projectedState(from: visible, applying: entries.map(\.plan))
-        guard let visible else { return }
-        recordShoppingList(visible)
+        return visible
     }
 
     private func signalRecoveryChange() {
         let waiters = recoveryWaiters
         recoveryWaiters.removeAll()
         waiters.forEach { $0.resume() }
+    }
+
+    private func isPending(_ recovery: PendingRecovery) -> Bool {
+        pendingRecoveries.contains { $0.generation == recovery.generation }
     }
 
     private func isCurrent(_ entry: Entry) -> Bool {

@@ -27,6 +27,11 @@ public struct RecipeListAddNotice: Equatable, Sendable {
     public let message: String
     public let isFailure: Bool
 
+    public init(message: String, isFailure: Bool) {
+        self.message = message
+        self.isFailure = isFailure
+    }
+
     /// The ingredients reached the list, or are saved to reach it when the app is back online.
     public static func added(recipeTitle: String, outcome: ShoppingSurfaceMutationOutcome) -> RecipeListAddNotice {
         switch outcome {

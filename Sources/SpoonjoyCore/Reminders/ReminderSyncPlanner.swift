@@ -304,13 +304,20 @@ public enum ReminderSyncPlanner {
                 larger[quantity.unit] = max(larger[quantity.unit] ?? 0, value)
             }
         }
-        let aggregate = order.map { ReminderQuantity(value: larger[$0], unit: $0) } + (listTotal + recipeTotal).filter(\.isJudged)
+        let aggregate = order.map { total(larger[$0], unit: $0, of: listTotal + recipeTotal) } + (listTotal + recipeTotal).filter(\.isJudged)
         let inName = ReminderIngredientText.splitJudgedName(name)?.amount
-        let total = combine(typed.flatMap(\.quantities) + aggregate + ownWords)
+        let text = combine(typed.flatMap(\.quantities) + aggregate + ownWords)
             .filter { $0 != inName }
             .map(\.displayText)
             .joined(separator: " + ")
-        return total.isEmpty ? name : "\(name) (\(total))"
+        return text.isEmpty ? name : "\(name) (\(text))"
+    }
+
+    /// A total under the shortest spelling its amounts give, so "each" beats the "eaches" an older send wrote, and the
+    /// order things are sent in doesn't matter.
+    private static func total(_ value: Double?, unit: String?, of quantities: [ReminderQuantity]) -> ReminderQuantity {
+        let spellings = quantities.filter { $0.unit == unit }.compactMap(\.spelling)
+        return ReminderQuantity(value: value, unit: spellings.min { $0.count < $1.count })
     }
 
     /// Adds quantities that share a unit. Different units stay separate because Spoonjoy does not convert between them.
@@ -329,6 +336,6 @@ public enum ReminderSyncPlanner {
                 judged.append(quantity)
             }
         }
-        return order.map { ReminderQuantity(value: totals[$0], unit: $0) } + judged
+        return order.map { total(totals[$0], unit: $0, of: quantities) } + judged
     }
 }

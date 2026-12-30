@@ -611,6 +611,7 @@ routes=(
   "cook-mode|cook-mode|$routes_dir/cook-mode|$unit_slug-cook-mode"
   "cookbooks|cookbooks|$routes_dir/cookbooks|$unit_slug-cookbooks"
   "cookbook-detail|cookbook-detail|$routes_dir/cookbook-detail|$unit_slug-cookbook-detail"
+  "plan|plan|$routes_dir/plan|$unit_slug-plan"
   "shopping-list|shopping-list|$routes_dir/shopping-list|$unit_slug-shopping-list"
   "shopping-list-empty|shopping-list-empty|$routes_dir/shopping-list-empty|$unit_slug-shopping-list-empty"
   "shopping-list-all-complete|shopping-list-all-complete|$routes_dir/shopping-list-all-complete|$unit_slug-shopping-list-all-complete"

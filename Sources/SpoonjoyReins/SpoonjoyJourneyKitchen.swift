@@ -58,8 +58,10 @@ public struct SpoonjoyJourneyKitchen {
         public let chef: Chef
         public let steps: [Step]
         public let cover: Cover?
+        /// The cooks logged on it, as its page lists them.
+        public let cooks: [Cook]
 
-        public init(_ id: String, _ title: String, description: String = "", servings: String? = "4", chef: Chef = .me, cover: Cover? = nil, steps: [Step]) {
+        public init(_ id: String, _ title: String, description: String = "", servings: String? = "4", chef: Chef = .me, cover: Cover? = nil, steps: [Step], cooks: [Cook] = []) {
             self.id = id
             self.title = title
             self.description = description.isEmpty ? "\(title) for the journey." : description
@@ -67,6 +69,22 @@ public struct SpoonjoyJourneyKitchen {
             self.chef = chef
             self.cover = cover
             self.steps = steps
+            self.cooks = cooks
+        }
+    }
+
+    /// A cook someone logged on a recipe.
+    public struct Cook: Equatable, Sendable {
+        public let id: String
+        public let chef: Chef
+        public let cookedAt: String
+        public let nextTime: String?
+
+        public init(_ id: String, by chef: Chef = .me, on cookedAt: String, nextTime: String? = nil) {
+            self.id = id
+            self.chef = chef
+            self.cookedAt = cookedAt
+            self.nextTime = nextTime
         }
     }
 
@@ -244,7 +262,21 @@ public struct SpoonjoyJourneyKitchen {
         json["cookbooks"] = cookbooks.filter { $0.recipeIDs.contains(recipe.id) }.map {
             ["id": $0.id, "title": $0.title, "href": "/cookbooks/\($0.id)", "canonicalUrl": "https://spoonjoy.app/cookbooks/\($0.id)"]
         }
-        json["recentSpoons"] = [Any]()
+        json["recentSpoons"] = recipe.cooks.map { cook -> [String: Any] in
+            [
+                "id": cook.id,
+                "chefId": cook.chef.id,
+                "recipeId": recipe.id,
+                "cookedAt": cook.cookedAt,
+                "photoUrl": NSNull(),
+                "note": NSNull(),
+                "nextTime": cook.nextTime as Any? ?? NSNull(),
+                "deletedAt": NSNull(),
+                "createdAt": cook.cookedAt,
+                "updatedAt": cook.cookedAt,
+                "chef": Self.chefJSON(cook.chef),
+            ]
+        }
         return json
     }
 

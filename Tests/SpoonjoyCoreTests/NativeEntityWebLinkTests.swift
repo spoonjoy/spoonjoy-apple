@@ -25,7 +25,7 @@ struct NativeEntityWebLinkTests {
         let pages: [(AppRoute, String)] = [
             (.kitchen, "/"),
             (.unknownLink, "/"),
-            (.recipes, "/recipes"),
+            (.recipes, "/my-recipes"),
             (.everyoneRecipes, "/recipes"),
             (.savedRecipes, "/saved-recipes"),
             (.recipeDetail(id: "r1", presentation: .detail), "/recipes/r1"),
@@ -38,6 +38,7 @@ struct NativeEntityWebLinkTests {
             (.chefs, "/chefs"),
             (.profile(identifier: "ari"), "/users/ari"),
             (.profileGraph(identifier: "ari", direction: .fellowChefs, page: 2), "/users/ari"),
+            (.plan(week: nil), "/plan"),
             (.shoppingList, "/shopping-list"),
             (.search(query: "pasta", scope: .recipes), "/search"),
             (.settings, "/account/settings")

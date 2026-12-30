@@ -17,6 +17,7 @@ struct KitchenView: View {
     let createRecipe: () -> Void
     let importRecipe: () -> Void
     let seeAllRecipes: () -> Void
+    let seeAllCookbooks: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -79,10 +80,8 @@ struct KitchenView: View {
                 HStack(alignment: .top, spacing: 28) {
                     recipeIndex
                         .frame(maxWidth: 640, alignment: .topLeading)
-                    if !cookbooks.isEmpty {
-                        CookbookShelf(cookbooks: cookbooks, recipes: recipes, openCookbook: openCookbook)
-                            .frame(maxWidth: 408, alignment: .topLeading)
-                    }
+                    cookbookShelf
+                        .frame(maxWidth: 408, alignment: .topLeading)
                 }
             }
         } else {
@@ -92,7 +91,7 @@ struct KitchenView: View {
 
     /// Where the page puts each recipe: the hero, Cooking now and the index (`KitchenPageLayout`, in SpoonjoyCore).
     private var layout: KitchenPageLayout {
-        KitchenPageLayout(recipes: recipes, cookProgress: cookProgress, cookingNow: cookingNow?.entries ?? [])
+        KitchenPageLayout(recipes: recipes, cookProgress: cookProgress, cookingNow: cookingNow?.entries ?? [], timedCooks: cookingNow?.timedCooks ?? [:])
     }
 
     /// The cook to resume, if one is unfinished; its recipe leads the page.
@@ -110,10 +109,13 @@ struct KitchenView: View {
 
             recipeIndex
 
-            if !cookbooks.isEmpty {
-                CookbookShelf(cookbooks: cookbooks, recipes: recipes, openCookbook: openCookbook)
-            }
+            cookbookShelf
         }
+    }
+
+    /// The way to every cookbook, and to making one. Shown without a cookbook too, once there is a recipe to put in it.
+    private var cookbookShelf: some View {
+        CookbookShelf(cookbooks: cookbooks, recipes: recipes, openCookbook: openCookbook, seeAll: seeAllCookbooks)
     }
 
     /// The recipes on the stove, on this device and others, less the one the hero already leads with: the page never

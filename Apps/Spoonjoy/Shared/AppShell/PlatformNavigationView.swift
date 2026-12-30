@@ -25,7 +25,7 @@ struct PlatformNavigationView: View {
     // One cover-zoom namespace per tab stack: a cover tapped in a tab zooms into the recipe that tab pushes.
     @Namespace private var kitchenRecipeZoom
     @Namespace private var recipesRecipeZoom
-    @Namespace private var cookbooksRecipeZoom
+    @Namespace private var planRecipeZoom
     @Namespace private var shoppingRecipeZoom
     @Namespace private var searchRecipeZoom
     @State private var activeSearch: ActiveSearchSurfaceState?
@@ -63,6 +63,7 @@ struct PlatformNavigationView: View {
     @State private var cookLogSheet: CookLogSheetPlace?
     /// What happened after a recipe row's Add to list, shown briefly over the page.
     @State private var listAddNotice: RecipeListAddNotice?
+    @State private var mealPlanner = MealPlanner()
     /// Shopping's Add from recipe is open.
     @State private var isPickingShoppingRecipe = false
     /// The recipe picked there, until the list adds it.
@@ -74,6 +75,11 @@ struct PlatformNavigationView: View {
     @State private var sidebarBeforePage: NavigationSplitViewVisibility?
     @State private var sidebarHiddenAt: Date?
 #endif
+    /// Closes the Search tab's search; nil while none is open.
+    @State private var closeTabSearch: DismissSearchAction?
+    /// The window grew too wide for the tabs in mid-search, and that search is being closed. The tab bar then clears its
+    /// words and goes back to the tab before, so what the tabs report is ignored.
+    @State private var isClosingTabSearch = false
 
     private let contentState: NativeShellContentState
     private let offlineIndicatorState: OfflineIndicatorState
@@ -81,6 +87,9 @@ struct PlatformNavigationView: View {
     private let queueMutation: @Sendable (NativeQueuedMutation) async throws -> Void
     private let queueMutations: @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult
     private let discardQueuedMutation: @Sendable (String) async throws -> Void
+    private let serverHasMealPlanner: Bool
+    private let refreshMealPlan: @MainActor @Sendable (MealPlanDays) async throws -> Void
+    private let removeFromMealPlan: @MainActor @Sendable (String, String) async throws -> Void
     private let retryHeldChanges: @Sendable () async -> Void
     private let resolveRecipeEditConflict: @Sendable (String, NativeRecipeEditChoice) async throws -> Void
     /// Asks the live store to sync. The store owns the sync task, so this view going away cannot cancel it.
@@ -116,6 +125,7 @@ struct PlatformNavigationView: View {
     private let recordSearchSurfacePageHandler: @MainActor @Sendable (SearchSurfacePage, String) async throws -> Void
     private let searchSurfaceRepositoryHandler: @MainActor @Sendable (SearchSurfaceContext) -> any SearchSurfaceRepository
     private let syncTriggerCoordinator: NativeSyncTriggerCoordinator
+    private let isSignedIn: @Sendable (String) async -> Bool
     private let purgeShoppingEntityIndexesHandler: @Sendable (NativeShoppingEntityIndexPurgeRequest) async -> Void
     private let purgeSpoonEntityIndexesHandler: @Sendable (NativeSpoonEntityIndexPurgeRequest) async -> Void
     private let purgeCaptureDraftEntityIndexesHandler: @Sendable (NativeCaptureDraftEntityIndexPurgeRequest) async -> Void
@@ -131,6 +141,9 @@ struct PlatformNavigationView: View {
         queueMutation: @escaping @Sendable (NativeQueuedMutation) async throws -> Void,
         queueMutations: @escaping @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult,
         discardQueuedMutation: @escaping @Sendable (String) async throws -> Void,
+        serverHasMealPlanner: Bool = true,
+        refreshMealPlan: @escaping @MainActor @Sendable (MealPlanDays) async throws -> Void = { _ in },
+        removeFromMealPlan: @escaping @MainActor @Sendable (String, String) async throws -> Void = { _, _ in },
         retryHeldChanges: @escaping @Sendable () async -> Void = {},
         resolveRecipeEditConflict: @escaping @Sendable (String, NativeRecipeEditChoice) async throws -> Void = { _, _ in },
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
@@ -163,6 +176,7 @@ struct PlatformNavigationView: View {
         recordSearchSurfacePage: @escaping @MainActor @Sendable (SearchSurfacePage, String) async throws -> Void,
         searchSurfaceRepository: @escaping @MainActor @Sendable (SearchSurfaceContext) -> any SearchSurfaceRepository,
         syncTriggerCoordinator: NativeSyncTriggerCoordinator,
+        isSignedIn: @escaping @Sendable (String) async -> Bool,
         purgeShoppingEntityIndexes: @escaping @Sendable (NativeShoppingEntityIndexPurgeRequest) async -> Void,
         purgeSpoonEntityIndexes: @escaping @Sendable (NativeSpoonEntityIndexPurgeRequest) async -> Void,
         purgeCaptureDraftEntityIndexes: @escaping @Sendable (NativeCaptureDraftEntityIndexPurgeRequest) async -> Void,
@@ -171,13 +185,16 @@ struct PlatformNavigationView: View {
     ) {
         _navigation = navigation
         _search = search
-        _compactTabs = State(initialValue: CompactTabNavigation(route: navigation.wrappedValue.route))
+        _compactTabs = State(initialValue: CompactTabNavigation(route: navigation.wrappedValue.route, recipesRoot: Self.savedRecipesPage))
         self.contentState = contentState
         self.offlineIndicatorState = offlineIndicatorState
         self.dismissOfflineIndicator = dismissOfflineIndicator
         self.queueMutation = queueMutation
         self.queueMutations = queueMutations
         self.discardQueuedMutation = discardQueuedMutation
+        self.serverHasMealPlanner = serverHasMealPlanner
+        self.refreshMealPlan = refreshMealPlan
+        self.removeFromMealPlan = removeFromMealPlan
         self.retryHeldChanges = retryHeldChanges
         self.resolveRecipeEditConflict = resolveRecipeEditConflict
         self.requestSync = requestSync
@@ -210,6 +227,7 @@ struct PlatformNavigationView: View {
         self.recordSearchSurfacePageHandler = recordSearchSurfacePage
         self.searchSurfaceRepositoryHandler = searchSurfaceRepository
         self.syncTriggerCoordinator = syncTriggerCoordinator
+        self.isSignedIn = isSignedIn
         self.purgeShoppingEntityIndexesHandler = purgeShoppingEntityIndexes
         self.purgeSpoonEntityIndexesHandler = purgeSpoonEntityIndexes
         self.purgeCaptureDraftEntityIndexesHandler = purgeCaptureDraftEntityIndexes
@@ -229,6 +247,22 @@ struct PlatformNavigationView: View {
             }
         }
         .ouroKeepsState()
+#if os(iOS)
+        .onChange(of: horizontalSizeClass) { _, width in
+            guard width != .compact, !isClosingTabSearch, let closeTabSearch else { return }
+            isClosingTabSearch = true
+            // A search that selecting the tab opened goes back to the tab before when it closes; one opened by hand stays.
+            searchTabSelectedHoldingQuery = true
+            Task { await finishTabSearch(closeTabSearch) }
+        }
+        .onChange(of: isClosingTabSearch) { _, isClosing in
+            // A search that would not close holds the tabs no longer. Shut again by then, the Duo keeps them, and the way
+            // to close that search for the next opening.
+            if !isClosing, horizontalSizeClass != .compact {
+                closeTabSearch = nil
+            }
+        }
+#endif
         .sheet(isPresented: $isAddRecipePresented) {
             AddRecipeSheet(onPasteLink: importPastedLink)
         }
@@ -236,6 +270,12 @@ struct PlatformNavigationView: View {
         .sheet(isPresented: $isPickingShoppingRecipe) {
             ShoppingRecipePicker(recipes: contentState.recipes) { pickedShoppingRecipe = $0 }
         }
+        .mealPlanSheets(
+            mealPlanner, contentState: contentState, route: navigation.route, notice: $listAddNotice,
+            actions: mealPlanActions, addRecipe: createRecipe
+        )
+        .environment(\.serverHasMealPlanner, serverHasMealPlanner)
+        .onChange(of: compactTabs.pickedRecipesPage) { _, page in Self.savedRecipesPage = page }
         .onChange(of: navigation.route) { _, route in
             if route != .shoppingList {
                 (isPickingShoppingRecipe, pickedShoppingRecipe) = (false, nil)
@@ -289,12 +329,31 @@ struct PlatformNavigationView: View {
         .focusedSceneValue(\.spoonjoyAddRecipe, createRecipe)
     }
 
+    /// UIKit crashes if the tab bar goes while the Search tab's search is open, as it did when a Duo was opened in
+    /// mid-search, so the tabs stay until that search is closed.
     private var usesCompactMobileShell: Bool {
 #if os(iOS)
-        horizontalSizeClass == .compact
+        horizontalSizeClass == .compact || closeTabSearch != nil || isClosingTabSearch
 #else
         false
 #endif
+    }
+
+    /// Closes the Search tab's search and waits for its field to have gone, for two seconds at most.
+    @MainActor
+    private func finishTabSearch(_ close: DismissSearchAction) async {
+        // First the tab bar has to hear how its search was opened (SearchTabActivation).
+        try? await Task.sleep(for: .milliseconds(50))
+        var waitsSinceClosed = 0
+        // Short waits, so that a device busy opening gets on with it between them.
+        for wait in 0..<40 where waitsSinceClosed < 7 {
+            if wait.isMultiple(of: 20) { close() }
+            try? await Task.sleep(for: .milliseconds(50))
+            waitsSinceClosed = closeTabSearch == nil ? waitsSinceClosed + 1 : 0
+        }
+        // The tab's page takes its request with it, so the wide page has to ask again.
+        liveSearchRequestMarker = nil
+        isClosingTabSearch = false
     }
 
     private func compactMobileShell(spotlightPayload: SpotlightIndexPayload) -> some View {
@@ -351,12 +410,16 @@ struct PlatformNavigationView: View {
                     liveSearchRequestMarker = nil
                 }
             }
+#if os(iOS)
+            // The tabs keep their narrow layout while they wait for a search to close in a window grown wide.
+            .environment(\.horizontalSizeClass, .compact)
+#endif
     }
 
     private func shellLifecycle<Content: View>(_ content: Content, spotlightPayload: SpotlightIndexPayload) -> some View {
         content
             .task(id: spotlightIndexIdentity) {
-                await Self.indexSpotlightIfAvailable(payload: spotlightPayload)
+                await Self.indexSpotlightIfAvailable(payload: spotlightPayload, isSignedIn: isSignedIn)
             }
 #if canImport(AppIntents)
             .spoonjoyEntityActivity(routeEntityIdentifier)
@@ -568,7 +631,7 @@ struct PlatformNavigationView: View {
                 splitDetailPage(for: splitDetail.root)
                     // Must stay inside this NavigationStack's closure (see swappingRouteNavigationStack).
                     .navigationDestination(for: AppRoute.self) { route in
-                        splitDetailPage(for: route)
+                        PushedPage { splitDetailPage(for: route) }
                     }
             },
             spotlightPayload: spotlightPayload
@@ -675,7 +738,7 @@ struct PlatformNavigationView: View {
                     // SwiftUI cannot associate it with any stack and logs "navigationDestination modifier only works
                     // inside a NavigationStack" at runtime (evidence: CI run 36349596485).
                     .navigationDestination(for: AppRoute.self) { route in
-                        destinationContent(for: route)
+                        PushedPage { destinationContent(for: route) }
                     }
             },
             spotlightPayload: spotlightPayload
@@ -698,8 +761,8 @@ struct PlatformNavigationView: View {
             Tab("Recipes", systemImage: "book", value: CompactTab.recipes) {
                 compactTabStack(for: .recipes).modifier(clearsCookingNowAccessory)
             }
-            Tab("Cookbooks", systemImage: "books.vertical", value: CompactTab.cookbooks) {
-                compactTabStack(for: .cookbooks).modifier(clearsCookingNowAccessory)
+            Tab("Plan", systemImage: "calendar", value: CompactTab.plan) {
+                compactTabStack(for: .plan).modifier(clearsCookingNowAccessory)
             }
             Tab("Shopping", systemImage: "cart", value: CompactTab.shopping) {
                 compactTabStack(for: .shopping).modifier(clearsCookingNowAccessory)
@@ -763,7 +826,7 @@ struct PlatformNavigationView: View {
             compactTabRoot(for: tab)
                 // Must stay inside this NavigationStack's closure (see swappingRouteNavigationStack).
                 .navigationDestination(for: AppRoute.self) { route in
-                    compactPushedPage(for: route, tab: tab, recipeZoom: zoom)
+                    PushedPage { compactPushedPage(for: route, tab: tab, recipeZoom: zoom) }
                 }
         }
         .environment(\.recipeZoomNamespace, zoom)
@@ -811,12 +874,21 @@ struct PlatformNavigationView: View {
             }
 #if os(iOS)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    addRecipeButton
+                // Cookbooks has its own button, for a new cookbook.
+                if compactTabs.recipesRoot != .cookbooks {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        addRecipeButton
+                    }
                 }
             }
 #endif
-        case .cookbooks, .shopping, .search:
+        case .search:
+#if os(iOS)
+            root.modifier(TabSearchReporter(close: $closeTabSearch))
+#else
+            root
+#endif
+        case .plan, .shopping:
             root
         }
     }
@@ -900,7 +972,7 @@ struct PlatformNavigationView: View {
         switch tab {
         case .kitchen: kitchenRecipeZoom
         case .recipes: recipesRecipeZoom
-        case .cookbooks: cookbooksRecipeZoom
+        case .plan: planRecipeZoom
         case .shopping: shoppingRecipeZoom
         case .search: searchRecipeZoom
         }
@@ -923,12 +995,30 @@ struct PlatformNavigationView: View {
             .background(KitchenTableTheme.page.ignoresSafeArea())
     }
 
-    /// Mine, Saved and Everyone share the Recipes tab.
+    /// Which of its pages the Recipes tab opens on: the one the cook picked last, so one who works from Cookbooks
+    /// finds them there again after a relaunch.
+    private static var savedRecipesPage: AppRoute? {
+        get { UserDefaults.standard.string(forKey: "spoonjoy.recipesPage").flatMap(AppRoute.init(stateIdentifier:)) }
+        set { UserDefaults.standard.set(newValue?.stateIdentifier, forKey: "spoonjoy.recipesPage") }
+    }
+
+    private var mealPlanActions: MealPlanActions {
+        MealPlanActions(
+            refresh: refreshMealPlan,
+            queue: { try await queueMutations($0, $1) },
+            remove: removeFromMealPlan,
+            discard: { try await discardQueuedMutation($0) },
+            sync: { await runForegroundSync() }
+        )
+    }
+
+    /// Mine, Saved, Everyone and Cookbooks share the Recipes tab.
     private var compactRecipesPicker: some View {
         Picker("Recipes", selection: compactRecipesSelection) {
             Text("Mine").tag(AppRoute.recipes)
             Text("Saved").tag(AppRoute.savedRecipes)
             Text("Everyone").tag(AppRoute.everyoneRecipes)
+            Text("Cookbooks").tag(AppRoute.cookbooks)
         }
         .pickerStyle(.segmented)
         .accessibilityIdentifier("recipes.picker")
@@ -962,6 +1052,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { compactTabs.recipesRoot },
             set: { route in
+                compactTabs.pickRecipesPage(route)
                 openRoute(route)
             }
         )
@@ -1210,6 +1301,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { compactTabs.selectedTab },
             set: { tab in
+                guard !isClosingTabSearch else { return }
                 selectCompactTab(tab)
             }
         )
@@ -1236,6 +1328,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { compactTabs.path(for: tab) },
             set: { path in
+                guard !isClosingTabSearch else { return }
                 updateShell { $0.setPath(path, for: tab) }
             }
         )
@@ -1264,9 +1357,9 @@ struct PlatformNavigationView: View {
         case .kitchen:
             "Kitchen"
         case .recipes:
-            "Recipes"
-        case .cookbooks:
-            "Cookbooks"
+            compactTabs.recipesRoot == .cookbooks ? "Cookbooks" : "Recipes"
+        case .plan:
+            "Plan"
         case .shopping:
             "Shopping List"
         case .search:
@@ -1321,6 +1414,7 @@ struct PlatformNavigationView: View {
              .recipes,
              .savedRecipes,
              .everyoneRecipes,
+             .plan,
              .chefs,
              .unknownLink:
             false
@@ -1411,6 +1505,7 @@ struct PlatformNavigationView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                sidebarLink(section: .plan, title: "Plan", systemImage: "calendar")
                 sidebarLink(section: .shoppingList, title: "Shopping List", systemImage: "checklist")
                 sidebarLink(section: .search, title: "Kitchen Search", systemImage: "magnifyingglass")
             }
@@ -1547,7 +1642,8 @@ struct PlatformNavigationView: View {
                 openCookbook: openCookbook,
                 createRecipe: createRecipe,
                 importRecipe: { openRoute(.capture) },
-                seeAllRecipes: { openRoute(.recipes) }
+                seeAllRecipes: { openRoute(.recipes) },
+                seeAllCookbooks: { openRoute(.cookbooks) }
             )
         case .recipes:
             RecipesView(
@@ -1664,6 +1760,11 @@ struct PlatformNavigationView: View {
                 },
                 openRoute: openRoute
             )
+        case .plan(let week):
+            MealPlanView(
+                showing: week, contentState: contentState, planner: mealPlanner, actions: mealPlanActions,
+                openRoute: openRoute, openRecipe: openRecipe
+            )
         case .shoppingList:
             ShoppingWithRecipeSources(
                 sources: ShoppingRecipeSources.sources(
@@ -1742,6 +1843,7 @@ struct PlatformNavigationView: View {
         Binding(
             get: { search.text },
             set: { value in
+                guard !isClosingTabSearch else { return }
                 let nextSearch = normalizedSearch(SearchState(query: value, scope: search.scope))
                 search.update(query: value, scope: nextSearch.scope)
                 if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1837,6 +1939,8 @@ struct PlatformNavigationView: View {
             navigation.navigate(to: .everyoneRecipes)
         case .cookbooks:
             navigation.navigate(to: .cookbooks)
+        case .plan:
+            navigation.navigate(to: .plan(week: nil))
         case .shoppingList:
             navigation.navigate(to: .shoppingList)
         case .chefs:
@@ -1874,6 +1978,8 @@ struct PlatformNavigationView: View {
             "Profile"
         case .profileGraph(_, let direction, _):
             direction == .fellowChefs ? "Fellow Chefs" : "Kitchen Visitors"
+        case .plan:
+            "Plan"
         case .shoppingList:
             "Shopping List"
         case .search:
@@ -2531,7 +2637,9 @@ struct PlatformNavigationView: View {
     }
 
     private func performSpoonCookLogAction(_ plan: SpoonCookLogMutationPlan) async throws {
+        let owner = contentState.trustedAccountID
         _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
+        CookModeSessionCenter.shared.changeMade(plan.queuedMutation ?? plan.offlineFallbackMutation, by: owner)
     }
 
     /// Runs a settings plan through `SettingsActionPlan.perform` (SpoonjoyCore), the path Ouro Reins drives too.
@@ -2740,6 +2848,7 @@ struct PlatformNavigationView: View {
 
         let recipeCookbookScope = RecipeCookbookEntityScope(accountID: scope.accountID, environment: scope.environment)
         return SpotlightIndexPayload(
+            accountID: scope.accountID,
             scope: scope,
             documents: documents,
             recipes: contentState.recipes.compactMap { try? RecipeEntityDescriptor(recipe: $0, scope: recipeCookbookScope) },
@@ -2818,6 +2927,7 @@ struct PlatformNavigationView: View {
              .everyoneRecipes,
              .chefs,
              .cookbooks,
+             .plan,
              .recipeEditor,
              .recipeCoverControls,
              .search,
@@ -2928,26 +3038,31 @@ struct PlatformNavigationView: View {
         try await queueMutation(mutation)
     }
 
-    private static func indexSpotlightIfAvailable(payload: SpotlightIndexPayload) async {
+    private static func indexSpotlightIfAvailable(
+        payload: SpotlightIndexPayload,
+        isSignedIn: @escaping @Sendable (String) async -> Bool
+    ) async {
 #if canImport(CoreSpotlight)
         // Switched off by the server (NativeFeature.spotlightIndexing): the index keeps what it already holds.
         guard SpoonjoyKillSwitches.center.current.allows(.spotlightIndexing) else {
             return
         }
-        if #available(iOS 27.0, macOS 27.0, *) {
-            let indexer = SpoonjoySpotlightIndexer()
-            try? await indexer.replaceAll(payload.documents, scope: payload.scope)
-            try? await indexer.replaceAllAppEntities(
-                recipes: payload.recipes.map(SpoonjoyRecipeEntity.init),
-                cookbooks: payload.cookbooks.map(SpoonjoyCookbookEntity.init),
-                shoppingLists: payload.shoppingLists.map(SpoonjoyShoppingListEntity.init),
-                shoppingItems: payload.shoppingItems.map(SpoonjoyShoppingItemEntity.init),
-                spoons: payload.spoons.map(SpoonjoySpoonEntity.init),
-                captureDrafts: payload.captureDrafts.map(SpoonjoyCaptureDraftEntity.init),
-                chefProfiles: payload.chefProfiles.map(SpoonjoyChefProfileEntity.init)
-            )
-            // "Cook <recipe> with Spoonjoy" names the recipes the query suggests; Siri learns new ones only when asked.
-            SpoonjoyAppShortcuts.updateAppShortcutParameters()
+        await SpotlightMaintenanceQueue.shared.enqueueWrite(for: payload.accountID, isSignedIn: isSignedIn) {
+            if #available(iOS 27.0, macOS 27.0, *) {
+                let indexer = SpoonjoySpotlightIndexer()
+                try? await indexer.replaceAll(payload.documents, scope: payload.scope)
+                try? await indexer.replaceAllAppEntities(
+                    recipes: payload.recipes.map(SpoonjoyRecipeEntity.init),
+                    cookbooks: payload.cookbooks.map(SpoonjoyCookbookEntity.init),
+                    shoppingLists: payload.shoppingLists.map(SpoonjoyShoppingListEntity.init),
+                    shoppingItems: payload.shoppingItems.map(SpoonjoyShoppingItemEntity.init),
+                    spoons: payload.spoons.map(SpoonjoySpoonEntity.init),
+                    captureDrafts: payload.captureDrafts.map(SpoonjoyCaptureDraftEntity.init),
+                    chefProfiles: payload.chefProfiles.map(SpoonjoyChefProfileEntity.init)
+                )
+                // "Cook <recipe> with Spoonjoy" names the recipes the query suggests; Siri learns new ones only when asked.
+                SpoonjoyAppShortcuts.updateAppShortcutParameters()
+            }
         }
 #endif
     }
@@ -2981,9 +3096,25 @@ private struct SearchTabActivation: ViewModifier {
         content.tabViewSearchActivation(focusesOnSelection ? .searchTabSelection : .automatic)
     }
 }
+
+/// Hands the shell the way to close the Search tab's search while one is open. Goes inside the tab's stack, where SwiftUI
+/// says whether its field is in use.
+private struct TabSearchReporter: ViewModifier {
+    @Binding var close: DismissSearchAction?
+    @Environment(\.isSearching) private var isSearching
+    @Environment(\.dismissSearch) private var dismissSearch
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isSearching, initial: true) { _, isSearching in
+            close = isSearching ? dismissSearch : nil
+        }
+    }
+}
 #endif
 
-private struct SpotlightIndexPayload {
+private struct SpotlightIndexPayload: Sendable {
+    /// Whose entries these are; nil when the payload is empty and only takes things out.
+    let accountID: String?
     let scope: SpotlightIndexScope
     let documents: [SpotlightIndexDocument]
     let recipes: [RecipeEntityDescriptor]
@@ -2995,6 +3126,7 @@ private struct SpotlightIndexPayload {
     let chefProfiles: [ChefProfileEntityDescriptor]
 
     static let empty = SpotlightIndexPayload(
+        accountID: nil,
         scope: SpotlightIndexScope(accountID: "signed-out", environment: .production),
         documents: [],
         recipes: [],
@@ -3507,3 +3639,10 @@ private struct CookSheetPan: UIViewRepresentable {
 }
 #endif
 
+/// Makes a page that's pushed, and reads nothing itself: a pushed page that has an `@Environment` or an `@OuroKeptState` of
+/// its own can freeze the app as it opens (ourostack/ouro-ui-apple#682). Ouro UI's `OuroPushedPage`, new in 1.26.0, does the same.
+struct PushedPage<Page: View>: View {
+    @ViewBuilder var page: () -> Page
+
+    var body: some View { page() }
+}

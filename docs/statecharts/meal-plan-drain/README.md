@@ -19,6 +19,19 @@ A [`/statechart`](https://github.com/cursor/plugins/tree/main/pstack/skills/stat
 
 The model loses only the meal's answer. The answers to a move, a removal and shopping are kept right by the same mark.
 
+## What stays wrong, rarely
+
+All of these need a meal whose answer was lost, and most end when it comes.
+
+- Another cook's identical new meal can stay hidden until then: nothing tells it from the server's copy of ours.
+- So can an identical older meal, if the first read of the plan failed, the cursor was lost, or the meal was on a day not read yet and has changed since.
+- If another device moves our meal and puts an identical one in its old place, removing the row you see removes the moved one.
+
+## What the model leaves out
+
+- **Reading the plan doesn't hold up a sync.** The server is asked outside the turn a sync takes (`NativeSyncDrainTurns`); only looking at the queue and saving take one. If a sync ran meanwhile and may have changed the plan, the answer is dropped and the plan read again, so what is saved is what one uninterrupted read would have saved, as in the model. `drainDuringSlowRead` tests it. Only a sync counts: two reads at once don't drop each other's answers (`readsAtOnce`).
+- **A meal planned before the plan was ever read waits for one try at reading it** (`NativeSyncExecutionScope.holdsNewMeals`), so meals that were already there are known. Only the meal, and what needs it, waits: `slowPlanReadHoldsUpNothing`. A meal planned while such a sync runs waits too: `addDuringSyncBeforeFirstRead`.
+
 Run it with pstack's script (it installs TLC through mise, or takes `TLA2TOOLS` and `JAVA`):
 
 ```sh

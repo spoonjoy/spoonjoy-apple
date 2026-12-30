@@ -4,13 +4,58 @@ import SpoonjoyCore
 @testable import SpoonjoyReins
 import Testing
 
-/// SignInJourney, headless: a signed-in session survives a relaunch; Settings shows the environment, opens and cancels
+/// SignInJourney, headless: a signed-in session survives a relaunch, which reopens the last recipe; Settings shows the environment, opens and cancels
 /// the Delete account sheet and offers Download my data; signing out returns to the sign-in screen, and a relaunch
 /// stays signed out. Signing in (a wrong password, by username, by email) and the server's revoke need QA, so they stay
 /// in the live journey; here the session is the fixture vault's, shared by every launch as the keychain is.
 @MainActor
 @Suite("SignInJourney", .serialized)
 struct SignInJourney {
+    /// The saved recipe can be on screen, under its account, while the session no longer works, so the first check asks
+    /// whether the launch's sync worked, and the second shows that it can say no.
+    @Test("after a relaunch a cook is back on the open recipe, and synced only if the session still works", arguments: [true, false])
+    func recipeAfterRelaunch(sessionStillWorks: Bool) async throws {
+        let recipeID = "recipe_relaunch"
+        let title = "Reopened soup"
+        let kitchen = SpoonjoyJourneyKitchen(recipes: [
+            .init(recipeID, title, servings: nil, steps: [.init("step_relaunch", title: "Simmer", "Simmer.")])
+        ])
+        let vault = try FixtureTokenVault.signedIn()
+        var fixtures = SpoonjoyReinsFixtures.online(vault: vault)
+        fixtures.restoresPages = true
+        try await headless {
+            let app = try await HeadlessApp.launch(kitchen, fixtures: fixtures)
+            try await app.journey.do("openRecipe", ["id": .string(recipeID)], until: { $0.focus == "recipe" })
+            #expect(Self.isSynced(app))
+
+            if !sessionStillWorks {
+                // Its token has run out, and the fixture's server renews none.
+                try await vault.saveSession(AuthSession(
+                    clientID: "cm_screenshot_validation",
+                    accessToken: "lapsed_access_token",
+                    refreshToken: "lapsed_refresh_token",
+                    tokenType: "Bearer",
+                    expiresAt: Date(timeIntervalSince1970: 1_000_000_000),
+                    scope: NativeAuthSession.defaultScope,
+                    accountID: SpoonjoyFixtureKitchen.accountID
+                ))
+            }
+            try await app.relaunch()
+            try await app.journey.expect("recipe", describing: "the open recipe survived the relaunch") {
+                $0.state["title"] == .string(title)
+            }
+            #expect(app.shell.content.trustedAccountID == SpoonjoyFixtureKitchen.accountID)
+            #expect(!app.screen.path.contains("signIn"))
+            #expect(Self.isSynced(app) == sessionStillWorks)
+        }
+    }
+
+    /// Whether the last launch or sync was let in with the stored session and finished.
+    private static func isSynced(_ app: HeadlessApp) -> Bool {
+        if case .liveSynced = app.shell.store.bootstrapState { return true }
+        return false
+    }
+
     @Test("testSignInOutJourney")
     func testSignInOutJourney() async throws {
         let fixtures = SpoonjoyReinsFixtures.online(vault: try FixtureTokenVault.signedIn())

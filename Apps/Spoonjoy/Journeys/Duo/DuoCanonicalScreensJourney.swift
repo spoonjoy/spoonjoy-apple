@@ -45,6 +45,7 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try capture.recipe(kitchen)
         try capture.recipeChecked(kitchen)
         try capture.shopping()
+        try capture.plan()
         try capture.cookbooks()
         try capture.cookbook(kitchen)
         try capture.chef(kitchen)

@@ -112,10 +112,25 @@ final class CookbooksJourney: JourneyTestCase {
             return !keyboard.exists || element.frame.maxY <= keyboard.frame.minY
         }
         let wait = { XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: isClear, object: nil)], timeout: JourneyApp.interactionTimeout) }
-        XCTAssertEqual(wait(), .completed, message(), file: file, line: line)
+        let first = wait()
+        let firstReport = first == .completed ? "" : message() + afterASmallScroll(element, in: journey)
+        XCTAssertEqual(first, .completed, firstReport, file: file, line: line)
         // A keyboard still on its way up could cover the element after the first look; once it is up, look again.
         let again: XCTWaiter.Result = keyboard.waitForExistence(timeout: 1) ? wait() : .completed
-        XCTAssertEqual(again, .completed, message(), file: file, line: line)
+        let secondReport = again == .completed ? "" : message() + afterASmallScroll(element, in: journey)
+        XCTAssertEqual(again, .completed, secondReport, file: file, line: line)
+    }
+
+    /// For a failure message only, once the result is decided: whether moving the page brings the element back to
+    /// the tree. A matching row has been drawn yet missing from it, for a cause not yet known (#642).
+    private func afterASmallScroll(_ element: XCUIElement, in journey: JourneyApp) -> String {
+        let before = element.exists
+        journey.attachScreenshot(named: "cookbook-search-failed", to: self)
+        let from = journey.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -60)))
+        let after = element.waitForExistence(timeout: 2)
+        journey.attachScreenshot(named: "cookbook-search-failed-scrolled", to: self)
+        return "\nIn the tree before a small scroll: \(before), after it: \(after). Screen after it: \(journey.screen)"
     }
 
     private func cookbookRow(_ journey: JourneyApp, _ recipeTitle: String) -> XCUIElement {

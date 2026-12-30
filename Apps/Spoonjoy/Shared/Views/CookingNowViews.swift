@@ -9,6 +9,8 @@ import SwiftUI
 @Observable
 final class CookingNowCenter {
     private(set) var entries: [CookingNowEntry] = []
+    /// The recipes the signed-in cook started a timer on, and when, which the Kitchen's main card counts as cooking too.
+    private(set) var timedCooks: [String: Date] = [:]
 #if DEBUG
     /// Journey runs only: what the list was built from, so a journey that finds no row can say why.
     private(set) var journeySummary = "not updated"
@@ -18,7 +20,9 @@ final class CookingNowCenter {
     @ObservationIgnored private var server: [CookingNowEntry] = []
     @ObservationIgnored private var serverFetchedAt: Date?
     @ObservationIgnored private var scope: String?
-    @ObservationIgnored private var local: [CookingNowEntry] = []
+    @ObservationIgnored private var progress: [String: CookModeProgress] = [:]
+    @ObservationIgnored private var accountID: String?
+    @ObservationIgnored private var timerClock = CookTimerClock()
     @ObservationIgnored private var ended: [String: Date] = [:]
     @ObservationIgnored private var recipes: [Recipe] = []
     @ObservationIgnored private var configuration: APIClientConfiguration?
@@ -45,7 +49,8 @@ final class CookingNowCenter {
         }
         configuration = contentState.configuration.bearerToken == nil ? nil : contentState.configuration
         recipes = contentState.recipes
-        local = CookingNowBoard.localEntries(progress: contentState.cookProgressByRecipeID, recipes: recipes)
+        progress = contentState.cookProgressByRecipeID
+        accountID = contentState.trustedAccountID
         ended = CookingNowBoard.endedCooks(progress: contentState.cookProgressByRecipeID)
         publish()
         // The Kitchen asks for the list when it appears, which can be before the saved sign-in is read; the list is
@@ -53,6 +58,12 @@ final class CookingNowCenter {
         if [scope, configuration?.bearerToken] != previousSignIn, scope != nil, configuration != nil {
             Task { await refresh() }
         }
+    }
+
+    /// Takes this device's step timers: starting one puts its recipe on the stove, and cancelling it can take it off.
+    func update(timerClock: CookTimerClock) {
+        self.timerClock = timerClock
+        publish()
     }
 
     /// Reads the server's list. Offline, signed out or on a server without the list, the saved list stays.
@@ -79,14 +90,42 @@ final class CookingNowCenter {
         lastFetch = "\(fetched.count) from the server"
 #endif
         let fetchedAt = Date()
+        endTimedCooks(missingFrom: fetched, fetchedAt: fetchedAt)
         server = fetched
         serverFetchedAt = fetchedAt
         cacheStore.save(CookingNowCache(scope: scope, fetchedAt: fetchedAt, entries: fetched))
         publish()
     }
 
+    /// A cook ended on another device ends here too, so its timers stop keeping the recipe on the stove.
+    private func endTimedCooks(missingFrom fetched: [CookingNowEntry], fetchedAt: Date) {
+        guard let accountID else {
+            return
+        }
+        let ended = CookingNowBoard.endedElsewhere(
+            previous: server, fetched: fetched, fetchedAt: fetchedAt,
+            local: CookingNowBoard.localEntries(progress: progress, recipes: recipes)
+        )
+        CookModeSessionCenter.shared.updateTimerClock { clock in
+            for recipeID in ended {
+                clock.cookLogged(recipeID: recipeID, owner: accountID)
+            }
+        }
+        timerClock = CookModeSessionCenter.shared.timerClock
+    }
+
     private func publish() {
-        let merged = CookingNowBoard.board(server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended, recipes: recipes, now: Date())
+        let now = Date()
+        let timed = CookingNowBoard.timedCooks(clock: timerClock, owner: accountID, progress: progress)
+        let local = CookingNowBoard.localEntries(progress: progress, recipes: recipes, timedCooks: timed)
+        let merged = CookingNowBoard.board(
+            server: server, serverFetchedAt: serverFetchedAt, local: local, ended: ended,
+            timerOnly: CookingNowBoard.timerOnlyCooks(timed, progress: progress),
+            lastRings: CookingNowBoard.lastRings(clock: timerClock, owner: accountID, progress: progress, now: now), recipes: recipes, now: now
+        )
+        if timed != timedCooks {
+            timedCooks = timed
+        }
         if merged != entries {
             entries = merged
         }
@@ -104,12 +143,14 @@ struct CookingNowInputs: Equatable {
     let progress: [String: CookModeProgress]
     let recipeIDs: [String]
     let accountID: String?
+    let trustedAccountID: String?
     let token: String?
 
     init(_ contentState: NativeShellContentState) {
         progress = contentState.cookProgressByRecipeID
         recipeIDs = contentState.recipes.map(\.id)
         accountID = contentState.spotlightIndexScope?.accountID
+        trustedAccountID = contentState.trustedAccountID
         token = contentState.configuration.bearerToken
     }
 }

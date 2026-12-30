@@ -135,7 +135,7 @@ final class SpoonjoyReinsCook {
     // MARK: Progress (CookModeView.updateProgress)
 
     func model(_ recipe: Recipe) -> CookModeViewModel {
-        CookModeViewModel(recipe: recipe, progress: shell.cookProgress(for: recipe), unitSystem: shell.unitSystem)
+        CookModeViewModel(recipe: recipe, progress: shell.cookProgress(for: recipe), unitSystem: shell.unitSystem, showsStepAmounts: shell.recipeLayout.stepAmounts)
     }
 
     /// Every change made on this screen comes through here, as in the view: the store records it, and checks that
@@ -197,10 +197,30 @@ final class SpoonjoyReinsCook {
         guard let step = recipe.steps.first(where: { $0.id == timer.stepID }) else {
             throw CookModeSessionError.notCooking
         }
-        return try await CookStepTimers.start(timer, recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms, now: { shell.fixtures.now() }) { change in
-            change(&clock)
-            save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
+        let owner = self.owner
+        let cook = shell.cookProgress(for: recipe)
+        let outcome = try await CookStepTimers.start(
+            timer, recipe: recipe, step: step, owner: owner, cook: cook.startedAt, registry: registry, alarms: alarms, now: { shell.fixtures.now() },
+            updateClock: updateClock
+        )
+        // The timer may be the cook's first touch, so the cook it was started in is saved with it.
+        if case .started = outcome, self.owner == owner, shell.savedCook(recipe.id) == nil {
+            shell.recordCook(cook)
         }
+        return outcome
+    }
+
+    func updateClock(_ change: (inout CookTimerClock) -> Void) {
+        change(&clock)
+        save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
+    }
+
+    /// The alarms whose time is up have rung and been dismissed: their steps are freed, as the system's alarm list
+    /// frees them on iPhone and the app's own countdown on the Mac.
+    func dismissEndedAlarms() {
+        let live = clock.liveAlarmIDs(at: now)
+        registry.reconcile(activeAlarmIDs: live)
+        updateClock { $0.retain(activeAlarmIDs: live, now: now) }
     }
 
     /// A tap on the ring (`CookModeSystemTimer.scheduleTimer`).
@@ -222,9 +242,7 @@ final class SpoonjoyReinsCook {
         ringStatus[timer.stepID] = nil
         ringError[timer.stepID] = nil
         do {
-            try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms)
-            clock.retain(activeAlarmIDs: Set(registry.alarmIDsByStep.values))
-            save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
+            try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms, now: { now }, updateClock: updateClock)
             ringStatus[timer.stepID] = CookTimerRingText.cancelled(timer)
         } catch {
             ringError[timer.stepID] = CookTimerRingText.cancelFailed
@@ -246,9 +264,7 @@ final class SpoonjoyReinsCook {
 
     /// The recipe page's Cancel on a running timer: only ever the signed-in chef's own.
     func cancelTimer(recipe: Recipe, step: RecipeStep) throws {
-        try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms)
-        clock.retain(activeAlarmIDs: Set(registry.alarmIDsByStep.values))
-        save(alarms: registry.alarmIDsByStep.mapValues(\.uuidString))
+        try CookStepTimers.cancel(recipe: recipe, step: step, owner: owner, registry: registry, alarms: alarms, now: { now }, updateClock: updateClock)
     }
 
     func entry(recipe: Recipe, step: RecipeStep) -> CookTimerEntry? {
@@ -438,7 +454,9 @@ extension SpoonjoyReinsShell {
         if index > 0 {
             actions.append(ReinsAction("previousStep", "Turn back a step") { [unowned self] in self.turn(recipe, forward: false) })
         }
-        let rows = model.ingredientChecklistRows
+        let parts = recipeLayoutParts(recipe, scaleFactor: model.progress.scaleFactor).onCookStep(index)
+        // With the steps' amounts off, the step has no rows to check and counts none.
+        let rows = parts.stepAmounts ? model.ingredientChecklistRows : []
         if !rows.isEmpty {
             actions.append(ReinsAction("checkIngredient", "Check or uncheck an ingredient on this step", input: IngredientCheck.self) { [unowned self] in
                 try self.check(recipe, ingredient: $0.id, checked: $0.checked)
@@ -470,6 +488,7 @@ extension SpoonjoyReinsShell {
             self.cook.update(recipe) { $0.progress.settingScaleFactor(factor, updatedAt: self.timestamp()) }
         })
         actions.append(pickUnitsAction("pickUnits", "Pick the units amounts are written in, from the More menu"))
+        actions += recipeLayoutActions(parts)
         actions.append(ReinsAction("toggleMic", "Turn the hands-free mic on or off") { [unowned self] in self.cook.toggleMic() })
         if cook.voiceNotice?.offersSettings == true {
             actions.append(ReinsAction("openVoiceSettings", "Open Settings to allow the microphone") { [unowned self] in self.cook.openSettings() })
@@ -509,12 +528,13 @@ extension SpoonjoyReinsShell {
             "step": .string(model.stepProgressLabel),
             "stepTitle": model.activeStep?.stepTitle.map(ReinsValue.string) ?? .null,
             "stepText": model.activeStep.map { .string($0.description) } ?? .null,
-            "page": .string(model.currentPageProgressLabel),
+            "page": parts.stepAmounts ? .string(model.currentPageProgressLabel) : .null,
+            "recipeLayout": recipeLayoutState(parts),
             "ingredients": .array(rows.map { ["id": .string($0.id), "title": .string($0.title), "quantity": .string($0.quantityText), "checked": .bool($0.isChecked)] }),
             "timer": model.systemTimer.map { .string($0.durationLabel) } ?? .null,
             "ring": ring,
             "runningTimers": .number(Double(cook.runningStepIDs(recipe).count)),
-            "more": .array((model.progress.isFinished ? ["Keep cooking"] : []) + ["Scale", "Units"] + (isGuest ? [] : ["Add to list"])),
+            "more": .array((model.progress.isFinished ? ["Keep cooking"] : []) + ["Scale", "Units", "Layout"] + (isGuest ? [] : ["Add to list"])),
             "scale": .number(model.progress.scaleFactor),
             "units": unitsState,
             "mic": ["label": .string(CookVoiceNoticeText.micLabel(for: voiceState, preparing: cook.voice?.isPreparing ?? false)), "listening": .bool(voiceState.isMicLive)],

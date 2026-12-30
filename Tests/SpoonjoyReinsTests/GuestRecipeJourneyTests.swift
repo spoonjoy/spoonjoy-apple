@@ -67,7 +67,7 @@ struct GuestRecipeJourneyTests {
             #expect(!app.screen.actionNames.contains("report"))
 
             try await cookHalfway(app)
-            #expect(app.screen.state["more"] == ["Scale", "Units"])
+            #expect(app.screen.state["more"] == ["Scale", "Units", "Layout"])
 
             // The app is killed mid-cook and opened again: the same step, the same check, the same timer.
             try await app.relaunch()
@@ -179,11 +179,11 @@ struct GuestRecipeJourneyTests {
             guest.read(soup)
             guest.record(cook)
             guest.signingIn(from: soup.id)
-            guest.handOver(to: try await launch().app.shell.store)
+            guest.handOver(to: try await launch().app.shell.store, clock: CookTimerClock())
             #expect(guest.progress(for: soup.id) == cook, "the cook left with no account to take it")
 
             let account = try await HeadlessApp.launch(Self.kitchen).shell.store
-            GuestRecipeStore(directory: directory, server: server).handOver(to: account)
+            GuestRecipeStore(directory: directory, server: server).handOver(to: account, clock: CookTimerClock())
             #expect(account.bootstrapState.contentState.cookProgress(for: soup.id)?.checkedIngredientIDs == cook.checkedIngredientIDs)
         }
     }

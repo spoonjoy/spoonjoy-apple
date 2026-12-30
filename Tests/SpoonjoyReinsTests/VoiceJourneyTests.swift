@@ -86,4 +86,29 @@ struct VoiceJourneyTests {
             try await app.journey.do("openVoiceSettings", until: { _ in app.shell.cook.openedURLs == ["app-settings:"] })
         }
     }
+
+    /// With the layout's step amounts off, "check all" has no rows on the screen to check: it says so, checks nothing and
+    /// starts no timer, and the timer still starts when asked.
+    @Test func testCheckAllChecksNothingWhileTheStepsListNoAmounts() async throws {
+        try await headless {
+            let app = try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures(.transcripts(["check all", "start the timer"])))
+            try await app.journey.do("startCooking", ["id": .string(Self.recipe)], until: { $0.focus == "cook" })
+            try await app.journey.do("changeLayout", ["choice": "stepAmounts", "on": false], until: { $0.state["ingredients"] == [] })
+            try await app.journey.do("toggleMic", until: { micLabel($0).hasPrefix("Listening") })
+
+            app.shell.hearNextPhrase()
+            try await app.journey.expect("cook", describing: "\"check all\" said why it checked nothing") {
+                $0.state["voiceNotice"]?["text"] == "Amounts in each step are off in Layout, so nothing was checked."
+            }
+            await app.shell.cook.settle()
+            #expect(app.screen.state["runningTimers"] == 0)
+            #expect(app.shell.cook.scheduledAlarms.isEmpty)
+
+            app.shell.hearNextPhrase()
+            try await app.journey.expect("cook", describing: "\"start the timer\" started the timer") { $0.state["ring"]?["running"] == true }
+
+            try await app.journey.do("changeLayout", ["choice": "stepAmounts", "on": true], until: { $0.state["ingredients"]?.arrayValue?.count == 1 })
+            #expect(app.screen.state["ingredients"]?[0]?["checked"] == false)
+        }
+    }
 }

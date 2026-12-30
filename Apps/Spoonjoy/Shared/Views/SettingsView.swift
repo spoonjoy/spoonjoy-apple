@@ -318,10 +318,10 @@ struct SettingsView: View {
             } else if let notifications = surface.notificationDraft {
                 KitchenTableSection(title: "Notifications") {
                     OuroCard {
-                        Toggle("Spoons", isOn: $notifySpoonOnMyRecipe)
-                        Toggle("Forks", isOn: $notifyForkOfMyRecipe)
-                        Toggle("Cookbook saves", isOn: $notifyCookbookSaveOfMine)
-                        Toggle("Fellow-chef cooks", isOn: $notifyFellowChefOriginCook)
+                        NotificationKindToggle(kind: .cooks, isOn: $notifySpoonOnMyRecipe)
+                        NotificationKindToggle(kind: .forks, isOn: $notifyForkOfMyRecipe)
+                        NotificationKindToggle(kind: .cookbookSaves, isOn: $notifyCookbookSaveOfMine)
+                        NotificationKindToggle(kind: .fellowChefCooks, isOn: $notifyFellowChefOriginCook)
 
                         if !notificationSaveDisabled(comparedWith: notifications) {
                             Button {

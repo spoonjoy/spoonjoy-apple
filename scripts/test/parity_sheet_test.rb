@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "minitest/mock"
 require "tmpdir"
 require "fileutils"
 require_relative "../lib/parity_sheet"
@@ -8,10 +9,19 @@ require_relative "../lib/parity_sheet"
 class ParitySheetTest < Minitest::Test
   def test_canonical_keys_cover_every_screen_device_and_scheme
     keys = ParitySheet.canonical_keys
-    assert_equal 16 * 5 * 2 + 3 * 2, keys.size
+    assert_equal 23 * 5 * 2 + 3 * 2, keys.size
     # Every tab's page is a screen: Recipes and Plan as well as Kitchen, Cookbooks and Shopping.
     assert_includes keys, "recipes-iphone-light"
     assert_includes keys, "plan-duo-open-dark"
+    # So are the web's pages the app doesn't have yet.
+    assert_includes keys, "tags-ipad-landscape-dark"
+    assert_includes keys, "households-desktop-light"
+    # And screens both apps have that the capture doesn't shoot in the app yet.
+    assert_includes keys, "recipe-edit-iphone-light"
+    assert_includes keys, "settings-duo-open-dark"
+    assert_includes keys, "everyone-recipes-desktop-light"
+    assert_includes keys, "saved-recipes-iphone-dark"
+    assert_includes keys, "chefs-ipad-landscape-light"
     # The cook journey's screens are on the iPhone only.
     assert_includes keys, "cook-checked-iphone-dark"
     refute_includes keys, "cook-next-ipad-light"
@@ -122,8 +132,6 @@ class ParitySheetTest < Minitest::Test
     assert_equal :complete, ParitySheet.classify(pair.call("kitchen", "iphone", "/w.png", "/n.png"))
     # Apple's Reminders picker has no web counterpart, ever.
     assert_equal :platform, ParitySheet.classify(pair.call("sheet-add-to-list", "iphone", nil, "/n.png"))
-    # The app has no meal planner: a product gap, which no capture closes.
-    assert_equal :product, ParitySheet.classify(pair.call("plan", "iphone", "/w.png", nil))
     # The web's cook mode has Finish cooking (spoonjoy/spoonjoy-v2#1418), so nothing explains a missing web shot of it.
     assert_equal :missing, ParitySheet.classify(pair.call("cook-finish", "iphone", nil, "/n.png"))
     # The app's capture could open the Recipes tab; it doesn't yet.
@@ -139,36 +147,97 @@ class ParitySheetTest < Minitest::Test
     assert_equal :platform, ParitySheet.classify(pair.call("second-window", "iphone", nil, nil))
   end
 
+  # No product gap is known today, so this one is made up: the app without the chef page.
   def test_product_gaps_name_their_issue_and_count_apart_from_capture_debt
-    pairs = ParitySheet.pairs(web: { "plan-iphone-light" => "/w/p.png", "recipe-checked-iphone-light" => "/w/rc.png" }, native: {})
-    tally = ParitySheet.tally(pairs)
-    assert_equal pairs.count { |pair| ParitySheet.classify(pair) == :product }, tally[:product]
-    assert_operator tally[:product], :>, 0
-    # The web shot is there and the app's gap is known, so the strict sheet doesn't fail the slot.
-    refute(ParitySheet.strict_failures(pairs).any? { |failure| failure.start_with?("plan-iphone-light:") })
-    assert_includes ParitySheet.index_html(pairs, title: "t"), "product gaps: native: The app has no meal planner yet"
+    known = ParitySheet.method(:gap)
+    gap = ->(side, screen, device = nil) { side == "native" && screen == "chef" ? [:product, "No chef page yet (#1)"] : known.call(side, screen, device) }
+    ParitySheet.stub(:gap, gap) do
+      pairs = ParitySheet.pairs(web: ParitySheet.canonical_keys.grep(/\Achef-/).to_h { |key| [key, "/w/#{key}.png"] }, native: {})
+      # Five devices, light and dark. On the Mac the product gap outranks the capture debt.
+      assert_equal 10, ParitySheet.tally(pairs)[:product]
+      # The web shot is there and the app's gap is known, so the strict sheet doesn't fail the slot.
+      refute(ParitySheet.strict_failures(pairs).any? { |failure| failure.start_with?("chef-") })
+      assert_includes ParitySheet.index_html(pairs, title: "t"), "product gaps: native: No chef page yet (#1)"
+    end
   end
 
-  def test_the_apps_missing_plan_tab_is_a_product_gap_and_its_unshot_recipes_tab_capture_debt
+  def test_a_missing_plan_shot_fails_and_an_unshot_recipes_tab_is_capture_debt
     pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
-    assert_equal :product, ParitySheet.classify(pair.call("plan", "iphone", "/w.png", nil))
-    # The Mac app has no planner either, so the product gap outranks the Mac's capture debt.
-    assert_equal :product, ParitySheet.classify(pair.call("plan", "desktop", "/w.png", nil))
-    assert_equal "native: The app has no meal planner yet (spoonjoy/spoonjoy-apple#534)", ParitySheet.gap_label("native", "plan", "ipad")
+    assert_equal :missing, ParitySheet.classify(pair.call("plan", "iphone", "/w.png", nil))
+    assert_equal :capture, ParitySheet.classify(pair.call("plan", "desktop", "/w.png", nil))
     assert_equal :capture, ParitySheet.classify(pair.call("recipes", "ipad", "/w.png", nil))
     pairs = ParitySheet.pairs(web: { "plan-iphone-light" => "/w/p.png", "recipes-iphone-light" => "/w/r.png" }, native: {})
     failures = ParitySheet.strict_failures(pairs)
-    refute(failures.any? { |failure| failure.start_with?("plan-iphone-light:", "recipes-iphone-light:") })
+    assert(failures.any? { |failure| failure.start_with?("plan-iphone-light:") })
+    refute(failures.any? { |failure| failure.start_with?("recipes-iphone-light:") })
+  end
+
+  def test_the_apps_missing_tags_and_households_pages_are_product_gaps_that_name_their_issues
+    pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
+    assert_equal :product, ParitySheet.classify(pair.call("tags", "iphone", "/w.png", nil))
+    assert_equal :product, ParitySheet.classify(pair.call("households", "desktop", "/w.png", nil))
+    assert_equal "native: The app has no tags, categories or tools yet (spoonjoy/spoonjoy-apple#591)", ParitySheet.gap_label("native", "tags", "ipad")
+    assert_equal "native: The app has no households yet (spoonjoy/spoonjoy-apple#538)", ParitySheet.gap_label("native", "households", "duo-open")
+    pairs = ParitySheet.pairs(web: { "tags-iphone-light" => "/w/t.png", "households-ipad-dark" => "/w/h.png" }, native: {})
+    failures = ParitySheet.strict_failures(pairs)
+    refute(failures.any? { |failure| failure.start_with?("tags-iphone-light:", "households-ipad-dark:") })
+    # Once the app shoots one of them, the gap has closed and the sheet says to remove it.
+    closed = ParitySheet.pairs(web: { "tags-iphone-light" => "/w/t.png" }, native: { "tags-iphone-light" => "/n/t.png" })
+    assert(ParitySheet.strict_failures(closed).any? { |failure| failure.start_with?("tags-iphone-light: has a native shot, but GAPS still lists it") })
+  end
+
+  def test_the_editor_and_settings_the_app_has_but_doesnt_shoot_are_capture_debt
+    pair = ->(screen, device, web, native) { ParitySheet::Pair.new(screen, device, "light", web, native) }
+    assert_equal :capture, ParitySheet.classify(pair.call("recipe-edit", "iphone", "/w.png", nil))
+    assert_equal :capture, ParitySheet.classify(pair.call("settings", "ipad-landscape", "/w.png", nil))
+    assert_equal "native: ParityJourneys doesn't open the recipe editor yet", ParitySheet.gap_label("native", "recipe-edit", "duo-open")
+    assert_equal "native: ParityJourneys doesn't open Settings yet", ParitySheet.gap_label("native", "settings", "ipad")
+    # The editor's shots stay apart from the recipe page's.
+    assert_equal ["recipe-edit-iphone-light", :plain], ParitySheet.shot_key("parity-recipe-edit-iphone-light.png")
+    pairs = ParitySheet.pairs(web: { "recipe-edit-iphone-light" => "/w/e.png", "settings-ipad-dark" => "/w/s.png" }, native: {})
+    refute(ParitySheet.strict_failures(pairs).any? { |failure| failure.start_with?("recipe-edit-iphone-light:", "settings-ipad-dark:") })
+    # Once ParityJourneys shoots one, the debt is paid and the sheet says to remove it.
+    closed = ParitySheet.pairs(web: { "settings-iphone-light" => "/w/s.png" }, native: { "settings-iphone-light" => "/n/s.png" })
+    assert(ParitySheet.strict_failures(closed).any? { |failure| failure.start_with?("settings-iphone-light: has a native shot, but GAPS still lists it") })
+  end
+
+  def test_the_desktop_bars_other_pages_the_app_has_but_doesnt_shoot_are_capture_debt
+    pair = ->(screen, device) { ParitySheet::Pair.new(screen, device, "light", "/w.png", nil) }
+    assert_equal :capture, ParitySheet.classify(pair.call("everyone-recipes", "desktop"))
+    assert_equal :capture, ParitySheet.classify(pair.call("saved-recipes", "duo-open"))
+    assert_equal :capture, ParitySheet.classify(pair.call("chefs", "ipad-landscape"))
+    assert_equal "native: ParityJourneys doesn't open Everyone's recipes yet", ParitySheet.gap_label("native", "everyone-recipes", "iphone")
+    assert_equal "native: ParityJourneys doesn't open Saved yet", ParitySheet.gap_label("native", "saved-recipes", "ipad")
+    assert_equal "native: ParityJourneys doesn't open Chefs yet", ParitySheet.gap_label("native", "chefs", "desktop")
+    # Their shots stay apart from the chef page's and the Recipes tab's.
+    assert_equal ["chefs-iphone-light", :plain], ParitySheet.shot_key("parity-chefs-iphone-light.png")
+    assert_equal ["chef-iphone-light", :plain], ParitySheet.shot_key("parity-chef-iphone-light.png")
+    assert_equal ["saved-recipes-ipad-landscape-dark", :plain], ParitySheet.shot_key("parity-saved-recipes-ipad-landscape-dark.png")
+    assert_equal ["recipes-ipad-landscape-dark", :plain], ParitySheet.shot_key("parity-recipes-ipad-landscape-dark.png")
+  end
+
+  # shot_key drops a shot for a screen SCREENS doesn't list, so a page the web starts shooting would pair with nothing
+  # and the sheet would say nothing (the web shot Tags, Households, the editor and Settings that way).
+  def test_a_screen_the_web_shoots_that_the_sheet_doesnt_list_fails_a_strict_sheet
+    paths = %w[
+      /w/parity-kitchen-iphone-light.png /w/parity-pantry-iphone-light.png /w/parity-pantry-ipad-landscape-dark.png
+      /w/parity-recipe-edit-desktop-dark.png /w/parity-larder-desktop-light.png /w/notes.png
+    ]
+    assert_equal [
+      "larder: the web shoots it, but SCREENS doesn't list it, so its shots pair with nothing (list it, with a GAPS entry for a side the app lacks)",
+      "pantry: the web shoots it, but SCREENS doesn't list it, so its shots pair with nothing (list it, with a GAPS entry for a side the app lacks)",
+    ], ParitySheet.unlisted_web_screens(paths)
+    assert_equal [], ParitySheet.unlisted_web_screens(%w[/w/parity-kitchen-iphone-light.png /w/parity-chefs-desktop-dark.png])
   end
 
   def test_strict_failures_name_unknown_misses_and_gaps_that_have_closed
     pairs = ParitySheet.pairs(
-      web: { "kitchen-iphone-light" => "/w/k.png", "plan-ipad-light" => "/w/p.png" },
-      native: { "plan-ipad-light" => "/n/p.png", "cook-finish-iphone-light" => "/n/cf.png" }
+      web: { "kitchen-iphone-light" => "/w/k.png", "recipes-ipad-light" => "/w/r.png" },
+      native: { "recipes-ipad-light" => "/n/r.png", "cook-finish-iphone-light" => "/n/cf.png" }
     )
     failures = ParitySheet.strict_failures(pairs)
     assert_includes failures, "kitchen-iphone-light: no native shot, and no known reason (add the capture, or a GAPS entry)"
-    assert_includes failures, "plan-ipad-light: has a native shot, but GAPS still lists it (The app has no meal planner yet (spoonjoy/spoonjoy-apple#534)); remove the entry"
+    assert_includes failures, "recipes-ipad-light: has a native shot, but GAPS still lists it (ParityJourneys doesn't open the Recipes tab yet); remove the entry"
     # Web cook mode has Finish cooking, so a web capture that doesn't shoot it fails.
     assert_includes failures, "cook-finish-iphone-light: no web shot, and no known reason (add the capture, or a GAPS entry)"
     # The web never has the Reminders picker, so its missing web shot is no failure.
@@ -207,15 +276,15 @@ class ParitySheetTest < Minitest::Test
   end
 
   def test_index_html_lists_every_pair_and_labels_each_gap
-    pairs = ParitySheet.pairs(web: { "kitchen-iphone-light" => "/w/k.png", "plan-iphone-light" => "/w/p.png" }, native: { "kitchen-iphone-light" => "/n/k.png" })
+    pairs = ParitySheet.pairs(web: { "kitchen-iphone-light" => "/w/k.png", "recipes-iphone-light" => "/w/r.png" }, native: { "kitchen-iphone-light" => "/n/k.png" })
     html = ParitySheet.index_html(pairs, title: "Baseline")
     assert_includes html, "<title>Baseline</title>"
     assert_includes html, %(src="kitchen-iphone-light.jpg")
     assert_equal ParitySheet.canonical_keys.size, html.scan("<figure").size
-    assert_includes html, "1 of 166 pairs complete"
+    assert_includes html, "1 of #{ParitySheet.canonical_keys.size} pairs complete"
     assert_includes html, "web: The Apple Reminders list picker; the web adds to the Spoonjoy list in one tap"
     assert_includes html, "native: not captured"
-    assert_includes html, "product gaps: native: The app has no meal planner yet (spoonjoy/spoonjoy-apple#534)"
+    assert_includes html, "known capture gaps: native: ParityJourneys doesn&#39;t open the Recipes tab yet"
   end
   
   def test_shot_file_name_round_trips_through_the_index

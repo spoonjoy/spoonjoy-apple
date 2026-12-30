@@ -170,6 +170,8 @@ struct SpoonjoyRootView: View {
                 guest.follow(
                     liveStore.bootstrapState,
                     timers: CookModeSessionCenter.shared.stepTimers,
+                    clock: CookModeSessionCenter.shared.timerClock,
+                    updateClock: CookModeSessionCenter.shared.updateTimerClock,
                     cancelAlarm: CookModeSessionCenter.alarms.cancel
                 )
                 followAccountOnGuestPages()
@@ -217,6 +219,9 @@ struct SpoonjoyRootView: View {
             }
             .onChange(of: CookingNowInputs(liveStore.bootstrapState.contentState), initial: true) {
                 cookingNow.update(contentState: liveStore.bootstrapState.contentState)
+            }
+            .onReceive(CookModeSessionCenter.shared.$timerClock) { timerClock in
+                cookingNow.update(timerClock: timerClock)
             }
             .environment(cookingNow)
 #if os(iOS)
@@ -455,7 +460,7 @@ struct SpoonjoyRootView: View {
             guestPages = GuestPages()
             // At once, so the recipe page opens in the account with the cook on it; after a first sync that failed, when a
             // later one finds the account.
-            guest.handOver(to: liveStore)
+            guest.handOver(to: liveStore, clock: CookModeSessionCenter.shared.timerClock)
             rememberPageAfterSignIn()
         } else if liveStore.bootstrapState.isGuest {
             // A sign-in that came to nothing: whoever signs in next says for themselves where from.
@@ -591,6 +596,13 @@ struct SpoonjoyRootView: View {
             discardQueuedMutation: { clientMutationID in
                 try await liveStore.discardQueuedMutation(clientMutationID: clientMutationID)
             },
+            serverHasMealPlanner: liveStore.serverHasMealPlanner,
+            refreshMealPlan: { days in
+                try await liveStore.refreshMealPlan(showing: days)
+            },
+            removeFromMealPlan: { entryID, clientMutationID in
+                try await liveStore.removeFromMealPlan(entryID: entryID, clientMutationID: clientMutationID)
+            },
             retryHeldChanges: {
                 await liveStore.retryHeldChanges()
             },
@@ -667,6 +679,9 @@ struct SpoonjoyRootView: View {
                 liveStore.searchSurfaceRepository(context: context)
             },
             syncTriggerCoordinator: overrideSyncTriggerCoordinator ?? liveStore.syncTriggerCoordinator,
+            isSignedIn: { [repository = liveStore.authSessionRepository] accountID in
+                await repository.isSignedIn(accountID: accountID)
+            },
             purgeShoppingEntityIndexes: { request in
                 await liveStore.purgeShoppingEntityIdentifiers(
                     request.identifiers,
@@ -1059,6 +1074,7 @@ struct SpoonjoyRootView: View {
 #endif
         let vault: any TokenVault = SpoonjoyAppTokenVault.current(environment: environment)
         let appleSignInTelemetry = Self.defaultAppleSignInTelemetryClient()
+        let appProof = SpoonjoyAppProof.forServer(configuration.baseURL)
         let authRepository = NativeAuthSessionRepository(
             vault: vault,
             clientName: "Spoonjoy Apple",
@@ -1078,14 +1094,16 @@ struct SpoonjoyRootView: View {
                         code: code,
                         codeVerifier: verifier
                     ),
-                    configuration: configuration
+                    configuration: configuration,
+                    provingWith: appProof
                 )
             },
             // The exchange that can carry a pending Apple link, so Google, GitHub or a passkey can connect Apple.
             exchangeAuthorizationCode: { grant in
                 try await OAuthURLSessionSupport.sendDecoded(
                     try OAuthRequests.exchangeCode(grant),
-                    configuration: configuration
+                    configuration: configuration,
+                    provingWith: appProof
                 )
             },
             exchangeAppleCredential: { credential in
@@ -1100,7 +1118,8 @@ struct SpoonjoyRootView: View {
                 do {
                     let response: OAuthTokenResponse = try await OAuthURLSessionSupport.sendDecoded(
                         try NativeAppleSignInRequests.exchangeCredential(credential, client: Self.nativeTelemetryMetadata()),
-                        configuration: configuration
+                        configuration: configuration,
+                        provingWith: appProof
                     )
                     NativeAppleSignInTelemetry.logPhase("backend_request_succeeded")
                     await appleSignInTelemetry.recordPhase("backend_request_succeeded",
@@ -1129,7 +1148,8 @@ struct SpoonjoyRootView: View {
             exchangePasswordCredential: { credential in
                 try await OAuthURLSessionSupport.sendDecoded(
                     try NativePasswordSignInRequests.exchangeCredential(credential, client: Self.nativeTelemetryMetadata()),
-                    configuration: configuration
+                    configuration: configuration,
+                    provingWith: appProof
                 )
             },
             refresh: { clientID, refreshToken in
@@ -1204,6 +1224,9 @@ struct SpoonjoyRootView: View {
             recipeCookbookEntityIndexPurge: { request in
                 await Self.purgeRecipeCookbookEntityIdentifiersIfAvailable(request)
             },
+            spotlightClear: {
+                await Self.clearSpotlightIfAvailable()
+            },
             nativeTelemetryReport: { event, configuration in
                 do {
                     _ = try await URLSessionAPITransport().send(
@@ -1217,6 +1240,7 @@ struct SpoonjoyRootView: View {
             },
             nativeTelemetryMetadata: Self.nativeTelemetryMetadata(),
             bootstrapMode: bootstrapMode,
+            mealPlanTransport: { URLSessionAPITransport(authenticationRefresher: $0) },
             killSwitches: { killSwitches.current },
             deviceNotifications: NotificationAPNsDeviceBridge.deviceNotifications,
             now: Date.init
@@ -1304,6 +1328,16 @@ struct SpoonjoyRootView: View {
         environment["SPOONJOY_FORCE_HTTPS_OAUTH"] == "1"
 #else
         true
+#endif
+    }
+
+    private static func clearSpotlightIfAvailable() async {
+#if canImport(CoreSpotlight)
+        await SpotlightMaintenanceQueue.shared.enqueue {
+            if #available(iOS 27.0, macOS 27.0, *) {
+                await SpoonjoySpotlightIndexer().deleteEverything()
+            }
+        }
 #endif
     }
 
@@ -1450,11 +1484,23 @@ private struct HermeticShoppingUITestSyncRunner: NativeSyncTriggerRunning {
 #endif
 
 private enum OAuthURLSessionSupport {
+    /// A sign-in passes `appProof`, so the server can tell the request comes from the real app.
     static func sendDecoded<Value: Decodable & Equatable>(
         _ builder: APIRequestBuilder,
-        configuration: APIClientConfiguration
+        configuration: APIClientConfiguration,
+        provingWith appProof: AppProof? = nil
     ) async throws -> Value {
-        let data = try await send(builder, configuration: configuration)
+        guard let appProof else {
+            return try decoded(await send(builder, configuration: configuration))
+        }
+        let data = try await send(try await appProof.proving(builder), configuration: configuration) { response in
+            await appProof.heard(response.value(forHTTPHeaderField: AppProof.header))
+        }
+        await appProof.signedIn()
+        return try decoded(data)
+    }
+
+    private static func decoded<Value: Decodable & Equatable>(_ data: Data) throws -> Value {
         if let envelope = try? APIEnvelope<Value>.decode(data) {
             return envelope.data
         }
@@ -1462,7 +1508,11 @@ private enum OAuthURLSessionSupport {
         return try JSONDecoder().decode(Value.self, from: data)
     }
 
-    static func send(_ builder: APIRequestBuilder, configuration: APIClientConfiguration) async throws -> Data {
+    static func send(
+        _ builder: APIRequestBuilder,
+        configuration: APIClientConfiguration,
+        onResponse: (HTTPURLResponse) async -> Void = { _ in }
+    ) async throws -> Data {
         let request = try builder.urlRequest(configuration: configuration)
         guard let url = url(from: request.url, queryItems: request.queryItems) else {
             throw URLError(.badURL)
@@ -1491,6 +1541,8 @@ private enum OAuthURLSessionSupport {
                 retryDecision: .doNotRetry
             )
         }
+
+        await onResponse(httpResponse)
 
         guard 200...299 ~= httpResponse.statusCode else {
             throw httpError(data: data, response: httpResponse)
@@ -1594,65 +1646,9 @@ private enum OAuthURLSessionSupport {
     }
 }
 
-#if canImport(CoreSpotlight)
-/// Runs Spotlight index maintenance one job at a time, off the caller's path.
-private actor SpotlightMaintenanceQueue {
-    static let shared = SpotlightMaintenanceQueue()
-
-    private var tail: Task<Void, Never>?
-
-    func enqueue(_ job: @escaping @Sendable () async -> Void) {
-        let previous = tail
-        tail = Task(priority: .utility) {
-            await previous?.value
-            await job()
-        }
-    }
-}
-#endif
-
 #if os(macOS)
 extension Notification.Name {
     /// Posted by the Mac app menu's Settings… command.
     static let spoonjoyOpenSettings = Notification.Name("app.spoonjoy.openSettings")
-}
-#endif
-
-/// Work the app starts as it leaves the foreground: on iPhone and iPad it asks for background time, so iOS lets the
-/// work finish instead of suspending the app part-way through a send.
-@MainActor
-enum AppLeavingForegroundWork {
-    static func finish(_ work: Task<Void, Never>?) {
-#if os(iOS)
-        guard let work else { return }
-        let backgroundTime = BackgroundTime()
-        backgroundTime.begin()
-        Task { @MainActor in
-            await work.value
-            backgroundTime.end()
-        }
-#else
-        _ = work
-#endif
-    }
-}
-
-#if os(iOS)
-/// One request for background time, ended when the work finishes or when iOS runs out of time to give.
-@MainActor
-private final class BackgroundTime {
-    private var identifier = UIBackgroundTaskIdentifier.invalid
-
-    func begin() {
-        identifier = UIApplication.shared.beginBackgroundTask(withName: "Send cook progress") { [weak self] in
-            MainActor.assumeIsolated { self?.end() }
-        }
-    }
-
-    func end() {
-        guard identifier != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(identifier)
-        identifier = .invalid
-    }
 }
 #endif

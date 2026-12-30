@@ -119,9 +119,10 @@ public struct RecipeDetailIngredientRow: Identifiable, Equatable, Sendable {
         unit = ingredient.unit
     }
 
-    /// The amount at the page's scale, in the cook's units (`UnitSystem`): "1 ½ cups", or "355 ml" in metric.
+    /// The amount at the page's scale, in the cook's units (`UnitSystem`): "1 ½ cups", or "355 ml" in metric, and
+    /// "to taste" with no number.
     public func quantityText(scaleFactor: Double = 1, unitSystem: UnitSystem = .original) -> String {
-        UnitConversion.amountText(in: unitSystem, quantity: quantity * scaleFactor, unit: unit)
+        UnitConversion.amountText(in: unitSystem, quantity: quantity * scaleFactor, unit: unit, of: name)
     }
 
     /// Market aisle the ingredient belongs to, the same label the shopping list files it under.

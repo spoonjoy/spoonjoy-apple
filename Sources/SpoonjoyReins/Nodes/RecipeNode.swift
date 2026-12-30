@@ -35,6 +35,10 @@ extension SpoonjoyReinsShell {
         let screen = recipeDetailScreenViewModel(for: recipe)
         let progress = RecipePageChecks(cook: pageCook(recipe))
         let timers = cook.timers(recipe: recipe)
+        let parts = recipeLayoutParts(recipe, scaleFactor: progress.scaleFactor)
+        // With the steps' amounts off, the page has no rows to check and nothing to clear.
+        let checkSections = parts.stepAmounts ? screen.stepSections : []
+        let canClear = parts.stepAmounts && progress.hasProgress
         let serves = RecipeServes(servings: recipe.servings)
         let held = content.recipeEditorConflict(for: recipe.id)
 
@@ -46,14 +50,15 @@ extension SpoonjoyReinsShell {
                 [
                     "number": .number(Double(section.stepNumber)),
                     "title": section.step.stepTitle.map(ReinsValue.string) ?? .null,
-                    "ingredients": .array(section.step.ingredients.map { .string($0.name) }),
+                    "ingredients": .array(parts.stepAmounts ? section.step.ingredients.map { .string($0.name) } : []),
                 ]
             }),
             // The meta row's Serves control and the amounts it scales (`RecipeServesPopover`, `RecipeStepChecklistRow`).
             "serves": .string(serves.label(scale: progress.scaleFactor)),
             "scale": .number(progress.scaleFactor),
             "units": unitsState,
-            "ingredientRows": .array(screen.stepSections.flatMap { section in
+            "recipeLayout": recipeLayoutState(parts),
+            "ingredientRows": .array(checkSections.flatMap { section in
                 CheckedIngredientOrder.ordered(section.ingredients, checkedIDs: progress.checkedIngredientIDs).map { row in
                     [
                         "id": .string(row.id),
@@ -83,12 +88,12 @@ extension SpoonjoyReinsShell {
         ]
         // Each step's ingredients in the order the page draws them (`CheckedIngredientOrder`): checked ones sunk to the
         // bottom of their step. Clear progress has its room kept in the Steps heading and shows only with something to clear.
-        state["checklist"] = .array(screen.stepSections.map { section in
+        state["checklist"] = .array(checkSections.map { section in
             .array(CheckedIngredientOrder.ordered(section.ingredients, checkedIDs: progress.checkedIngredientIDs).map {
                 ["id": .string($0.id), "name": .string($0.name), "checked": .bool(progress.checkedIngredientIDs.contains($0.id))]
             })
         })
-        state["clearProgress"] = .bool(progress.hasProgress)
+        state["clearProgress"] = .bool(canClear)
         // The page's running timers (`RecipePageTimerTray`), soonest first, each with a Cancel.
         state["timers"] = .array(timers.compactMap { timer -> ReinsValue? in
             guard let step = cook.step(of: timer, in: recipe) else {
@@ -101,7 +106,7 @@ extension SpoonjoyReinsShell {
         state["offers"] = .array(screen.actions.availableActionIDs.map { .string($0.rawValue) })
         state["signInLine"] = isGuest ? .string(GuestCopy.signInLine) : .null
 
-        let ingredientIDs = screen.stepSections.flatMap { $0.ingredients.map(\.id) }
+        let ingredientIDs = checkSections.flatMap { $0.ingredients.map(\.id) }
         var actions = [
             ReinsAction("startCooking", "Start cooking") { [unowned self] in self.startCooking(recipe.id) },
         ]
@@ -115,13 +120,20 @@ extension SpoonjoyReinsShell {
                 self.editRecipePage(recipe) { $0.scaleFactor = serves.steppedDown($0.scaleFactor) }
             })
         }
+        if let planned = page.plannedServings, planned.recipeID == recipe.id, planned.scaleFactor != progress.scaleFactor {
+            actions.append(ReinsAction("usePlannedServings", "Switch to the plan: \(serves.label(scale: planned.scaleFactor).lowercased())") { [unowned self] in
+                self.page.plannedServings = nil
+                self.editRecipePage(recipe) { $0.scaleFactor = planned.scaleFactor }
+            })
+        }
         actions.append(pickUnitsAction("pickUnits", "Pick the units amounts are written in, under Serves"))
+        actions += recipeLayoutActions(parts)
         if !ingredientIDs.isEmpty {
             actions.append(ReinsAction("toggleIngredient", "Check or uncheck an ingredient", input: IngredientID.self) { [unowned self] input in
                 self.editRecipePage(recipe) { $0.toggleIngredient(input.id) }
             }.narrowed(.object(properties: ["id": .oneOf(ingredientIDs)], required: ["id"])))
         }
-        if progress.hasProgress {
+        if canClear {
             actions.append(ReinsAction("clearProgress", "Clear progress") { [unowned self] in
                 let cook = self.pageCook(recipe)
                 self.cook.pageChanged(recipe, from: cook, to: cook.clearingProgress(at: self.timestamp()))
@@ -168,6 +180,18 @@ extension SpoonjoyReinsShell {
     /// `RecipeDetailView`'s cook: the progress the page and cook mode share, read against the recipe as it is now.
     private func pageCook(_ recipe: Recipe) -> CookModeProgress {
         CookModeProgress.current(for: recipe, saved: savedCook(recipe.id), startedAt: timestamp())
+    }
+
+    /// `RecipeDetailView.usePlannedServings()`.
+    func usePlannedServings(for id: String) {
+        guard let planned = page.plannedServings, let recipe = content.recipe(id: id) else { return }
+        switch planned.use(in: pageCook(recipe)) {
+        case .apply:
+            page.plannedServings = nil
+            editRecipePage(recipe) { $0.scaleFactor = planned.scaleFactor }
+        case .offer: break
+        case .nothing: page.plannedServings = nil
+        }
     }
 
     /// `RecipeDetailView`'s checks and scale: the cook's own, as in cook mode, so a check that completes a timed step
