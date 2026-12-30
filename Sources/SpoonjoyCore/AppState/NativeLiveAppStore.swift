@@ -1895,7 +1895,9 @@ public final class NativeLiveAppStore: ObservableObject {
     private let dependencies: NativeLiveAppStoreDependencies
     private var configuration: APIClientConfiguration
     private var cacheEnvironment: NativeCacheEnvironment
-    private var currentContentState: NativeShellContentState
+    private var currentContentState: NativeShellContentState {
+        didSet { dropShoppingOfAnotherCook(than: Self.cook(in: oldValue)) }
+    }
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
     private var sessionExpired = false
     /// Whose changes `shoppingMutationCoordinator` holds.
@@ -3015,8 +3017,10 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     /// The cook using the app now.
-    private var currentCook: SignedInCook? {
-        switch currentContentState.authSessionState {
+    private var currentCook: SignedInCook? { Self.cook(in: currentContentState) }
+
+    private static func cook(in content: NativeShellContentState) -> SignedInCook? {
+        switch content.authSessionState {
         case .signedOut: nil
         case .authenticated(let session), .refreshRequired(let session): SignedInCook(session)
         }
@@ -3113,6 +3117,13 @@ public final class NativeLiveAppStore: ObservableObject {
             shoppingMutationCoordinator.resetScope()
         }
         shoppingCook = cook
+    }
+
+    /// However someone else came to be using the app, a shopping change still on its way mustn't put its cook's list or
+    /// message on their screen.
+    private func dropShoppingOfAnotherCook(than cookBefore: SignedInCook?) {
+        guard let shoppingCook, let currentCook, currentCook != cookBefore, !shoppingCook.isSame(as: currentCook) else { return }
+        shoppingMutationCoordinator.resetScope()
     }
 
     public func executeSettingsActionRequest(
