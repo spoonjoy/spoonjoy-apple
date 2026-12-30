@@ -587,13 +587,12 @@ struct ChangesStayWithTheirCookTests {
         }
     }
 
-    @Test("a cook who signs in again after their session ended can still confirm a shopping change")
+    @Test("a cook who signs in again after their session ended still has their unconfirmed shopping change made")
     func shoppingChangeConfirmedAfterSigningInAgain() async throws {
         try await Self.withKitchen { kitchen in
             await kitchen.store.bootstrap()
             await kitchen.server.breakDown()
             #expect(try await kitchen.store.performShoppingMutation(try Self.checkLemons()) == .recovering)
-            let message = try #require(kitchen.store.shoppingMutationFeedback)
             await kitchen.server.comeBack()
 
             // A new sign-in names no account until the server has answered once.
@@ -605,9 +604,10 @@ struct ChangesStayWithTheirCookTests {
             await kitchen.server.comeBack()
             await kitchen.store.bootstrap()
             #expect(kitchen.store.bootstrapState.contentState.sessionAccountID == "ari")
-            #expect(kitchen.store.shoppingMutationFeedback == message)
-            _ = try? await kitchen.store.retryShoppingMutationRecovery()
-            #expect(await kitchen.server.changes == ["sj_ari", "sj_ari-again"], "his change is made again")
+            // It was kept for him when the new sign-in took his place, and goes out with his next sync.
+            await kitchen.store.bootstrap()
+            try await DraftsBeforeFirstSyncTests.wait(for: "his change to be made again") { await kitchen.server.changes.count > 1 }
+            #expect(await kitchen.server.changes == ["sj_ari", "sj_ari-again"])
         }
     }
 
@@ -623,7 +623,7 @@ struct ChangesStayWithTheirCookTests {
             try await kitchen.signInBea()
             await kitchen.server.answer()
 
-            await #expect(throws: (any Error).self) { try await sending.value }
+            _ = await sending.result
             #expect(await kitchen.server.changes == ["sj_ari"], "nothing was sent as the next cook")
         }
     }
@@ -800,6 +800,11 @@ struct ChangesStayWithTheirCookTests {
             let unnamed = try kitchen.savedWork(of: "unbound:sign-in-ari")
             #expect([named, unnamed].compactMap(\.self).contains { !$0.spoonCookLogDraftsByRecipeID.isEmpty }, "the new account's draft stays")
             #expect(try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path).count == 1)
+            kitchen.store.recordSpoonCookLogDraft(SpoonCookLogDraftState(
+                recipeID: "later_soup", note: "Needs salt", nextTime: nil, stagedPhoto: nil, useAsRecipeCover: false, updatedAt: "2026-06-01T12:00:00.000Z"
+            ), forRecipeID: "later_soup")
+            let later = [try kitchen.savedWork(of: "ari2"), try kitchen.savedWork(of: "unbound:sign-in-ari")].compactMap(\.self)
+            #expect(later.contains { $0.spoonCookLogDraftsByRecipeID["later_soup"] != nil }, "what they write from then on is saved")
         }
     }
 

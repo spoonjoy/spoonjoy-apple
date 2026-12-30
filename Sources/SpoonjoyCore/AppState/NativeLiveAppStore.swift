@@ -1953,33 +1953,47 @@ public final class NativeLiveAppStore: ObservableObject {
     private var configuration: APIClientConfiguration
     private var cacheEnvironment: NativeCacheEnvironment
     private var currentContentState: NativeShellContentState {
-        didSet { showShoppingFeedbackToItsCook() }
+        didSet {
+            // Shopping changes still waiting to be sent are the last person's, and are kept for them once they have left.
+            // Someone whose session ran out is still on screen, so theirs wait for the same password or Apple sign-in. A
+            // browser sign-in has no account until its first sync, so it counts as someone else until then.
+            let last = oldValue.authSessionState.session
+            guard last == nil || !isOnScreen(last) else { return }
+            let lastArrival = arrival
+            arrival = forgottenPeople.count
+            guard let last else { return }
+            let waiting = shoppingMutationCoordinator.resetScope()
+            guard !waiting.isEmpty else { return }
+            let environment = cacheEnvironment
+            Task { await keep(waiting, for: last, since: lastArrival, in: environment) }
+        }
     }
+    /// Everyone this device was told to forget since launch, because their account was deleted or signed out everywhere.
+    /// They are added before their data is removed, and nothing they made under that sign-in is saved from then on.
+    private var forgottenPeople: [SignedInCook] = []
+    /// How many had been forgotten when whoever is on screen came on screen. Only someone forgotten after that is
+    /// forgotten under this sign-in: the same person may have signed in again since an earlier time.
+    private var arrival = 0
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
     private var sessionExpired = false
     private var unsentChangesMayBeMissing = false
-    /// Whose changes `shoppingMutationCoordinator` holds.
-    private var shoppingCook: SignedInCook?
-    /// What it last said about them.
-    private var shoppingFeedback: ShoppingMutationFeedback?
     private lazy var shoppingMutationCoordinator = ShoppingMutationCoordinator(
         persistAlreadyAppliedBatch: { [unowned self] mutations in
             try await self.persistAlreadyAppliedShoppingBatch(mutations)
         },
         executeRemote: { [unowned self] request in
-            _ = try await self.deliver(request, by: self.shoppingCook, decode: JSONValue.self, isKeptByCaller: true)
+            // Its maker can leave before the send begins, and it is kept for them then.
+            try Task.checkCancellation()
+            _ = try await self.deliver(request, decode: JSONValue.self, isKeptByCaller: true)
         },
         fetchShoppingList: { [unowned self] in
             return try await self.fetchShoppingListForReconciliation()
         },
         recordShoppingList: { [weak self] shoppingList in
-            // A change can be answered after someone else has come to use the app, whose list this isn't.
-            guard let self, self.isStillUsingApp(self.shoppingCook) else { return }
-            self.recordShoppingList(shoppingList)
+            self?.recordShoppingList(shoppingList)
         },
         recordFeedback: { [weak self] feedback in
-            self?.shoppingFeedback = feedback
-            self?.showShoppingFeedbackToItsCook()
+            self?.shoppingMutationFeedback = feedback
         },
         requestSync: { [weak self] in
             // Signing out syncs when it ends, and until then the change waits for its maker.
@@ -2463,6 +2477,11 @@ public final class NativeLiveAppStore: ObservableObject {
         if let cached = try? await restoreFromCache(authSessionState: scope) {
             currentContentState = cached
         }
+        // Their changes go with the account, so none is saved here from now on, even until the wipe.
+        forgottenPeople += [scope.session.map { SignedInCook($0) }].compactMap(\.self)
+        if isOnScreen(scope.session) {
+            shoppingMutationCoordinator.resetScope()
+        }
         let contentLeaving = currentContentState
         await wipeLocalAccountStores(of: scope)
         try? await dependencies.authSessionRepository.clearLocalSession(withRefreshToken: revokedRefreshToken)
@@ -2489,6 +2508,8 @@ public final class NativeLiveAppStore: ObservableObject {
         // The wipe forgot the saved notifications setting. When the same person signs back in, the device looks set up already.
         dependencies.deviceNotifications?.needsSettingUp()
         apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
+        // The same person signing back in never left the screen, and what they make under this sign-in is kept.
+        arrival = forgottenPeople.count
         // Their sign-in joined the sync that is ending here, so that sync goes once more, or a new one starts.
         queueVersion += 1
         requestSync()
@@ -2575,13 +2596,15 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func switchEnvironment(_ environment: NativeCacheEnvironment) async {
-        shoppingMutationCoordinator.resetScope()
+        let waiting = shoppingMutationCoordinator.resetScope()
+        let environmentLeft = cacheEnvironment
         cacheEnvironment = environment
         configuration = APIClientConfiguration(
             baseURL: configuration.baseURL, bearerToken: configuration.bearerToken, cook: configuration.cook
         )
         let authSessionState = currentContentState.authSessionState
         apply(.restoringCache(emptyContent(authSessionState: authSessionState, display: .stale(domain: .accountBootstrap))))
+        await save(waiting, for: authSessionState.session, since: arrival, in: environmentLeft)
 
         do {
             guard case .authenticated(let session) = authSessionState else {
@@ -2741,20 +2764,23 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func performShoppingMutation(_ plan: ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome {
-        try await keepShoppingToItsCook()
+        _ = try await loadedCook()
         return try await shoppingMutationCoordinator.submit(plan)
     }
 
     public func retryShoppingMutationRecovery() async throws -> ShoppingSurfaceMutationOutcome {
-        try await keepShoppingToItsCook()
+        _ = try await loadedCook()
         return try await shoppingMutationCoordinator.retryCurrentRecovery()
     }
 
     private func persistAlreadyAppliedShoppingBatch(_ mutations: [NativeQueuedMutation]) async throws {
-        guard isStillUsingApp(shoppingCook) else { throw TokenRefreshError.missingSession }
+        let maker = currentContentState.authSessionState.session
+        guard !isForgotten(maker, since: arrival) else {
+            shoppingMutationCoordinator.resetScope()
+            throw CancellationError()
+        }
         let generation = authGeneration
         let environment = cacheEnvironment
-        let maker = currentContentState.authSessionState.session
         let scope = currentQueueScope()
         for mutation in mutations {
             try mutation.saveStagedMedia(to: dependencies.stagedMediaDirectory)
@@ -2792,6 +2818,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 remainingSubmittedClientMutationIDs: [],
                 submittedConflicts: []
             )
+        }
+        guard !isForgotten(currentContentState.authSessionState.session, since: arrival) else {
+            throw TokenRefreshError.missingSession
         }
 
         do {
@@ -3023,7 +3052,7 @@ public final class NativeLiveAppStore: ObservableObject {
         if recipeLayout != record.layout {
             recipeLayout = record.layout
         }
-        guard let appStateStore = dependencies.appStateStoreProvider(),
+        guard !isForgettingWhoeverIsOnScreen, let appStateStore = dependencies.appStateStoreProvider(),
               let snapshot = try? scopedAppSnapshot(appStateStore), snapshot.recipeLayout != record else {
             return
         }
@@ -3141,6 +3170,9 @@ public final class NativeLiveAppStore: ObservableObject {
               let recipeID = held.recipeID else {
             return
         }
+        guard !isForgettingWhoeverIsOnScreen else {
+            throw TokenRefreshError.missingSession
+        }
         let resolved = editConflict.resolved(keeping: choice)
         let settledID = "settled-recipe-edit-\(UUID().uuidString.lowercased())"
         let scope = currentQueueScope()
@@ -3174,7 +3206,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// ID. A recipe saved or taken out of Saved shows at once, and stays if the list can't be read again yet.
     public func recordSentChanges(_ changes: [NativeQueuedMutation]) async throws {
         let changes = changes.filter { [.spoonUpdate, .spoonDelete, .savedRecipeKeep, .savedRecipeRemove].contains($0.queueableKind) }
-        guard !changes.isEmpty else {
+        guard !changes.isEmpty, !isForgettingWhoeverIsOnScreen else {
             return
         }
         let scope = currentQueueScope()
@@ -3215,7 +3247,7 @@ public final class NativeLiveAppStore: ObservableObject {
         await keep(changes.compactMap { change in
             guard change.queueableKind == .coverUpload, let unsentID = change.recipeID, let recipeID else { return nil }
             return change.replacingResourceIDs([unsentID: recipeID])
-        }, for: sent.maker)
+        }, for: sent.maker, since: sent.makerArrival)
         throw TokenRefreshError.missingSession
     }
 
@@ -3245,7 +3277,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let generation = authGeneration
         let stored = try await dependencies.authSessionRepository.storedSession()
         let cook = stored.map { SignedInCook($0) }
-        guard generation == authGeneration, cook == nil || currentCook == nil || isStillUsingApp(cook) else {
+        guard generation == authGeneration, currentCook == nil || cook.map({ isStillUsingApp($0) }) != false else {
             throw TokenRefreshError.missingSession
         }
         guard let session = stored else { return currentCook }
@@ -3254,10 +3286,8 @@ public final class NativeLiveAppStore: ObservableObject {
         return SignedInCook(session)
     }
 
-    private func isStillUsingApp(_ cook: SignedInCook?) -> Bool {
-        guard let cook, let currentCook else {
-            return cook == nil && currentCook == nil
-        }
+    private func isStillUsingApp(_ cook: SignedInCook) -> Bool {
+        guard let currentCook else { return false }
         return cook.isSame(as: currentCook)
     }
 
@@ -3270,21 +3300,20 @@ public final class NativeLiveAppStore: ObservableObject {
         return session
     }
 
-    /// Sends a request to the account of `cook`, who made it, or of the cook using the app now, and to nobody else's. Someone
-    /// else can sign in, in this window or another, before it goes out or while the server answers. A failure then ends as
-    /// `missingSession`, so nobody queues an offline copy in their name. `changes` is what the request makes, as the queue
-    /// would hold it: unless the server took it or turned it down, it waits for its maker. The shopping list keeps its own
-    /// changes (`isKeptByCaller`), so while their maker is on screen it hears that no answer came, even as they sign out.
+    /// Sends a request to the account of the cook using the app now, and to nobody else's. Someone else can sign in, in this
+    /// window or another, before it goes out or while the server answers. A failure then ends as `missingSession`, so nobody
+    /// queues an offline copy in their name. `changes` is what the request makes, as the queue would hold it: unless the
+    /// server took it or turned it down, it waits for its maker. The shopping list keeps its own changes (`isKeptByCaller`), so
+    /// while their maker is on screen it hears that no answer came, even as they sign out.
     private func deliver<Value: Decodable & Equatable & Sendable>(
         _ request: APIRequestBuilder,
-        by cook: SignedInCook? = nil,
         decode valueType: Value.Type,
         making changes: [NativeQueuedMutation] = [],
         isKeptByCaller: Bool = false
-    ) async throws -> (answer: Value, maker: AuthSession?, session: AuthSession) {
-        let sender: SignedInCook
-        if let cook { sender = cook } else { sender = try await loadedCook() }
+    ) async throws -> (answer: Value, maker: AuthSession?, session: AuthSession, makerArrival: Int) {
+        let sender = try await loadedCook()
         let maker = currentContentState.authSessionState.session
+        let makerArrival = arrival
         let generation = authGeneration
         do {
             let session = try await self.session(of: sender)
@@ -3293,22 +3322,24 @@ public final class NativeLiveAppStore: ObservableObject {
                 authSessionRepository: dependencies.authSessionRepository,
                 baseURL: dependencies.configuration.baseURL
             ))
-            return (try await transport.send(request, configuration: configuration, decode: valueType).data, maker, session)
+            return (try await transport.send(request, configuration: configuration, decode: valueType).data, maker, session, makerArrival)
         } catch {
             // Signing out ends the request while its maker is still on screen. `missingSession`: another window signed
-            // them out, or signed someone else in.
+            // them out, or signed someone else in. Someone forgotten isn't told to try again, as the screens would queue it.
+            let hasBeenForgotten = isForgotten(maker, since: makerArrival)
             let isLeaving = isSigningOut || generation != authGeneration || error as? TokenRefreshError == .missingSession
+                || hasBeenForgotten
             let failure = error as? APITransportError
             // Nothing is kept of a change the server turned down, so its maker hears why if they are still here, or back.
             let isRefused = failure?.turnedTheChangeDown == true
             // Nor of one that came without its copy for the queue, so a maker who is back can still save it. Before the
             // account is known, nobody can tell that it is them.
-            let canBeSaved = failure?.isOffline == true && changes.isEmpty && sender.accountID != nil && !isSigningOut
+            let canBeSaved = failure?.isOffline == true && changes.isEmpty && sender.accountID != nil && !isSigningOut && !hasBeenForgotten
             let isUnanswered = failure?.isOffline == true || failure?.isIndeterminate == true
             guard !isStillUsingApp(sender) || (isLeaving && !isRefused && !canBeSaved && !(isKeptByCaller && isUnanswered)) else {
                 throw error
             }
-            await keep(isRefused ? [] : changes, for: maker)
+            await keep(isRefused ? [] : changes, for: maker, since: makerArrival)
             throw TokenRefreshError.missingSession
         }
     }
@@ -3321,7 +3352,7 @@ public final class NativeLiveAppStore: ObservableObject {
     ) async throws -> Value {
         let sent = try await deliver(request, decode: valueType, making: changes)
         guard isOnScreen(sent.maker) else {
-            await keep([], for: sent.maker)
+            await keep([], for: sent.maker, since: sent.makerArrival)
             throw TokenRefreshError.missingSession
         }
         return sent.answer
@@ -3336,16 +3367,23 @@ public final class NativeLiveAppStore: ObservableObject {
         session.map { isStillUsingApp(SignedInCook($0)) } != false
     }
 
+    /// Whether this device was told to forget `maker` since `arrival`, when they came on screen.
+    private func isForgotten(_ maker: AuthSession?, since arrival: Int) -> Bool {
+        forgottenPeople.dropFirst(arrival).contains { cook in maker.map { SignedInCook($0).isSame(as: cook) } == true }
+    }
+
+    /// Until the sign-in screen is up, someone whose account was deleted or signed out everywhere can still cook and write.
+    /// None of it may be saved: it would be on this device after everything else of theirs is gone.
+    private var isForgettingWhoeverIsOnScreen: Bool {
+        isForgotten(currentContentState.authSessionState.session, since: arrival)
+    }
+
     /// Saves changes for the person who made them, who is no longer signed in here, and shows whoever is.
-    private func keep(_ changes: [NativeQueuedMutation], for maker: AuthSession?) async {
-        if let maker, !changes.isEmpty {
-            for change in changes {
-                try? change.saveStagedMedia(to: dependencies.stagedMediaDirectory)
-            }
-            _ = try? await dependencies.syncStore.appendMutations(changes, accountID: maker.savedWorkOwner, environment: cacheEnvironment)
-        }
-        // Signing out, even when it fails, ends with a sync of its own. One started here would still be for the account that is leaving.
-        guard !isSigningOut else {
+    private func keep(_ changes: [NativeQueuedMutation], for maker: AuthSession?, since arrival: Int, in environment: NativeCacheEnvironment? = nil) async {
+        await save(changes, for: maker, since: arrival, in: environment ?? cacheEnvironment)
+        // Signing out, even when it fails, ends with a sync of its own, and so does forgetting someone. One started here
+        // would still be for the account that is leaving.
+        guard !isSigningOut, !isForgotten(maker, since: arrival) else {
             return
         }
         queueVersion += 1
@@ -3353,27 +3391,29 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
-        ShoppingListState(readData: try await deliver(
-            ShoppingListRequests.readShoppingList(), by: shoppingCook, decode: ShoppingListReadData.self
-        ).answer)
+        ShoppingListState(readData: try await deliver(ShoppingListRequests.readShoppingList(), decode: ShoppingListReadData.self).answer)
     }
 
-    /// Drops the shopping changes another cook left being confirmed. Trying one again would make it in this cook's list.
-    private func keepShoppingToItsCook() async throws {
-        let cook = try await loadedCook()
-        if !isStillUsingApp(shoppingCook) {
-            shoppingMutationCoordinator.resetScope()
+    /// Saves changes where their maker's next sync in `environment` finds them. One of them may be saved there already.
+    /// Someone forgotten since they came on screen, at `arrival`, leaves nothing.
+    private func save(_ changes: [NativeQueuedMutation], for maker: AuthSession?, since arrival: Int, in environment: NativeCacheEnvironment) async {
+        guard let maker, !changes.isEmpty, !isForgotten(maker, since: arrival) else {
+            return
         }
-        shoppingCook = cook
+        for change in changes {
+            try? change.saveStagedMedia(to: dependencies.stagedMediaDirectory)
+        }
+        _ = try? await dependencies.syncStore.updateQueue(accountID: maker.savedWorkOwner, environment: environment) { snapshot in
+            let queued = Set(snapshot.queue.mutations.map(\.clientMutationID))
+            return NativeQueueUpdate(queue: try snapshot.queue.appending(contentsOf: changes.filter { !queued.contains($0.clientMutationID) }))
+        }
     }
 
-    /// Someone else using the app, or someone whose account isn't known yet, sees nothing of it. It is kept, so its cook has
-    /// it back once they have signed in again.
-    private func showShoppingFeedbackToItsCook() {
-        let feedback = isStillUsingApp(shoppingCook) ? shoppingFeedback : nil
-        if shoppingMutationFeedback != feedback {
-            shoppingMutationFeedback = feedback
-        }
+    /// Saves the shopping changes still waiting to be sent for the person who made them. Call it before this store goes
+    /// away, as it does when the person moves to another server.
+    public func keepWaitingShoppingChanges() async {
+        let maker = currentContentState.authSessionState.session
+        await save(shoppingMutationCoordinator.resetScope(), for: maker, since: arrival, in: cacheEnvironment)
     }
 
     /// Nil when there is nothing to show. An answer that comes once someone else uses the app throws `missingSession`.
@@ -3409,14 +3449,11 @@ public final class NativeLiveAppStore: ObservableObject {
             ))
         case .deleteAccountThenSignOutLocally:
             let cook = try await loadedCook()
-            let sent = try await deliver(request, by: cook, decode: AccountDeletionResult.self)
+            let sent = try await deliver(request, decode: AccountDeletionResult.self)
             let isStillTheirs = isOnScreen(sent.maker)
             // The stored session can know the account before the screen does.
             let hasSignedOut = try await leaveDeletedAccount(of: cook.accountID == nil ? SignedInCook(sent.session) : cook)
-            guard isStillTheirs else {
-                await keep([], for: sent.maker)
-                throw TokenRefreshError.missingSession
-            }
+            guard isStillTheirs else { throw TokenRefreshError.missingSession }
             return hasSignedOut ? .deletedAccount(sent.answer) : nil
         case .captureChefBlocks:
             return .chefBlocks(try await send(request, decode: ChefBlockListResponse.self).blocks)
@@ -3436,7 +3473,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Removes the signed-in account's private data from the system search and entity indexes on this device.
     private func purgeLocalAccountData() async {
-        shoppingMutationCoordinator.resetScope()
+        await keepWaitingShoppingChanges()
         let currentAccountID = accountID
         let shoppingItemIDs = currentContentState.shoppingList?.activeItems.map(\.id) ?? []
         let makePurgePlan = ShoppingEntityIndexPurgePlan.accountScopePurge(accountID:environment:shoppingItemIDs:)
@@ -3554,8 +3591,8 @@ public final class NativeLiveAppStore: ObservableObject {
             // make it run one more pass, which finds no session and shows the signed-out screen.
             authGeneration += 1
             queueVersion += 1
-            shoppingMutationCoordinator.resetScope()
             let contentLeaving = leaving?.content ?? currentContentState
+            await keepWaitingShoppingChanges()
             var failure: (any Error)?
             do {
                 if let leaving {
@@ -3589,6 +3626,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 throw failure
             }
             hasSignedOut = true
+            if let leaving {
+                await keepWorkAgain(ofWhoeverSignedInLike: leaving.cook)
+            }
         }
         await bootstrap()
     }
@@ -3832,6 +3872,11 @@ public final class NativeLiveAppStore: ObservableObject {
     /// The server has deleted `cook`'s account. False when they no longer use the app: then only what is theirs goes, and
     /// whoever does use it stays signed in with everything they have.
     private func leaveDeletedAccount(of cook: SignedInCook) async throws -> Bool {
+        // Changes not sent yet go with the account. Saved from now on, they would come back after the wipe.
+        forgottenPeople.append(cook)
+        if isStillUsingApp(cook) {
+            shoppingMutationCoordinator.resetScope()
+        }
         // A sign-out that is already running ends the session itself. A second one could end the next cook's.
         if await isStoredSession(of: cook), isStillUsingApp(cook), !isSigningOut {
             try await signOutLocallyAfterAccountDeletion(of: cook)
@@ -3859,9 +3904,19 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         if isOnScreen {
             // Show the cook whose session this is now.
+            await keepWorkAgain(ofWhoeverSignedInLike: cook)
             await bootstrap()
         }
         return false
+    }
+
+    /// Someone whose account was deleted can sign in the same way again and get a new one. They never left the screen, so
+    /// what they make from now on has to be saved.
+    private func keepWorkAgain(ofWhoeverSignedInLike cook: SignedInCook) async {
+        let next = try? await dependencies.authSessionRepository.storedSession()
+        if next.map({ cook.isSame(as: SignedInCook($0)) }) == true {
+            arrival = forgottenPeople.count
+        }
     }
 
     /// True when the session kept on this device is `cook`'s, or there is none.
@@ -4054,7 +4109,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func recordingOpenedRoute(_ route: AppRoute) {
-        guard let appStateStore = dependencies.appStateStoreProvider() else {
+        guard !isForgettingWhoeverIsOnScreen, let appStateStore = dependencies.appStateStoreProvider() else {
             return
         }
 
@@ -4090,7 +4145,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func recordCookProgress(_ progress: CookModeProgress) {
-        guard let appStateStore = dependencies.appStateStoreProvider() else {
+        guard !isForgettingWhoeverIsOnScreen, let appStateStore = dependencies.appStateStoreProvider() else {
             return
         }
 
@@ -4181,6 +4236,11 @@ public final class NativeLiveAppStore: ObservableObject {
         let reconciler = CookSessionReconciler(client: dependencies.cookSessionClient(
             APIClientConfiguration(baseURL: configuration.baseURL, session: session)
         ))
+        // Someone else may sign in while the server answers, or this account may end. Progress is read, sent and saved for
+        // one person only, and for nobody once they are forgotten.
+        let makerArrival = arrival
+        let isStillTheirs = { [self] in isStillUsingApp(cook) && !isForgotten(session, since: makerArrival) }
+        guard isStillTheirs() else { return }
         let pulls = cookPullRecipeIDs
         var recipeIDs = pulls
         if let snapshot = try? scopedAppSnapshot(appStateStore) {
@@ -4210,7 +4270,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 bounds: progress.syncBounds
             )
             // The cook signed out, or another signed in, so what is stored now can be the next cook's.
-            guard !isStaleSyncPass, isStillUsingApp(cook) else { return }
+            guard !isStaleSyncPass, isStillTheirs() else { return }
 
             switch result.outcome {
             case .synced:
@@ -4291,6 +4351,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func recordShoppingList(_ shoppingList: ShoppingListState) {
+        guard !isForgettingWhoeverIsOnScreen else { return }
         let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
         if let appStateStore = dependencies.appStateStoreProvider() {
             do {
@@ -4315,6 +4376,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func recordCaptureDraft(_ draft: CaptureDraft) {
+        guard !isForgettingWhoeverIsOnScreen else { return }
         let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
         if let appStateStore = dependencies.appStateStoreProvider() {
             do {
@@ -4355,7 +4417,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func discardCaptureDraft(id draftID: String) {
-        guard currentContentState.captureDraft?.id == draftID else {
+        guard currentContentState.captureDraft?.id == draftID, !isForgettingWhoeverIsOnScreen else {
             return
         }
 
@@ -4392,7 +4454,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func recordCaptureImportRetry(_ mutation: NativeQueuedMutation) {
-        guard mutation.queueableKind == .recipeImportSubmit,
+        guard mutation.queueableKind == .recipeImportSubmit, !isForgettingWhoeverIsOnScreen,
               let appStateStore = dependencies.appStateStoreProvider() else {
             return
         }
@@ -4460,7 +4522,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
         let scopedAccountID = accountID(for: authSessionState)
         let store = appStateStore ?? dependencies.appStateStoreProvider()
-        guard let store else {
+        guard let store, !isForgettingWhoeverIsOnScreen else {
             return
         }
         let fallback = NativeAppSnapshot.bootstrap(
@@ -4488,7 +4550,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     public func recordSpoonCookLogDraft(_ draft: SpoonCookLogDraftState?, forRecipeID recipeID: String) {
         let trimmedRecipeID = recipeID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedRecipeID.isEmpty else {
+        guard !trimmedRecipeID.isEmpty, !isForgettingWhoeverIsOnScreen else {
             return
         }
 
@@ -4846,6 +4908,7 @@ public final class NativeLiveAppStore: ObservableObject {
         trigger: NativeSyncTriggerEvent
     ) async throws {
         do {
+        let makerArrival = arrival
         let holdsNewMeals = await newMealsShouldWait()
         let syncTriggerCoordinator = syncCoordinator(for: .authenticated(session), holdingNewMeals: holdsNewMeals)
         let report = try await syncTriggerCoordinator.handle(trigger)
@@ -4898,7 +4961,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
         // The work this sign-in saved before the sync named it is still under its own name: `loadAppSnapshot` gives it
         // to the account just before the screen shows that account, so nothing written in between is added twice.
-        for owner in Self.uniquePreservingOrder([session.savedWorkOwner, accountID(for: boundAuthState)]) {
+        for owner in Self.uniquePreservingOrder([session.savedWorkOwner, accountID(for: boundAuthState)]) where !isForgotten(session, since: makerArrival) {
             clearDrainedCaptureImports(
                 Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
                 savedFor: owner
