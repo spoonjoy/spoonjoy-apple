@@ -32,45 +32,50 @@ final class SignOutTrial: XCTestCase {
         }
     }
 
-    /// #764: a sync that starts after Sign Out is confirmed gets its answers once sign-out is over.
-    func test2KitchenComesBack() async throws {
+    /// #764: a sync that starts after Sign Out is confirmed gets its answers once sign-out is over. Each is its own
+    /// test, so an app that dies in one doesn't end the rest.
+    func test2KitchenComesBack1() async throws { await kitchenComesBack(1) }
+    func test2KitchenComesBack2() async throws { await kitchenComesBack(2) }
+    func test2KitchenComesBack3() async throws { await kitchenComesBack(3) }
+    func test2KitchenComesBack4() async throws { await kitchenComesBack(4) }
+    func test2KitchenComesBack5() async throws { await kitchenComesBack(5) }
+
+    private func kitchenComesBack(_ k: Int) async {
         for round in 1...2 {
-            for k in 1...8 {
-                let more = await report("764 round \(round) held-from-read \(k)") {
-                    try await self.ctl("reset")
-                    try await self.signedInKitchen()
-                    try await self.openSettingsFromKitchen()
-                    try await self.ctl("arm", ["k": "\(k)", "revoke": "1"])
-                    try self.confirmSignOut()
-                    try await self.until("sign-out to reach the server") { ($0["revoke_waiting"] as? Bool) == true }
-                    try await self.leaveAndReturn()
-                    let reads = try await self.settledHeld()
-                    guard reads.held > 0 else {
-                        try await self.ctl("release", ["what": "both"])
-                        try? await Task.sleep(for: .seconds(4))
-                        return "NOT COUNTED: the sync made only \(reads.count) reads. \(self.screen())"
-                    }
-                    try await self.ctl("release", ["what": "revoke"])
-                    try await Task.sleep(for: .seconds(2))
-                    let between = self.screen()
-                    try await self.ctl("release", ["what": "sync"])
-                    var seen: [String] = []
-                    for _ in 0..<10 {
-                        let now = self.screen()
-                        if seen.last != now { seen.append(now) }
-                        try await Task.sleep(for: .milliseconds(300))
-                    }
-                    await self.shot("764-r\(round)-k\(k)-after")
-                    let session = try await self.session()
-                    self.app.activate()
-                    try await Task.sleep(for: .seconds(4))
-                    let back = self.screen()
-                    await self.shot("764-r\(round)-k\(k)-back")
-                    try await self.relaunch()
-                    let relaunched = self.screen()
-                    return "reads=\(reads.count) held=\(reads.held) beforeAnswers=[\(between)] afterAnswers=\(seen) session=[\(session)] returned=[\(back)] relaunched=[\(relaunched)]"
+            await report("764 round \(round) held-from-read \(k)") {
+                try await self.ctl("reset")
+                try await self.signedInKitchen()
+                try await self.openSettingsFromKitchen()
+                try await self.ctl("arm", ["k": "\(k)", "revoke": "1"])
+                try self.confirmSignOut()
+                try await self.until("sign-out to reach the server") { ($0["revoke_waiting"] as? Bool) == true }
+                try await self.leaveAndReturn()
+                let reads = try await self.settledHeld()
+                guard reads.held > 0 else {
+                    try await self.ctl("release", ["what": "both"])
+                    try? await Task.sleep(for: .seconds(4))
+                    return "NOT COUNTED: the sync made only \(reads.count) reads. \(self.screen())"
                 }
-                if more.contains("NOT COUNTED: the sync made only") { break }
+                try await self.ctl("release", ["what": "revoke"])
+                try await Task.sleep(for: .seconds(2))
+                let between = self.screen()
+                try await self.ctl("release", ["what": "sync"])
+                var seen: [String] = []
+                for _ in 0..<8 {
+                    let now = self.screen()
+                    if seen.last != now { seen.append(now) }
+                    try await Task.sleep(for: .milliseconds(300))
+                }
+                await self.shot("764-k\(k)-r\(round)-after")
+                let session = try await self.session()
+                let running = self.app.state.rawValue
+                await self.note("764 round \(round) k \(k) SO FAR: beforeAnswers=[\(between)] afterAnswers=\(seen) session=[\(session)] appState=\(running)")
+                self.app.activate()
+                try await Task.sleep(for: .seconds(4))
+                let back = self.screen()
+                await self.shot("764-k\(k)-r\(round)-back")
+                try await self.relaunch()
+                return "reads=\(reads.count) held=\(reads.held) appState=\(running) beforeAnswers=[\(between)] afterAnswers=\(seen) session=[\(session)] returned=[\(back)] relaunched=[\(self.screen())]"
             }
         }
     }
@@ -78,7 +83,7 @@ final class SignOutTrial: XCTestCase {
     /// #765: the first sync links the session to its account while Sign Out runs. The app's read of its saved session
     /// is slowed until sign-out has asked to clear it.
     func test3SessionComesBackSlowStorage() async throws {
-        for n in 1...8 {
+        for n in 1...5 {
             await report("765 slow-storage try \(n)") {
                 try await self.firstSyncRunningInSettings()
                 try await self.ctl("slow")
@@ -102,14 +107,16 @@ final class SignOutTrial: XCTestCase {
     func test4SessionComesBackSweep() async throws {
         let end = Date().addingTimeInterval(Double(ProcessInfo.processInfo.environment["SWEEP_MINUTES"] ?? "35")! * 60)
         var n = 0
-        while Date() < end {
+        var uncounted = 0
+        while Date() < end, uncounted < 3 {
             n += 1
             let offset = (n * 37) % 400
-            await report("765 sweep try \(n) sign-out answer \(offset) ms after the sync's") {
+            let line = await report("765 sweep try \(n) sign-out answer \(offset) ms after the sync's") {
                 try await self.firstSyncRunningInSettings()
                 try await self.ctl("release", ["what": "both", "revoke_ms": "\(offset)"])
                 return try await self.outcome(nil)
             }
+            uncounted = line.hasPrefix("NOT COUNTED") ? uncounted + 1 : 0
         }
     }
 
@@ -156,8 +163,7 @@ final class SignOutTrial: XCTestCase {
         return "\(session.contains("session=true") ? "SESSION LEFT BEHIND" : "signedOut") session=[\(session)] screen=[\(after)] relaunched=[\(relaunched)]"
     }
 
-    /// The first load fails, the person opens Settings from that screen, comes back to the app (which tries the first
-    /// sync again) and signs out. Ends with that sync's answer and the sign-out both held.
+    /// The first load fails, the person opens Settings from that screen, taps Try Sync Again and signs out. Ends with that sync's answer and the sign-out both held.
     private func firstSyncRunningInSettings() async throws {
         try await ctl("reset")
         app.terminate()
@@ -172,9 +178,14 @@ final class SignOutTrial: XCTestCase {
         guard find("settings.signout").waitForExistence(timeout: 10) else {
             throw SetupFailed(why: "no Sign Out in Settings. \(screen())")
         }
+        let retry = app.buttons["Try Sync Again"].firstMatch
+        guard retry.waitForExistence(timeout: 10) else {
+            throw SetupFailed(why: "no Try Sync Again in Settings. \(screen())")
+        }
         try await ctl("fail", ["n": "0"])
         try await ctl("arm", ["k": "1", "revoke": "1"])
-        try await leaveAndReturn()
+        for _ in 0..<6 where !retry.isHittable { app.swipeUp() }
+        retry.tap()
         try await until("the first sync to ask") { ($0["held"] as? Int ?? 0) > 0 }
         try confirmSignOut()
         try await until("sign-out to reach the server") { ($0["revoke_waiting"] as? Bool) == true }
@@ -285,7 +296,8 @@ final class SignOutTrial: XCTestCase {
 
     private func session() async throws -> String {
         let s = try await ctl("session")
-        return "session=\(s["session"] ?? "?") linked=\(s["linked"] ?? "?")"
+        let yes = { (key: String) in (s[key] as? Bool).map { $0 ? "true" : "false" } ?? "\(s[key] ?? "?")" }
+        return "session=\(yes("session")) linked=\(yes("linked"))"
     }
 
     @discardableResult
@@ -294,7 +306,7 @@ final class SignOutTrial: XCTestCase {
         for _ in 0..<40 {
             try await Task.sleep(for: .milliseconds(500))
             state = try await ctl("state")
-            if (state["count"] as? Int ?? 0) > 0, (state["quiet_for"] as? Double ?? 0) > 2.5 { break }
+            if (state["count"] as? Int ?? 0) > 0, (state["quiet_for"] as? Double ?? 0) > 5 { break }
         }
         return state
     }
@@ -336,6 +348,10 @@ final class SignOutTrial: XCTestCase {
         _ = try? await ctl("note", ["text": "\(name): \(line)"])
         _ = try? await ctl("reset")
         return line
+    }
+
+    private func note(_ text: String) async {
+        _ = try? await ctl("note", ["text": text])
     }
 
     private func shot(_ name: String) async {

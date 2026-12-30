@@ -157,8 +157,8 @@ def recipe():
                            "Host": "localhost:8080"},
                           json.dumps({"clientMutationId": f"probe-{time.time()}", "title": "Probe Lentil Soup",
                                       "description": None, "servings": None,
-                                      "steps": [{"stepNum": 1, "stepTitle": "Simmer", "description": "Simmer.",
-                                                 "duration": None, "outputStepNums": [],
+                                      "steps": [{"stepTitle": "Simmer", "description": "Simmer.",
+                                                 "duration": None,
                                                  "ingredients": [{"quantity": 1, "unit": "cup", "name": "lentils"}]}]}))
     return {"status": st, "why": "" if st < 300 else data.decode()[:300]}
 
