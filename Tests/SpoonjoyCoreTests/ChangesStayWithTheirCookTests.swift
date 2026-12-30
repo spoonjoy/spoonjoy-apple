@@ -266,6 +266,21 @@ struct ChangesStayWithTheirCookTests {
         }
     }
 
+    @Test("a change is still sent when the app loads its cook while the change is finding out who they are", arguments: Send.allCases)
+    func loadedWhileReading(_ send: Send) async throws {
+        try await Self.withKitchen { kitchen in
+            await kitchen.vault.holdNextRead()
+            let sending = Task { @MainActor in try await send.start(on: kitchen.store) }
+            try await kitchen.vault.waitUntilHeld()
+
+            await kitchen.store.bootstrap()
+            await kitchen.vault.answer()
+
+            try await sending.value
+            #expect(await kitchen.server.changes == ["sj_ari"])
+        }
+    }
+
     @Test("a change saved for later before the app has loaded its cook is still theirs once it has")
     func savedBeforeLoading() async throws {
         try await Self.withKitchen { kitchen in
