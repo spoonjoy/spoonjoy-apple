@@ -2010,13 +2010,16 @@ struct NativeMobileDesignContractTests {
                 ".pickerStyle(.segmented)",
                 "scope: searchScopeBinding",
                 "SearchSurfaceNativeChrome",
+                // On an iPhone Duo held open like a book the bar's field would span the hinge, so there, and only there,
+                // the left page has a field (spoonjoy-apple#654).
+                "OuroTextField(\"Search Spoonjoy\", text: searchTextBinding, type: .search",
                 "onSubmit(of: .search)",
                 "searchScopeBinding"
             ],
             forbids: [
                 "TextField(\"tomato beans\"",
                 "visibleSearchField",
-                "TextField(\"Search Spoonjoy\"",
+                " TextField(\"Search Spoonjoy\"",
                 "SearchSurfaceContract.visibleSearchField",
                 "ScrollView(.horizontal, showsIndicators: false)",
                 "scopeLabel(scope)",

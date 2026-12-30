@@ -148,6 +148,7 @@
 		5A1B6649C993BDC1744043FC0EF4E890 /* Skills.skillsbundle in Resources */ = {isa = PBXBuildFile; fileRef = B4970B140A70F81AF77FA559A2FB18C6 /* Skills.skillsbundle */; };
 		5BEFF4D79A7875F9142BF9CE6AD7EBF0 /* KitchenTableSpread.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8518CBACE5DF6ED7D44E1AE133053605 /* KitchenTableSpread.swift */; };
 		5C354AE59B71815EFC25877AE86EA69B /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24204825F5815D295CB2FF1ED4110764 /* JourneyQA.swift */; };
+		12F286998B52DB264AF8841C8790476D /* DuoFoldKeepsPlaceJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */; };
 		5C647F72994D4C5D283553BDC8D9D193 /* DuoFoldKeepsWorkJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2587F7402322516A79694AEA6306217B /* DuoFoldKeepsWorkJourney.swift */; };
 		5DE256101B099EE2C3C10B9F10207E58 /* ParityCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE184220FE1096AF1FF660767C056168 /* ParityCapture.swift */; };
 		5E16B82BA5AF61EC86C0BCD4C0CAF3C9 /* SpoonjoyCore in Frameworks */ = {isa = PBXBuildFile; productRef = BA608801AEC5EC55675BBD3057579E3C /* SpoonjoyCore */; };
@@ -525,6 +526,7 @@
 		2438A172F11F8A738CD8C01EC88BEB57 /* PlanJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlanJourney.swift; sourceTree = "<group>"; };
 		246F4C3DABDEEA36CCDE41426FF21341 /* Spoonjoy iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Spoonjoy iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		254C169D95061D4329652E02DE566616 /* SpoonjoyCookSessionLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyCookSessionLiveActivity.swift; sourceTree = "<group>"; };
+		51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoFoldKeepsPlaceJourney.swift; sourceTree = "<group>"; };
 		2587F7402322516A79694AEA6306217B /* DuoFoldKeepsWorkJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DuoFoldKeepsWorkJourney.swift; sourceTree = "<group>"; };
 		29635172C7DAB44DC7F6871C4B4DDCFD /* SelfHostedServerJourney.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SelfHostedServerJourney.swift; sourceTree = "<group>"; };
 		2974DA02A4C130F68F5AB1C5D51AFAC4 /* AddRecipeSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddRecipeSheet.swift; sourceTree = "<group>"; };
@@ -1199,6 +1201,7 @@
 			isa = PBXGroup;
 			children = (
 				46DDCDD9A76984F3780D10E1562423EE /* DuoCanonicalScreensJourney.swift */,
+				51A8F3BF3994192ED692E5F021DD5121 /* DuoFoldKeepsPlaceJourney.swift */,
 				2587F7402322516A79694AEA6306217B /* DuoFoldKeepsWorkJourney.swift */,
 				7AF058169F76EC3A7888520B3732453C /* DuoJourney.swift */,
 			);
@@ -1765,6 +1768,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0BE22676F17CA7C0802E7C181EE43BB /* DuoCanonicalScreensJourney.swift in Sources */,
+				12F286998B52DB264AF8841C8790476D /* DuoFoldKeepsPlaceJourney.swift in Sources */,
 				5C647F72994D4C5D283553BDC8D9D193 /* DuoFoldKeepsWorkJourney.swift in Sources */,
 				B07AD085F65147BB5E14C39942F5C684 /* DuoHinge.swift in Sources */,
 				39530778606D2FF7E196356D542E32D6 /* DuoJourney.swift in Sources */,
