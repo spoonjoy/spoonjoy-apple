@@ -28,8 +28,10 @@ def work_done(root)
   found.to_h { |pid| [pid, seconds.fetch(pid, 0)] }
 end
 
+# Whether anything was started or did a second of work between two looks. The looks are the whole quiet time apart: on a
+# crowded Mac a process that is ready to run can get less than a second of processor time a minute.
 def working?(before, now)
-  now.any? { |pid, seconds| !before.key?(pid) || seconds - before[pid] >= 1 }
+  now.any? { |pid, _| !before.key?(pid) } || now.sum { |pid, seconds| seconds - before.fetch(pid, 0) } >= 1
 end
 
 def stop(pid)
@@ -54,21 +56,29 @@ ended, end_signal = IO.pipe
 command_status = Thread.new { Process.wait2(pid).last.tap { end_signal.close } }
 
 idle_checks = 0
-work = {}
+last_work = {}
 File.open(log_path, "wb") do |log|
   loop do
     ready, = IO.select([reader, ended], nil, nil, IDLE_SECONDS / CHECKS)
     if ready.nil?
-      before = work
       work = work_done(pid)
-      idle_checks = working?(before, work) ? 0 : idle_checks + 1
+      if working?(last_work, work)
+        last_work = work
+        idle_checks = 0
+        next
+      end
+      idle_checks += 1
       next if idle_checks < CHECKS
 
-      hung = true
-      puts "::error::The tests wrote nothing and did nothing for #{IDLE_SECONDS.to_i} seconds, so they were stopped. Below is what each process was waiting in; add it to #558."
+      idle_checks = 0
       work.each_key { |process| system("sample", process.to_s, "3", "-mayDie") }
+      # Sampling takes a while. Tests that wrote something or ended meanwhile weren't hung.
+      next if IO.select([reader, ended], nil, nil, 0)
+
+      hung = true
+      puts "::error::The tests wrote nothing and did nothing for #{IDLE_SECONDS.to_i} seconds, so they were stopped. The samples above say what each process was waiting in; add them to #558."
       work.keys.reverse_each { |process| stop(process) }
-      break
+      next
     end
     break unless ready.include?(reader)
 
