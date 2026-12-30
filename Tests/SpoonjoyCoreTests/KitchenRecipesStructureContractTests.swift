@@ -52,8 +52,9 @@ struct KitchenRecipesStructureContractTests {
             kitchen,
             in: kitchenPath,
             contains: [
-                // The paper page covers the bar once scrolled (`paperTopEdge`), as every other page does.
-                "KitchenTablePage(maxContentWidth: pageMaxContentWidth, bottomReserve: pageBottomReserve)",
+                // The paper page covers the bar once scrolled (`paperTopEdge`), as every other page does: off a book-open
+                // Duo the fold page is that same KitchenTablePage, with these widths.
+                "KitchenTableFoldPage(maxContentWidth: pageMaxContentWidth, bottomReserve: pageBottomReserve)",
                 "KitchenMasthead(kitchen: kitchen, chef: chef)",
                 ".toolbar(removing: .title)",
                 "\"My Kitchen\"",

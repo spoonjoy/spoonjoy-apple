@@ -36,12 +36,24 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try DuoHinge.installSession(try await JourneyQAClient.nativeSession(account))
         journey.relaunch()
         try capture.emptyKitchen()
+        // UI: held like a book, an empty Kitchen keeps whose kitchen it is and its first-recipe invitation off the fold,
+        // as the web does (spoonjoy-apple#654); the invitation's line and Import ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "The empty Kitchen", expecting: FoldEvidence(
+            text: [JourneyCopy.kitchenTitle, JourneyCopy.kitchenEmptyTitle],
+            controls: [JourneyID.kitchenEmptyHeroCreate, JourneyID.kitchenEmptyHeroImport]
+        ))
 
         let kitchen = try await ParityCapture.seed(account)
         // The kitchen QA now holds reaches the app on a cold start.
         try verifyAfterRelaunch(journey) {
             try capture.kitchen()
         }
+        // UI: held like a book, the Kitchen keeps its header, its dish on the counter and its shelves off the fold, as
+        // the web does (spoonjoy-apple#654); the counter card and its title ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "The Kitchen", expecting: FoldEvidence(
+            text: [JourneyCopy.kitchenTitle, ParityCapture.soupTitle],
+            controls: [JourneyID.kitchenRecipeCook, JourneyID.kitchenRecipeOpen]
+        ))
         try capture.recipes()
         try capture.recipe(kitchen)
         try capture.recipeChecked(kitchen)
@@ -49,8 +61,53 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try capture.plan()
         try capture.cookbooks()
         try capture.cookbook(kitchen)
+        // UI: held like a book, a cookbook keeps its cover and its contents off the fold, as the web does
+        // (spoonjoy-apple#654); the cover and the contents' rows ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "A cookbook", expecting: FoldEvidence(
+            text: [ParityCapture.cookbookTitle, ParityCapture.recipeTitle],
+            controls: [JourneyID.cookbookRecipeRemove]
+        ))
         try capture.chef(kitchen)
+        // UI: held like a book, a chef's page keeps its header and its shelves off the fold, as the web does
+        // (spoonjoy-apple#654); the handle and Edit Profile ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "A chef's page", expecting: FoldEvidence(
+            text: [JourneyCopy.chefEyebrow, ParityCapture.soupTitle],
+            controls: [JourneyID.profileEdit, JourneyID.profileKitchenVisitors]
+        ))
         try capture.search()
+        // UI: held like a book, Search keeps its field, its scopes and its results off the fold, as the web does
+        // (spoonjoy-apple#654); all three ran across it.
+        try DuoHinge.assertOffTheFold(journey, on: "Search", expecting: FoldEvidence(
+            text: [ParityCapture.searchResultsLine, ParityCapture.recipeTitle],
+            controls: [JourneyID.searchField, JourneyID.searchResult]
+        ))
+        // UI: opened from another page without a query, Search has one field, the page's own, with the caret in it.
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://kitchen")))
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRecipeCook).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The Kitchen did not open from Search. Screen: \(journey.screen)"
+        )
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://search")))
+        XCTAssertTrue(
+            journey.focusedField(JourneyID.searchField).waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "Search opened without a query did not put the caret in its field. Screen: \(journey.screen)"
+        )
+        XCTAssertFalse(
+            journey.app.searchFields.firstMatch.exists,
+            "Search shows the system's field as well as its own. Screen: \(journey.screen)"
+        )
+        // UI: what is typed on the left page brings its results on the right.
+        journey.replaceText(in: JourneyID.searchField, with: ParityCapture.soupTitle)
+        let soup = journey.element(JourneyID.searchResult, labelContaining: ParityCapture.soupTitle)
+        XCTAssertTrue(
+            soup.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Typing \"\(ParityCapture.soupTitle)\" did not list it. Screen: \(journey.screen)"
+        )
+        XCTAssertGreaterThan(
+            soup.frame.minX,
+            journey.element(JourneyID.searchField).frame.maxX,
+            "Search's results are not on the page to the right of its field. Screen: \(journey.screen)"
+        )
         try capture.addToListSheet(kitchen)
         // A relaunch closes the Reminders sheet; cook mode comes last, as it puts the recipe under Cooking now.
         journey.relaunch()

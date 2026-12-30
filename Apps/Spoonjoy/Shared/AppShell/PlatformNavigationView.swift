@@ -21,6 +21,9 @@ struct PlatformNavigationView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
     @FocusState private var isSearchFieldFocused: Bool
+    /// Whether the Search tab's field has the caret. The Search page hands it to the wide layout's field when a Duo opens,
+    /// and gives it back when the Duo shuts. Selecting the tab focuses the field by itself, without this.
+    @FocusState private var isSearchTabFieldFocused: Bool
     @State private var compactTabs: CompactTabNavigation
     // One cover-zoom namespace per tab stack: a cover tapped in a tab zooms into the recipe that tab pushes.
     @Namespace private var kitchenRecipeZoom
@@ -75,11 +78,17 @@ struct PlatformNavigationView: View {
     @State private var sidebarBeforePage: NavigationSplitViewVisibility?
     @State private var sidebarHiddenAt: Date?
 #endif
+    /// Whether this is an iPhone that folds, however it is held. Read outside the shells, so a page knows it from the start.
+    @State private var isFoldable = false
     /// Closes the Search tab's search; nil while none is open.
     @State private var closeTabSearch: DismissSearchAction?
     /// The window grew too wide for the tabs in mid-search, and that search is being closed. The tab bar then clears its
     /// words and goes back to the tab before, so what the tabs report is ignored.
     @State private var isClosingTabSearch = false
+    @State private var closedTabSearchHadCaret = false
+    @State private var searchTabCaret = SearchTabCaret()
+    @State private var searchFieldSync = SearchFieldSync()
+    @State private var searchFocusRequest = SearchFocusRequest()
 
     private let contentState: NativeShellContentState
     private let offlineIndicatorState: OfflineIndicatorState
@@ -250,20 +259,39 @@ struct PlatformNavigationView: View {
             }
         }
         .ouroKeepsState()
+        .noticingHinge($isFoldable)
 #if os(iOS)
         .onChange(of: horizontalSizeClass) { _, width in
             guard width != .compact, !isClosingTabSearch, let closeTabSearch else { return }
+            closedTabSearchHadCaret = searchTabCaret.wasInField(at: Date())
             isClosingTabSearch = true
             // A search that selecting the tab opened goes back to the tab before when it closes; one opened by hand stays.
             searchTabSelectedHoldingQuery = true
             Task { await finishTabSearch(closeTabSearch) }
         }
         .onChange(of: isClosingTabSearch) { _, isClosing in
-            // A search that would not close holds the tabs no longer. Shut again by then, the Duo keeps them, and the way
-            // to close that search for the next opening.
-            if !isClosing, horizontalSizeClass != .compact {
+            guard !isClosing else { return }
+            if horizontalSizeClass != .compact {
+                // A search that would not close holds the tabs no longer. Shut again by then, the Duo keeps them, and the way
+                // to close that search for the next opening.
                 closeTabSearch = nil
             }
+            guard closedTabSearchHadCaret, routeKeepsSearchFocus(navigation.route) else { return }
+            if horizontalSizeClass == .compact {
+                // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back.
+                isSearchTabFieldFocused = true
+            } else if isFoldable {
+                // The search was closed before the wide page is drawn, so that page's field has to ask. An iPad window made
+                // wide leaves the caret away, as in `SearchView.systemFieldName`.
+                searchFocusRequest.handOver()
+            }
+        }
+        // The system's search field alone: the pages' own fields are plain text fields.
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+            if note.object is UISearchTextField { searchTabCaret.came() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification)) { note in
+            if note.object is UISearchTextField { searchTabCaret.left(at: Date()) }
         }
 #endif
         .sheet(isPresented: $isAddRecipePresented) {
@@ -280,6 +308,10 @@ struct PlatformNavigationView: View {
         .environment(\.serverHasMealPlanner, serverHasMealPlanner)
         .onChange(of: compactTabs.pickedRecipesPage) { _, page in Self.savedRecipesPage = page }
         .onChange(of: navigation.route) { _, route in
+            if !routeKeepsSearchFocus(route) {
+                searchFieldSync.leave()
+                searchFocusRequest.end()
+            }
             if route != .shoppingList {
                 (isPickingShoppingRecipe, pickedShoppingRecipe) = (false, nil)
             }
@@ -517,6 +549,8 @@ struct PlatformNavigationView: View {
             }
         }
         .readingHingeDivision($shellHingeDivision)
+        // The Search tab's field went with the tab bar. A flag still true would keep the caret from it when the Duo shuts.
+        .onAppear { isSearchTabFieldFocused = false }
         // Each page, not only the first: the sidebar may have been brought back beside the page this one opened from.
         .onChange(of: wholeWindowPage, initial: true) { _, page in
             sidebarHiddenAt = page == nil ? nil : Date()
@@ -841,6 +875,7 @@ struct PlatformNavigationView: View {
             // the page and hid "Results for …".
             stack
                 .searchable(text: searchText, prompt: "Search Spoonjoy")
+                .searchFocused($isSearchTabFieldFocused)
                 .onSubmit(of: .search) {
                     Task {
                         await performSearch(search)
@@ -1629,9 +1664,14 @@ struct PlatformNavigationView: View {
             .ouroKeptPage("\((tab ?? currentShell.compactTabs.selectedTab).rawValue).\(pageIdentity(for: route))")
     }
 
-    /// An editor's page is one visit to it; any other page is its route.
+    /// An editor's page is one visit to it; any other page is its route. Search is one page whatever it looks for: its
+    /// route changes as the cook types, and a page that changed its name would lose the caret as the phone folds.
     private func pageIdentity(for route: AppRoute) -> String {
-        if case .recipeEditor = route { navigation.editorIdentity(for: route) } else { route.stateIdentifier }
+        switch route {
+        case .recipeEditor: navigation.editorIdentity(for: route)
+        case .search: "search"
+        default: route.stateIdentifier
+        }
     }
 
     @ViewBuilder private func destinationRoute(for route: AppRoute, tab: CompactTab?) -> some View {
@@ -1801,17 +1841,26 @@ struct PlatformNavigationView: View {
                 cookbookCovers: contentState.cookbooks.reduce(into: [:]) { covers, cookbook in
                     covers[cookbook.id] = cookbook.cover.primaryImageURL
                 },
-                focusesFieldOnOpen: !routeSearch.hasQuery,
+                focusRequest: $searchFocusRequest,
+                searchTabFieldFocus: $isSearchTabFieldFocused,
+                isFoldable: isFoldable,
                 searchTask: performSearch,
                 onDismissOfflineIndicator: dismissOfflineIndicator
             )
             .onAppear {
-                search.apply(route: routeSearch.route)
+                // A search that opens with its words already in shows its results; the keyboard would cover them. On iPhone
+                // selecting the tab focuses the field.
+                searchFocusRequest.pageAppeared(
+                    isNewVisit: !searchFieldSync.isVisiting,
+                    wantsCaret: shouldAutoFocusSearchField && !usesCompactMobileShell && !routeSearch.hasQuery
+                )
+                if searchFieldSync.fills(from: routeSearch.route) {
+                    search.apply(route: routeSearch.route)
+                }
                 if routeSearch.route != navigation.route {
                     navigation.navigate(to: routeSearch.route)
                 }
-                // A search that opens with its words already in shows its results; the keyboard would cover them.
-                if shouldAutoFocusSearchField && !routeSearch.hasQuery {
+                if searchFocusRequest.isPending && !searchPageDrawsItsField {
                     isSearchFieldFocused = true
                 }
             }
@@ -1851,6 +1900,9 @@ struct PlatformNavigationView: View {
             get: { search.text },
             set: { value in
                 guard !isClosingTabSearch else { return }
+                if value != search.text {
+                    searchFocusRequest.end()
+                }
                 let nextSearch = normalizedSearch(SearchState(query: value, scope: search.scope))
                 search.update(query: value, scope: nextSearch.scope)
                 if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1868,6 +1920,9 @@ struct PlatformNavigationView: View {
                 normalizedSearch(search).scope
             },
             set: { scope in
+                if scope != search.scope {
+                    searchFocusRequest.end()
+                }
                 let nextSearch = normalizedSearch(SearchState(query: search.text, scope: scope))
                 search.update(query: search.text, scope: nextSearch.scope)
                 if !nextSearch.hasQuery {
@@ -1953,6 +2008,13 @@ struct PlatformNavigationView: View {
         case .chefs:
             navigation.navigate(to: .chefs)
         case .search:
+            // `performSearch` records the search before the page appears, so the page can't tell this is a new visit.
+            if !routeKeepsSearchFocus(navigation.route) {
+                searchFocusRequest.pageAppeared(
+                    isNewVisit: true,
+                    wantsCaret: shouldAutoFocusSearchField && !normalizedSearch(search).hasQuery
+                )
+            }
             Task {
                 await performSearch(search)
             }
@@ -2067,6 +2129,7 @@ struct PlatformNavigationView: View {
         let nextSearch = normalizedSearch(nextSearch)
         let identity = contentState.searchSurfaceIdentity
         search.apply(route: .search(query: nextSearch.query, scope: nextSearch.scope))
+        searchFieldSync.searched(search.route)
         navigation.navigate(to: search.route)
         let requestMarker = LiveSearchRequestMarker(identity: identity, routeIdentifier: nextSearch.route.stateIdentifier)
 
@@ -2113,6 +2176,7 @@ struct PlatformNavigationView: View {
     @MainActor
     private func refreshRouteSearchIfNeeded(_ routeSearch: SearchState) async {
         guard routeSearch.hasQuery,
+              !searchFieldSync.isBehind(routeSearch.route, field: search),
               !hasActiveSearch(for: routeSearch),
               liveSearchRequestMarker != liveSearchRequestMarker(for: routeSearch) else {
             return
@@ -2157,6 +2221,17 @@ struct PlatformNavigationView: View {
             search.route == state.route &&
             navigation.route == state.route &&
             !Task.isCancelled
+    }
+
+    /// On a screen with a vertical fold the Search page draws its own field and focuses it (`SearchView.spread`), so the
+    /// shell doesn't focus the one in the bar. Where the sidebar leaves room for one page only, the bar's field is the one
+    /// there is, and `SearchView` focuses it.
+    private var searchPageDrawsItsField: Bool {
+#if os(iOS)
+        shellHingeDivision != nil
+#else
+        false
+#endif
     }
 
     private func routeKeepsSearchFocus(_ route: AppRoute) -> Bool {
