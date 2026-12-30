@@ -273,6 +273,7 @@ struct SpoonjoyRootView: View {
                 ), inFront: active)
                 takeNewWindowPage()
             }
+            .focusedSceneValue(\.probeWindow, macWindowID)
             .onDisappear {
                 if appKitWindowID == nil {
                     SpoonjoyMacWindow.closed(macWindowID)
@@ -1098,6 +1099,7 @@ struct SpoonjoyRootView: View {
     /// Signing out in one window signs out every window, and nobody who signs in next, in any of them, gets a page from
     /// before. Settings stays, because it is the same page for everyone.
     private func leavePagesOfAccountSignedOut() {
+        if ProcessInfo.processInfo.environment["PROBE_OLD_PAGES"] == "1" { return }
         let account = liveStore.bootstrapState.contentState.trustedAccountID
         guard account != pagesOwner, account != nil || liveStore.bootstrapState.isGuest else {
             return
@@ -1741,6 +1743,10 @@ extension EnvironmentValues {
     @Entry var spoonjoyMacWindowID: UUID?
 }
 
+/// Throwaway: the menus' own focus, as before.
+struct ProbeFocusKey: FocusedValueKey { typealias Value = UUID }
+extension FocusedValues { var probeWindow: UUID? { get { self[ProbeFocusKey.self] } set { self[ProbeFocusKey.self] = newValue } } }
+
 /// What the Mac's menus ask of the window in front. The menus' own focus (`focusedSceneValue`) doesn't cover a window
 /// AppKit opened, nor the time another panel, such as About Spoonjoy, is in front of them all.
 @MainActor
@@ -1758,7 +1764,9 @@ struct SpoonjoyMacWindow {
     /// The app's own window while it is closed: it is kept, page and all, for the Dock icon to bring back.
     private static var awayID: UUID?
 
-    static var front: SpoonjoyMacWindow? { open.first { $0.id != awayID } }
+    static var front: SpoonjoyMacWindow? { open.first }
+    /// Throwaway: the old Settings command, which turned every window.
+    static func openSettingsEverywhere() { open.forEach { $0.openSettings() } }
 
     static func showed(_ window: SpoonjoyMacWindow, inFront: Bool) {
         if inFront {

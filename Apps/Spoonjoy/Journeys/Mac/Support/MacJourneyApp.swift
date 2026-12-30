@@ -16,6 +16,9 @@ struct JourneyApp {
     /// before anyone signs in. `bringingNoWindow` is the launch where SwiftUI opens none and the app opens one itself.
     static func launchFresh(bringingNoWindow: Bool = false) -> JourneyApp {
         let journey = JourneyApp(app: configured(clearingState: true))
+        // Once only: a failed test never reaches its `defer`, and the real journeys must not inherit it.
+        if let probe { journey.app.launchEnvironment[probe] = "1" }
+        probe = nil
         if bringingNoWindow {
             journey.app.launchEnvironment["SPOONJOY_JOURNEY_NO_LAUNCH_WINDOW"] = "1"
         }
@@ -92,6 +95,7 @@ struct JourneyApp {
 
     /// The app's windows, the one in front first. A journey tells them apart by what they show, never by name: SwiftUI
     /// names the windows it opens, and the one AppKit opens when a launch brings none has no name.
+    static var probe: String?
     var frontWindow: XCUIElement { app.windows.firstMatch }
 
     private func windows(showing identifier: String?) -> XCUIElementQuery {

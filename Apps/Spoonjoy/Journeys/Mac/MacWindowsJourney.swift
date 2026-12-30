@@ -129,4 +129,59 @@ final class MacWindowsJourney: JourneyTestCase {
         journey.attachScreenshot(named: "mac-windows-3-front-page", to: self)
         return journey
     }
+
+    /// Throwaway: the same key with the old action behind it. This one should fail.
+    func testOldNewWindowShouldFailJourney() throws {
+        let journey = JourneyApp.launchFresh()
+        journey.app.launchEnvironment["PROBE_OLD_NEW_WINDOW"] = "1"
+        journey.relaunch()
+        journey.waitFor(journey.element(JourneyID.passwordSignIn), timeout: JourneyApp.launchTimeout, "The relaunch did not show sign-in.")
+        journey.app.typeKey("n", modifierFlags: [.command, .shift])
+        journey.waitForWindows(2, timeout: JourneyApp.interactionTimeout, "OLD ACTION: New Window opened no second window.")
+    }
+
+    /// Throwaway: the old Settings command, which turned every window. This one should fail.
+    func testOldSettingsShouldFailJourney() throws {
+        let journey = try signedInAgain(with: "PROBE_OLD_SETTINGS")
+        journey.openSecondWindow()
+        journey.openSettingsInFrontWindow()
+    }
+
+    /// Throwaway: a store for each window, as before. Signing out in one should leave the other on its kitchen, so this
+    /// one should fail.
+    func testOldStoresShouldFailJourney() throws {
+        let journey = try signedInAgain(with: "PROBE_OLD_STORES")
+        journey.openSecondWindow()
+        journey.openSettingsInFrontWindow()
+        journey.signOutInFrontWindow()
+        journey.waitForWindows(0, showing: JourneyID.kitchenRoot, timeout: JourneyApp.interactionTimeout, "OLD STORES: signing out in one window left the other on the kitchen.")
+    }
+
+    /// Throwaway: the menus' own focus decides, as before. About Spoonjoy should lose the page, so this one should fail.
+    func testOldFocusBehindAboutShouldFailJourney() throws {
+        JourneyApp.probe = "PROBE_OLD_FOCUS"
+        _ = try openNewWindows(launchBringsNoWindow: false)
+    }
+
+    /// Throwaway: the same for a window the app opened itself, which should fail at the first New Window from it.
+    func testOldFocusOnTheAppsOwnWindowShouldFailJourney() throws {
+        JourneyApp.probe = "PROBE_OLD_FOCUS"
+        _ = try openNewWindows(launchBringsNoWindow: true)
+    }
+
+    /// Throwaway: every window keeps its page over a sign-out, as before. This one should fail.
+    func testOldPagesShouldFailJourney() throws {
+        JourneyApp.probe = "PROBE_OLD_PAGES"
+        try testSigningInAgainStartsEveryWindowAfreshJourney()
+    }
+
+    private func signedInAgain(with probe: String) throws -> JourneyApp {
+        let account = try JourneyAccounts.account(1)
+        let journey = JourneyApp.launchFresh()
+        journey.app.launchEnvironment[probe] = "1"
+        journey.relaunch()
+        journey.signIn(as: account.username, password: account.password)
+        journey.waitFor(journey.element(JourneyID.kitchenRoot), timeout: JourneyApp.networkTimeout, "Signing in did not open the kitchen.")
+        return journey
+    }
 }

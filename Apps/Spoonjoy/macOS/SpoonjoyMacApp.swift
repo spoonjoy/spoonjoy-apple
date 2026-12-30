@@ -58,7 +58,7 @@ private struct SpoonjoyMacWindowRoot: View {
     private static let sharedServer = SpoonjoyServerScopedStore()
     private static let sharedCookingNow = CookingNowCenter()
 
-    @ObservedObject private var server = Self.sharedServer
+    @StateObject private var server = ProcessInfo.processInfo.environment["PROBE_OLD_STORES"] == "1" ? SpoonjoyServerScopedStore() : Self.sharedServer
 
     var body: some View {
         SpoonjoyRootView(liveStore: server.liveStore, cookingNow: Self.sharedCookingNow)
@@ -87,18 +87,29 @@ private struct SpoonjoyWindowCommands: Commands {
     static let windowID = "main"
 
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.probeWindow) private var probeWindow
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("New Window") {
-                SpoonjoyMacWindow.front?.openNewWindowHere()
-                openWindow(id: Self.windowID)
+                if ProcessInfo.processInfo.environment["PROBE_OLD_NEW_WINDOW"] == "1" {
+                    SpoonjoyMacMainWindowCoordinator.shared.showMainWindow()
+                } else if ProcessInfo.processInfo.environment["PROBE_OLD_FOCUS"] == "1", probeWindow == nil {
+                    openWindow(id: Self.windowID)
+                } else {
+                    SpoonjoyMacWindow.front?.openNewWindowHere()
+                    openWindow(id: Self.windowID)
+                }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") {
-                SpoonjoyMacWindow.front?.openSettings()
+                if ProcessInfo.processInfo.environment["PROBE_OLD_SETTINGS"] == "1" {
+                    SpoonjoyMacWindow.openSettingsEverywhere()
+                } else {
+                    SpoonjoyMacWindow.front?.openSettings()
+                }
             }
             .keyboardShortcut(",", modifiers: .command)
         }

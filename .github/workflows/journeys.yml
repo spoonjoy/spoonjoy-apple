@@ -849,6 +849,8 @@ jobs:
 
   mac-journey:
     name: Mac journey
+    # Throwaway: a red probe emails Ari and says nothing; the job's log and artifact hold the result.
+    continue-on-error: true
     if: ${{ !inputs.ax5 && contains('all mac', inputs.only || 'all') }}
     # SpoonjoyMacJourneys drives the Mac app on the runner itself: two windows of one account, signed out from one of
     # them. It signs ad hoc, because macOS runs no unsigned test runner.
@@ -857,7 +859,7 @@ jobs:
     concurrency:
       group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -881,7 +883,7 @@ jobs:
       - name: Create a disposable QA account
         run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/mac-journey-secrets/accounts.json"
       - name: Run the Mac journey
-        timeout-minutes: 20
+        timeout-minutes: 45
         run: |
           set -euo pipefail
           # As in the Journeys job, the runner gets only the path of the accounts file, never a credential.
