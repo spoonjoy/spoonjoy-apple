@@ -535,7 +535,7 @@ struct NativeLiveStoreTests {
                 transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
             )
             @MainActor func shown() -> [RecipeDetailRecentSpoon]? {
-                liveStore.bootstrapState.contentState.recipe(id: recipe.id)?.recentSpoons
+                liveStore.bootstrapState.contentState.recipe(id: recipe.id)?.recentSpoons.filter { $0.deletedAt == nil }
             }
 
             await liveStore.bootstrap()
@@ -547,6 +547,16 @@ struct NativeLiveStoreTests {
 
             // The next sync sends the recipe again, without its cooks.
             await liveStore.bootstrap()
+            #expect(shown() == [mine])
+
+            // A load that began before a cook was deleted doesn't bring it back.
+            let gone = cook("spoon_gone", by: "chef_ari", nextTime: "More pepper.")
+            try await liveStore.keepOwnCooks([gone], recipeID: recipe.id)
+            #expect(Set(shown()?.map(\.id) ?? []) == [mine.id, gone.id])
+            try await liveStore.recordSentCookChanges([.spoonDelete(
+                recipeID: recipe.id, spoonID: gone.id, clientMutationID: "cm_gone", createdAt: Self.isoString(Self.now)
+            )])
+            try await liveStore.keepOwnCooks([mine, gone], recipeID: recipe.id)
             #expect(shown() == [mine])
 
             // An edit still waiting to be sent isn't replaced by the server's older words.
