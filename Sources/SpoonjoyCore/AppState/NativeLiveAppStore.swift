@@ -1622,7 +1622,7 @@ public struct NativeShellContentState {
     private static func restoredSettingsSurfaceData(cacheSnapshot: NativeDurableCacheSnapshot) -> SettingsSurfaceData? {
         let settingsRecords = cacheSnapshot.records.filter { record in
             switch record.metadata.domain {
-            case .settings, .notificationPreferences, .tokenMetadata, .connectionStatus:
+            case .settings, .notificationPreferences, .newRecipeVisibility, .tokenMetadata, .connectionStatus:
                 return true
             default:
                 return false
@@ -1950,6 +1950,8 @@ public final class NativeLiveAppStore: ObservableObject {
     /// Goes up on every sign-out. Each sync pass runs under the generation it started with, and a pass that
     /// started before a sign-out cannot put anything on screen, so the old account's kitchen never comes back.
     private var authGeneration = 0
+    /// Counts the cook's own changes to who can see new recipes, so a settings read begun before one can't undo it.
+    private var newRecipeVisibilityChanges = 0
     /// This device's ID, once for each Turn On the server is being asked for.
     private var devicesTurningOn: [String] = []
     /// How many times notifications were turned off for this device, so a renewal can tell that it was overtaken.
@@ -2804,13 +2806,17 @@ public final class NativeLiveAppStore: ObservableObject {
             baseURL: dependencies.configuration.baseURL
         )
         let transport = dependencies.recipeEditorAPITransport(refresher)
-        _ = try await transport.send(
+        let answer = try await transport.send(
             request,
             configuration: configuration,
             decode: JSONValue.self
-        )
+        ).data
         // The change is made, so a failed cache write must not report it as failed.
         try? await recordSentCookChanges(change.map { [$0] } ?? [])
+        // If the sync below fails, the saved recipe still says who can see it now.
+        if let saved = RecipeUpdateResponse.visibility(from: answer) {
+            try? await keepRecipeVisibility(saved.level, recipeID: saved.recipeID)
+        }
         await bootstrap()
     }
 
@@ -2818,7 +2824,33 @@ public final class NativeLiveAppStore: ObservableObject {
     /// changed cook, so without this a deleted one comes back from the saved copy. A new cook is left out: only the
     /// server knows its ID.
     public func recordSentCookChanges(_ changes: [NativeQueuedMutation]) async throws {
-        let changes = changes.filter { [.spoonUpdate, .spoonDelete].contains($0.queueableKind) }
+        try await recordServerChanges(changes.filter { [.spoonUpdate, .spoonDelete].contains($0.queueableKind) })
+    }
+
+    /// Keeps the level a page read for a saved recipe that had none, such as one saved by an earlier version of the app.
+    /// Sync brings a recipe again only once it changes, so without this the level would stay unknown.
+    public func recordRecipeVisibility(_ level: RecipeVisibility, recipeID: String) async throws {
+        guard currentContentState.recipe(id: recipeID)?.visibility == nil else {
+            return
+        }
+        try await keepRecipeVisibility(level, recipeID: recipeID)
+    }
+
+    private func keepRecipeVisibility(_ level: RecipeVisibility, recipeID: String) async throws {
+        guard let saved = currentContentState.recipe(id: recipeID), saved.visibility != level else {
+            return
+        }
+        // The rest of the saved recipe is still the version it had, so sync brings anything newer.
+        let read = NativeRecipeEdit(
+            changes: [NativeRecipeFieldChange(field: .visibility, value: level.rawValue, base: nil)],
+            expectedUpdatedAt: saved.updatedAt
+        )
+        try await recordServerChanges([
+            .recipeUpdate(recipeID: recipeID, clientMutationID: "keep-visibility-\(recipeID)", edit: read, createdAt: saved.updatedAt)
+        ])
+    }
+
+    private func recordServerChanges(_ changes: [NativeQueuedMutation]) async throws {
         guard !changes.isEmpty else {
             return
         }
@@ -2922,6 +2954,14 @@ public final class NativeLiveAppStore: ObservableObject {
             )
             _ = requestSync(trigger: .launch)
             return nil
+        case .keepNewRecipeVisibility:
+            let envelope = try await transport.send(
+                request,
+                configuration: configuration,
+                decode: NewRecipeVisibilityResponse.self
+            )
+            keepNewRecipeVisibility(envelope.data.visibility, session: session)
+            return nil
         case .captureCreatedAPIToken:
             let envelope = try await transport.send(
                 request,
@@ -2957,6 +2997,30 @@ public final class NativeLiveAppStore: ObservableObject {
             )
             return .chefBlocks(envelope.data.blocks)
         }
+    }
+
+    /// Saves and shows the level the server just accepted, with no other read that could fail and leave the old one.
+    private func keepNewRecipeVisibility(_ level: RecipeVisibility, session: AuthSession) {
+        newRecipeVisibilityChanges += 1
+        guard let accountID = session.accountID, accountID == trustedAccountID(for: currentContentState.authSessionState) else {
+            return
+        }
+        // The server has the change, so a failed cache write must not report it as failed.
+        try? saveNewRecipeVisibility(level, accountID: accountID, session: session)
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
+            settingsSurfaceData: currentContentState.settingsSurfaceData?.replacingNewRecipeVisibility(level, offered: true)
+        )))
+    }
+
+    private func saveNewRecipeVisibility(_ level: RecipeVisibility, accountID: String, session: AuthSession) throws {
+        let snapshot = try loadOrCreateCacheSnapshot(authSessionState: .authenticated(session)).value
+        let record = try LiveSettingsSurfaceRepository.newRecipeVisibilityRecord(
+            level,
+            accountID: accountID,
+            environment: cacheEnvironment,
+            fetchedAt: dependencies.now()
+        )
+        try dependencies.cacheStore.save(try snapshot.copy(records: snapshot.records.filter { $0.id != record.id } + [record]))
     }
 
     public func executeCaptureImportRequest(_ request: APIRequestBuilder) async throws -> RecipeImportResponse {
@@ -4484,16 +4548,20 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         let currentSnapshot = try loadOrCreateCacheSnapshot(authSessionState: authSessionState).value
-        let result = try await settingsSurfaceFetch(
+        let changesBefore = newRecipeVisibilityChanges
+        let fetched = try await settingsSurfaceFetch(
             accountID,
             cacheEnvironment,
             configuration,
             NativeDurableCache(records: currentSnapshot.records),
             grantedScopes(for: authSessionState)
         )
-        let recordIDs = Set(result.persistedRecords.map(\.id))
         // Read again: something else, such as turning notifications on, may have saved a record while this waited.
         let latestSnapshot = try loadOrCreateCacheSnapshot(authSessionState: authSessionState).value
+        let readNewRecipeVisibility = newRecipeVisibilityChanges == changesBefore
+            && fetched.persistedRecords.contains { $0.metadata.domain == .newRecipeVisibility }
+        let result = readNewRecipeVisibility ? fetched : fetched.keepingNewRecipeVisibility(from: latestSnapshot.records)
+        let recordIDs = Set(result.persistedRecords.map(\.id))
         let nextRecords = latestSnapshot.records.filter { !recordIDs.contains($0.id) } + result.persistedRecords
         try dependencies.cacheStore.save(try latestSnapshot.copy(records: nextRecords))
         return result
@@ -5008,7 +5076,8 @@ private extension Recipe {
             updatedAt: updatedAt,
             steps: steps,
             cookbooks: cookbooks,
-            recentSpoons: recentSpoons
+            recentSpoons: recentSpoons,
+            visibility: visibility
         )
     }
 }

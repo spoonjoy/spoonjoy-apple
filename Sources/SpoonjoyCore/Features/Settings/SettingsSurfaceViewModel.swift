@@ -139,6 +139,7 @@ public enum SettingsAction: Equatable, Sendable {
     case uploadProfilePhoto(photo: NativeStagedMediaUpload, clientMutationID: String)
     case removeProfilePhoto(clientMutationID: String)
     case updateNotificationPreferences(SettingsNotificationPreferences, clientMutationID: String)
+    case updateNewRecipeVisibility(RecipeVisibility)
     case createAPIToken(name: String, scopes: [String])
     case revokeAPIToken(credentialID: String)
     case disconnectOAuthConnection(connectionID: String)
@@ -152,6 +153,7 @@ public enum SettingsAction: Equatable, Sendable {
 }
 
 public enum SettingsOnlineOnlyReason: Equatable, Sendable {
+    case newRecipeVisibility
     case apiTokenCreate
     case apiTokenRevoke
     case oauthConnectionDisconnect
@@ -163,6 +165,8 @@ public enum SettingsOnlineOnlyReason: Equatable, Sendable {
 
     public var message: String {
         switch self {
+        case .newRecipeVisibility:
+            "Connect to the internet to change who can see new recipes."
         case .apiTokenCreate:
             "Connect to the internet to create an access key."
         case .apiTokenRevoke:
@@ -253,6 +257,8 @@ public enum SettingsActionResponseHandling: Equatable, Sendable {
     /// Answer as soon as the server does and refresh the app without waiting, so the caller can show the change at
     /// once. Report and block use it: a full refresh can take long enough that the person leaves the screen first.
     case refreshInBackground
+    /// Keeps the level the server answered with as who can see new recipes.
+    case keepNewRecipeVisibility
     case captureCreatedAPIToken
     /// Keep the export JSON as a file to share, named for this username.
     case captureAccountExport(username: String)
@@ -366,6 +372,13 @@ public struct SettingsActionPlanner: Sendable {
                     clientMutationID: clientMutationID
                 ),
                 mutation: mutation
+            )
+        case .updateNewRecipeVisibility(let visibility):
+            return try onlineOnlyPlan(
+                reason: .newRecipeVisibility,
+                offlineAction: .newRecipeVisibilityChange,
+                request: PrivateAccountRequests.updateNewRecipeVisibility(visibility),
+                responseHandling: .keepNewRecipeVisibility
             )
         case .createAPIToken(let name, let scopes):
             return try onlineOnlyPlan(
