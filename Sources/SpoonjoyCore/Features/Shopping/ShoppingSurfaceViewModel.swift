@@ -386,7 +386,14 @@ public final class ShoppingMutationCoordinator {
     private let requestSync: RequestSync?
     private let canSend: CanSend?
     private let sleep: Sleep?
-    private var entries: [Entry] = []
+    private var entries: [Entry] = [] {
+        didSet {
+            let waiters = entriesWaiters
+            entriesWaiters = []
+            waiters.forEach { $0.resume() }
+        }
+    }
+    private var entriesWaiters: [CheckedContinuation<Void, Never>] = []
     private var isDraining = false
     private var baselineShoppingList: ShoppingListState?
     private var nextGeneration: UInt64 = 0
@@ -536,6 +543,20 @@ public final class ShoppingMutationCoordinator {
 
     private static func unsent(_ plan: ShoppingSurfaceMutationPlan, _ generation: UInt64) -> Unsent? {
         plan.savedForLater.map { Unsent(change: $0, generation: generation) }
+    }
+
+    /// Saves every change made here so far, for one that is about to enter the queue another way, as Siri's do. None waits
+    /// for its answer any longer: the queue sends it again under its own ID, ahead of the one about to enter.
+    func saveChangesUnderWay() async {
+        guard let last = entries.last else {
+            await persist([])
+            return
+        }
+        let epoch = scopeEpoch
+        runOutOfTime(last)
+        while epoch == scopeEpoch, entries.contains(where: { $0.generation <= last.generation && canBeSaved($0) }) {
+            await withCheckedContinuation { entriesWaiters.append($0) }
+        }
     }
 
     private func startTimer(for entry: Entry) {
