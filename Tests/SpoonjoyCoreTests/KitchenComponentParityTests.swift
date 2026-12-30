@@ -52,7 +52,7 @@ struct KitchenComponentParityTests {
         #expect(cookLabel.contains("KitchenIngredientText("))
 
         let text = try Self.source("\(Self.components)/KitchenIngredientText.swift")
-        #expect(text.contains(".font(KitchenTableTheme.bodyNote)"), "The name is serif.")
+        #expect(text.contains(".font(KitchenTypeRole.bodyNote.font(scaledBy: layoutSetting.typeScale))"), "The name is serif, and grows with Larger text.")
         #expect(text.contains(".font(KitchenTableTheme.ingredientNote)"), "The aisle is muted serif.")
         #expect(text.contains(".foregroundStyle(KitchenTableTheme.ink2)"))
         #expect(!text.contains(".textCase(") && !text.contains(".uppercased()"))
@@ -96,7 +96,7 @@ struct KitchenComponentParityTests {
         #expect(title.lowerBound < meta.lowerBound, "The meta follows the title on its line.")
         #expect(meta.lowerBound < action.lowerBound, "A section action sits at the end of the title line, as web's does.")
         #expect(action.lowerBound < rule.lowerBound, "The rule runs under them all.")
-        #expect(Self.containsLines(header, ["private var titleText: some View {", "Text(title)", ".font(KitchenTableTheme.sectionTitle)"]))
+        #expect(Self.containsLines(header, ["private var titleText: some View {", "Text(title)", ".font(KitchenTypeRole.sectionTitle.font(scaledBy: titleScale))"]))
         #expect(header.contains(".kitchenEyebrow(KitchenTableTheme.ink2)"), "The meta is tracked like web's.")
         #expect(header.contains("Spacer(minLength:"), "The meta keeps to the trailing edge.")
         #expect(header.contains(".frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)"))
@@ -118,7 +118,7 @@ struct KitchenComponentParityTests {
         // Every section uses it; these take web's eyebrow and meta.
         let cookingNow = try Self.source("\(Self.views)/CookingNowViews.swift")
         #expect(cookingNow.contains(#"KitchenTableSection(eyebrow: "On the stove", title: "Cooking now", meta: meta)"#))
-        #expect(detail(contains: #"KitchenTableSection(eyebrow: "Cook mode", title: "Steps", meta: "Tap ingredients as you go")"#))
+        #expect(detail(contains: #"KitchenTableSection(eyebrow: "Cook mode", title: "Steps", meta: showsStepAmounts ? "Tap ingredients as you go" : nil)"#))
         let cookbooks = try Self.source("\(Self.views)/CookbooksView.swift")
         #expect(cookbooks.contains(#"KitchenTableSection(title: "Cookbook Shelf", meta:"#))
         let profile = try Self.source("\(Self.views)/ProfileView.swift")
@@ -229,7 +229,7 @@ struct KitchenComponentParityTests {
         let eyebrow = try Self.member("private func stepEyebrow(", in: "\(Self.views)/RecipeDetailView.swift")
         #expect(eyebrow.contains(".kitchenEyebrow(KitchenTableTheme.ink2)"))
         let spreadStep = try Self.member("private func spreadMethodStep(", in: "\(Self.views)/RecipeDetailView.swift")
-        #expect(spreadStep.contains("KitchenTableTheme.stepTitle"))
+        #expect(spreadStep.contains("KitchenTypeRole.stepTitle.font(scaledBy: layoutSetting.typeScale)"))
         #expect(!spreadStep.contains("KitchenTableTheme.objectTitle"))
     }
 

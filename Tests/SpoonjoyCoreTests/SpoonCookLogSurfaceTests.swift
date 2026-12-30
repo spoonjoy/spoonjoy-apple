@@ -738,7 +738,7 @@ struct SpoonCookLogSurfaceTests {
         let navigationSource = try readSpoonCookLogRepoFile("Apps/Spoonjoy/Shared/AppShell/PlatformNavigationView.swift")
 
         #expect(detailSource.contains("SpoonCookLogView("))
-        #expect(detailSource.contains("spoonRepository.fetchCookLog"))
+        #expect(detailSource.contains("fetchCookLog(recipeID: recipeID, cursor: cursor, limit: 50)"))
         #expect(detailSource.contains(".onChange(of: snapshotViewModel)"))
         #expect(detailSource.contains("while true"))
         #expect(detailSource.contains("seenCursors"))

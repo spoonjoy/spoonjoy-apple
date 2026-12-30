@@ -477,7 +477,7 @@ struct NativeMobileDesignContractTests {
             in: headerPath,
             contains: [
                 "Text(title)",
-                ".font(KitchenTableTheme.sectionTitle)",
+                ".font(KitchenTypeRole.sectionTitle.font(scaledBy: titleScale))",
                 "ViewThatFits(in: .horizontal)",
                 ".lineLimit(1)",
                 ".fixedSize(horizontal: false, vertical: true)",
@@ -977,7 +977,7 @@ struct NativeMobileDesignContractTests {
                 "isCookbookSaveSheetPresented",
                 "Label(\"Save\", systemImage: \"bookmark\")",
                 "stepsSection",
-                "KitchenTableSection(eyebrow: \"Cook mode\", title: \"Steps\", meta: \"Tap ingredients as you go\")",
+                "KitchenTableSection(eyebrow: \"Cook mode\", title: \"Steps\", meta: showsStepAmounts ? \"Tap ingredients as you go\" : nil)",
                 "Text(\"Ingredients\")",
                 "RecipeStepDurationCue",
                 "RecipeStepChecklistRow",
