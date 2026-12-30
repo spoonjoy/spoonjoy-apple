@@ -50,7 +50,14 @@ class ReleaseWorkflowTest < Minitest::Test
     jobs = workflow("testflight.yml").fetch("jobs")
     assert_equal "always() && needs.feel-passed.outputs.passed == 'true'", jobs.fetch("publish-internal").fetch("if")
     assert_equal "internal-testflight", jobs.fetch("publish-internal")["environment"], "the upload's keys live there"
-    assert_match(/\Aalways\(\) && needs\.release-gate\.result == 'success' && /, jobs.fetch("feel-passed").fetch("if"))
+    assert_equal "always() && needs.release-gate.result == 'success' && needs.release-gate.outputs.publish == 'true'", jobs.fetch("feel-passed").fetch("if")
+
+    # A name misspelled anywhere between Feel and the upload reads as empty, and no iPhone build is ever sent.
+    assert_includes jobs.fetch("publish-internal").fetch("needs"), "feel-passed"
+    assert_equal %w[feel release-gate], jobs.fetch("feel-passed").fetch("needs").sort
+    ask = jobs.fetch("feel-passed").fetch("steps").fetch(0)
+    assert_equal "${{ steps.#{ask.fetch("id")}.outputs.passed }}", jobs.fetch("feel-passed").dig("outputs", "passed")
+    assert_equal "${{ needs.feel.outputs.passed }}", ask.dig("env", "SAID")
 
     sha = "a" * 40
     fresh = ->(conclusion, at = sha) { [{ name: "Ouro Feel / Spoonjoy on iPhone Duo at #{sha}", conclusion: "cancelled" }, { name: "Ouro Feel / Spoonjoy on iPhone Duo, on a fresh runner at #{at}", conclusion: }] }
