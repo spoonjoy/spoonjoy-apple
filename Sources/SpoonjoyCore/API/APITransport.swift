@@ -120,7 +120,7 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
     ) async throws -> APIEnvelope<Value> {
         var request = request
         if let sent = Self.bearerCredential(in: request),
-           let replacement = refreshedCredential.replacement(for: sent.token) {
+           let replacement = refreshedCredential.replacement(for: sent.token, accountID: configuration.accountID) {
             request = Self.replacingBearerToken(in: request, header: sent.header, with: replacement)
         }
         do {
@@ -137,12 +137,12 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
                 using: authenticationRefresher,
                 after: error,
                 apiError: apiError,
-                configuration: APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: sent.token)
+                configuration: APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: sent.token, cook: configuration.cook)
             )
             guard let bearerToken = refreshedConfiguration.bearerToken else {
                 throw error
             }
-            refreshedCredential.record(rejected: sent.token, refreshed: bearerToken)
+            refreshedCredential.record(rejected: sent.token, refreshed: bearerToken, accountID: refreshedConfiguration.accountID)
             return try await sendOnce(
                 Self.replacingBearerToken(in: request, header: sent.header, with: bearerToken),
                 decode: valueType
@@ -544,17 +544,20 @@ private final class RefreshedCredential: @unchecked Sendable {
     private let lock = NSLock()
     private var rejected: String?
     private var refreshed: String?
+    private var accountID: String?
 
-    func record(rejected: String, refreshed: String) {
+    func record(rejected: String, refreshed: String, accountID: String?) {
         lock.lock()
         defer { lock.unlock() }
         self.rejected = rejected
         self.refreshed = refreshed
+        self.accountID = accountID
     }
 
-    func replacement(for token: String) -> String? {
+    /// Nothing when `accountID` is known and the new token isn't known to be that account's.
+    func replacement(for token: String, accountID: String?) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        return token == rejected ? refreshed : nil
+        return token == rejected && (accountID == nil || accountID == self.accountID) ? refreshed : nil
     }
 }

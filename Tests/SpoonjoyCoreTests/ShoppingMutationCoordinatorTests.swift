@@ -590,6 +590,78 @@ struct ShoppingMutationCoordinatorTests {
         await gate.resumeNext()
     }
 
+    /// Where a change can be when the next cook takes over.
+    enum ResetPoint: CaseIterable, Sendable {
+        case savingOffline, savingOfflineFails, readingAfterSuccess, readingAfterNoAnswer, readingAfterRefusal
+        case retryReading, retrySending, retryReadingAgain, retrySaving
+    }
+
+    @MainActor
+    @Test("a scope reset at any point answers every waiting change and leaves nothing to try again", arguments: ResetPoint.allCases)
+    func scopeResetAtAnyPoint(_ point: ResetPoint) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate(
+            firstResult: point == .savingOfflineFails ? .failure(ShoppingMutationCoordinatorTestError.persistenceFailed) : .success(())
+        )
+        let noAnswer = APITransportError(
+            kind: .networkFailure, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil)
+        )
+        let isRetry = [.retryReading, .retrySending, .retryReadingAgain, .retrySaving].contains(point)
+        var saves = 0, sends = 0, reads = 0, shown = 0
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { _ in
+                saves += 1
+                if point == .retrySaving, saves == 1 { throw ShoppingMutationCoordinatorTestError.persistenceFailed }
+                try await gate.wait()
+            },
+            executeRemote: { _ in
+                sends += 1
+                switch point {
+                case .readingAfterRefusal: throw ShoppingMutationCoordinatorTestError.rejected
+                case .readingAfterNoAnswer: throw noAnswer
+                case .retrySending where sends == 2: try await gate.wait()
+                default: if isRetry, sends == 1 { throw noAnswer }
+                }
+            },
+            fetchShoppingList: {
+                reads += 1
+                // A retry reads before and after it sends. The read before it is the change's own.
+                if isRetry, reads == 1 { throw ShoppingMutationCoordinatorTestError.readFailed }
+                if !isRetry || (point == .retryReading && reads == 2) || (point == .retryReadingAgain && reads == 3) {
+                    try await gate.wait()
+                }
+                return baseline
+            },
+            recordShoppingList: { _ in shown += 1 }
+        )
+        let isSaved = [.savingOffline, .savingOfflineFails, .retrySaving].contains(point)
+        let model = ShoppingSurfaceViewModel(
+            shoppingList: baseline, queuedMutations: [], conflicts: [], connectivity: isSaved ? .offline : .online,
+            now: { "2026-08-21T20:00:00.000Z" }
+        )
+        let plan = try model.plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_reset"))
+        let running: [Task<ShoppingSurfaceMutationOutcome, Error>]
+        if isRetry {
+            _ = try? await coordinator.submit(plan)
+            running = [Task { try await coordinator.retryCurrentRecovery() }]
+        } else {
+            // The second waits behind the first.
+            let second = try model.plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_reset_2"))
+            running = [Task { try await coordinator.submit(plan) }, Task { try await coordinator.submit(second) }]
+        }
+        await gate.waitUntilEntered(count: 1)
+
+        coordinator.resetScope()
+        let shownBeforeReset = shown, sentBeforeReset = sends
+        await gate.resumeNext()
+        for task in running {
+            _ = await task.result
+        }
+        #expect(shown == shownBeforeReset, "the last cook's list is shown to the next one")
+        #expect(try await coordinator.retryCurrentRecovery() == .synced, "nothing is left to try again")
+        #expect(sends == sentBeforeReset, "the last cook's change is sent again")
+    }
+
     @MainActor
     @Test("blocked and local-only plans fail or settle without transport")
     func blockedAndLocalOnlyPlans() async throws {

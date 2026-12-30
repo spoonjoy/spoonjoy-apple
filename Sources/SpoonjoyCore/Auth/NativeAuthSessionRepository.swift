@@ -392,9 +392,13 @@ public actor NativeAuthSessionRepository {
         return serverBaseURL.map { !session.wasIssued(elsewhereThan: $0) } ?? true
     }
 
-    /// Fails if the session was signed out or replaced meanwhile, so naming the account never brings it back.
-    public func bindAccountID(_ accountID: String) async throws -> AuthSession {
+    /// Names the account of the cook who got `signedIn`. Fails if they signed out or another cook signed in meanwhile, so it
+    /// never brings a session back or puts one cook's name on another's.
+    public func bindAccountID(_ accountID: String, to signedIn: AuthSession) async throws -> AuthSession {
         let session = try await validSession()
+        guard SignedInCook(session).isSame(as: SignedInCook(signedIn)) else {
+            throw TokenRefreshError.missingSession
+        }
         let boundSession = try session.bindingAccountID(accountID)
         guard try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
             throw TokenRefreshError.missingSession
