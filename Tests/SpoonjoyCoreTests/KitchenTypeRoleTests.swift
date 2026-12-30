@@ -101,7 +101,12 @@ struct KitchenTypeRoleTests {
         #expect(title.fixedFont(size: 60) == Font.custom(fraunces.postScriptName, fixedSize: 60).weight(.semibold))
         let plexBold = try #require(OuroFont.face(family: "IBM Plex Sans Condensed", weight: 700))
         #expect(KitchenTypeRole.runningHead.fixedFont(size: 20) == Font.custom(plexBold.postScriptName, fixedSize: 20))
-        #expect(try Self.ink(Text("Ab").font(title.fixedFont(size: 60))) > Self.ink(Text("Ab").font(.custom(fraunces.postScriptName, fixedSize: 60))))
+        let plain = Font.custom(fraunces.postScriptName, fixedSize: 60)
+        let fonts = [title.fixedFont(size: 60), plain, plain.weight(.regular), plain.weight(.black)]
+        let ink = { try fonts.map { try Self.ink(Text("Ab").font($0)) } }
+        let first = try ink()
+        // This failed once with no numbers (#873). Which count is off, and whether a second drawing repeats it, tells the cause.
+        #expect(first[0] > first[1], "semibold, no weight, regular, black: \(first), drawn again: \((try? ink()) ?? [])")
 
         // Without the faces, the system serif or sans at the same size and weight.
         #expect(title.fixedFont(size: 60, registered: { _ in false }) == .system(size: 60, weight: .semibold, design: .serif))

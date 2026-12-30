@@ -104,6 +104,38 @@ struct IngredientTextParserTests {
         #expect(parsed("salt") == ParsedIngredientLine(quantity: 1, unit: "whole", name: "salt", hadExplicitQuantity: false))
     }
 
+    // The next three are web's "whole" cases (test/lib/ingredient-text-parser.test.ts), case for case.
+    @Test("saves whole once when the line already counts with it", arguments: [
+        ("6 whole granny smith apples", 6.0, "whole", "granny smith apples"), ("1 whole egg", 1, "whole", "egg"),
+        ("1 Whole chicken, about 4 lb", 1, "whole", "chicken, about 4 lb"), ("2-3 whole, peeled shallots", 2, "whole", "peeled shallots"),
+        ("½ whole nutmeg", 0.5, "whole", "nutmeg"),
+        // A unit after "whole" is still the unit.
+        ("1 whole head of garlic", 1, "head", "garlic"), ("3 whole large eggs", 3, "large", "eggs"),
+        ("2 whole cloves garlic", 2, "clove", "garlic"), ("2 whole cloves of garlic, crushed", 2, "clove", "garlic, crushed"),
+    ])
+    func countingWhole(line: String, quantity: Double, unit: String, name: String) {
+        #expect(parsed(line) == ParsedIngredientLine(quantity: quantity, unit: unit, name: name, hadExplicitQuantity: true))
+    }
+
+    @Test("keeps whole where it is part of the food, and a recipe says it once", arguments: [
+        "whole wheat tortillas", "Whole Grains rolls", "whole bean coffee", "whole fat yogurts", "whole milk ricotta",
+        "whole peeled tomato", "whole peeled San Marzano tomatoes", "whole cranberry sauce", "whole cloves", "whole cloves, crushed",
+    ])
+    func wholeInTheFood(food: String) throws {
+        let read = try #require(parsed("5 \(food)"))
+        #expect(read == ParsedIngredientLine(quantity: 5, unit: "whole", name: food, hadExplicitQuantity: true))
+        let amount = RecipeQuantityFormatter.amountText(quantity: read.quantity, unit: read.unit)
+        #expect(RecipeQuantityFormatter.ingredientLine(amount: amount, unit: read.unit, name: read.name) == "5 \(food)")
+    }
+
+    @Test("keeps whole after another unit, and where no amount makes it a count")
+    func wholeThatDoesNotCount() {
+        #expect(parsed("1 cup whole milk") == ParsedIngredientLine(quantity: 1, unit: "cup", name: "whole milk", hadExplicitQuantity: true))
+        #expect(parsed("1 tsp whole peppercorns") == ParsedIngredientLine(quantity: 1, unit: "tsp", name: "whole peppercorns", hadExplicitQuantity: true))
+        #expect(parsed("whole peppercorns") == ParsedIngredientLine(quantity: 1, unit: "whole", name: "whole peppercorns", hadExplicitQuantity: false))
+        #expect(parsed("2 whole") == nil)
+    }
+
     @Test("prep notes and modifiers stay with the name")
     func prepNotes() {
         #expect(parsed("1 cup flour, sifted")?.name == "flour, sifted")

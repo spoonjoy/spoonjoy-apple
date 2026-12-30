@@ -32,7 +32,7 @@ public enum RecipeLayoutChoice: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// The four choices together. They are the cook's, for every recipe.
-public struct RecipeLayout: Equatable, Sendable {
+public struct RecipeLayout: Codable, Equatable, Sendable {
     public var miseEnPlace: Bool
     public var stepAmounts: Bool
     public var notes: Bool

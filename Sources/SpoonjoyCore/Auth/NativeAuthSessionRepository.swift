@@ -392,10 +392,13 @@ public actor NativeAuthSessionRepository {
         return serverBaseURL.map { !session.wasIssued(elsewhereThan: $0) } ?? true
     }
 
+    /// Fails if the session was signed out or replaced meanwhile, so naming the account never brings it back.
     public func bindAccountID(_ accountID: String) async throws -> AuthSession {
         let session = try await validSession()
         let boundSession = try session.bindingAccountID(accountID)
-        try await vault.saveSession(boundSession)
+        guard try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
+            throw TokenRefreshError.missingSession
+        }
         return boundSession
     }
 
@@ -405,6 +408,24 @@ public actor NativeAuthSessionRepository {
         pendingAppleLink = nil
         appleConnectedOnLastSignIn = false
         try await refreshCoordinator.disconnect()
+    }
+
+    /// The refresh token of the sign-in the server just revoked. Read it before doing anything slow, because someone else
+    /// can sign in meanwhile. When no refresh was refused here, the revoked sign-in is the stored one.
+    func revokedRefreshToken() async -> String? {
+        if let revoked = await refreshCoordinator.revokedRefreshToken {
+            return revoked
+        }
+        return try? await vault.loadSession()?.refreshToken
+    }
+
+    /// `clearLocalSession`, but only while the stored session still has `refreshToken`: a sign-in saved since stays.
+    func clearLocalSession(withRefreshToken refreshToken: String?) async throws {
+        guard let refreshToken, try await refreshCoordinator.disconnect(refreshToken: refreshToken) else {
+            return
+        }
+        pendingAppleLink = nil
+        appleConnectedOnLastSignIn = false
     }
 
     /// Signs this device out. The local session and saved client ID are always

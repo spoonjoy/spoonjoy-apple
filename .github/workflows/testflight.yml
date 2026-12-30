@@ -188,7 +188,8 @@ jobs:
   publish-internal:
     name: Publish internal TestFlight
     needs: [release-gate, feel]
-    if: needs.release-gate.outputs.publish == 'true'
+    # A phone GitHub never gave a Mac leaves Feel cancelled, though it then passed on a fresh one: go by Feel's own answer (#836).
+    if: "!cancelled() && needs.release-gate.outputs.publish == 'true' && needs.feel.outputs.passed == 'true'"
     environment: internal-testflight
     runs-on: xcode-27
     timeout-minutes: 120

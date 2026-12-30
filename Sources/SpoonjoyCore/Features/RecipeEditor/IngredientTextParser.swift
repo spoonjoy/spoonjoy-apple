@@ -20,6 +20,7 @@ public struct ParsedIngredientLine: Equatable, Sendable {
 /// (`app/lib/ingredient-parse.server.ts`), so native and web agree:
 /// fractions and unicode fractions become decimals, ranges use the lower number, approximate words
 /// are dropped, units are singular standard abbreviations, size words such as "large" are units, countable items with no unit word get "whole",
+/// once: "1 whole egg" is 1 / whole / egg, while a "whole" that names the food stays ("2 whole wheat tortillas", "whole milk"),
 /// "pinch of X" and "dash of X" are quantity 1, and prep notes and modifiers stay in the name.
 /// Each line is parsed independently; a comma inside a line stays in the name ("flour, sifted").
 public enum IngredientTextParser {
@@ -40,7 +41,8 @@ public enum IngredientTextParser {
         if let (value, remainder) = leadingQuantity(rest) {
             quantity = value
             hadQuantity = true
-            rest = remainder
+            // With no amount, "whole" describes the food: "whole peppercorns" aren't ground ones.
+            rest = withoutCountingWhole(remainder.trimmingCharacters(in: .whitespaces))
         }
 
         var unit = wholeUnit
@@ -58,6 +60,21 @@ public enum IngredientTextParser {
             return nil
         }
         return ParsedIngredientLine(quantity: quantity, unit: unit, name: name, hadExplicitQuantity: hadQuantity)
+    }
+
+    // MARK: - "Whole"
+
+    /// Foods whose own name starts with "whole": whole wheat, whole milk, whole bean coffee. "Whole cloves" are the spice,
+    /// unless the line goes on to say garlic. Web's `NAMED_WHOLE`.
+    private static let namedWhole = #"^whole\s+(?:wheat|grains?|meal|milk|fat|rye|spelt|oats?|beans?|kernels?|berry|cranberry|peeled\s+(?:\S+\s+)*tomato(?:es)?|cloves?(?!.*\bgarlic\b))(?![\w-])"#
+
+    /// What follows an amount, without a leading "whole" that only counts the food, since "whole" is already the unit:
+    /// "whole egg" is "egg", and "whole wheat tortillas" is unchanged.
+    private static func withoutCountingWhole(_ text: String) -> String {
+        guard text.range(of: namedWhole, options: [.regularExpression, .caseInsensitive]) == nil else {
+            return text
+        }
+        return text.replacingOccurrences(of: #"^whole(?:[\s,]+|$)"#, with: "", options: [.regularExpression, .caseInsensitive])
     }
 
     // MARK: - Quantity

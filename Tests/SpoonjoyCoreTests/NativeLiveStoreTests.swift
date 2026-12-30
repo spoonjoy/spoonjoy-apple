@@ -6545,7 +6545,7 @@ struct NativeLiveStoreTests {
                 directory: directory,
                 vault: vault,
                 syncStore: syncStore,
-                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
+                transport: OneSyncThenOfflineTransport(bootstrap: .syncData(syncData))
             )
 
             await liveStore.bootstrap()
@@ -6564,17 +6564,211 @@ struct NativeLiveStoreTests {
             ))
 
             #expect(try await liveStore.performShoppingMutation(plan) == .queuedForSync)
-            let persisted = try await syncStore.loadQueue()
-            #expect(persisted.mutations.map(\.clientMutationID) == ["cm_live_offline_add"])
-            guard case .queuedWork(let queuedContent) = liveStore.bootstrapState else {
-                Issue.record("Expected queued work after persisting the offline plan.")
+            // The sync this asks for finds no connection, so the add stays saved and on screen.
+            await liveStore.waitForSync()
+            #expect(try await syncStore.loadQueue().mutations.map(\.clientMutationID) == ["cm_live_offline_add"])
+            let queuedContent = liveStore.bootstrapState.contentState
+            #expect(queuedContent.queuedMutations.map(\.clientMutationID) == ["cm_live_offline_add"])
+            #expect(queuedContent.shoppingList?.activeItems.contains { $0.name == "mint" } == true)
+        }
+    }
+
+    @MainActor
+    @Test("a shopping change whose saving ends after a sign-out or a change of server isn't shown on the next screen", arguments: [true, false])
+    func savedShoppingChangeStaysOffTheNextScreen(signsOut: Bool) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let item = Self.sampleShoppingItem(id: "item_late_save", name: "salt")
+            let syncStore = FlakyRestoreNativeSyncStore(failingLoadSnapshotCalls: [])
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                syncStore: syncStore,
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(try Self.sampleSyncData(
+                    recipe: Self.sampleRecipe(id: "recipe_late_save", title: "Mint Pasta"),
+                    shoppingItem: item
+                )))
+            )
+            await liveStore.bootstrap()
+            await liveStore.waitForSync()
+            let screen = ScreenAfterLeaving()
+            let watch = liveStore.$bootstrapState.sink { state in
+                if screen.leaving != nil { screen.queuedCounts.append(state.contentState.queuedMutations.count) }
+            }
+            defer { watch.cancel() }
+            await syncStore.onNextUpdate {
+                screen.leaving = Task.immediate {
+                    if signsOut {
+                        try await liveStore.performSettingsSessionOperation(.signOutLocally)
+                    } else {
+                        await liveStore.switchEnvironment(.local)
+                    }
+                }
+            }
+            let plan = try Self.shoppingViewModel(
+                ShoppingListState(
+                    id: "list_late_save",
+                    chef: ChefSummary(id: "chef_ari", username: "ari"),
+                    items: [item],
+                    nextCursor: "",
+                    updatedAt: Self.isoString(Self.now)
+                ),
+                connectivity: .offline
+            ).plan(.addItem(
+                name: "mint",
+                quantity: nil,
+                unit: nil,
+                categoryKey: nil,
+                iconKey: nil,
+                clientMutationID: "cm_late_save"
+            ))
+
+            await #expect(throws: CancellationError.self) { try await liveStore.performShoppingMutation(plan) }
+            try await #require(screen.leaving).value
+
+            #expect(!screen.queuedCounts.isEmpty)
+            #expect(screen.queuedCounts.allSatisfy { $0 == 0 })
+        }
+    }
+
+    @MainActor
+    @Test("a shopping add isn't sent as somebody who has signed in from another window, or saved to be sent later")
+    func shoppingAddIsNotSentAsSomebodyElse() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncData = try Self.sampleSyncData(
+                recipe: Self.sampleRecipe(id: "recipe_two_windows", title: "Mint Pasta"),
+                shoppingItem: Self.sampleShoppingItem(id: "item_two_windows", name: "salt"),
+                accountID: "chef_ari"
+            )
+            let syncStore = InMemoryNativeSyncStore(
+                accountID: "chef_ari",
+                environment: .production,
+                checkpoint: nil,
+                queue: NativeMutationQueue()
+            )
+            let recorder = ShoppingMutationAPITransportRecorder(readItems: [])
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData)),
+                recipeEditorAPITransport: { _ in RecordingShoppingMutationAPITransport(recorder: recorder) }
+            )
+            await liveStore.bootstrap()
+            let shoppingList = try #require(liveStore.bootstrapState.contentState.shoppingList)
+            try await vault.saveSession(try AuthSession(
+                clientID: "client_live",
+                accessToken: "sj_access_bo",
+                refreshToken: "sj_refresh_bo",
+                tokenType: "Bearer",
+                expiresAt: Self.now.addingTimeInterval(600),
+                scope: NativeAuthSession.defaultScope,
+                accountID: "chef_bo"
+            ))
+            let plan = try Self.shoppingViewModel(shoppingList, connectivity: .online).plan(.addItem(
+                name: "mint",
+                quantity: nil,
+                unit: nil,
+                categoryKey: nil,
+                iconKey: nil,
+                clientMutationID: "cm_two_windows"
+            ))
+
+            await #expect(throws: TokenRefreshError.missingSession) { try await liveStore.performShoppingMutation(plan) }
+
+            #expect(await recorder.requests().isEmpty)
+            #expect(try await syncStore.loadQueue().mutations.isEmpty)
+        }
+    }
+
+    @MainActor
+    @Test("an add on a stalled connection answers in seconds, and the next sync sends it once")
+    func liveStoreQueuesAndSyncsStalledShoppingAdd() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncData = try Self.sampleSyncData(
+                recipe: Self.sampleRecipe(id: "recipe_stalled_add", title: "Mint Pasta"),
+                shoppingItem: Self.sampleShoppingItem(id: "item_stalled_add", name: "salt")
+            )
+            let syncStore = InMemoryNativeSyncStore(
+                accountID: "chef_ari",
+                environment: .production,
+                checkpoint: nil,
+                queue: NativeMutationQueue()
+            )
+            let transport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: transport,
+                recipeEditorAPITransport: { _ in StalledAPITransport() }
+            )
+            await liveStore.bootstrap()
+            guard case .liveSynced(let content) = liveStore.bootstrapState, let shoppingList = content.shoppingList else {
+                Issue.record("Expected a synced shopping list before the add.")
                 return
             }
-            #expect(queuedContent.shoppingList?.activeItems.contains { $0.name == "mint" } == true)
-            #expect(queuedContent.offlineIndicatorState.display == .queuedWork(
-                count: 1,
-                oldestClientMutationID: "cm_live_offline_add"
+            let plan = try Self.shoppingViewModel(shoppingList, connectivity: .online).plan(.addItem(
+                name: "mint",
+                quantity: nil,
+                unit: nil,
+                categoryKey: nil,
+                iconKey: nil,
+                clientMutationID: "cm_stalled_add"
             ))
+
+            #expect(try await liveStore.performShoppingMutation(plan) == .queuedForSync)
+            await liveStore.waitForSync()
+
+            #expect(await transport.sentClientMutationIDs() == ["cm_stalled_add"])
+            #expect(try await syncStore.loadQueue().mutations.isEmpty)
+        }
+    }
+
+    @MainActor
+    @Test("an add whose answer is lost and whose list can't be read is still sent, once, after the app closes")
+    func liveStoreKeepsLostShoppingAddAcrossRelaunch() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncData = try Self.sampleSyncData(
+                recipe: Self.sampleRecipe(id: "recipe_lost_add", title: "Mint Pasta"),
+                shoppingItem: Self.sampleShoppingItem(id: "item_lost_add", name: "salt")
+            )
+            let syncStore = InMemoryNativeSyncStore(
+                accountID: "chef_ari",
+                environment: .production,
+                checkpoint: nil,
+                queue: NativeMutationQueue()
+            )
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: OneSyncThenOfflineTransport(bootstrap: .syncData(syncData)),
+                recipeEditorAPITransport: { _ in LostConnectionAPITransport() }
+            )
+            await liveStore.bootstrap()
+            let shoppingList = try #require(liveStore.bootstrapState.contentState.shoppingList)
+            let plan = try Self.shoppingViewModel(shoppingList, connectivity: .online).plan(.addItem(
+                name: "mint",
+                quantity: nil,
+                unit: nil,
+                categoryKey: nil,
+                iconKey: nil,
+                clientMutationID: "cm_lost_add"
+            ))
+
+            _ = try await liveStore.performShoppingMutation(plan)
+            await liveStore.waitForSync()
+
+            let transport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
+            let relaunched = Self.liveStore(directory: directory, vault: vault, syncStore: syncStore, transport: transport)
+            await relaunched.bootstrap()
+            await relaunched.requestSync(trigger: .foreground).value
+
+            #expect(await transport.sentClientMutationIDs() == ["cm_lost_add"])
+            #expect(try await syncStore.loadQueue().mutations.isEmpty)
         }
     }
 
@@ -7315,13 +7509,24 @@ private actor ScriptedLiveStoreSyncTransport: NativeSyncTransport {
     }
 }
 
+/// What a store's screen shows of the queue once its cook has begun to leave it.
+@MainActor
+private final class ScreenAfterLeaving {
+    var leaving: Task<Void, any Error>?
+    var queuedCounts: [Int] = []
+}
+
 private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
     private let failingLoadSnapshotCalls: Set<Int>
     private var loadSnapshotCallCount = 0
+    private var onNextUpdate: (@MainActor @Sendable () -> Void)?
 
     init(failingLoadSnapshotCalls: Set<Int>) {
         self.failingLoadSnapshotCalls = failingLoadSnapshotCalls
     }
+
+    /// Runs `action` once, when a change to the queue has been saved and before the one saving it hears so.
+    func onNextUpdate(_ action: @escaping @MainActor @Sendable () -> Void) { onNextUpdate = action }
 
     func loadQueue() throws -> NativeMutationQueue {
         NativeMutationQueue()
@@ -7370,7 +7575,12 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
         environment _: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
-        try transform(.empty)
+        let update = try transform(.empty)
+        if let action = onNextUpdate {
+            onNextUpdate = nil
+            DispatchQueue.main.sync { MainActor.assumeIsolated { action() } }
+        }
+        return update
     }
 
     func queuedClientMutationIDs() throws -> Set<String> {
@@ -7509,7 +7719,11 @@ private struct ClientIDStuckVault: TokenVault {
     func clearClientID() async throws { throw CocoaError(.fileWriteUnknown) }
     func loadSession() async throws -> AuthSession? { try await wrapped.loadSession() }
     func saveSession(_ session: AuthSession) async throws { try await wrapped.saveSession(session) }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        try await wrapped.replaceSession(withRefreshToken: refreshToken, by: session)
+    }
     func clearSession() async throws { try await wrapped.clearSession() }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool { try await wrapped.clearSession(withRefreshToken: refreshToken) }
 }
 
 private actor SpotlightClearCounter {
@@ -7527,7 +7741,11 @@ private struct LockedVault: TokenVault {
     func clearClientID() async throws { throw CocoaError(.fileWriteNoPermission) }
     func loadSession() async throws -> AuthSession? { throw CocoaError(.fileReadNoPermission) }
     func saveSession(_ session: AuthSession) async throws { throw CocoaError(.fileWriteNoPermission) }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        throw CocoaError(.fileReadNoPermission)
+    }
     func clearSession() async throws { throw CocoaError(.fileWriteNoPermission) }
+    func clearSession(withRefreshToken _: String) async throws -> Bool { throw CocoaError(.fileWriteNoPermission) }
 }
 
 /// The app's window: it syncs, then sends the kitchen it shows to Spotlight.
@@ -7659,6 +7877,49 @@ private actor ShoppingMutationAPITransportRecorder {
 
     func requests() -> [ShoppingMutationAPIRequest] {
         recordedRequests
+    }
+}
+
+/// A connection that never answers.
+/// Syncs once, then the connection is gone.
+private actor OneSyncThenOfflineTransport: NativeSyncTransport {
+    private var bootstrap: NativeSyncBootstrapResult?
+    private let offline = APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil))
+
+    init(bootstrap: NativeSyncBootstrapResult) {
+        self.bootstrap = bootstrap
+    }
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        guard let result = bootstrap else { throw offline }
+        bootstrap = nil
+        return result
+    }
+
+    func send(_: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        throw offline
+    }
+}
+
+/// Every request fails without saying whether the server got it.
+private struct LostConnectionAPITransport: SpoonjoyAPITransport {
+    func send<Value: Decodable & Equatable>(
+        _: APIRequestBuilder,
+        configuration _: APIClientConfiguration,
+        decode _: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        throw APITransportError(kind: .networkFailure, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil))
+    }
+}
+
+private struct StalledAPITransport: SpoonjoyAPITransport {
+    func send<Value: Decodable & Equatable>(
+        _: APIRequestBuilder,
+        configuration _: APIClientConfiguration,
+        decode _: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        try await Task.sleep(for: .seconds(3_600))
+        throw NativeLiveStoreTestError.unexpectedRequest
     }
 }
 
@@ -7942,7 +8203,11 @@ private actor SlowReadTokenVault: TokenVault {
     func saveClientID(_ clientID: String) async throws { try await vault.saveClientID(clientID) }
     func clearClientID() async throws { try await vault.clearClientID() }
     func saveSession(_ session: AuthSession) async throws { try await vault.saveSession(session) }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        try await vault.replaceSession(withRefreshToken: refreshToken, by: session)
+    }
     func clearSession() async throws { try await vault.clearSession() }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool { try await vault.clearSession(withRefreshToken: refreshToken) }
 }
 
 private struct DeviceNotificationsAPITransport: SpoonjoyAPITransport {
@@ -9407,6 +9672,63 @@ private actor LaunchNetworkGate {
     }
 }
 
+private actor SecondSyncGatedTransport: NativeSyncTransport {
+    private let gate: LaunchNetworkGate
+    private var syncs = 0
+    private let syncData: NativeSyncData
+
+    init(gate: LaunchNetworkGate, syncData: NativeSyncData) {
+        self.gate = gate
+        self.syncData = syncData
+    }
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        syncs += 1
+        if syncs == 2 { await gate.wait() }
+        return .syncData(syncData)
+    }
+
+    func send(_ mutation: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        .success(serverRevision: .updatedAt(mutation.createdAt))
+    }
+}
+
+/// A vault where something else can happen between the app reading the session and its next save.
+private actor LateSavingVault: TokenVault {
+    private var session: AuthSession?
+    private var clientID: String?
+    private var action: (@Sendable () async throws -> Void)?
+
+    func beforeNextSave(_ action: @escaping @Sendable () async throws -> Void) { self.action = action }
+
+    private func actFirst() async throws {
+        let now = action
+        action = nil
+        try await now?()
+    }
+
+    func loadSession() async throws -> AuthSession? { session }
+    func saveSession(_ session: AuthSession) async throws {
+        try await actFirst()
+        self.session = session
+    }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        try await actFirst()
+        guard self.session?.refreshToken == refreshToken else { return false }
+        self.session = session
+        return true
+    }
+    func clearSession() async throws { session = nil }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+        guard session?.refreshToken == refreshToken else { return false }
+        session = nil
+        return true
+    }
+    func loadClientID() async throws -> String? { clientID }
+    func saveClientID(_ clientID: String) async throws { self.clientID = clientID }
+    func clearClientID() async throws { clientID = nil }
+}
+
 private actor GatedLaunchSyncTransport: NativeSyncTransport {
     private let gate: LaunchNetworkGate
     private let syncData: NativeSyncData
@@ -10820,6 +11142,65 @@ extension NativeLiveStoreTests {
             }
             #expect(shown.recipes.isEmpty)
         }
+    }
+
+    @MainActor
+    @Test("a sync that starts while the server is told of a sign-out doesn't leave the old kitchen on screen")
+    func syncDuringSignOutEndsSignedOut() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let syncData = try Self.sampleSyncData(
+                recipe: Self.sampleRecipe(id: "recipe_saved", title: "Saved Lemon Pasta"),
+                shoppingItem: nil,
+                accountID: "chef_ari"
+            )
+            let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            let vault = try await Self.launchedOnce(directory: directory, syncStore: syncStore, syncData: syncData)
+            let revokeGate = LaunchNetworkGate()
+            let syncGate = LaunchNetworkGate()
+            let store = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: SecondSyncGatedTransport(gate: syncGate, syncData: syncData),
+                revoke: { _, _ in await revokeGate.wait() }
+            )
+            await store.bootstrap()
+            #expect(store.bootstrapState.contentState.recipes.count == 1)
+
+            // Sign Out is waiting for the server when the connection changes, which starts a sync.
+            let signOut = Task { @MainActor in try await store.performSettingsSessionOperation(.logout) }
+            try await Self.waitForGate(revokeGate)
+            let sync = store.requestSync(trigger: .networkRecovered)
+            try await Self.waitForGate(syncGate)
+            await revokeGate.release()
+            for _ in 0..<2_000 {
+                if try await vault.loadSession() == nil { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(try await vault.loadSession() == nil)
+            await syncGate.release()
+            await sync.value
+            try await signOut.value
+
+            #expect(store.bootstrapState.contentState.authSessionState == .signedOut)
+            #expect(store.bootstrapState.contentState.recipes.isEmpty)
+        }
+    }
+
+    @Test("naming the account after a sync doesn't sign someone back in who signed out meanwhile")
+    func namingTheAccountLeavesThemSignedOut() async throws {
+        let vault = LateSavingVault()
+        try await vault.saveSession(try #require(try await Self.signedInVault(accountID: nil).loadSession()))
+        let repository = NativeAuthSessionRepository(
+            vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
+            exchangeCode: { _, _, _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
+            exchangePasswordCredential: { _ in throw NativeAuthSessionError.missingAuthorizationCode },
+            refresh: { _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
+            revoke: { _, _ in }, now: { Self.now }
+        )
+        await vault.beforeNextSave { try await repository.revokeAndLogout() }
+        _ = try? await repository.bindAccountID("chef_ari")
+        #expect(try await vault.loadSession() == nil)
     }
 
     @MainActor

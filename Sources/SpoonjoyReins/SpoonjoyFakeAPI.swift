@@ -8,6 +8,7 @@ import SpoonjoyCore
 /// It serves what the recipe journeys need: the public recipe list (Everyone), a public recipe, search over the recipes by title and
 /// ingredient, the sync feed (empty, for the signed-in kitchen), and recipe edits, which it applies only to the version
 /// they were based on and otherwise answers `409 edit_conflict` with its own version, as the real server does.
+/// It also keeps each account's recipe layout.
 /// Any other request is answered 404 and recorded under `unexpected`.
 public actor SpoonjoyFakeAPI: URLSessionPerforming {
     public struct Request: Sendable, Equatable {
@@ -15,8 +16,10 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         public let path: String
         public let query: [String: String]
         public let body: Data?
+        /// The account whose token it carried.
+        public let accountID: String?
         /// Whether it carried an account's token.
-        public let isAuthorized: Bool
+        public var isAuthorized: Bool { accountID != nil }
 
         /// The JSON body, decoded.
         public var json: [String: Any]? {
@@ -35,17 +38,34 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private var recipes: [Recipe]
     private var versions: [String: RecipeVersion]
     private let accountID: String
+    /// Other cooks' accounts, by their access token. Any other token is `accountID`'s.
+    private let otherAccounts: [String: String]
     private var revision = 0
     /// Recipes the server won't show the reader: deleted, or private. It answers 404 for both.
     private var hidden: Set<String> = []
+    /// One account's layout choices, and when each was last changed.
+    private struct Layout {
+        var choices = ["miseEnPlace": true, "stepAmounts": true, "notes": true, "largeText": false]
+        var madeAt: [String: Double] = [:]
+    }
+    private var layouts: [String: Layout] = [:]
+    private let now: @Sendable () -> Date
     private var isOffline = false
     private var isSyncFailing = false
     public private(set) var requests: [Request] = []
     public private(set) var unexpected: [Request] = []
 
-    public init(recipes: [Recipe], accountID: String = SpoonjoyFixtureKitchen.accountID) {
+    /// `now` is the server's clock; give it the app's when a journey lets time pass.
+    public init(
+        recipes: [Recipe],
+        accountID: String = SpoonjoyFixtureKitchen.accountID,
+        otherAccounts: [String: String] = [:],
+        now: @escaping @Sendable () -> Date = SpoonjoyReinsFixtures().now
+    ) {
+        self.now = now
         self.recipes = recipes
         self.accountID = accountID
+        self.otherAccounts = otherAccounts
         versions = Dictionary(uniqueKeysWithValues: recipes.map {
             ($0.id, RecipeVersion(title: $0.title, description: $0.description, servings: $0.servings, updatedAt: $0.updatedAt))
         })
@@ -70,6 +90,15 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         hidden.insert(recipeID)
     }
 
+    /// The layout choices on the account.
+    public var recipeLayout: [String: Bool] { layouts[accountID, default: Layout()].choices }
+
+    /// Another device, or the website, changes a layout choice.
+    public func chooseLayout(_ choice: String, _ on: Bool) {
+        layouts[accountID, default: Layout()].choices[choice] = on
+        layouts[accountID, default: Layout()].madeAt[choice] = now().timeIntervalSince1970
+    }
+
     /// While true, every request fails as it does with no connection.
     public func setOffline(_ offline: Bool) {
         isOffline = offline
@@ -92,7 +121,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         let url = urlRequest.url ?? URL(string: "https://spoonjoy.app/")!
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let query = Dictionary((components?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
-        let request = Request(method: urlRequest.httpMethod ?? "GET", path: url.path, query: query, body: urlRequest.httpBody, isAuthorized: urlRequest.value(forHTTPHeaderField: "Authorization") != nil)
+        let request = Request(method: urlRequest.httpMethod ?? "GET", path: url.path, query: query, body: urlRequest.httpBody, accountID: account(of: urlRequest))
         if isOffline {
             throw URLError(.notConnectedToInternet)
         }
@@ -114,7 +143,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         case ("GET", ["api", "v1", "me", "sync"]):
             return try ok(url, [
                 "freshness": [
-                    "accountId": accountID,
+                    "accountId": request.accountID ?? accountID,
                     "environment": "production",
                     "schemaVersion": 1,
                     "sourceEndpoint": "/api/v1/me/sync",
@@ -125,6 +154,10 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
                 "nextCursor": NSNull(),
                 "hasMore": false,
             ])
+        case ("GET", ["api", "v1", "me", "recipe-layout"]):
+            return try ok(url, ["layout": layouts[request.accountID ?? accountID, default: Layout()].choices])
+        case ("PATCH", ["api", "v1", "me", "recipe-layout"]):
+            return try saveLayout(url, request.json ?? [:], of: request.accountID ?? accountID)
         case ("GET", ["api", "v1", "recipes"]):
             let summaries = try JSONSerialization.jsonObject(with: JSONEncoder().encode(recipes))
             return try ok(url, ["query": NSNull(), "limit": 48, "cursor": NSNull(), "nextCursor": NSNull(), "hasMore": false, "recipes": summaries])
@@ -134,6 +167,31 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
             unexpected.append(request)
             return try respond(url, 404, ["ok": false, "requestId": "req_fake_404", "error": ["code": "not_found", "message": "Not in the fake Spoonjoy API: \(request.method) \(url.path)", "status": 404]])
         }
+    }
+
+    private func account(of request: URLRequest) -> String? {
+        request.value(forHTTPHeaderField: "Authorization").map { otherAccounts[$0.replacingOccurrences(of: "Bearer ", with: "")] ?? accountID }
+    }
+
+    /// As the real route (spoonjoy-v2's `saveRecipeView`): each choice keeps its newest change, whatever order they
+    /// arrive in, except that of two made within five seconds of each other the one that arrives last is kept.
+    private func saveLayout(_ url: URL, _ body: [String: Any], of account: String) throws -> (Data, URLResponse) {
+        var choices = body
+        var layout = layouts[account, default: Layout()]
+        let madeAt = now().timeIntervalSince1970 - max(0, choices.removeValue(forKey: "changedSecondsAgo") as? Double ?? 0)
+        guard !choices.isEmpty, choices.allSatisfy({ layout.choices[$0.key] != nil && $0.value is Bool }) else {
+            return try respond(url, 400, ["ok": false, "requestId": "req_fake_400", "error": ["code": "validation_error", "message": "Send at least one of miseEnPlace, stepAmounts, notes, largeText", "status": 400]])
+        }
+        for case (let choice, let on as Bool) in choices {
+            let last = layout.madeAt[choice] ?? 0
+            if madeAt < last - 5 || (on == layout.choices[choice] && madeAt <= last + 5) {
+                continue
+            }
+            layout.choices[choice] = on
+            layout.madeAt[choice] = max(madeAt, last)
+        }
+        layouts[account] = layout
+        return try ok(url, ["layout": layout.choices])
     }
 
     private func search(_ url: URL, query: String, scope: String, limit: Int) throws -> (Data, URLResponse) {

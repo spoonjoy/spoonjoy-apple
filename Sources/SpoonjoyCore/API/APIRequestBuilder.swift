@@ -71,6 +71,22 @@ public struct APIRequestBuilder: Equatable, Sendable {
         return request
     }
 
+    /// The same request with one more header.
+    func adding(header name: String, value: String) -> APIRequestBuilder {
+        var headers = headers
+        headers[name] = value
+        return APIRequestBuilder(
+            method: method,
+            pathComponents: pathComponents,
+            queryItems: queryItems,
+            headers: headers,
+            body: body,
+            defaultAuthorization: defaultAuthorization,
+            responseCachePolicy: responseCachePolicy
+        )
+        .waiting(upTo: timeoutInterval)
+    }
+
     private func resolvedResponseCachePolicy(includesBearerToken: Bool) -> APIResponseCachePolicy? {
         guard includesBearerToken else {
             return responseCachePolicy
