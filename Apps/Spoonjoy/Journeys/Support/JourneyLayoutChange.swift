@@ -12,13 +12,15 @@ extension JourneyApp {
 
     /// Scrolls the recipe page to `step` and drags it near the top. What is kept is the top of the screen: lower down, a
     /// shorter screen leaves the step out.
-    func scrollRecipe(to step: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    /// Laid open as two pages, the recipe scrolls by the page the step is on (`page`): a swipe down the middle of the
+    /// window lands where the pages meet and moves neither.
+    func scrollRecipe(to step: XCUIElement, on page: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(comesIntoView(element(JourneyID.recipeDetailCover)), "The recipe did not open at its photo. Screen: \(screen)", file: file, line: line)
-        swipeUpUntilHittable(step, swipesLeft: 14)
+        swipeUpUntilHittable(step, on: page, swipesLeft: 14)
         XCTAssertTrue(step.isHittable, "The step did not scroll into view. Screen: \(screen)", file: file, line: line)
         step.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
             forDuration: 0.1,
-            thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)),
+            thenDragTo: (page ?? app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)),
             withVelocity: .slow,
             thenHoldForDuration: 0.5
         )
