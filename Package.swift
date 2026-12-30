@@ -26,7 +26,7 @@ let package = Package(
         // 0.4.0: the cookbook theme's own tokens (every sj-* colour, radius, shadow and text role) and the font helper;
         // Ouro Reins; and Ouro Feel for the UI tests' feel checks, with its recorder loaded into the app by the UI tests
         // (no build of the app links it).
-        .package(url: "https://github.com/ourostack/ouro-ui-apple.git", revision: "a1733ac5bea1f1d6d256ab198c16ebd9b1a6e52f")
+        .package(url: "https://github.com/ourostack/ouro-ui-apple.git", revision: "fb80541cd9e0964a08fc9aa9fd142edae2ac685a")
     ],
     targets: [
         .target(
