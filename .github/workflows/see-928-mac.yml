@@ -1,0 +1,128 @@
+name: Try 844, 845, 852, 853 and 731 in two Mac releases (throwaway probe)
+# spoonjoy-apple#928. A person reads the results. The server and accounts go with the machine. The trial's own files are
+# read from probe/see-928-scripts when the machine starts, so they can be mended while this waits.
+on:
+  push:
+    branches: ['probe/see-928-mac']
+permissions:
+  contents: read
+jobs:
+  trial:
+    name: Mac build ${{ matrix.build }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: '203', sha: bc2c4a27 }
+          - { build: '202', sha: 590d9fd2 }
+    runs-on: xcode-27
+    timeout-minutes: 150
+    env:
+      OUT: ${{ github.workspace }}/out
+      SEE928_DIR: ${{ github.workspace }}/hook
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { persist-credentials: false }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { ref: probe/see-928-scripts, path: trial, persist-credentials: false }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { path: release, fetch-depth: 0, persist-credentials: false }
+      - name: Take the release's commit, and add the one hook that asks as Siri does
+        run: |
+          mkdir -p "$OUT" "$SEE928_DIR"
+          git -C release checkout -q ${{ matrix.sha }}
+          f=release/Apps/Spoonjoy/macOS/SpoonjoyMacApp.swift
+          sed -i '' 's/SpoonjoyAddShoppingListItemBinding\.bind()/SpoonjoyAddShoppingListItemBinding.bind(); See928Hook.start()/' "$f"
+          test "$(grep -c 'See928Hook.start' "$f")" = 1
+          cat trial/probe/928/hook.swift >> "$f"
+          git -C release diff --stat
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with: { ruby-version: '3.3', bundler-cache: true }
+      - uses: ./.github/actions/select-xcode
+      - name: Build the Mac app
+        working-directory: release
+        run: |
+          set -o pipefail
+          xcodebuild build -project Spoonjoy.xcodeproj -scheme "Spoonjoy macOS" -configuration BootstrapDebug \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ matrix.build }} > "$RUNNER_TEMP/mac.log" 2>&1 \
+            || { grep -E 'error:' "$RUNNER_TEMP/mac.log" | head -30; tail -20 "$RUNNER_TEMP/mac.log"; exit 1; }
+          app="$(find "$RUNNER_TEMP/mac/Build/Products" -maxdepth 2 -name 'Spoonjoy*.app' | grep -v Runner | head -1)"
+          echo "APP_PATH=$app" >> "$GITHUB_ENV"
+          echo "Mac build $(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist") from $(git rev-parse HEAD), macOS $(sw_vers -productVersion)" | tee -a "$OUT/results.txt"
+          mkdir -p "$RUNNER_TEMP/keep" && tar -C "$(dirname "$app")" -czf "$RUNNER_TEMP/keep/mac.tgz" "$(basename "$app")"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with: { name: 'app-${{ matrix.build }}', path: '${{ runner.temp }}/keep', retention-days: 7 }
+      - id: server
+        run: echo "sha=$(scripts/released-self-hosted-server.sh)" >> "$GITHUB_OUTPUT"
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { repository: spoonjoy/spoonjoy-v2, ref: '${{ steps.server.outputs.sha }}', path: .ci/spoonjoy-v2, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '22' }
+      - name: Build the server
+        working-directory: .ci/spoonjoy-v2
+        env: { VITE_POSTHOG_DISABLED: '1' }
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@10.28.1 --activate
+          pnpm install --frozen-lockfile
+          SPOONJOY_SOURCE_SHA="$(git rev-parse HEAD)"; export SPOONJOY_SOURCE_SHA
+          pnpm run build
+          (cd self-host && npm ci --omit=dev --no-audit --no-fund)
+          echo '{"type":"module"}' > build/server/package.json
+      - name: Start the server, the account and the proxy
+        env:
+          SPOONJOY_PUSH_RELAY_URL: 'off'
+          SPOONJOY_BASE_URL: http://localhost:8080
+          SPOONJOY_SIGNUPS: open
+          ACCOUNTS: ${{ runner.temp }}/accounts.json
+        run: |
+          set -euo pipefail
+          export MAC_STATE="$HOME/Library/Application Support/Spoonjoy"
+          mkdir -p "$RUNNER_TEMP/data" "$RUNNER_TEMP/secret"
+          APP_DIR="$PWD/.ci/spoonjoy-v2" DATA_DIR="$RUNNER_TEMP/data" PORT=8082 NODE_ENV=production \
+            nohup node .ci/spoonjoy-v2/self-host/server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 120); do curl -sf -o /dev/null http://localhost:8082/health/ready && break; sleep 1; done
+          up() { for _ in $(seq 1 60); do curl -sf -m 2 -o /dev/null http://localhost:8080/__ctl/quiet && return; sleep 1; done; return 1; }
+          echo '{"accounts":[]}' > "$ACCOUNTS"
+          nohup python3 trial/probe/928/proxy.py > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          up
+          scripts/self-hosted-journey-account.sh --base-url http://localhost:8080 --out "$RUNNER_TEMP/secret/a.json"
+          cp "$RUNNER_TEMP/secret/a.json" "$ACCOUNTS"
+          pkill -f 928/proxy.py; sleep 1
+          nohup python3 trial/probe/928/proxy.py > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          up
+          curl -s http://localhost:8080/api/v1/health
+      - name: Build the trial
+        run: |
+          set -o pipefail
+          command -v xcodegen > /dev/null || brew install xcodegen > /dev/null
+          (cd trial/probe/928 && xcodegen generate --spec project.yml)
+          xcodebuild build-for-testing -project trial/probe/928/TrialMac.xcodeproj -scheme TrialMac -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/trial-build.log" 2>&1 \
+            || { grep -E 'error' "$RUNNER_TEMP/trial-build.log" | head -20; exit 1; }
+      - name: Try it
+        run: |
+          automationmodetool || true
+          export TEST_RUNNER_APP_PATH="$APP_PATH" TEST_RUNNER_SEE928_DIR="$SEE928_DIR"
+          xcodebuild test-without-building -project trial/probe/928/TrialMac.xcodeproj -scheme TrialMac -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/trial" -parallel-testing-enabled NO -collect-test-diagnostics never \
+            > "$RUNNER_TEMP/trial.log" 2>&1 || echo "xcodebuild ended with $?"
+          grep -E "error:|Test Case.*(passed|failed)|SUCCEEDED|FAILED" "$RUNNER_TEMP/trial.log" | cut -c1-300 | tail -40
+      - name: Write down what happened
+        if: ${{ !cancelled() }}
+        run: |
+          cp "$SEE928_DIR/hook.txt" "$OUT/" || true
+          { echo "### Mac build ${{ matrix.build }}"; echo '```'; cat "$OUT/results.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT/results.txt"; echo "--- hook"; cat "$OUT/hook.txt" || true
+          tail -5 "$RUNNER_TEMP/proxy.log" || true
+          # The account is throwaway, and still nothing uploaded may hold a password.
+          for p in $(jq -r '.accounts[].password' "$RUNNER_TEMP/accounts.json"); do
+            grep -rqF "$p" "$OUT" && { echo "a password is in the results; not uploading"; exit 1; }
+          done
+          true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ success() }}
+        with: { name: 'trial-mac-${{ matrix.build }}', path: out, retention-days: 7 }
