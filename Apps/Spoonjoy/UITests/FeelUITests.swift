@@ -223,20 +223,29 @@ final class FeelUITests: XCTestCase {
         openApp()
         save { $0.savePage("Kitchen") }
         // Tabs too: savePages() waits for a tab it tapped to be selected, and Search turns into its field instead.
-        for name in ["Recipes tab", "Cookbooks", "Plan tab", "Shopping List tab", "Search tab", "Recipe", "Cookbook", "Chefs", "Account and settings", "Add a recipe"] {
+        // Each with something only its own page has, so a tap that missed never saves another page by this one's name.
+        let marked: (String) -> XCUIElement = { self.app.descendants(matching: .any)[$0].firstMatch }
+        let picked: (String) -> XCUIElement = {
+            self.app.segmentedControls["recipes.picker"].buttons.matching(NSPredicate(format: "selected == true AND " + $0)).firstMatch
+        }
+        let pages: [(String, () -> XCUIElement)] = [
+            ("Recipes tab", { picked("label != 'Cookbooks'") }), ("Cookbooks", { picked("label == 'Cookbooks'") }),
+            ("Plan tab", { marked("plan.root") }), ("Shopping List tab", { marked("shopping.segments") }),
+            ("Search tab", { marked("search.scopes") }), ("Recipe", { marked("recipeDetail.title") }),
+            ("Cookbook", { marked("CookbookDetailHero") }), ("Chefs", { marked("chefs.chef.row") }),
+            ("Account and settings", { marked("settings.about.fontLicences") }), ("Add a recipe", { marked("addRecipe.close") }),
+        ]
+        for (name, itsOwn) in pages {
             // Not XCTUnwrap, which would stop here and lose every page after this one.
             guard let screen = Self.everyLanding.first(where: { $0.name == name }) else { XCTFail("no screen is called \(name)"); continue }
             app.terminate()
             openApp()
             screen.parent(app)
             guard let door = wayIn(to: screen) else { XCTFail("\(name): its way in was not on screen"); continue }
-            let before = Set(Self.texts(app).map(\.label))
             Self.tap(door, in: app)
-            guard Self.landed(on: screen, in: app) else { continue }
+            guard itsOwn().waitForExistence(timeout: 60) else { XCTFail("\(name): it didn't open within a minute, so it was not saved"); continue }
             // The screen under it goes on showing for a moment.
             Thread.sleep(forTimeInterval: 2.5)
-            // Never the screen under it, saved by this one's name.
-            if Set(Self.texts(app).map(\.label)).isSubset(of: before) { XCTFail("\(name): it didn't open, so it was not saved"); continue }
             save { $0.savePage(name) }
         }
 
