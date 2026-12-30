@@ -155,6 +155,39 @@ struct ForcedTokenRefreshTests {
         }
     }
 
+    @Test("a request refused for one person never gets the session of someone who signed in since", arguments: [false, true])
+    func anotherPersonsSessionIsNotHandedBack(signsInDuringTheRefresh: Bool) async throws {
+        let vault = InMemoryTokenVault()
+        let ari = try Self.session()
+        let bo = try AuthSession(
+            clientID: "cm_client_id", accessToken: "sj_bo", refreshToken: "refresh_bo", tokenType: "Bearer",
+            expiresAt: Self.now.addingTimeInterval(900), scope: NativeAuthSession.defaultScope, savedWorkID: "password-bo"
+        )
+        try await vault.saveSession(signsInDuringTheRefresh ? ari : bo)
+        let coordinator = RefreshCoordinator(vault: vault) { _, _ in
+            try await vault.saveSession(bo)
+            throw Self.refusal(reason: nil)
+        }
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await coordinator.sessionAfterRejecting(accessToken: ari.accessToken, of: SignedInCook(ari), at: Self.now)
+        }
+        #expect(try await vault.loadSession() == bo)
+    }
+
+    @Test("a refused request is made again with its own person's new token, and never with anyone else's")
+    func refusedRequestIsRenewedOnlyForItsPerson() throws {
+        let server = try #require(URL(string: "https://spoonjoy.app"))
+        let refused = APIClientConfiguration(baseURL: server, session: try Self.session())
+        let renewed = try refused.renewed(by: try Self.session(access: "sj_access_new", refresh: "sj_refresh_new"))
+        #expect(renewed.bearerToken == "sj_access_new")
+
+        let bo = try AuthSession(
+            clientID: "cm_client_id", accessToken: "sj_bo", refreshToken: "refresh_bo", tokenType: "Bearer",
+            expiresAt: Self.now.addingTimeInterval(900), scope: NativeAuthSession.defaultScope, accountID: "chef_bo"
+        )
+        #expect(throws: TokenRefreshError.missingSession) { try refused.renewed(by: bo) }
+    }
+
     @Test("the native repository forces the refresh with its own clock")
     func repositoryForcesTheRefresh() async throws {
         let vault = InMemoryTokenVault()

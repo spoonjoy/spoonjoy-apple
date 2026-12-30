@@ -803,6 +803,32 @@ struct ChangesStayWithTheirCookTests {
         }
     }
 
+    @Test("a recipe still being sent when its maker's account is deleted leaves no photo on the device", arguments: [true, false])
+    func photoStillOutAtTheDeletion(knowsAccount: Bool) async throws {
+        try await Self.withKitchen(ariHasAccount: knowsAccount) { kitchen in
+            await kitchen.server.answer(changesWith: try Asked.deletingTheAccount.answer)
+            try await kitchen.open(knowsAccount: knowsAccount)
+            await kitchen.server.hold(.changes)
+            let create = try RecipeWriteRequests.createRecipe(clientMutationID: "cm_ari", title: "Soup", description: nil, servings: nil, steps: [])
+            let upload = NativeQueuedMutation.coverUpload(
+                recipeID: "recipe_local_cm_ari", image: Self.photo("cover"), clientMutationID: "cm_photo", activate: true,
+                generateEditorial: false, createdAt: "2026-06-01T12:00:00.000Z"
+            )
+            let making = Task { @MainActor in try await kitchen.store.executeRecipeCreateRequest(create, making: [upload]) }
+            try await kitchen.server.waitUntilHeld()
+            // Only what is sent already stays held, so the deletion is answered first.
+            await kitchen.server.hold(.renewals)
+            #expect(await Asked.deletingTheAccount.ask(kitchen.store))
+            await kitchen.server.goOffline()
+            await kitchen.server.answer()
+
+            await #expect(throws: TokenRefreshError.missingSession) { try await making.value }
+            let photos = kitchen.directory.appendingPathComponent("photos").path
+            #expect((try? FileManager.default.contentsOfDirectory(atPath: photos)) ?? [] == [])
+            #expect(await kitchen.syncStore.loadSnapshot().queue.mutations.isEmpty)
+        }
+    }
+
     @Test("someone who signs in while a deleted account is cleared away stays signed in")
     func signedInWhileTheAccountIsClearedAway() async throws {
         try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
