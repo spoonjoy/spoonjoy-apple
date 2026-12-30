@@ -533,7 +533,7 @@ if domain == "shopping"
     "bootstrapFromLiveAPI consumes sync purge report",
     /\bfunc\s+bootstrapFromLiveAPI\(\s*session: AuthSession,\s*trigger: NativeSyncTriggerEvent\s*\)/,
     [
-      "let report = try await syncTriggerCoordinator(holdingNewMeals: holdsNewMeals).handle(trigger)",
+      "let report = try await syncTriggerCoordinator.handle(trigger)",
       "report.shoppingEntityPurgeRequests"
     ],
     failures
@@ -840,7 +840,7 @@ if domain == "spoon"
     "bootstrapFromLiveAPI consumes spoon sync purge report",
     /\bfunc\s+bootstrapFromLiveAPI\(\s*session: AuthSession,\s*trigger: NativeSyncTriggerEvent\s*\)/,
     [
-      "let report = try await syncTriggerCoordinator(holdingNewMeals: holdsNewMeals).handle(trigger)",
+      "let report = try await syncTriggerCoordinator.handle(trigger)",
       "report.spoonEntityPurgeRequests"
     ],
     failures
