@@ -293,9 +293,19 @@ final class SignOutTrial: XCTestCase {
         }
         for _ in 0..<6 where !signOut.isHittable { scrollDown() }
         press(signOut)
-        let confirm = app.buttons
-            .matching(NSPredicate(format: "(label == 'Sign Out' OR title == 'Sign Out') AND identifier != 'settings.signout'")).firstMatch
-        guard confirm.waitForExistence(timeout: 10) else {
+        let asked = NSPredicate(format: "(label == 'Sign Out' OR title == 'Sign Out') AND identifier != 'settings.signout'")
+#if os(macOS)
+        // The app's own buttons include the Touch Bar's copy, which can't be clicked.
+        let places: [XCUIElementTypeQueryProvider] = [app.sheets, app.dialogs, app.windows]
+#else
+        let places: [XCUIElementTypeQueryProvider] = [app]
+#endif
+        var found: XCUIElement?
+        let end = Date().addingTimeInterval(10)
+        while found == nil, Date() < end {
+            found = places.map { $0.buttons.matching(asked).firstMatch }.first { $0.exists }
+        }
+        guard let confirm = found else {
             throw SetupFailed(why: "no confirmation. \(screen())")
         }
         press(confirm)
