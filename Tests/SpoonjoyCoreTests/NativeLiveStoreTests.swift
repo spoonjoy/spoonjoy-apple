@@ -534,7 +534,7 @@ struct NativeLiveStoreTests {
                 transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
             )
             func shown() -> [RecipeDetailRecentSpoon]? {
-                liveStore.bootstrapState.contentState?.recipe(id: recipe.id)?.recentSpoons
+                liveStore.bootstrapState.contentState.recipe(id: recipe.id)?.recentSpoons
             }
 
             await liveStore.bootstrap()
