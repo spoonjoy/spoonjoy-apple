@@ -654,6 +654,9 @@ private actor NamesKeptVault: TokenVault {
         return true
     }
     func clearSession() async throws { try await stored.clearSession() }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+        try await stored.clearSession(withRefreshToken: refreshToken)
+    }
 }
 
 /// Spoonjoy's sync page and an accepted change, for requests as the app sends them. It can hold its answers.
