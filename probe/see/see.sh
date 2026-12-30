@@ -11,7 +11,7 @@ build() {
   set -e
   cd "$app"
   git rev-parse HEAD | tee "$out/release-commit.txt"
-  cp "$root/probe/see/SeeFixes.swift" Apps/Spoonjoy/Journeys/CookSyncJourney.swift
+  cat "$root/probe/see/SeeFixes.swift" "$root/probe/see/OnePhone.swift.part" > Apps/Spoonjoy/Journeys/CookSyncJourney.swift
   cp "$root/probe/see/SeeDuo.swift" Apps/Spoonjoy/Journeys/Duo/DuoJourney.swift
   only=(-only-testing:SpoonjoyJourneys)
   if has duo; then only+=(-only-testing:SpoonjoyDuoJourneys); fi
@@ -54,18 +54,59 @@ run() {
   export TEST_RUNNER_SEE_OUT="$out" TEST_RUNNER_SEE_WALK="$1"
   perl -e 'alarm shift; exec @ARGV' "${LIMIT:-2400}" xcodebuild test-without-building -xctestrun "$(ls "$dd"/Build/Products/*.xctestrun | head -1)" \
     -destination "platform=iOS Simulator,arch=arm64,id=$2" -only-testing:"$3" -derivedDataPath "$RUNNER_TEMP/see-run-$1" \
-    -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 2400 -maximum-test-execution-time-allowance 2700 \
+    -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 2400 -maximum-test-execution-time-allowance 5400 \
     -collect-test-diagnostics never -resultBundlePath "$RUNNER_TEMP/see-results/$1.xcresult" > "$out/test-$1.log" 2>&1
   echo "$1 ended with $?" | tee -a "$out/ends.txt"
   cat "$out"/notes-"$1"*.txt 2>/dev/null
   echo "::endgroup::"
 }
 
+limit() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+
+# Every half minute: the Mac's load, its memory and its busiest processes.
+watch_load() {
+  while :; do
+    echo "$(date -u +%FT%TZ) load $(sysctl -n vm.loadavg) of $(sysctl -n hw.ncpu) cores; swap $(sysctl -n vm.swapusage); free $(vm_stat | awk '/Pages free/ {print $3}') pages"
+    ps -Aro %cpu,rss,comm | sed -n 2,7p
+    sleep 30
+  done
+}
+
+# calm_phone TYPE NAME: a new phone without its first-day jobs, on a Mac that has calmed down, that has opened the app once.
+# In the first run of this walk that first opening took a quarter of an hour, inside the test.
+calm_phone() {
+  local file="$RUNNER_TEMP/$2.udid" udid product
+  bash "$root/.github/scripts/create-and-boot-simulator.sh" "$1" "$2" "$file" >> "$out/phone.txt" 2>&1
+  udid="$(cat "$file")"; [[ -n "$udid" ]] || return 1
+  limit 60 xcrun simctl list devices booted >> "$out/phone.txt" 2>&1
+  limit 1200 python3 -I "$root/.github/scripts/calm-new-simulator.py" "$root/ouro-ui-apple/scripts" "$2" "$udid" >> "$out/phone.txt" 2>&1 || echo "calming ended with $?" >> "$out/phone.txt"
+  product="$(ls -d "$dd"/Build/Products/*-iphonesimulator/Spoonjoy.app | head -1)"
+  limit 300 xcrun simctl install "$udid" "$product" >> "$out/phone.txt" 2>&1
+  SIMCTL_CHILD_SPOONJOY_API_BASE_URL="$SPOONJOY_QA_BASE_URL" limit 300 xcrun simctl launch "$udid" app.spoonjoy >> "$out/phone.txt" 2>&1
+  sleep 45
+  limit 60 xcrun simctl io "$udid" screenshot "$out/first-opening.png" >> "$out/phone.txt" 2>&1
+  limit 60 xcrun simctl terminate "$udid" app.spoonjoy >> "$out/phone.txt" 2>&1
+  echo "$(date -u +%FT%TZ) phone ready" >> "$out/phone.txt"
+  echo "$udid"
+}
+
 walk() {
   cd "$app"
+  watch_load > "$out/load.txt" 2>&1 & local watcher=$!
+  trap "kill $watcher" EXIT
   mkdir -p "$RUNNER_TEMP/see-results"
   export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$secrets/accounts.json"
   local iphone="" se="" ipad="" duo=""
+  if has one-phone; then
+    iphone="$(calm_phone '^iPhone Air$' see-iphone)" || echo "no phone: see phone.txt" | tee -a "$out/ends.txt"
+    cat "$out/phone.txt"
+    # A second try, on an account of its own, only when the first one never got to the page turn.
+    for try in 1 2; do
+      [[ -n "$iphone" ]] || break
+      LIMIT=5700 TEST_RUNNER_SEE_ACCOUNT=$try run "one-phone-$try" "$iphone" SpoonjoyJourneys/SeeFixes/testOnePhone
+      grep -qE "VERDICT ended elsewhere, .*(CAME BACK|stayed gone)" "$out/notes-one-phone-$try.txt" 2>/dev/null && break
+    done
+  fi
   if has cook; then
     iphone="$(phone '^iPhone Air$' see-iphone)"; se="$(phone '^iPhone SE' see-se)"
     # Together: the second phone has to be open while the first one finishes.
@@ -115,7 +156,7 @@ walk() {
     run duo "$duo" SpoonjoyDuoJourneys/SeeDuo
     touch "$RUNNER_TEMP/see-posture/stop"
   fi
-  cat "$out/devices.txt" "$out/ends.txt"
+  cat "$out/devices.txt" "$out/ends.txt" 2>/dev/null
   # The walks don't pass or fail; a walk that left no notes never ran.
   local empty=0
   for w in $(awk '/ended with/ {print $1}' "$out/ends.txt" | grep -v testSee); do ls "$out"/notes-"$w"*.txt > /dev/null 2>&1 || { echo "::error::$w left no notes"; empty=1; }; done

@@ -1,0 +1,240 @@
+
+// MARK: one phone, and the walk itself as the cook's other device (#663)
+
+/// Appended to SeeFixes.swift. #663: a cook finished elsewhere comes back when a device that still has it open turns a page.
+/// The phone holds the cook open and the walk ends it through the server's API, as the other device's app does. Kitchen
+/// alone can't show the fault: it sends nothing, and opening cook mode reads the server first.
+extension SeeFixes {
+    private struct Session {
+        let revision: Int
+        /// Counting from 1, as the page says it.
+        let step: Int
+        let checks: Int
+        var text: String { "revision \(revision), step \(step), \(checks) checked" }
+    }
+
+    private struct Page {
+        /// Counting from 1; 0 when cook mode isn't on screen.
+        let step: Int
+        let checked: Bool?
+        var text: String { "step \(step), ingredient \(checked.map { $0 ? "checked" : "not checked" } ?? "missing")" }
+    }
+
+    private func session(_ server: SeeServer, _ id: String) async -> Session? {
+        let client = URLSessionCookSessionClient(configuration: await server.current().configuration)
+        guard case .state(let state?) = await client.read(recipeID: id) else { return nil }
+        return Session(
+            revision: state.revision, step: state.progress.activeStepIndex + 1,
+            checks: state.progress.checkedIngredientIDs.count + state.progress.checkedStepOutputIDs.count
+        )
+    }
+
+    private func listed(_ server: SeeServer, _ id: String) async -> Bool? {
+        await server.cookingNow().map { $0.contains(id) }
+    }
+
+    private func words(_ listed: Bool?, _ server: SeeServer) -> String {
+        listed.map { $0 ? "listed" : "not listed" } ?? "unreadable (\(server.trouble))"
+    }
+
+    /// Reads the server every other second until `done` holds, and says whether it did.
+    private func waits(_ what: String, seconds: Double, until done: @MainActor () async -> Bool) async -> Bool {
+        let start = Date()
+        repeat {
+            if await done() {
+                See.note("\(what): yes, after \(Int(Date().timeIntervalSince(start))) s")
+                return true
+            }
+            See.pause(2)
+        } while Date().timeIntervalSince(start) < seconds
+        See.note("\(what): NO, not in \(Int(seconds)) s")
+        return false
+    }
+
+    private func pageNow(_ journey: JourneyApp) -> Page {
+        let meta = journey.element(JourneyID.cookStepMeta)
+        let label = meta.exists ? meta.label : ""
+        let step = label.range(of: "Step ", options: .backwards).flatMap { Int(label[$0.upperBound...].prefix { $0.isNumber }) } ?? 0
+        let ingredient = journey.element(JourneyID.cookIngredient)
+        guard ingredient.exists else { return Page(step: step, checked: nil) }
+        return Page(step: step, checked: ingredient.isSelected || ingredient.value as? String == "checked")
+    }
+
+    private func settles(for seconds: Double, until done: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { See.pause(1) }
+    }
+
+    /// Ends the cook as another device's app does on Finish cooking: the first step, with nothing checked.
+    private func finishElsewhere(_ server: SeeServer, _ id: String) async -> Bool {
+        for _ in 1...5 {
+            let client = URLSessionCookSessionClient(configuration: await server.current().configuration)
+            if case .state(let state?) = await client.read(recipeID: id) {
+                let answer = await client.patch(
+                    recipeID: id, server: state,
+                    changes: CookSyncChanges(activeStepIndex: 0, checkedIngredientIDs: [], checkedStepOutputIDs: []),
+                    mutationID: UUID().uuidString.lowercased()
+                )
+                if case .state(let after?) = answer {
+                    See.note("the other device ended the cook: revision \(state.revision) became \(after.revision)")
+                    return true
+                }
+                See.note("the other device's end was refused; trying again")
+            }
+            See.pause(3)
+        }
+        return false
+    }
+
+    private func recipe(_ server: SeeServer, _ title: String) async throws -> String {
+        try await server.createRecipe(title: title, steps: ["Chop", "Stir", "Serve"].enumerated().map { index, name in
+            RecipeStepDraft(
+                stepNum: index + 1, stepTitle: name, description: "\(name) with care.", duration: nil,
+                ingredients: ["salt", "oil"].map { RecipeIngredientDraft(quantity: 1, unit: "tsp", name: "\(name.lowercased()) \($0)") },
+                outputStepNums: []
+            )
+        })
+    }
+
+    private func opens(_ journey: JourneyApp, _ id: String) -> Bool {
+        for _ in 1...3 {
+            See.open(journey, "recipes/\(id)/cook")
+            if journey.element(JourneyID.cookStepText).waitForExistence(timeout: 120) { return true }
+            See.note("cook mode did not open; screen: \(journey.screen.prefix(300))")
+            See.shot("no-cook-mode")
+        }
+        return false
+    }
+
+    /// Opens the recipe, turns to `step`, checks one ingredient and waits until the server has both.
+    private func starts(_ journey: JourneyApp, _ server: SeeServer, _ id: String, step: Int) async -> Bool {
+        guard opens(journey, id) else { return false }
+        for _ in 1...6 where pageNow(journey).step < step {
+            let from = pageNow(journey).step
+            journey.element(JourneyID.cookPage).swipeLeft()
+            settles(for: 15) { self.pageNow(journey).step > from }
+        }
+        for _ in 1...3 where pageNow(journey).checked != true {
+            let ingredient = journey.element(JourneyID.cookIngredient)
+            if ingredient.waitForExistence(timeout: 30) {
+                journey.swipeUpUntilHittable(ingredient)
+                ingredient.tap()
+            }
+            // A second tap on a slow Mac would take the check off again.
+            settles(for: 30) { self.pageNow(journey).checked == true }
+        }
+        See.note("the phone shows \(pageNow(journey).text)")
+        let sent = await waits("the server has the phone's step \(step) and its check", seconds: 120) {
+            guard let now = await self.session(server, id) else { return false }
+            return now.step == step && now.checks == 1
+        }
+        guard sent else { return false }
+        return await waits("the server lists it", seconds: 30) { await self.listed(server, id) == true }
+    }
+
+    /// Whether a cook that was ended elsewhere came back when the phone turned one page. Nil when that wasn't tested.
+    private func turnsAfterTheEnd(_ journey: JourneyApp, _ server: SeeServer, _ id: String, step: Int, name: String) async -> Bool? {
+        guard await starts(journey, server, id, step: step) else { return nil }
+        guard await finishElsewhere(server, id) else { return nil }
+        guard await waits("the server stopped listing it", seconds: 30, until: { await self.listed(server, id) == false }) else { return nil }
+        See.shot("\(name)-1-ended-elsewhere")
+        let before = pageNow(journey)
+        See.note("the phone, which hasn't been told, still shows \(before.text)")
+        guard before.step == step, before.checked == true else {
+            See.note("the phone had already heard of the end, so its page turn proves nothing")
+            return nil
+        }
+        See.note("the server before the turn: \(await session(server, id)?.text ?? "unreadable"), \(words(await listed(server, id), server))")
+
+        // Once: on a phone that has heard of the end, a second turn would be a new cook.
+        var turned = false
+        for _ in 1...3 where !turned {
+            journey.element(JourneyID.cookPage).swipeLeft()
+            let end = Date().addingTimeInterval(10)
+            while !turned, Date() < end {
+                let now = pageNow(journey)
+                turned = now.step != 0 && (now.step != step || now.checked == false)
+            }
+            if !turned { See.note("the swipe did not turn the page; swiping again") }
+        }
+        guard turned else { return nil }
+        See.note("turned the page: the phone shows \(pageNow(journey).text)")
+        See.shot("\(name)-2-page-turned")
+
+        var last = "", back = 0, gone = 0, heard = false
+        let start = Date()
+        while Date().timeIntervalSince(start) < 75 {
+            let isListed = await listed(server, id), now = await session(server, id), page = pageNow(journey)
+            if isListed == true { back += 1 } else if isListed == false { gone += 1 }
+            // The phone turned forward, so step 1 with the check gone can only have come from the server.
+            if page.step == 1, page.checked == false { heard = true }
+            let line = "server \(now?.text ?? "unreadable"), \(words(isListed, server)); phone \(page.text)"
+            if line != last { See.note("\(Int(Date().timeIntervalSince(start))) s after the turn: \(line)") }
+            last = line
+            See.pause(2)
+        }
+        See.shot("\(name)-3-a-minute-later")
+        See.note("the server listed it in \(back) reads and not in \(gone); the phone went back to step 1 with nothing checked: \(heard)")
+        close(journey)
+        let end = await session(server, id), isListed = await listed(server, id)
+        See.note("after closing cook mode: server \(end?.text ?? "unreadable"), \(words(isListed, server))")
+        if isListed == true, end?.step == step + 1 { return true }
+        // Without `heard`, the phone may simply never have sent the turn.
+        if isListed == false, back == 0, heard { return false }
+        return nil
+    }
+
+    private func verdict(_ part: String, _ cameBack: Bool?) {
+        See.note("VERDICT \(part): \(cameBack.map { $0 ? "THE FINISHED COOK CAME BACK" : "the finished cook stayed gone" } ?? "NOT TESTED, see above")")
+    }
+
+    func testOnePhone() async throws {
+        let account = try JourneyAccounts.account(Int(See.env("SEE_ACCOUNT")) ?? 1)
+        let server = try await SeeServer(account)
+        let first = try await recipe(server, "Finished Fennel")
+        let second = try await recipe(server, "Second Serving Stew")
+        let phone = try await recipe(server, "Phone Finished Peas")
+        let open = try await recipe(server, "Still Cooking Carrots")
+        See.note("recipes made; opening the app")
+        let journey = signedIn(account)
+        guard journey.element(JourneyID.kitchenRoot).exists else { return See.note("never signed in; nothing was tested") }
+
+        See.note("== ended elsewhere while the phone is on step 1; the phone turns to step 2")
+        verdict("ended elsewhere, phone on step 1", await turnsAfterTheEnd(journey, server, first, step: 1, name: "one"))
+
+        See.note("== ended elsewhere while the phone is on step 2; the phone turns to step 3")
+        verdict("ended elsewhere, phone on step 2", await turnsAfterTheEnd(journey, server, second, step: 2, name: "two"))
+
+        See.note("== a cook nobody ended: the same turn has to reach the server, and it has to stay listed")
+        if await starts(journey, server, open, step: 1) {
+            journey.element(JourneyID.cookPage).swipeLeft()
+            let sent = await waits("the server has the turn to step 2", seconds: 60) { await self.session(server, open)?.step == 2 }
+            See.note("CONTROL: turn sent \(sent), \(words(await listed(server, open), server))")
+            See.shot("control")
+            close(journey)
+        } else {
+            See.note("CONTROL: NOT TESTED, see above")
+        }
+
+        See.note("== finished on the phone itself: the server has to stop listing it")
+        var finished: Bool?
+        if await starts(journey, server, phone, step: 3), finish(journey, "phone") {
+            See.pause(3)
+            See.shot("phone-finished")
+            done(journey)
+            _ = await waits("the server stopped listing it", seconds: 60) { await self.listed(server, phone) == false }
+            finished = await listed(server, phone)
+            See.note("server \(await session(server, phone)?.text ?? "unreadable"), \(words(finished, server))")
+        }
+        See.note("VERDICT finished on the phone: \(finished.map { $0 ? "THE SERVER STILL LISTS IT" : "the server stopped listing it" } ?? "NOT TESTED, see above")")
+
+        // The phone keeps a cook it touched in the last two minutes in its own list, so look after that.
+        See.pause(130)
+        journey.relaunch()
+        kitchen(journey, "kitchen-at-the-end")
+        for (title, id) in [("Finished Fennel", first), ("Second Serving Stew", second), ("Phone Finished Peas", phone), ("Still Cooking Carrots", open)] {
+            See.note("at the end: \(title) is \(words(await listed(server, id), server))")
+        }
+        See.note("walk complete")
+    }
+}

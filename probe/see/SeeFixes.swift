@@ -71,12 +71,73 @@ enum See {
     }
 }
 
+/// The account on QA's server, as another of its devices. A sign-in lasts 15 minutes and a walk lasts longer, so this
+/// signs in again: with the first one's token, every later read was refused and noted only as "unreadable".
+@MainActor
+final class SeeServer {
+    private let account: JourneyAccount
+    private var client: JourneyQAClient
+    private var signedIn = Date()
+    /// Why the last read gave no list.
+    private(set) var trouble = ""
+
+    init(_ account: JourneyAccount) async throws {
+        self.account = account
+        client = try await JourneyQAClient.signIn(account)
+    }
+
+    func current() async -> JourneyQAClient {
+        if Date().timeIntervalSince(signedIn) > 600 { await signInAgain() }
+        return client
+    }
+
+    func signInAgain() async {
+        do {
+            client = try await JourneyQAClient.signIn(account)
+            signedIn = Date()
+        } catch {
+            See.note("the walk could not sign in to the server again: \(error)")
+        }
+    }
+
+    func createRecipe(title: String, steps: [RecipeStepDraft]) async throws -> String {
+        try await current().createRecipe(title: title, steps: steps)
+    }
+
+    /// The body of `GET /api/v1/cooking-now`: what the web Kitchen and agents read. Nil, with the reason in `trouble`, when
+    /// the server gave none.
+    func cookingNow() async -> String? {
+        for attempt in 1...2 {
+            guard let token = await current().configuration.bearerToken else {
+                trouble = "no token"
+                return nil
+            }
+            var request = URLRequest(url: JourneyQA.baseURL.appendingPathComponent("api/v1/cooking-now"))
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval = 30
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 200 { return String(decoding: data, as: UTF8.self) }
+                trouble = "HTTP \(status)"
+                guard status == 401, attempt == 1 else { return nil }
+                await signInAgain()
+            } catch {
+                trouble = "no answer, error \((error as NSError).code)"
+                return nil
+            }
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class SeeFixes: JourneyTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         continueAfterFailure = true
-        executionTimeAllowance = 2400
+        executionTimeAllowance = See.walk.hasPrefix("one-phone") ? 5400 : 2400
     }
 
     private func signedIn(_ account: JourneyAccount) -> JourneyApp {
@@ -208,25 +269,19 @@ final class SeeFixes: JourneyTestCase {
         }
     }
 
-    /// What `GET /api/v1/cooking-now` lists for this account: what the web Kitchen and agents read.
-    private func cookingNow(_ client: JourneyQAClient, _ recipes: Recipes) async -> [String]? {
-        guard let token = client.configuration.bearerToken else { return nil }
-        var request = URLRequest(url: JourneyQA.baseURL.appendingPathComponent("api/v1/cooking-now"))
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        let body = String(decoding: data, as: UTF8.self)
+    /// Which of these recipes the server's Cooking now lists.
+    private func cookingNow(_ client: SeeServer, _ recipes: Recipes) async -> [String]? {
+        guard let body = await client.cookingNow() else { return nil }
         return recipes.all.filter { body.contains($0.1) }.map(\.0)
     }
 
-    private func server(_ client: JourneyQAClient, _ recipes: Recipes, _ when: String) async {
+    private func server(_ client: SeeServer, _ recipes: Recipes, _ when: String) async {
         let list = await cookingNow(client, recipes)
-        See.note("server's Cooking now \(when): \(list.map { $0.joined(separator: ", ") } ?? "unreadable")")
+        See.note("server's Cooking now \(when): \(list.map { $0.joined(separator: ", ") } ?? "unreadable (\(client.trouble))")")
     }
 
     /// Reads the server every other second until `name` is on its list, or off it, for up to `seconds`.
-    private func server(_ client: JourneyQAClient, _ recipes: Recipes, waitsFor name: String, listed: Bool, seconds: Int = 60) async {
+    private func server(_ client: SeeServer, _ recipes: Recipes, waitsFor name: String, listed: Bool, seconds: Int = 60) async {
         let start = Date()
         while Date().timeIntervalSince(start) < Double(seconds) {
             if let list = await cookingNow(client, recipes), list.contains(name) == listed {
@@ -318,7 +373,7 @@ final class SeeFixes: JourneyTestCase {
     /// The phone the cook finishes on.
     func testCookPhoneA() async throws {
         let account = try JourneyAccounts.account(4)
-        let client = try await JourneyQAClient.signIn(account)
+        let client = try await SeeServer(account)
         var recipes = Recipes()
         recipes.finished = try await client.createRecipe(title: "Finished Fennel", steps: steps("fennel"))
         recipes.closed = try await client.createRecipe(title: "Closed Carrots", steps: steps("carrots"))
@@ -404,7 +459,7 @@ final class SeeFixes: JourneyTestCase {
               let recipes = try? JSONDecoder().decode(Recipes.self, from: Data(text.utf8)) else {
             return XCTFail("The other phone never started.")
         }
-        let client = try await JourneyQAClient.signIn(account)
+        let client = try await SeeServer(account)
         journey.relaunch()
         kitchen(journey, "b-before-finishing")
         cook(journey, recipes.finished)

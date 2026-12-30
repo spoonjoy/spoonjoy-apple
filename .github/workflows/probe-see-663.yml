@@ -1,0 +1,104 @@
+name: See a finished cook stay gone, on one phone (throwaway probe)
+
+# spoonjoy-apple#663. Each release is built from its exact commit on a Mac of its own, and only test files are laid over
+# it. The jobs take turns in the lane for runs started by hand, so the merge queue's Macs stay free. Results are read by a
+# person: nothing here gates anything.
+on:
+  push:
+    branches: ['probe/see-663-one-phone*']
+
+permissions:
+  contents: read
+
+env:
+  SPOONJOY_QA_BASE_URL: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
+
+jobs:
+  see:
+    name: ${{ matrix.build }}
+    runs-on: xcode-27
+    # A red probe run emails Ari and says nothing: the verdict is in the summary and the artifact.
+    continue-on-error: true
+    # The lane for runs started by hand: see the note at the top of native.yml.
+    concurrency:
+      group: spoonjoy-macos-lane-by-hand
+      queue: max
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: 270, before the finished cook fix
+            commit: 3ef0964b5b77ef87156dfe7d80852d582d8d6e32
+          - build: 277, with the finished cook fix
+            commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
+    env:
+      WALKS: one-phone
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ matrix.commit }}
+          path: release
+          persist-credentials: false
+      - name: Fetch the scripts that calm a new simulator
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: ourostack/ouro-ui-apple
+          ref: 9ec683bdfae91b35459fe1eaf868c5a7ccc262b5
+          path: ouro-ui-apple
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Build the release from its commit
+        id: build
+        timeout-minutes: 60
+        run: bash probe/see/see.sh build
+      - name: Select Xcode 27.2 for the phone
+        # With 27.1 the phone gets iOS 27.0, and one of those, just booted, swamped the runner for good (two-phones.yml).
+        run: sh ouro-ui-apple/scripts/select-xcode.sh --exact 27.2 || echo "no Xcode 27.2 here; carrying on with 27.1"
+      - name: Create disposable QA accounts
+        id: accounts
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 2 --out "$RUNNER_TEMP/see-secrets/accounts.json"
+      - name: Walk
+        id: walk
+        timeout-minutes: 255
+        run: bash probe/see/see.sh walk
+      - name: Print app crash reports
+        if: ${{ always() }}
+        run: python3 .github/scripts/print-crash-reports.py "$HOME/Library/Logs/DiagnosticReports" || true
+      - name: Rotate the accounts' passwords
+        id: rotate
+        if: ${{ always() }}
+        run: scripts/journey-qa-accounts.sh rotate --base-url "$SPOONJOY_QA_BASE_URL" --accounts "$RUNNER_TEMP/see-secrets/accounts.json"
+      - name: Scan the results for passwords
+        id: scan
+        if: ${{ always() }}
+        run: scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/see-secrets/accounts.json" "$RUNNER_TEMP/see-out"
+      - name: Remove credentials
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/see-secrets"
+      - name: Keep what was seen
+        id: keep
+        if: ${{ always() && steps.scan.outcome == 'success' && steps.rotate.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: see-${{ matrix.commit }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/see-out
+          retention-days: 30
+      - name: Say how each step ended
+        if: ${{ always() }}
+        env:
+          BUILD: ${{ matrix.build }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          {
+            echo "### $BUILD"
+            jq -r 'to_entries[] | select(.key | test("^(build|accounts|walk|rotate|scan|keep)$")) | "- \(.key): \(.value.outcome)"' <<< "$STEPS"
+            echo
+            grep -hE "VERDICT|CONTROL|complete" "$RUNNER_TEMP"/see-out/notes-one-phone-*.txt 2>/dev/null | sed 's/^/- /' || echo "- no verdict was reached"
+            echo
+            echo "How each try's test run ended (0 means it passed; read the notes and pictures for what was seen):"
+            sed 's/^/- /' "$RUNNER_TEMP/see-out/ends.txt" 2>/dev/null || echo "- no walk ran"
+          } >> "$GITHUB_STEP_SUMMARY"
