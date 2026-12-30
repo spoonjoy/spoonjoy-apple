@@ -1500,7 +1500,7 @@ private actor UnreadableSnapshotSyncStore: NativeSyncStore {
         try transform(.empty)
     }
 
-    func queuedClientMutationIDs() throws -> Set<String> {
+    func queuedClientMutationIDs(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> Set<String> {
         []
     }
 }
