@@ -3,7 +3,7 @@ name: Try two releases (throwaway probe)
 on:
   push:
     branches: ['probe/see-917']
-    paths: ['.github/workflows/see-917.yml', 'probe/**']
+    paths: ['.github/workflows/see-917.yml', 'probe/*']
 permissions:
   contents: read
   actions: read

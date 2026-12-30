@@ -18,7 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 BACKEND_PORT = 8082
 ORIGIN = "http://localhost:8080"
 OUT = os.environ["OUT"]
-UDID = os.environ["UDID"]
+UDID = os.environ.get("UDID", "")
+MAC = os.environ.get("MAC_STATE")  # the Mac app's folder; unset on the simulator
 ACCOUNTS = json.load(open(os.environ["ACCOUNTS"]))["accounts"]
 QUIET = re.compile(r"^/(__ctl|oauth|api/v1/auth|api/v1/native|api/v1/health|health)")
 HOP = {"connection", "transfer-encoding", "content-length", "keep-alive", "content-encoding"}
@@ -56,6 +57,9 @@ def backend(method, path, headers, body):
 
 
 def session_path():
+    if MAC:
+        os.makedirs(MAC, exist_ok=True)
+        return os.path.join(MAC, "debug-auth-session.json")
     base = subprocess.check_output(
         ["xcrun", "simctl", "get_app_container", UDID, "app.spoonjoy", "data"], text=True).strip()
     for root, _, files in os.walk(base):
@@ -221,8 +225,9 @@ def control(cmd, q):
         return {"ok": True}
     if cmd == "shot":
         name = re.sub(r"[^a-zA-Z0-9-]", "-", q["name"])
-        subprocess.run(["xcrun", "simctl", "io", UDID, "screenshot", os.path.join(OUT, name + ".png")],
-                       capture_output=True, timeout=60)
+        picture = os.path.join(OUT, name + ".png")
+        subprocess.run(["screencapture", "-x", picture] if MAC else
+                       ["xcrun", "simctl", "io", UDID, "screenshot", picture], capture_output=True, timeout=60)
         return {"ok": True}
     raise RuntimeError("no such command " + cmd)
 
