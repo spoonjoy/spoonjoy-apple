@@ -384,7 +384,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         XCTAssertTrue(journey.comesIntoView(kept), "After shutting the Duo, \(kept.label) is not in view. Screen: \(journey.screen)")
         XCTAssertLessThan(spice(1).frame.maxY, 0, "After shutting the Duo, the ingredients are back at the first. Screen: \(journey.screen)")
 
-        // UI: open again, still scrolled, the next step starts at its first ingredient, and stays there when shut and opened.
+        // UI: open again, still scrolled, the next step starts at its first ingredient, and stays there when shut.
         try DuoHinge.set(.open)
         XCTAssertTrue(journey.comesIntoView(kept), "Opened a second time, \(kept.label) is not in view. Screen: \(journey.screen)")
         journey.tap(JourneyID.cookSpreadNext)
@@ -455,6 +455,7 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         shut("Shape").assertComes(to: 0, "After shutting the Duo on the next step")
         try DuoHinge.set(.open)
         opened("Shape").assertComes(to: 0, "Opened again on the next step")
+        try DuoHinge.set(.closed)
 
         // A cold start is a new visit: cook mode is back, at the step's top.
         verifyAfterRelaunch(journey) {
@@ -591,13 +592,25 @@ private struct StepWords {
         readOn(past: place, swipesLeft: swipesLeft - 1)
     }
 
-    /// Within two of the forty sentences: the text wraps anew, and a bar can cover the top of its page.
+    /// Within two of the forty sentences: the text wraps anew, and a bar can cover the top of its page. It must also stay
+    /// there: a late return to an old place would move it.
     func assertComes(to place: CGFloat, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
         let comes = NSPredicate { _, _ in MainActor.assumeIsolated { abs(read - place) < 0.05 } }
         XCTAssertEqual(
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: comes, object: nil)], timeout: JourneyApp.networkTimeout),
             .completed,
             "\(when), \(read) of the instructions is above the page's top, not \(place). Screen: \(journey.screen)",
+            file: file, line: line
+        )
+        let leaves = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in MainActor.assumeIsolated { abs(read - place) >= 0.05 } },
+            object: nil
+        )
+        leaves.isInverted = true
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [leaves], timeout: 3),
+            .completed,
+            "\(when), the instructions moved off \(place) to \(read). Screen: \(journey.screen)",
             file: file, line: line
         )
     }
