@@ -1412,9 +1412,9 @@ struct NativeLiveStoreTests {
             let liveStore = Self.liveStore(directory: directory, vault: vault, syncStore: syncStore, transport: transport)
 
             // The new session is signed in, but until its first sync names the account an edit made now is queued
-            // with the environment and no account.
+            // under that sign-in.
             let meanwhile = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_resign", clientMutationID: "cm_meanwhile", title: "Meanwhile", description: nil, servings: nil, createdAt: Self.isoString(Self.now))
-            _ = try await syncStore.appendMutations([meanwhile], accountID: nil, environment: .production)
+            _ = try await syncStore.appendMutations([meanwhile], accountID: try #require(try await vault.loadSession()).savedWorkOwner, environment: .production)
             #expect(try await syncStore.loadQueue().mutations == [waiting])
 
             await liveStore.bootstrap()
@@ -5630,9 +5630,8 @@ struct NativeLiveStoreTests {
             #expect(queueContent.offlineIndicatorState.display == .syncFailure(errorID: "queue", retryAfter: nil))
 
             let signedInVault = try await Self.signedInVault(accountID: "chef_ari")
-            // Launch: 1 is the cached-kitchen head start, 2 the sync's own read, 3 the offline restore. Switching
-            // environments: 4 the sync's read, 5 the offline restore. Every restore fails; the sync reads succeed.
-            let flakyRestoreSyncStore = FlakyRestoreNativeSyncStore(failingLoadSnapshotCalls: [1, 3, 5])
+            // Every restore fails: the head start at launch, and the one after each sync finds no connection.
+            let flakyRestoreSyncStore = FlakyRestoreNativeSyncStore()
             let configuration = APIClientConfiguration.spoonjoyProduction
             let offlineError = APITransportError(
                 kind: .offline,
@@ -5643,10 +5642,7 @@ struct NativeLiveStoreTests {
             )
             let engine = NativeSyncEngine(
                 store: flakyRestoreSyncStore,
-                transport: ScriptedLiveStoreSyncTransport(bootstraps: [
-                    .failure(offlineError),
-                    .failure(offlineError)
-                ]),
+                transport: OfflineBeforeRestoreSyncTransport(store: flakyRestoreSyncStore, error: offlineError),
                 clock: { Self.now }
             )
             let offlineFallbackStore = NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
@@ -6578,7 +6574,7 @@ struct NativeLiveStoreTests {
     func savedShoppingChangeStaysOffTheNextScreen(signsOut: Bool) async throws {
         try await withTemporaryLiveStoreDirectory { directory in
             let item = Self.sampleShoppingItem(id: "item_late_save", name: "salt")
-            let syncStore = FlakyRestoreNativeSyncStore(failingLoadSnapshotCalls: [])
+            let syncStore = FlakyRestoreNativeSyncStore(failsFirstRestore: false)
             let liveStore = Self.liveStore(
                 directory: directory,
                 vault: try await Self.signedInVault(accountID: "chef_ari"),
@@ -6635,11 +6631,13 @@ struct NativeLiveStoreTests {
     func shoppingAddIsNotSentAsSomebodyElse() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
             let vault = try await Self.signedInVault(accountID: "chef_ari")
-            let syncData = try Self.sampleSyncData(
-                recipe: Self.sampleRecipe(id: "recipe_two_windows", title: "Mint Pasta"),
-                shoppingItem: Self.sampleShoppingItem(id: "item_two_windows", name: "salt"),
-                accountID: "chef_ari"
-            )
+            let bootstraps = try ["chef_ari", "chef_bo"].map { accountID in
+                NativeSyncBootstrapResult.syncData(try Self.sampleSyncData(
+                    recipe: Self.sampleRecipe(id: "recipe_two_windows", title: "Mint Pasta"),
+                    shoppingItem: Self.sampleShoppingItem(id: "item_two_windows", name: "salt"),
+                    accountID: accountID
+                ))
+            }
             let syncStore = InMemoryNativeSyncStore(
                 accountID: "chef_ari",
                 environment: .production,
@@ -6651,7 +6649,7 @@ struct NativeLiveStoreTests {
                 directory: directory,
                 vault: vault,
                 syncStore: syncStore,
-                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData)),
+                transport: CapturingLiveStoreSyncTransport(bootstraps: bootstraps),
                 recipeEditorAPITransport: { _ in RecordingShoppingMutationAPITransport(recorder: recorder) }
             )
             await liveStore.bootstrap()
@@ -6674,9 +6672,11 @@ struct NativeLiveStoreTests {
                 clientMutationID: "cm_two_windows"
             ))
 
-            await #expect(throws: TokenRefreshError.missingSession) { try await liveStore.performShoppingMutation(plan) }
+            // The add is refused, or ends because the sync that follows shows the other person first.
+            await #expect(throws: (any Error).self) { try await liveStore.performShoppingMutation(plan) }
+            await liveStore.waitForSync()
 
-            #expect(await recorder.requests().isEmpty)
+            #expect(await recorder.requests().allSatisfy { $0.method == .get })
             #expect(try await syncStore.loadQueue().mutations.isEmpty)
         }
     }
@@ -7517,12 +7517,17 @@ private final class ScreenAfterLeaving {
 }
 
 private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
-    private let failingLoadSnapshotCalls: Set<Int>
-    private var loadSnapshotCallCount = 0
+    /// A restore reads twice: once for changes made before a sync named the account, and once for the kitchen.
+    private static let readsInARestore = 2
+    private var readsToFail: Int
     private var onNextUpdate: (@MainActor @Sendable () -> Void)?
 
-    init(failingLoadSnapshotCalls: Set<Int>) {
-        self.failingLoadSnapshotCalls = failingLoadSnapshotCalls
+    init(failsFirstRestore: Bool = true) {
+        readsToFail = failsFirstRestore ? Self.readsInARestore : 0
+    }
+
+    func failNextRestore() {
+        readsToFail = Self.readsInARestore
     }
 
     /// Runs `action` once, when a change to the queue has been saved and before the one saving it hears so.
@@ -7563,8 +7568,8 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
     }
 
     func loadSnapshot() throws -> NativeSyncSnapshot {
-        loadSnapshotCallCount += 1
-        if failingLoadSnapshotCalls.contains(loadSnapshotCallCount) {
+        if readsToFail > 0 {
+            readsToFail -= 1
             throw NativeSyncStoreError.unavailable("restore unavailable")
         }
         return .empty
@@ -7583,8 +7588,22 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
         return update
     }
 
-    func queuedClientMutationIDs() throws -> Set<String> {
+    func queuedClientMutationIDs(accountID _: String?, environment _: NativeCacheEnvironment?) throws -> Set<String> {
         []
+    }
+}
+
+private struct OfflineBeforeRestoreSyncTransport: NativeSyncTransport {
+    let store: FlakyRestoreNativeSyncStore
+    let error: APITransportError
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        await store.failNextRestore()
+        throw error
+    }
+
+    func send(_: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        throw error
     }
 }
 
@@ -9549,7 +9568,7 @@ actor FakeCookServer {
     }
 
     func waitUntilReadIsHeld() async {
-        while !readIsHeld {
+        while !readIsHeld, !Task.isCancelled {
             await Task.yield()
         }
     }

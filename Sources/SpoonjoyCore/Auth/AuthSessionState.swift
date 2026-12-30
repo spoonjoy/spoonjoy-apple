@@ -46,13 +46,27 @@ public struct AuthSession: Equatable, Codable, Sendable {
 
     /// Whose saved work this is: the account, or this sign-in until a sync has named the account.
     public var savedWorkOwner: String {
-        accountID ?? unnamedWorkOwner ?? "unbound:\(clientID)"
+        accountID ?? unnamedQueueOwner
+    }
+
+    static let unnamedOwnerPrefix = "unbound:"
+
+    /// What this sign-in's queued edits are filed under until a sync names the account. A session stored before the app
+    /// kept `savedWorkID` uses the client id: only that one session has none, as every later sign-in gets its own.
+    var unnamedQueueOwner: String {
+        unnamedWorkOwner ?? "\(Self.unnamedOwnerPrefix)\(clientID)"
+    }
+
+    /// Whether signing in again can lead back to `owner`: a password or Apple sign-in gives one person the same ID each
+    /// time, and a browser sign-in gives a new one.
+    static func canSignInAgain(asOwner owner: String?) -> Bool {
+        ["password-", "apple-"].contains { owner?.hasPrefix(unnamedOwnerPrefix + $0) == true }
     }
 
     /// Who owns the work saved after this sign-in and before a sync named the account. Nil when nothing tells this
     /// sign-in's work from someone else's.
     var unnamedWorkOwner: String? {
-        savedWorkID.map { "unbound:\($0)" }
+        savedWorkID.map { "\(Self.unnamedOwnerPrefix)\($0)" }
     }
 
     public var authorizationHeader: String {
@@ -217,14 +231,17 @@ public struct AuthSession: Equatable, Codable, Sendable {
 public struct SignedInCook: Equatable, Sendable {
     public let accountID: String?
     public let signInID: String?
+    /// The same each time one person signs in with their password or with Apple (`AuthSession.savedWorkID`).
+    public let savedWorkID: String?
 
-    public init(accountID: String?, signInID: String? = nil) {
+    public init(accountID: String?, signInID: String? = nil, savedWorkID: String? = nil) {
         self.accountID = accountID
         self.signInID = signInID
+        self.savedWorkID = savedWorkID
     }
 
     public init(_ session: AuthSession) {
-        self.init(accountID: session.accountID, signInID: session.signInID)
+        self.init(accountID: session.accountID, signInID: session.signInID, savedWorkID: session.savedWorkID)
     }
 
     /// False when nothing says whether they are the same.
@@ -232,6 +249,10 @@ public struct SignedInCook: Equatable, Sendable {
         if let accountID, let otherAccountID = other.accountID {
             return accountID == otherAccountID
         }
-        return signInID != nil && signInID == other.signInID
+        // One sign-in keeps both of its IDs for good, so two that differ in `savedWorkID` are never the same one.
+        guard savedWorkID == other.savedWorkID else {
+            return false
+        }
+        return savedWorkID != nil || (signInID != nil && signInID == other.signInID)
     }
 }
