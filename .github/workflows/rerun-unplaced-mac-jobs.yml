@@ -16,6 +16,7 @@ name: Rerun unplaced macOS jobs
 # that Mac did nothing of ours, so it may be offline. The schedule is only a fallback: GitHub starts it 1 to 6 times a
 # day, not every 10 minutes (#562). It also cancels a Native run whose pull request is closed
 # or has a newer commit, which nothing else does for a conflicted pull request.
+# Last, it restarts runs people started by hand that GitHub never gave a Mac (scripts/rerun-by-hand-runs.rb).
 #
 # A merge-queue run also starts a sweep 21 minutes later: if GitHub still hasn't placed one of its
 # Mac jobs and Ari's Mac is idle, its pull request goes back in the queue and picks a Mac again. Nothing else runs while
@@ -112,3 +113,8 @@ jobs:
           QUEUE_TOKEN: ${{ steps.app-token.outputs.token }}
           SPOONJOY_LOCAL_MAC: ${{ vars.SPOONJOY_LOCAL_MAC }}
         run: ruby scripts/rerun-unplaced-mac-jobs.rb --sweep
+      - name: Restart by-hand runs GitHub never gave a Mac
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby scripts/rerun-by-hand-runs.rb

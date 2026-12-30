@@ -17,15 +17,19 @@ class AppStoreCandidateTest < Minitest::Test
   class Store
     attr_reader :asked
 
-    def initialize(live:, crashes: {})
+    def initialize(live:, crashes: {}, with_app_review: [], rejected: [])
       @live = live
+      @with_app_review = with_app_review
+      @rejected = rejected
       @crashes = crashes
       @asked = []
     end
 
     def live_build(_platform) = @live
+    def with_app_review?(platform) = @with_app_review.include?(platform)
+    def rejected?(platform) = @rejected.include?(platform)
 
-    def crash_reasons(_platform, build)
+    def reasons_against(_platform, build)
       @asked << build
       @crashes.fetch(build, [])
     end
@@ -36,8 +40,7 @@ class AppStoreCandidateTest < Minitest::Test
     git("init", "-q", "-b", "main")
     git("config", "user.email", "test@example.com")
     git("config", "user.name", "Test")
-    write("distribution/app-store/listing.json", JSON.generate("version" => { "phasedRelease" => true }, "localizations" => { "en-US" => {} },
-                                                               "mac" => { "localizations" => { "en-US" => {} } }))
+    write("distribution/app-store/listing.json", listing_file)
     write("changes/README.md", "How to write a tale.\n")
     write("changes/released/1.0/old.md", tale("An old tale.", order: 1))
     write("changes/shipped.md", tale("A tale that is already live.", order: 10))
@@ -51,6 +54,20 @@ class AppStoreCandidateTest < Minitest::Test
     write("Sources/app.swift", "// newest\n")
     @newest = commit("newest", ios: 12, mac: 6)
     git("update-ref", "refs/remotes/origin/main", "HEAD")
+  end
+
+  # A listing.json shaped like the real one, with words for each platform.
+  def listing_file(description: "Cook from it.", phased: true, whats_new: nil)
+    JSON.generate(
+      "platform" => "IOS", "version" => { "versionString" => "1.3.2", "phasedRelease" => phased, "copyright" => "2026 A" },
+      "categories" => { "primary" => "FOOD_AND_DRINK" }, "contentRightsDeclaration" => "SOME", "ageRating" => { "gambling" => false },
+      "review" => { "notes" => "For the phone.", "contactEmail" => "a@app.example" },
+      "localizations" => { "en-US" => { "name" => "App", "subtitle" => "Sub", "privacyPolicyUrl" => "https://app.example/privacy",
+                                        "description" => description, "whatsNew" => whats_new }.compact },
+      "screenshots" => { "phone" => { "displayType" => "PHONE" } },
+      "mac" => { "localizations" => { "en-US" => { "keywords" => "desk" } }, "review" => { "notes" => "For the Mac." },
+                 "screenshots" => { "mac" => { "displayType" => "DESKTOP" } } }
+    )
   end
 
   def teardown
@@ -94,7 +111,94 @@ class AppStoreCandidateTest < Minitest::Test
 
     assert_equal "12", result.build
     assert_equal "The second new tale.\n\nA tale that is already live, told better.\n\nThe first new tale.", result.whats_new
-    assert_equal({ "version" => { "phasedRelease" => true }, "localizations" => { "en-US" => { "whatsNew" => result.whats_new } } }, result.listing)
+    assert_equal result.whats_new, result.listing.dig("localizations", "en-US", "whatsNew")
+  end
+
+  # A caption or a keyword merged to main reaches the App Store with the build made from it (#576).
+  def test_the_listing_goes_with_the_build_and_comes_from_its_commit
+    write("distribution/app-store/listing.json", listing_file(description: "Cook from it, hands free."))
+    listed = commit("new words", ios: 13)
+    write("distribution/app-store/listing.json", listing_file(description: "Words no build has yet."))
+    commit("newer words")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    result = plan("IOS", Store.new(live: "12"))
+    assert_equal "13", result.build
+    assert_equal listed, result.sha, "the pictures are made from the same commit"
+    words = result.listing.dig("localizations", "en-US")
+    assert_equal ["Cook from it, hands free.", "App"], words.values_at("description", "name")
+    assert_equal ["For the phone.", ["phone"]], [result.listing.dig("review", "notes"), result.listing["screenshots"].keys]
+
+    crashed = plan("IOS", Store.new(live: "10", crashes: { "13" => ["crash"] }))
+    assert_equal "Cook from it.", crashed.listing.dig("localizations", "en-US", "description"), "the build before it keeps its own words"
+  end
+
+  # The action drops What's New when the listing names another version, and the build's version is counted up past the file's.
+  def test_the_listing_names_no_version_so_its_whats_new_is_told_with_any
+    %w[IOS MAC_OS].each { |platform| refute plan(platform, Store.new(live: "5")).listing["version"].key?("versionString"), platform }
+  end
+
+  def test_with_nothing_to_send_the_listing_is_mains
+    write("distribution/app-store/listing.json", listing_file(description: "Words no build has yet."))
+    head = commit("newer words")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    result = plan("IOS", Store.new(live: "12"))
+    assert_equal [nil, head, "Words no build has yet."], [result.build, result.sha, result.listing.dig("localizations", "en-US", "description")]
+  end
+
+  # An older Mac build would otherwise put back what a newer iPhone build changed, or wait for it.
+  def test_the_mac_sends_its_own_words_and_leaves_what_both_platforms_share_to_the_iphone
+    listing = plan("MAC_OS", Store.new(live: "5")).listing
+    assert_equal %w[description keywords whatsNew], listing.dig("localizations", "en-US").keys.sort
+    assert_equal ["For the Mac.", "a@app.example"], listing["review"].values_at("notes", "contactEmail")
+    assert_equal ["mac"], listing["screenshots"].keys
+    assert_empty listing.keys & %w[categories ageRating contentRightsDeclaration mac]
+    assert_empty %w[categories ageRating contentRightsDeclaration] - plan("IOS", Store.new(live: "10")).listing.keys
+  end
+
+  # Apple keeps the shared fields closed during a Mac review, and the action holds a version whose listing it can't send.
+  def test_a_mac_version_with_app_review_does_not_hold_the_iphones_back
+    result = plan("IOS", Store.new(live: "10", with_app_review: ["MAC_OS"]))
+    listing = result.listing
+    assert_match(/A Mac version is with App Review/, result.warnings.join)
+    assert_equal %w[description whatsNew], listing.dig("localizations", "en-US").keys.sort
+    assert_empty listing.keys & %w[categories ageRating contentRightsDeclaration]
+    assert_equal "For the phone.", listing.dig("review", "notes"), "the iPhone's own words still go"
+  end
+
+  # Its fix may be one of the shared fields, so it waits for the Mac review rather than go back to Apple without it.
+  def test_a_rejected_iphone_version_keeps_what_both_share_during_a_mac_review
+    result = plan("IOS", Store.new(live: "10", with_app_review: ["MAC_OS"], rejected: ["IOS"]))
+    assert_empty %w[categories ageRating contentRightsDeclaration] - result.listing.keys
+    assert_equal "App", result.listing.dig("localizations", "en-US", "name")
+    refute_match(/A Mac version is with App Review/, result.warnings.join)
+  end
+
+  def test_the_script_asks_apple_whether_a_mac_version_is_with_app_review_and_the_iphones_was_rejected
+    { [false, false] => "App", [true, false] => nil, [true, true] => "App" }.each do |(reviewing, rejected), name|
+      run_script(crashes: 0, mac_review: reviewing, ios_rejected: rejected)
+      words = JSON.parse(File.read(File.join(@dir, "listing.out"))).dig("localizations", "en-US")
+      name ? assert_equal(name, words["name"]) : assert_nil(words["name"])
+    end
+  end
+
+  def test_an_expired_build_is_left_out_because_the_action_would_send_an_older_one_with_its_listing
+    text, = run_script(crashes: 0, expired: "12")
+    assert_match(/Build 12 is not sent: build 12 is expired in TestFlight/, text)
+    assert_match(/build 11 is the newest fit/, text)
+  end
+
+  def test_a_live_build_that_expired_in_testflight_is_not_reported_as_crashing
+    assert_match(/^live_crashed=$/, run_script(crashes: 0, expired: "10").last)
+  end
+
+  def test_the_demo_account_is_added_to_the_review_details_only_when_it_is_known
+    secret = { "SPOONJOY_REVIEW_DEMO_USERNAME" => "cook", "SPOONJOY_REVIEW_DEMO_PASSWORD" => "apples", "APP_REVIEW_CONTACT_PHONE" => "" }
+    review = AppStoreCandidate.plan(platform: "IOS", store: Store.new(live: "10"), root: @dir, env: secret).listing["review"]
+    assert_equal %w[cook apples], review.values_at("demoAccountName", "demoAccountPassword")
+    refute review.key?("contactPhone"), "an empty secret must not blank the phone number Apple has"
+    refute AppStoreCandidate.plan(platform: "IOS", store: Store.new(live: "10"), root: @dir, env: {}).listing["review"].key?("demoAccountName")
   end
 
   def test_each_platform_gets_its_own_tales
@@ -119,7 +223,8 @@ class AppStoreCandidateTest < Minitest::Test
 
     assert_nil result.build
     assert_nil result.whats_new
-    assert_equal({ "version" => { "phasedRelease" => true } }, result.listing)
+    assert_equal true, result.listing.dig("version", "phasedRelease")
+    assert_nil result.listing.dig("localizations", "en-US", "whatsNew")
   end
 
   def test_a_build_that_differs_from_the_live_one_only_in_changes_is_not_sent
@@ -149,24 +254,24 @@ class AppStoreCandidateTest < Minitest::Test
     assert_equal ["testflight/ios/10"], tags.grep(/ios/)
   end
 
-  # The real script, with only App Store Connect made up: the workflow reads these three lines.
+  # The real script, with only App Store Connect made up: the workflow reads these four lines.
   def test_the_script_writes_what_the_workflow_reads
-    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=\n", run_script(crashes: 0).last
+    assert_equal "send=true\nsha=#{@newest}\nlive_sha=#{@live}\nlive_crashed=\n", run_script(crashes: 0).last
   end
 
   # Build 174's answers, recorded in November: it crashed at launch like 1.2, and TestFlight counted it.
   def test_the_script_names_a_live_build_that_testflight_saw_crash
-    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=1.0 (10)\n", run_script(crashes: 3).last
+    assert_equal "send=true\nsha=#{@newest}\nlive_sha=#{@live}\nlive_crashed=1.0 (10)\n", run_script(crashes: 3).last
   end
 
   def test_a_failed_crash_read_of_the_live_build_holds_nothing_back
     text, out = run_script(crashes: nil)
     assert_match(/^::warning::IOS: could not read the live build's crashes: .*HTTP 500/, text)
-    assert_equal "send=true\nlive_sha=#{@live}\nlive_crashed=\n", out
+    assert_equal "send=true\nsha=#{@newest}\nlive_sha=#{@live}\nlive_crashed=\n", out
   end
 
   # crashes: what TestFlight counts on the live build 10; nil when App Store Connect can't say. Other builds have none.
-  def run_script(crashes:)
+  def run_script(crashes:, mac_review: false, ios_rejected: false, expired: nil)
     FileUtils.cp_r(File.expand_path("../../scripts", __dir__), @dir)
     listing = JSON.parse(File.read(File.join(@dir, AppStoreCandidate::LISTING))).merge("bundleId" => "app.example")
     File.write(File.join(@dir, AppStoreCandidate::LISTING), JSON.generate(listing))
@@ -179,14 +284,23 @@ class AppStoreCandidateTest < Minitest::Test
           return { "data" => [{ "id" => "1" }] } if path == "/v1/apps"
           if path == "/v1/builds"
             build = _query.fetch("filter[version]")
-            return { "data" => [{ "id" => build, "attributes" => { "version" => build } }] }
+            return { "data" => [{ "id" => build, "attributes" => { "version" => build, "expired" => build == #{expired.inspect} } }] }
           end
           return { "data" => { "attributes" => { "version" => path.split("/").last } } } if path.match?(%r{\\A/v1/builds/\\d+\\z})
           if path == "/v1/builds/10/metrics/betaBuildUsages"
             raise AppStoreListing::Error, "GET \#{path} answered HTTP 500" if #{crashes.nil?}
             return { "data" => [{ "dataPoints" => [{ "values" => { "crashCount" => #{crashes.to_i} } }] }] }
           end
+          # A version that was held after its new build was attached: only its submission still says it was rejected.
+          if path == "/v1/reviewSubmissions"
+            asked = _query.values_at("filter[platform]", "filter[state]")
+            return { "data" => #{ios_rejected} && asked == %w[IOS UNRESOLVED_ISSUES] ? [{ "id" => "s" }] : [] }
+          end
           return { "data" => [] } unless path.end_with?("/appStoreVersions")
+          if _query["filter[platform]"] == "MAC_OS"
+            asked = _query.fetch("filter[appStoreState]").split(",")
+            return { "data" => #{mac_review} && asked.include?("IN_REVIEW") ? [{ "id" => "m" }] : [] }
+          end
           { "data" => [{ "attributes" => { "versionString" => "1.0" } }],
             "included" => [{ "type" => "builds", "attributes" => { "version" => "10" } }] }
         end
@@ -224,8 +338,7 @@ class AppStoreCandidateTest < Minitest::Test
   end
 
   def test_whats_new_written_in_the_listing_since_the_live_build_wins_over_the_tales
-    write("distribution/app-store/listing.json", JSON.generate("version" => { "phasedRelease" => false }, "localizations" => { "en-US" => { "whatsNew" => "Written by hand." } },
-                                                               "mac" => { "localizations" => { "en-US" => {} } }))
+    write("distribution/app-store/listing.json", listing_file(phased: false, whats_new: "Written by hand."))
     commit("written", ios: 13, mac: 7)
     git("update-ref", "refs/remotes/origin/main", "HEAD")
 

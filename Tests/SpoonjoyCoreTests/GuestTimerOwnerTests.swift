@@ -66,7 +66,9 @@ struct GuestTimerOwnerTests {
     func cooksGoWithTheirTimers() async throws {
         let now = Date(timeIntervalSince1970: 1_900_000_000)
         let step = { CookStepTimerRegistry.stepKey(owner: $0, recipeID: $1, stepID: "simmer") }
-        let start = { CookTimerClock.CookStart(owner: $0, recipeID: $1, cook: "c1", at: now) }
+        func start(_ owner: String, _ recipeID: String, rangAt: Date? = nil) -> CookTimerClock.CookStart {
+            CookTimerClock.CookStart(owner: owner, recipeID: recipeID, cook: "c1", at: now, rangAt: rangAt)
+        }
         let (theirs, second, taken, rang) = (UUID(), UUID(), UUID(), UUID())
         let timers = CookStepTimerRegistry()
         var clock = CookTimerClock()
@@ -83,7 +85,7 @@ struct GuestTimerOwnerTests {
         #expect(clock.cookStarts == [
             theirs.uuidString: start("chef", "soup"),
             taken.uuidString: start("chef", "beans"),
-            rang.uuidString: start("chef", "rice"),
+            rang.uuidString: start("chef", "rice", rangAt: now.addingTimeInterval(1)),
         ])
         #expect(Set(clock.records.keys) == [theirs.uuidString, taken.uuidString])
     }
