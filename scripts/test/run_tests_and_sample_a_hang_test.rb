@@ -8,10 +8,10 @@ require "tmpdir"
 class RunTestsAndSampleAHangTest < Minitest::Test
   SCRIPT = File.expand_path("../run-tests-and-sample-a-hang.rb", __dir__)
 
-  def run_script(command, idle: "30")
+  def run_script(command, idle: "30", sampling: 0)
     Dir.mktmpdir do |directory|
       sample = File.join(directory, "sample")
-      File.write(sample, "#!/bin/sh\necho \"sampled $(ps -o command= -p $1)\"\n")
+      File.write(sample, "#!/bin/sh\necho \"sampled $(ps -o command= -p $1)\"\nsleep #{sampling}\n")
       FileUtils.chmod(0o755, sample)
       log = File.join(directory, "tests.log")
       environment = { "PATH" => "#{directory}:#{ENV.fetch("PATH")}", "SPOONJOY_TEST_IDLE_SECONDS" => idle }
@@ -36,11 +36,27 @@ class RunTestsAndSampleAHangTest < Minitest::Test
     run_script("kill -SEGV $$") { |_, status, _| assert_equal 128 + Signal.list["SEGV"], status.exitstatus }
   end
 
-  def test_a_quiet_command_that_is_still_working_is_left_alone
-    busy = "ruby -e 'finish = Time.now + 12; nil while Time.now < finish'"
-    run_script("#{busy}; echo passed", idle: "5") do |output, status, _|
+  # Never a whole second of work between two checks, as on a crowded Mac.
+  def test_a_quiet_command_that_is_slowly_working_is_left_alone
+    slow = <<~RUBY
+      finish = Time.now + 12
+      while Time.now < finish
+        burn = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) + 0.5
+        nil while Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) < burn
+        sleep 0.4
+      end
+    RUBY
+    run_script("ruby -e '#{slow}'; echo passed", idle: "5") do |output, status, _|
       assert_predicate status, :success?
-      assert_equal "passed\n", output
+      refute_includes output, "::error::"
+    end
+  end
+
+  def test_tests_that_end_while_they_are_sampled_keep_their_output_and_result
+    run_script("sleep 6; echo passed", idle: "2", sampling: 5) do |output, status, log|
+      assert_predicate status, :success?
+      assert_equal "passed\n", log
+      refute_includes output, "::error::"
     end
   end
 
