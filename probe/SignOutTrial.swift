@@ -127,6 +127,40 @@ final class SignOutTrial: XCTestCase {
         }
     }
 
+    /// #765 from the other side: Sign Out is tapped while no sync runs, and coming back to the app starts the first one.
+    func test6SignOutThenFirstSync() async throws {
+        for way in ["confirmed-then-return", "return-then-confirm"] {
+            for n in 1...4 {
+                await report("765 \(way) slow-storage try \(n)") {
+                    try await self.signOutMeetsFirstSync(way)
+                    try await self.ctl("slow")
+                    try await self.ctl("release", ["what": "sync"])
+                    do {
+                        try await self.until("the app to read its session") { ($0["pipe_reading"] as? Bool) == true }
+                    } catch {
+                        try await self.ctl("cancelpipe")
+                        try await self.ctl("release", ["what": "both"])
+                        throw error
+                    }
+                    try await self.ctl("release", ["what": "revoke"])
+                    try await Task.sleep(for: .seconds(1.5))
+                    try await self.ctl("letread")
+                    return try await self.outcome("765-\(way)-\(n)")
+                }
+            }
+            var uncounted = 0
+            for n in 1...12 where uncounted < 3 {
+                let offset = (n * 37) % 400
+                let line = await report("765 \(way) try \(n), nothing slowed, sign-out answer \(offset) ms after the sync's") {
+                    try await self.signOutMeetsFirstSync(way)
+                    try await self.ctl("release", ["what": "both", "revoke_ms": "\(offset)"])
+                    return try await self.outcome(nil)
+                }
+                uncounted = line.hasPrefix("NOT COUNTED") ? uncounted + 1 : 0
+            }
+        }
+    }
+
     /// After a sign-out crossed a sync, somebody else signs in and sees only their own kitchen.
     func test5SomeoneElseSignsIn() async throws {
         await report("someone else") {
@@ -198,6 +232,38 @@ final class SignOutTrial: XCTestCase {
         try await until("sign-out to reach the server") { ($0["revoke_waiting"] as? Bool) == true }
     }
 
+    /// The first load fails, so the session has no account yet. Ends with the next sync's answer and the sign-out both held.
+    private func signOutMeetsFirstSync(_ way: String) async throws {
+        try await ctl("reset")
+        app.terminate()
+        try await ctl("seed")
+        try await ctl("fail", ["n": "1"])
+        try await launch()
+        let settings = app.buttons.matching(NSPredicate(format: "label == 'Settings' OR title == 'Settings'")).firstMatch
+        guard app.staticTexts["We couldn't load your kitchen"].waitForExistence(timeout: 30), settings.exists else {
+            throw SetupFailed(why: "no failed-first-load screen. \(screen())")
+        }
+        press(settings)
+        guard find("settings.signout").waitForExistence(timeout: 10) else {
+            throw SetupFailed(why: "no Sign Out in Settings. \(screen())")
+        }
+        let linked = try await session()
+        guard linked.contains("linked=false") else { throw SetupFailed(why: "the session already had its account. \(linked)") }
+        try await ctl("fail", ["n": "0"])
+        try await ctl("arm", ["k": "1", "revoke": "1"])
+        if way == "confirmed-then-return" {
+            try confirmSignOut()
+            try await until("sign-out to reach the server") { ($0["revoke_waiting"] as? Bool) == true }
+            try await leaveAndReturn()
+            try await until("the first sync to ask") { ($0["held"] as? Int ?? 0) > 0 }
+        } else {
+            try await leaveAndReturn()
+            try confirmSignOut()
+            try await until("the first sync to ask") { ($0["held"] as? Int ?? 0) > 0 }
+            try await until("sign-out to reach the server") { ($0["revoke_waiting"] as? Bool) == true }
+        }
+    }
+
     private func signedInKitchen() async throws {
         app.terminate()
         try await ctl("seed")
@@ -227,9 +293,19 @@ final class SignOutTrial: XCTestCase {
         }
         for _ in 0..<6 where !signOut.isHittable { scrollDown() }
         press(signOut)
-        let confirm = app.buttons
-            .matching(NSPredicate(format: "(label == 'Sign Out' OR title == 'Sign Out') AND identifier != 'settings.signout'")).firstMatch
-        guard confirm.waitForExistence(timeout: 10) else {
+        let asked = NSPredicate(format: "(label == 'Sign Out' OR title == 'Sign Out') AND identifier != 'settings.signout'")
+#if os(macOS)
+        // The app's own buttons include the Touch Bar's copy, which can't be clicked.
+        let places: [XCUIElementTypeQueryProvider] = [app.sheets, app.dialogs, app.windows]
+#else
+        let places: [XCUIElementTypeQueryProvider] = [app]
+#endif
+        var found: XCUIElement?
+        let end = Date().addingTimeInterval(10)
+        while found == nil, Date() < end {
+            found = places.map { $0.buttons.matching(asked).firstMatch }.first { $0.exists }
+        }
+        guard let confirm = found else {
             throw SetupFailed(why: "no confirmation. \(screen())")
         }
         press(confirm)
