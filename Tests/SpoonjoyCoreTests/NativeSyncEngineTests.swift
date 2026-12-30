@@ -257,6 +257,34 @@ struct NativeSyncEngineTests {
         #expect(try await store.loadQueue().mutations.isEmpty)
     }
 
+    @Test("a change still to be sent is sent and never lost when another window moves the store to another account")
+    func storeChangingAccountsDuringSendLosesNothing() async throws {
+        let edits = [0, 1, 2].map { NativeQueuedMutation.recipeUpdate(recipeID: "recipe_\($0)", clientMutationID: "cm_\($0)", title: "A", description: nil, servings: nil, createdAt: Self.createdAt($0)) }
+        try await withTemporaryDirectory { directory in
+            let fileStore = try FileBackedNativeSyncStore(fileURL: directory.appendingPathComponent("two-accounts.json"))
+            let stores: [any NativeSyncStore] = [fileStore, InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())]
+            for store in stores {
+                try await store.appendMutations(edits, accountID: "chef_ari", environment: .local)
+                // The server puts the first edit off, so nothing is saved for this account before the next one is looked up.
+                let transport = SendGateNativeSyncTransport(results: [.retry(afterSeconds: 60, message: "Busy")])
+                let engine = NativeSyncEngine(store: store, transport: transport, clock: { now })
+                let scope = boundScope
+                let configuration = configuration
+
+                let drain = Task { try await engine.bootstrapAndDrain(configuration: configuration, trigger: .foreground, scope: scope) }
+                await transport.waitForFirstSend()
+                let others = NativeQueuedMutation.shoppingCheckItem(itemID: "item", checked: true, clientMutationID: "cm_others", createdAt: Self.createdAt(3))
+                try await store.appendMutations([others], accountID: "chef_other", environment: .local)
+                await transport.releaseFirstSend()
+                _ = try await drain.value
+
+                #expect(await transport.sentClientMutationIDs() == ["cm_0", "cm_1", "cm_2"])
+                #expect(try await store.updateQueue(accountID: "chef_ari", environment: .local) { NativeQueueUpdate(queue: $0.queue) }.queue.mutations.map(\.clientMutationID) == ["cm_0"])
+                #expect(try await store.updateQueue(accountID: "chef_other", environment: .local) { NativeQueueUpdate(queue: $0.queue) }.queue.mutations == [others])
+            }
+        }
+    }
+
     @Test("queue updates read and write the stored queue in one step, scoped to one account")
     func queueUpdatesAreAtomicAndScoped() async throws {
         let first = NativeQueuedMutation.shoppingCheckItem(itemID: "item_a", checked: true, clientMutationID: "cm_scope_a", createdAt: Self.createdAt(0))
@@ -271,7 +299,7 @@ struct NativeSyncEngineTests {
             for store in stores {
                 let appended = try await store.appendMutations([first, second], accountID: "chef_ari", environment: .local, upsertingCachedRecords: [record])
                 #expect(appended.mutations == [first, second])
-                #expect(try await store.queuedClientMutationIDs() == ["cm_scope_a", "cm_scope_b"])
+                #expect(try await store.queuedClientMutationIDs(accountID: "chef_ari", environment: .local) == ["cm_scope_a", "cm_scope_b"])
                 #expect(try await store.cachedRecord(kind: .shoppingItem, resourceID: "item_a") == record)
 
                 let removed = try await store.removeMutations(clientMutationIDs: ["cm_scope_a"], accountID: "chef_ari", environment: .local)
@@ -296,7 +324,7 @@ struct NativeSyncEngineTests {
             try await unavailable.appendMutations([first], accountID: "chef_ari", environment: .local)
         }
         await #expect(throws: NativeSyncStoreError.unavailable("native sync unavailable")) {
-            try await unavailable.queuedClientMutationIDs()
+            try await unavailable.queuedClientMutationIDs(accountID: nil, environment: nil)
         }
     }
 
