@@ -952,13 +952,6 @@ struct ChangesBeforeFirstSyncTests {
         return release
     }
 
-    private nonisolated static func keepBusy(
-        _: isolated FileBackedNativeSyncStore, until release: DispatchSemaphore, saying held: CheckedContinuation<Void, Never>
-    ) {
-        held.resume()
-        _ = release.wait(timeout: .now() + 60)
-    }
-
     @Test("ingredients added from the meal plan just before somebody else signs in are kept for their maker, behind the clear")
     func mealPlanShoppingStaysWithItsMaker() async throws {
         let phone = try Phone()
@@ -1610,4 +1603,11 @@ struct ChangesBeforeFirstSyncTests {
         #expect(drafts == " \(said)" + (signInID == "5B7C" ? " Once you sign out, you can't open your drafts again." : ""))
         #expect(SettingsSurfaceViewModel.unsentChangesNote(count: 1, unnamedSession: nil).isEmpty)
     }
+}
+
+private func keepBusy(
+    _: isolated FileBackedNativeSyncStore, until release: DispatchSemaphore, saying held: CheckedContinuation<Void, Never>
+) {
+    held.resume()
+    _ = release.wait(timeout: .now() + 60)
 }
