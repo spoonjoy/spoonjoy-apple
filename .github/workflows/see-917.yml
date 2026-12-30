@@ -78,14 +78,14 @@ jobs:
           for _ in $(seq 1 120); do curl -sf -o /dev/null http://localhost:8082/health/ready && break; sleep 1; done
           echo '{"accounts":[]}' > "$ACCOUNTS"
           nohup python3 probe/proxy.py > "$RUNNER_TEMP/proxy.log" 2>&1 &
-          sleep 2
+          for _ in $(seq 1 60); do curl -sf -m 2 -o /dev/null http://localhost:8080/__ctl/state && break; sleep 1; done
           scripts/self-hosted-journey-account.sh --base-url http://localhost:8080 --out "$RUNNER_TEMP/secret/a.json"
           scripts/self-hosted-journey-account.sh --base-url http://localhost:8080 --out "$RUNNER_TEMP/secret/b.json" \
             || echo "no second account" | tee -a "$OUT/results.txt"
           jq -s '{accounts: map(.accounts[])}' "$RUNNER_TEMP"/secret/*.json > "$ACCOUNTS"
           pkill -f probe/proxy.py; sleep 1
           nohup python3 probe/proxy.py > "$RUNNER_TEMP/proxy.log" 2>&1 &
-          sleep 2
+          for _ in $(seq 1 60); do curl -sf -m 2 -o /dev/null http://localhost:8080/__ctl/state && break; sleep 1; done
           curl -s http://localhost:8080/__ctl/state
           curl -s http://localhost:8080/api/v1/health
       - name: Build the trial
@@ -104,7 +104,7 @@ jobs:
           export TEST_RUNNER_SWEEP_MINUTES=35
           xcodebuild test-without-building -project probe/Trial.xcodeproj -scheme Trial -destination "id=$UDID" \
             -derivedDataPath "$RUNNER_TEMP/trial" -parallel-testing-enabled NO -collect-test-diagnostics never \
-            > "$RUNNER_TEMP/trial.log" 2>&1
+            > "$RUNNER_TEMP/trial.log" 2>&1 || echo "xcodebuild ended with $?"
           grep -E "error:|Test Case.*(passed|failed)|SUCCEEDED|FAILED" "$RUNNER_TEMP/trial.log" | cut -c1-300 | tail -40
       - name: Write down what happened
         if: ${{ !cancelled() }}

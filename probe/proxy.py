@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import re
+import socketserver
 import stat
 import subprocess
 import threading
@@ -305,6 +306,15 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = handle_any
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer looks up this Mac's name here, before it listens, and that takes many seconds on a runner.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", 8080
+
+
+server = Server(("", 8080), Handler)
 log("proxy ready")
-ThreadingHTTPServer.daemon_threads = True
-ThreadingHTTPServer(("", 8080), Handler).serve_forever()
+server.serve_forever()
