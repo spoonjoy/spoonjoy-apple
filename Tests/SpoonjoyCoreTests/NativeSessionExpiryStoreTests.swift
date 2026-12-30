@@ -994,6 +994,28 @@ struct NativeSessionExpiryStoreTests {
     }
 
     @MainActor
+    @Test("what someone makes after signing back in while their old session is wiped is saved")
+    func sameSignInDuringTheWipeKeepsWhatTheyMakeNext() async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let next = try Self.nextSignIn(accountID: "chef_ari")
+        let vault = fixture.vault
+        await fixture.meanwhile.at(.beforeTheSessionIsCleared) { try await vault.saveSession(next) }
+        await fixture.store.bootstrap()
+        try await Self.expectSignedIn(next, in: fixture)
+
+        let stamp = ISO8601DateFormatter().string(from: Self.now)
+        let progress = CookModeProgress(recipeID: "recipe_cached", stepIDs: ["step_recipe_cached"], startedAt: stamp)
+        fixture.store.recordCookProgress(progress)
+
+        #expect(fixture.store.bootstrapState.contentState.cookProgress(for: "recipe_cached") == progress)
+        let saved = try fixture.appStateStore.loadOrCreate(fallback: NativeAppSnapshot.bootstrap(
+            shoppingList: nil, accountID: "chef_ari", environment: .production, savedAt: stamp
+        )).value
+        #expect(saved.cookProgress(for: "recipe_cached") == progress)
+    }
+
+    @MainActor
     @Test("a cook and a page waiting for the first sync go with a revoked session, whether or not someone signs in during the wipe", arguments: [true, false])
     func pendingLaunchRecordsGoWithTheRevokedSession(someoneSignsIn: Bool) async throws {
         let fixture = try await Self.fixture(outcomes: [.revoked], lastOpenedRoute: .kitchen)
