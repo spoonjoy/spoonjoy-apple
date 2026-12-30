@@ -10,11 +10,12 @@ struct KitchenIngredientText: View {
     var nameLineLimit: Int?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.recipeLayoutSetting) private var layoutSetting
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name)
-                .font(KitchenTableTheme.bodyNote)
+                .font(KitchenTypeRole.bodyNote.font(scaledBy: layoutSetting.typeScale))
                 .foregroundStyle(isChecked ? KitchenTableTheme.ink2 : KitchenTableTheme.ink)
                 .strikethrough(isChecked, color: KitchenTableTheme.ink2)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : nameLineLimit)

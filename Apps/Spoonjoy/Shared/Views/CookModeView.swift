@@ -21,6 +21,11 @@ struct CookModeRouteView: View {
     let progress: (Recipe) -> CookModeProgress
     let progressDidChange: (CookModeProgress) -> Void
     let cookModeOpened: (String) -> Void
+    /// Where the recipe's cooks load from, for the reader's own next-time notes. Without it (signed out) there are none.
+    let spoonRepository: (any SpoonCookLogRepository)?
+    /// The reader's next-time notes, given the cooks loaded here.
+    let nextTimeNotes: (Recipe, [RecipeDetailRecentSpoon]) -> [String]
+    let serverCooksDidLoad: @MainActor ([RecipeDetailRecentSpoon]) async -> Void
     let shoppingViewModel: ShoppingSurfaceViewModel
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     let close: () -> Void
@@ -28,6 +33,8 @@ struct CookModeRouteView: View {
     @OuroKeptState private var recipe: Recipe?
     @State private var errorMessage: String?
     @State private var guestFailure: GuestRecipeFailure?
+    @OuroKeptState private var loadedCooks: [RecipeDetailRecentSpoon] = []
+    @Environment(\.recipeLayoutSetting) private var layoutSetting
     @Environment(\.guestSignIn) private var guestSignIn
     @Environment(\.scenePhase) private var scenePhase
 
@@ -38,6 +45,9 @@ struct CookModeRouteView: View {
         progress: @escaping (Recipe) -> CookModeProgress,
         progressDidChange: @escaping (CookModeProgress) -> Void = { _ in },
         cookModeOpened: @escaping (String) -> Void = { _ in },
+        spoonRepository: (any SpoonCookLogRepository)? = nil,
+        nextTimeNotes: @escaping (Recipe, [RecipeDetailRecentSpoon]) -> [String] = { _, _ in [] },
+        serverCooksDidLoad: @escaping @MainActor ([RecipeDetailRecentSpoon]) async -> Void = { _ in },
         shoppingViewModel: ShoppingSurfaceViewModel,
         performShoppingAction: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome = { _ in .synced },
         close: @escaping () -> Void = {}
@@ -48,6 +58,9 @@ struct CookModeRouteView: View {
         self.progress = progress
         self.progressDidChange = progressDidChange
         self.cookModeOpened = cookModeOpened
+        self.spoonRepository = spoonRepository
+        self.nextTimeNotes = nextTimeNotes
+        self.serverCooksDidLoad = serverCooksDidLoad
         self.shoppingViewModel = shoppingViewModel
         self.performShoppingAction = performShoppingAction
         self.close = close
@@ -60,6 +73,7 @@ struct CookModeRouteView: View {
                 CookModeView(
                     viewModel: CookModeViewModel(recipe: recipe, progress: restoredProgress(for: recipe)),
                     incomingProgress: restoredProgress(for: recipe),
+                    nextTimeNotes: nextTimeNotes(recipe, loadedCooks),
                     progressDidChange: progressDidChange,
                     shoppingViewModel: shoppingViewModel,
                     performShoppingAction: performShoppingAction,
@@ -81,6 +95,10 @@ struct CookModeRouteView: View {
             // Asks the store to read this recipe's progress from the server at its next sync; it does not wait.
             cookModeOpened(recipeID)
             await loadRecipe()
+        }
+        // On its own, so the step never waits for the notes, and only when the cook's layout shows them.
+        .task(id: layoutSetting.layout.notes ? recipeID : nil) {
+            await loadCooks()
         }
         .onChange(of: scenePhase) { oldPhase, newPhase in
             // Coming back to cook mode reads the session again, so a step another device turned meanwhile shows, as the
@@ -104,6 +122,14 @@ struct CookModeRouteView: View {
         }
     }
 
+    @MainActor private func loadCooks() async {
+        guard layoutSetting.layout.notes, let cooks = try? await spoonRepository?.fullCookLog(recipeID: recipeID) else {
+            return
+        }
+        loadedCooks = cooks
+        await serverCooksDidLoad(cooks)
+    }
+
     private func restoredProgress(for recipe: Recipe) -> CookModeProgress {
         let rawProgress = progress(recipe)
         guard !recipe.steps.isEmpty else {
@@ -124,6 +150,7 @@ struct CookModeView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var accessibilityVoiceOverEnabled
     @Environment(\.openURL) private var openURL
     @Environment(\.guestSignIn) private var guestSignIn
+    @Environment(\.recipeLayoutSetting) private var layoutSetting
     /// The hands-free mic. It listens only while this screen is open and frontmost and the cook turned it on.
     @StateObject private var voice = CookVoiceController(engine: CookVoiceEngines.make())
     /// A short line under the toolbar: what the mic listens for, what it heard, or why it can't listen.
@@ -174,6 +201,7 @@ struct CookModeView: View {
     @State private var spreadStepTextBottom: CGFloat = 0
     nonisolated private static let spreadStepSpace = "cookSpread.stepPage.scroll"
     private let incomingProgress: CookModeProgress?
+    private let nextTimeNotes: [String]
     /// The scale the recipe page shows. Cook mode opens at it, and a scale picked here goes back to the page.
     private let recipePageScale: Double?
     private let progressDidChange: (CookModeProgress) -> Void
@@ -190,6 +218,7 @@ struct CookModeView: View {
     init(
         viewModel: CookModeViewModel,
         incomingProgress: CookModeProgress? = nil,
+        nextTimeNotes: [String] = [],
         recipePageScale: Double? = nil,
         progressDidChange: @escaping (CookModeProgress) -> Void = { _ in },
         scaleDidChange: @escaping (Double) -> Void = { _ in },
@@ -201,6 +230,7 @@ struct CookModeView: View {
         _progress = State(initialValue: viewModel.progress)
         _stepTimers = ObservedObject(wrappedValue: CookModeSessionCenter.shared.stepTimers)
         self.incomingProgress = incomingProgress
+        self.nextTimeNotes = nextTimeNotes
         self.recipePageScale = recipePageScale
         self.progressDidChange = progressDidChange
         self.scaleDidChange = scaleDidChange
@@ -403,7 +433,23 @@ struct CookModeView: View {
     }
 
     private var viewModel: CookModeViewModel {
-        CookModeViewModel(recipe: recipe, progress: progress, unitSystem: unitSystem)
+        viewModel(showsStepAmounts: layoutSetting.layout.stepAmounts)
+    }
+
+    private func viewModel(showsStepAmounts: Bool) -> CookModeViewModel {
+        CookModeViewModel(recipe: recipe, progress: progress, unitSystem: unitSystem, showsStepAmounts: showsStepAmounts)
+    }
+
+    /// What the cook's layout shows beside a step.
+    private func layoutParts(for step: RecipeStep?) -> RecipeLayoutParts {
+        RecipeLayoutParts(
+            recipe: recipe,
+            layout: layoutSetting.layout,
+            nextTimeNotes: nextTimeNotes,
+            scaleFactor: progress.scaleFactor,
+            unitSystem: unitSystem
+        )
+        .onCookStep(recipe.steps.firstIndex { $0.id == step?.id } ?? 0)
     }
 
     private var screenshotAccessibilityRuntimeContext: ScreenshotAccessibilityRuntimeContext {
@@ -492,7 +538,7 @@ struct CookModeView: View {
             return viewModel
         }
         let shown = (try? progress.selectingStep(id: step.id, updatedAt: progress.updatedAt)) ?? progress
-        return CookModeViewModel(recipe: recipe, progress: shown, unitSystem: unitSystem)
+        return CookModeViewModel(recipe: recipe, progress: shown, unitSystem: unitSystem, showsStepAmounts: layoutSetting.layout.stepAmounts)
     }
 
     // MARK: Header
@@ -533,7 +579,8 @@ struct CookModeView: View {
     /// One segment per step, brass for the steps done, in the slim top bar.
     private var stepProgressRail: some View {
         CookStepSegments(count: recipe.steps.count, currentIndex: currentIndex, completedIndexes: completedStepIndexes)
-            .accessibilityValue(viewModel.recipeProgressLabel)
+            // The count is of checks, which the layout can turn off.
+            .accessibilityValue(viewModel.showsStepAmounts ? viewModel.recipeProgressLabel : viewModel.stepProgressLabel)
     }
 
     /// Where you are in the recipe, for the tabletop step half and the spread: the step count, the recipe's name and
@@ -546,7 +593,7 @@ struct CookModeView: View {
         }
     }
 
-    /// Scale, Units and the shopping action live here, off the cooking surface.
+    /// Scale, Units, Layout and the shopping action live here, off the cooking surface.
     private var cookMoreMenu: some View {
         Menu {
             if isFinished {
@@ -577,6 +624,8 @@ struct CookModeView: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("cook.units")
+
+            RecipeLayoutMenu()
 
             if guestSignIn == nil {
                 Button {
@@ -613,6 +662,7 @@ struct CookModeView: View {
                 .font(KitchenTableTheme.uiLabel)
                 .foregroundStyle(KitchenTableTheme.tomato)
         }
+        RecipeLayoutRefusal()
     }
 
     // MARK: Pager
@@ -911,7 +961,7 @@ struct CookModeView: View {
         VStack(alignment: .leading, spacing: canvas.interpolate(10, 16)) {
             stepHeading(step, scale: canvas.scale)
             Text(step.description)
-                .font(KitchenTypeRole.cookStep.font(scaledBy: canvas.scale))
+                .font(KitchenTypeRole.cookStep.font(scaledBy: canvas.scale * layoutSetting.typeScale))
                 .foregroundStyle(KitchenTableTheme.ink)
                 .lineSpacing(4 * canvas.scale)
                 .fixedSize(horizontal: false, vertical: true)
@@ -923,6 +973,7 @@ struct CookModeView: View {
     @ViewBuilder private func stepChecks(_ step: RecipeStep, model: CookModeViewModel, isCurrent: Bool) -> some View {
         CookTimerStack(timers: runningTimers(besides: step))
         stepCard(model, isCurrent: isCurrent)
+        layoutPartsCard(for: step)
         if step.id == recipe.steps.last?.id {
             finishControl
         }
@@ -930,7 +981,7 @@ struct CookModeView: View {
 
     private func stepHeading(_ step: RecipeStep, scale: Double = 1) -> some View {
         Text(step.stepTitle ?? "Step \(step.stepNum)")
-            .font(KitchenTypeRole.stepTitle.font(scaledBy: scale))
+            .font(KitchenTypeRole.stepTitle.font(scaledBy: scale * layoutSetting.typeScale))
             // Ink, as web's cook mode sets the step name (`--sj-ink`); brass stays for the step count above it.
             .foregroundStyle(KitchenTableTheme.ink)
             .fixedSize(horizontal: false, vertical: true)
@@ -944,7 +995,7 @@ struct CookModeView: View {
             stepTimers: stepTimers,
             stepKey: stepTimerKey(step),
             entry: { timerBoard.ordered.first { $0.id == stepTimerKey(step) } },
-            hint: Self.startHint(ingredientCount: step.ingredients.count),
+            hint: Self.startHint(ingredientCount: model.showsStepAmounts ? step.ingredients.count : 0),
             isInteractive: isCurrent,
             tapGuard: pageTurnTapGuard,
             autoStartError: autoStartErrors[step.id]
@@ -978,7 +1029,7 @@ struct CookModeView: View {
             let instruction = VStack(alignment: .leading, spacing: 14) {
                 stepHeading(currentStep)
                 Text(currentStep.description)
-                    .font(KitchenTableTheme.cookInstruction)
+                    .font(KitchenTypeRole.cookInstruction.font(scaledBy: layoutSetting.typeScale))
                     .foregroundStyle(KitchenTableTheme.ink)
                     .lineSpacing(5)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1012,7 +1063,8 @@ struct CookModeView: View {
     /// A neighbouring page draws the same rows as the page on screen, inert, so a page that turns into view keeps its
     /// rows: swapping in a second set of rows mid-turn drew both sets at once, a few points apart.
     @ViewBuilder private func stepCard(_ model: CookModeViewModel, isCurrent: Bool) -> some View {
-        let rows = model.stepOutputChecklistRows + model.ingredientChecklistRows
+        // With the steps' amounts off, a step has no rows to check and counts none.
+        let rows = model.showsStepAmounts ? model.stepOutputChecklistRows + model.ingredientChecklistRows : []
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 Text("For this step · \(rows.filter(\.isChecked).count) of \(rows.count)")
@@ -1029,6 +1081,20 @@ struct CookModeView: View {
             .background(KitchenTableTheme.page, in: RoundedRectangle(cornerRadius: KitchenTableTheme.Radius.panel * 2, style: .continuous))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(isCurrent ? "cook.step.card" : "")
+        }
+    }
+
+    /// Beside "For this step", what else the cook's layout shows here: mise en place, or that the ingredients are hidden,
+    /// and on the first step their next-time notes.
+    @ViewBuilder private func layoutPartsCard(for step: RecipeStep?) -> some View {
+        let parts = layoutParts(for: step)
+        if parts.ingredientsHidden || !parts.miseEnPlace.isEmpty || !parts.nextTimeNotes.isEmpty {
+            VStack(alignment: .leading, spacing: 20) {
+                RecipeLayoutPartsView(parts: parts, part: .ingredients, place: .cook)
+                RecipeLayoutPartsView(parts: parts, part: .nextTime, place: .cook)
+            }
+            .padding(16)
+            .background(KitchenTableTheme.page, in: RoundedRectangle(cornerRadius: KitchenTableTheme.Radius.panel * 2, style: .continuous))
         }
     }
 
@@ -1295,7 +1361,8 @@ struct CookModeView: View {
             token: sessionToken,
             isActive: scenePhase == .active,
             CookModeSessionCenter.Registration(
-                viewModel: { viewModel },
+                // Asked long after this view was drawn, so the layout comes from the center, which follows it.
+                viewModel: { viewModel(showsStepAmounts: CookModeSessionCenter.shared.showsStepAmounts) },
                 apply: { updateProgress($0) },
                 startTimer: { timer in
                     // An auto-start can be for a step other than the one on screen, so the timer names its step.
@@ -1511,6 +1578,7 @@ extension CookModeView {
                         }
                         CookTimerStack(timers: otherRunningTimers)
                         stepCard(viewModel, isCurrent: true)
+                        layoutPartsCard(for: currentStep)
                         if isLastStep && !dynamicTypeSize.isAccessibilitySize {
                             finishControl
                         }
@@ -1715,7 +1783,8 @@ extension CookModeView {
                 shoppingStatus
             }
 
-            if viewModel.stepOutputChecklistRows.isEmpty && viewModel.ingredientChecklistRows.isEmpty {
+            if viewModel.showsStepAmounts, viewModel.stepOutputChecklistRows.isEmpty, viewModel.ingredientChecklistRows.isEmpty,
+               layoutParts(for: currentStep).miseEnPlace.isEmpty {
                 Text("Nothing new to gather for this step.")
                     .font(KitchenTableTheme.instructionBody)
                     .foregroundStyle(KitchenTableTheme.ink2)
@@ -1723,6 +1792,7 @@ extension CookModeView {
             Group {
                 CookTimerStack(timers: otherRunningTimers)
                 stepCard(viewModel, isCurrent: true)
+                layoutPartsCard(for: currentStep)
             }
             .dynamicTypeSize(dynamicTypeSize.stepped(up: canvas.typeSteps))
         }
@@ -1741,13 +1811,13 @@ extension CookModeView {
                         .foregroundStyle(KitchenTableTheme.brass)
                         .accessibilityHidden(true)
                     Text(currentStep.stepTitle ?? "Step \(currentStep.stepNum)")
-                        .font(KitchenTypeRole.sectionTitle.font(scaledBy: canvas.scale))
+                        .font(KitchenTypeRole.sectionTitle.font(scaledBy: canvas.scale * layoutSetting.typeScale))
                         .foregroundStyle(KitchenTableTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel("Current cooking step \(currentStep.stepNum), \(currentStep.stepTitle ?? "Step")")
                 }
                 Text(currentStep.description)
-                    .font(KitchenTypeRole.cookInstruction.font(scaledBy: canvas.scale))
+                    .font(KitchenTypeRole.cookInstruction.font(scaledBy: canvas.scale * layoutSetting.typeScale))
                     .foregroundStyle(KitchenTableTheme.ink)
                     .lineSpacing(6 * canvas.scale)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1760,7 +1830,7 @@ extension CookModeView {
                         stepTimers: stepTimers,
                         stepKey: stepTimerKey(currentStep),
                         entry: { timerBoard.ordered.first { $0.id == stepTimerKey(currentStep) } },
-                        hint: Self.startHint(ingredientCount: currentStep.ingredients.count),
+                        hint: Self.startHint(ingredientCount: viewModel.showsStepAmounts ? currentStep.ingredients.count : 0),
                         isInteractive: true,
                         tapGuard: pageTurnTapGuard,
                         autoStartError: autoStartErrors[currentStep.id]
@@ -2084,6 +2154,7 @@ enum CookTimerProbe {
 private struct CookModeIngredientChecklistLabel: View {
     let row: CookModeChecklistRow
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.recipeLayoutSetting) private var layoutSetting
 
     /// At accessibility sizes the amount goes above the name, so neither breaks mid-word beside the other.
     var body: some View {
@@ -2119,7 +2190,7 @@ private struct CookModeIngredientChecklistLabel: View {
     @ViewBuilder private var quantity: some View {
         if !row.quantityText.isEmpty {
             Text(row.quantityText)
-                .font(KitchenTableTheme.uiLabel)
+                .font(KitchenTypeRole.uiLabel.font(scaledBy: layoutSetting.typeScale))
                 .foregroundStyle(KitchenTableTheme.ink2)
                 .monospacedDigit()
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)

@@ -268,7 +268,7 @@ struct RecipeDetailRouteView: View {
         }
         do {
             let result = try await repository.recipeDetail(id: recipeID)
-            let cooks = try? await fullCookLog(recipeID: result.recipe.id).spoons
+            let cooks = try? await spoonRepository.fullCookLog(recipeID: result.recipe.id)
             guard load == latestLoad else {
                 return
             }
@@ -295,17 +295,21 @@ struct RecipeDetailRouteView: View {
         }
     }
 
-    private func fullCookLog(recipeID: String) async throws -> SpoonCookLogData {
+}
+
+extension SpoonCookLogRepository {
+    /// Every cook of the recipe, page by page.
+    func fullCookLog(recipeID: String) async throws -> [RecipeDetailRecentSpoon] {
         var cursor: PaginationCursor?
         var seenCursors = Set<String>()
         var spoons: [RecipeDetailRecentSpoon] = []
 
         while true {
-            let page = try await spoonRepository.fetchCookLog(recipeID: recipeID, cursor: cursor, limit: 50)
+            let page = try await fetchCookLog(recipeID: recipeID, cursor: cursor, limit: 50)
             spoons.append(contentsOf: page.spoons)
 
             guard page.hasMore else {
-                return SpoonCookLogData(spoons: spoons, nextCursor: page.nextCursor, hasMore: false)
+                return spoons
             }
             guard let nextCursor = page.nextCursor else {
                 throw RecipeDetailCookLogPaginationError.missingNextCursor
@@ -404,6 +408,7 @@ struct RecipeDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.moderation) private var moderation
     @Environment(\.guestSignIn) private var guestSignIn
+    @Environment(\.recipeLayoutSetting) private var layoutSetting
     @ScaledMetric(relativeTo: .title3) private var scaledUtilityButtonSize = RecipeHeroMetrics.utilityButtonSize
     @ScaledMetric(relativeTo: .body) private var scaledBylineAvatarSize = RecipeHeroMetrics.bylineAvatarSize
     @Environment(\.dismiss) private var dismiss
@@ -414,7 +419,7 @@ struct RecipeDetailView: View {
             if let hidden = moderationHiddenNotice {
                 ModerationHiddenView(message: hidden.message, unblockChef: hidden.unblockChef)
             } else {
-                recipeLayout
+                pageLayout
                     .toolbar { recipeToolbar }
             }
         }
@@ -535,7 +540,7 @@ struct RecipeDetailView: View {
     /// Compact width keeps the single scrolling page. Regular width opens into a two-page spread when the
     /// screen is wide and landscape, such as the inner screen of the iPhone Duo, or when an iPad held upright is wide
     /// enough for two pages, and reads as one page otherwise.
-    @ViewBuilder private var recipeLayout: some View {
+    @ViewBuilder private var pageLayout: some View {
 #if os(iOS)
         // Stood half-open on the counter, the method faces the cook above the fold and the step's ingredients lie
         // below it; see "Duo postures" in docs/native-design-language.md.
@@ -594,6 +599,21 @@ struct RecipeDetailView: View {
         heroPage(coverImageURL: realCoverURL)
     }
 
+    /// What the cook's layout shows of this recipe.
+    private var layoutParts: RecipeLayoutParts {
+        RecipeLayoutParts(
+            recipe: viewModel.recipe,
+            layout: layoutSetting.layout,
+            nextTimeNotes: RecipeLayoutParts.nextTimeNotes(from: spoonCookLogViewModel(viewModel, viewModel.spoonSummary).rows),
+            scaleFactor: shoppingScaleFactor,
+            unitSystem: unitSystem
+        )
+    }
+
+    private var showsStepAmounts: Bool {
+        layoutSetting.layout.stepAmounts
+    }
+
     /// The cover as one image element: the photo, or the recipe's initial tile.
     private var coverAccessibilityLabel: String {
         realCoverURL == nil ? "\(viewModel.title) cover" : "\(viewModel.title) cover image"
@@ -611,7 +631,10 @@ struct RecipeDetailView: View {
                 VStack(alignment: .leading, spacing: KitchenTableTheme.pageSpacing) {
                     offlineIndicator
                     recipeMasthead
+                    let parts = layoutParts
+                    RecipeLayoutPartsView(parts: parts, part: .ingredients, place: .page)
                     stepsSection
+                    RecipeLayoutPartsView(parts: parts, part: .nextTime, place: .page)
                     cookLogView(showsHeader: true)
                         .ouroScrollMark(Self.cooksMark)
                 }
@@ -1176,20 +1199,18 @@ struct RecipeDetailView: View {
                 }
                 .accessibilityIdentifier("recipeDetail.share")
             }
-            if hasMoreRecipeActions || showsSearchAllInMore {
-                Menu {
-                    recipeMoreMenuItems
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("recipeDetail.actions")
+            Menu {
+                recipeMoreMenuItems
+            } label: {
+                Label("More", systemImage: "ellipsis")
             }
+            .accessibilityLabel("More")
+            .accessibilityIdentifier("recipeDetail.actions")
         }
     }
 
-    /// Everything that is not Cook, Save, Add to list or Share: logging a cook, variations, Reminders, owner tools
-    /// and moderation.
+    /// Everything that is not Cook, Save, Add to list or Share: logging a cook, the layout, variations, Reminders, owner
+    /// tools and moderation. Layout is on every recipe.
     @ViewBuilder private var recipeMoreMenuItems: some View {
         if hasAction(.logCook) {
             recipeMastheadLogCookAction
@@ -1200,6 +1221,7 @@ struct RecipeDetailView: View {
             }
             .accessibilityIdentifier("recipeDetail.plan")
         }
+        RecipeLayoutMenu()
         if hasAction(.fork) || hasAction(.makeVariation) {
             Button {
                 runAction(.fork(
@@ -1282,13 +1304,8 @@ struct RecipeDetailView: View {
 #endif
     }
 
-    private var hasMoreRecipeActions: Bool {
-        hasAction(.logCook) || hasAction(.fork) || hasAction(.makeVariation) || hasIngredientsToSendToReminders
-            || viewModel.ownerTools.isVisible || canModerate || (planner != nil && serverHasMealPlanner)
-    }
-
     private var stepsSection: some View {
-        KitchenTableSection(eyebrow: "Cook mode", title: "Steps", meta: "Tap ingredients as you go") {
+        KitchenTableSection(eyebrow: "Cook mode", title: "Steps", meta: showsStepAmounts ? "Tap ingredients as you go" : nil) {
             if viewModel.stepSections.isEmpty {
                 Text("No steps added yet")
                     .font(KitchenTableTheme.bodyNote)
@@ -1302,7 +1319,10 @@ struct RecipeDetailView: View {
                 }
             }
         } accessory: {
-            stepsClearProgress
+            // With the steps' amounts off there is nothing on the page to check, so nothing to clear.
+            if showsStepAmounts {
+                stepsClearProgress
+            }
         }
         // Scaling rolls every amount to its new value.
         .kitchenAnimation(.snappy, value: shoppingScaleFactor)
@@ -1320,7 +1340,7 @@ struct RecipeDetailView: View {
                     stepEyebrow(section)
                     if let title = section.title, !title.isEmpty {
                         Text(title)
-                            .font(KitchenTableTheme.stepTitle)
+                            .font(KitchenTypeRole.stepTitle.font(scaledBy: layoutSetting.typeScale))
                             .foregroundStyle(KitchenTableTheme.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1331,7 +1351,7 @@ struct RecipeDetailView: View {
                 }
             }
 
-            if !section.dependencies.isEmpty || !section.ingredients.isEmpty {
+            if showsStepAmounts, !section.dependencies.isEmpty || !section.ingredients.isEmpty {
                 let ingredients = orderedIngredients(section.ingredients)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Ingredients")
@@ -1370,7 +1390,7 @@ struct RecipeDetailView: View {
             }
 
             Text(section.body)
-                .font(KitchenTableTheme.bodyNote)
+                .font(KitchenTypeRole.bodyNote.font(scaledBy: layoutSetting.typeScale))
                 .foregroundStyle(KitchenTableTheme.ink)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1518,6 +1538,7 @@ struct RecipeDetailView: View {
                 .foregroundStyle(KitchenTableTheme.tomato)
                 .accessibilityIdentifier("recipeDetail.status")
         }
+        RecipeLayoutRefusal()
     }
 
     private func hasAction(_ id: RecipeDetailActionID) -> Bool {
@@ -1840,7 +1861,7 @@ extension RecipeDetailView {
     /// on the fold.
     fileprivate func recipeTabletop(_ layout: TabletopLayout) -> some View {
         let index = RecipeSpreadIngredientIndex(stepSections: viewModel.stepSections)
-        let selected = spreadSelection.selectedStepID.flatMap { index.group(forStepID: $0) }
+        let selected = showsStepAmounts ? spreadSelection.selectedStepID.flatMap { index.group(forStepID: $0) } : nil
         return VStack(spacing: 0) {
             ScrollView {
                 spreadMethodPage(index: index)
@@ -1857,8 +1878,14 @@ extension RecipeDetailView {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    if selected == nil {
+                        RecipeLayoutPartsView(parts: layoutParts, part: .ingredients, place: .page)
+                            .padding(.bottom, 8)
+                    }
                     if let selected {
                         spreadIngredientGroup(selected, isHighlighted: true)
+                    } else if !showsStepAmounts {
+                        EmptyView()
                     } else if index.isEmpty {
                         Text("No ingredients added yet")
                             .font(KitchenTableTheme.uiLabel)
@@ -1927,7 +1954,10 @@ extension RecipeDetailView {
                 .accessibilityLabel(coverAccessibilityLabel)
                 .accessibilityIdentifier("recipeDetail.cover")
             recipeMasthead
-            spreadIngredientList(index: index)
+            RecipeLayoutPartsView(parts: layoutParts, part: .ingredients, place: .page)
+            if showsStepAmounts {
+                spreadIngredientList(index: index)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .coordinateSpace(name: Self.spreadContentSpace)
@@ -2069,6 +2099,11 @@ extension RecipeDetailView {
                 }
             }
 
+            let parts = layoutParts
+            if !parts.nextTimeNotes.isEmpty {
+                RecipeLayoutPartsView(parts: parts, part: .nextTime, place: .page)
+                    .padding(.top, 28)
+            }
             cookLogView(showsHeader: true)
                 .ouroScrollMark(Self.cooksMark)
                 .padding(.top, 28)
@@ -2084,46 +2119,63 @@ extension RecipeDetailView {
         return minutes > 0 ? "\(steps) · about \(minutes) min" : steps
     }
 
-    private func spreadMethodStep(_ section: RecipeDetailStepSection, index: RecipeSpreadIngredientIndex) -> some View {
+    /// A step tapped here shows its ingredients on the facing page. With the steps' amounts off there are none to show,
+    /// so the step is only read.
+    @ViewBuilder private func spreadMethodStep(_ section: RecipeDetailStepSection, index: RecipeSpreadIngredientIndex) -> some View {
+        if showsStepAmounts {
+            spreadMethodStepButton(section, index: index)
+        } else {
+            spreadMethodStepText(section, isSelected: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spreadStepAccessibilityLabel(section))
+                .accessibilityIdentifier("recipeSpread.step.\(section.stepNumber)")
+        }
+    }
+
+    private func spreadMethodStepText(_ section: RecipeDetailStepSection, isSelected: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text("\(section.stepNumber)")
+                .font(KitchenTableTheme.stepNumeral)
+                .foregroundStyle(isSelected ? KitchenTableTheme.brass : KitchenTableTheme.brass.opacity(0.62))
+                .frame(minWidth: 30, alignment: .trailing)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                if let title = section.title, !title.isEmpty {
+                    // The step's name in Fraunces, as the recipe page and web set it.
+                    Text(title)
+                        .font(KitchenTypeRole.stepTitle.font(scaledBy: layoutSetting.typeScale))
+                        .foregroundStyle(KitchenTableTheme.ink)
+                }
+                Text(section.body)
+                    .font(KitchenTypeRole.instructionBody.font(scaledBy: layoutSetting.typeScale))
+                    .foregroundStyle(KitchenTableTheme.ink)
+                    .lineSpacing(3)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let durationLabel = section.durationLabel {
+                    RecipeStepDurationCue(durationLabel: durationLabel)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 16)
+        .padding(.horizontal, 12)
+        .background(isSelected ? KitchenTableTheme.selectionWash : Color.clear)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(KitchenTableTheme.hairline.opacity(0.35))
+                .frame(height: 1)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func spreadMethodStepButton(_ section: RecipeDetailStepSection, index: RecipeSpreadIngredientIndex) -> some View {
         let isSelected = spreadSelection.isSelected(stepID: section.id)
         let gathers = index.group(forStepID: section.id) != nil
         return Button {
             selectSpreadStep(section.id, scrollIngredients: true)
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text("\(section.stepNumber)")
-                    .font(KitchenTableTheme.stepNumeral)
-                    .foregroundStyle(isSelected ? KitchenTableTheme.brass : KitchenTableTheme.brass.opacity(0.62))
-                    .frame(minWidth: 30, alignment: .trailing)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 8) {
-                    if let title = section.title, !title.isEmpty {
-                        // The step's name in Fraunces, as the recipe page and web set it.
-                        Text(title)
-                            .font(KitchenTableTheme.stepTitle)
-                            .foregroundStyle(KitchenTableTheme.ink)
-                    }
-                    Text(section.body)
-                        .font(KitchenTableTheme.instructionBody)
-                        .foregroundStyle(KitchenTableTheme.ink)
-                        .lineSpacing(3)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let durationLabel = section.durationLabel {
-                        RecipeStepDurationCue(durationLabel: durationLabel)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 16)
-            .padding(.horizontal, 12)
-            .background(isSelected ? KitchenTableTheme.selectionWash : Color.clear)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(KitchenTableTheme.hairline.opacity(0.35))
-                    .frame(height: 1)
-            }
-            .contentShape(Rectangle())
+            spreadMethodStepText(section, isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .animation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.2), value: isSelected)
@@ -2207,6 +2259,7 @@ private struct RecipeSpreadIngredientRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption) private var amountColumnWidth: CGFloat = 72
     @State private var longestAmountWordWidth: CGFloat = 0
+    @Environment(\.recipeLayoutSetting) private var layoutSetting
 
     private var amountPlacement: SpreadAmountColumn.Placement {
         SpreadAmountColumn.placement(
@@ -2251,7 +2304,7 @@ private struct RecipeSpreadIngredientRow: View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(SpreadAmountColumn.words(in: amount).enumerated()), id: \.offset) { _, word in
                 Text(word)
-                    .font(KitchenTableTheme.uiLabel)
+                    .font(KitchenTypeRole.uiLabel.font(scaledBy: layoutSetting.typeScale))
                     .monospacedDigit()
                     .fixedSize()
             }
@@ -2263,7 +2316,7 @@ private struct RecipeSpreadIngredientRow: View {
 
     private var amountText: some View {
         Text(amount)
-            .font(KitchenTableTheme.uiLabel)
+            .font(KitchenTypeRole.uiLabel.font(scaledBy: layoutSetting.typeScale))
             .monospacedDigit()
             .foregroundStyle(KitchenTableTheme.ink2)
     }
@@ -2413,6 +2466,7 @@ private struct RecipeStepChecklistRow: View {
     let toggle: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.recipeLayoutSetting) private var layoutSetting
     @ScaledMetric(relativeTo: .title3) private var checkColumn = KitchenTableTheme.Checklist.checkColumn
     @ScaledMetric(relativeTo: .body) private var rowPadding = KitchenTableTheme.Checklist.rowVerticalPadding
 
@@ -2466,7 +2520,7 @@ private struct RecipeStepChecklistRow: View {
     @ViewBuilder private var amountText: some View {
         if !amount.isEmpty {
             Text(amount)
-                .font(KitchenTableTheme.uiLabel)
+                .font(KitchenTypeRole.uiLabel.font(scaledBy: layoutSetting.typeScale))
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .foregroundStyle(KitchenTableTheme.ink2)

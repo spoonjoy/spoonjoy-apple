@@ -149,6 +149,10 @@ enum JourneyID {
     /// The success or error line under the recipe's actions.
     static let recipeDetailStatus = "recipeDetail.status"
 
+    /// Mise en place and the cook's own next-time notes, on the recipe page and in cook mode.
+    static let layoutMiseEnPlace = "recipeLayout.miseEnPlaceList"
+    static let layoutNextTime = "recipeLayout.nextTimeList"
+
     /// Every Reminders list in the "Send ingredients to" picker; the label is the list name.
     static let remindersList = "reminders.list"
     /// The picker's "Or make a new list" field and its "Create and use" button.

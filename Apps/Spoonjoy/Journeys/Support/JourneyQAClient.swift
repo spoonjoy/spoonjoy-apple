@@ -194,6 +194,41 @@ struct JourneyQAClient: Sendable {
         return try await cooks(of: recipeID, waitingFor: username, attempts: attempts - 1)
     }
 
+    /// Logs a cook of the recipe as this account, with a note for next time.
+    func logCook(of recipeID: String, nextTime: String) async throws {
+        let builder = try RecipeSpoonRequests.createSpoon(
+            recipeID: recipeID,
+            clientMutationID: "journey-\(UUID().uuidString.lowercased())",
+            note: nil,
+            nextTime: nextTime,
+            cookedAt: nil,
+            photoURL: nil,
+            useAsRecipeCover: false
+        )
+        _ = try await Self.send(builder, configuration: configuration)
+    }
+
+    /// Chooses the account's recipe layout, as the website does.
+    func chooseRecipeLayout(_ layout: RecipeLayout) async throws {
+        let now = Date()
+        // Every choice differs from its opposite, so all four are sent.
+        let opposite = RecipeLayout(miseEnPlace: !layout.miseEnPlace, stepAmounts: !layout.stepAmounts, notes: !layout.notes, largeText: !layout.largeText)
+        let changes = RecipeLayoutRecord(account: opposite).choosing(layout, at: now).changes
+        _ = try await Self.send(RecipeLayoutRequests.save(changes, at: now), configuration: configuration)
+    }
+
+    /// The account's recipe layout, read once a second, up to `attempts` times, until it is `expected`, and the last one
+    /// read either way.
+    func recipeLayout(waitingFor expected: RecipeLayout, attempts: Int = 30) async throws -> RecipeLayout {
+        let data = try await Self.send(RecipeLayoutRequests.read(), configuration: configuration)
+        let layout = try APIEnvelope<RecipeLayoutData>.decode(data).data.layout
+        guard layout != expected, attempts > 1 else {
+            return layout
+        }
+        try await Task.sleep(for: .seconds(1))
+        return try await recipeLayout(waitingFor: expected, attempts: attempts - 1)
+    }
+
     /// The chefs QA holds as blocked by this account (GET /api/v1/blocks).
     func blockedChefUsernames() async throws -> [String] {
         let data = try await Self.send(ModerationRequests.blocks(), configuration: configuration)

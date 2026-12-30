@@ -16,6 +16,8 @@ enum JourneyCopy {
     static let recipesTab = "Recipes"
     static let planTab = "Plan"
     static let moveMeal = "Move"
+    /// In a recipe's More menu, where the cook chooses what a recipe shows.
+    static let layoutMenu = "Layout"
     /// On a planned meal once the server has put its ingredients on the shopping list.
     static let addedToYourList = "Added to your list"
     static let lunch = "Lunch"

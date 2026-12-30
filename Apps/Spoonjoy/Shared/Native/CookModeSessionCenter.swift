@@ -109,6 +109,18 @@ final class CookModeSessionCenter {
         owner != nil && stepTimers.owner(ofAlarm: alarmID) == owner
     }
 
+    /// Whether the cook's layout lists each step's amounts (`RecipeLayout.stepAmounts`). Off, cook mode has nothing to
+    /// check, so "check all" checks nothing and the Live Activity counts steps.
+    private(set) var showsStepAmounts = true
+
+    func setShowsStepAmounts(_ shows: Bool) {
+        guard shows != showsStepAmounts else {
+            return
+        }
+        showsStepAmounts = shows
+        publishSession()
+    }
+
     private var stepTimersSubscription: AnyCancellable?
 
     private var screens = CookSessionRegistry<Registration>()
@@ -231,7 +243,7 @@ final class CookModeSessionCenter {
         let current = progress ?? viewModel.progress
         let board = timerClock.board(recipe: recipe, alarmIDsByStep: alarmIDsByStep ?? stepTimers.alarmIDsByStep, owner: owner)
         activityObserver.cookSessionChanged(
-            CookSessionSnapshot.make(recipe: recipe, progress: current, board: board),
+            CookSessionSnapshot.make(recipe: recipe, progress: current, board: board, showsStepAmounts: showsStepAmounts),
             deepLink: DeepLinkURLBuilder.url(for: .recipeDetail(id: recipe.id, presentation: .cook)),
             finished: CookSessionSnapshot.isFinished(recipe: recipe, progress: current)
         )

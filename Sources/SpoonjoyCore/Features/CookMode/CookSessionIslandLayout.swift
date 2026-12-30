@@ -81,6 +81,11 @@ public enum CookSessionIslandLayout {
         return Compact(leading: .stepLabel("Step \(snapshot.stepNumber)"), trailing: trailing)
     }
 
+    /// Check is offered only while cook mode counts ingredients to check off.
+    public static func offersCheck(in snapshot: CookSessionSnapshot) -> Bool {
+        snapshot.ingredientCount > 0
+    }
+
     /// On the iPhone Duo the island is a vertical pill 37 pt across, and the compact region inside it is about this
     /// wide, measured on the iOS 27.1 simulator (not yet on a real Duo). A 28 pt ring reached the pill's sides there.
     public static let limitedWidthCompactRegionWidth: Double = 26

@@ -3049,6 +3049,40 @@ struct NativeSyncEngineTests {
         }
     }
 
+    @Test("an edited cook kept beside its recipe stays edited once it is sent, and a cook that was not edited stays as it was")
+    func drainedCookEditReachesTheKeptCook() async throws {
+        let chef = ChefSummary(id: "chef_ari", username: "ari")
+        let cooks = ["spoon_edited", "spoon_other"].map { id in
+            RecipeDetailRecentSpoon(
+                id: id, chefID: chef.id, recipeID: "recipe_lemon", cookedAt: Self.createdAt(1), photoURL: nil,
+                note: nil, nextTime: "More salt.", deletedAt: nil, createdAt: Self.createdAt(1), updatedAt: Self.createdAt(1), chef: chef
+            )
+        }
+        let recipe = Self.optimisticRecipe(recentSpoons: cooks)
+        let edit = NativeQueuedMutation.spoonUpdate(
+            recipeID: recipe.id, spoonID: "spoon_edited", clientMutationID: "cm_edit", note: nil, nextTime: "Less salt.",
+            cookedAt: Self.createdAt(1), photoURL: nil, createdAt: Self.createdAt(3)
+        )
+        let snapshot = NativeSyncSnapshot(
+            accountID: "chef_ari",
+            environment: .local,
+            checkpoint: nil,
+            queue: try NativeMutationQueue(mutations: [edit]),
+            cachedRecords: [
+                NativeSyncCachedRecord(kind: .recipe, resourceID: recipe.id, payload: try Self.jsonValue(recipe), serverRevision: nil)
+            ] + (try cooks.map {
+                NativeSyncCachedRecord(kind: .spoon, resourceID: $0.id, payload: try Self.jsonValue($0), serverRevision: .updatedAt($0.updatedAt))
+            }),
+            tombstones: []
+        )
+
+        let patch = try NativeSyncEngine.drainedCachePatch(drainedMutations: [edit], snapshot: snapshot, accountID: "chef_ari")
+
+        let written = try patch.upserting.filter { $0.kind == .spoon }.map { try $0.payload.decoded(RecipeDetailRecentSpoon.self) }
+        #expect(written.map(\.id) == ["spoon_edited"])
+        #expect(written.map(\.nextTime) == ["Less salt."])
+    }
+
     @Test("drained cover mutations clear stale active cover cache for restart")
     func drainedCoverMutationsClearStaleActiveCoverCacheForRestart() async throws {
         try await withTemporaryDirectory { directory in

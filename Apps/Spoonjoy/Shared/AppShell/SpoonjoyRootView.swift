@@ -158,6 +158,14 @@ struct SpoonjoyRootView: View {
             .overlay(alignment: .top) { journeySyncLog }
 #endif
             .environment(\.moderation, moderation)
+            .environment(\.recipeLayoutSetting, RecipeLayoutSetting(
+                layout: liveStore.recipeLayout,
+                refusal: liveStore.recipeLayoutRefusal,
+                choose: { liveStore.chooseRecipeLayout($0) }
+            ))
+            .onChange(of: liveStore.recipeLayout.stepAmounts, initial: true) { _, showsStepAmounts in
+                CookModeSessionCenter.shared.setShowsStepAmounts(showsStepAmounts)
+            }
             // Ouro UI's components draw in Spoonjoy's own Cookbook theme: brass, tomato and paper instead of Pearl's blue.
             .ouroTheme(.cookbook)
             // A solid primary button, the screen's main action, is charcoal by day and amber at night, as on web.
@@ -615,6 +623,9 @@ struct SpoonjoyRootView: View {
             },
             recordSentCookChanges: { changes in
                 try await liveStore.recordSentCookChanges(changes)
+            },
+            keepOwnCooks: { cooks, recipeID in
+                try await liveStore.keepOwnCooks(cooks, recipeID: recipeID)
             },
             executeRecipeCreateRequest: { request in
                 try await liveStore.executeRecipeCreateRequest(request)
@@ -1236,6 +1247,7 @@ struct SpoonjoyRootView: View {
             nativeTelemetryMetadata: Self.nativeTelemetryMetadata(),
             bootstrapMode: bootstrapMode,
             mealPlanTransport: { URLSessionAPITransport(authenticationRefresher: $0) },
+            recipeLayoutTransport: { URLSessionAPITransport(authenticationRefresher: $0) },
             killSwitches: { killSwitches.current },
             deviceNotifications: NotificationAPNsDeviceBridge.deviceNotifications,
             now: Date.init

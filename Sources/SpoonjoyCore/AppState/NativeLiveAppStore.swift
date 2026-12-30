@@ -2973,6 +2973,31 @@ public final class NativeLiveAppStore: ObservableObject {
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(recipes: recipes)))
     }
 
+    /// Keeps the signed-in cook's own cooks of a saved recipe, as the server listed them, so their next-time notes show
+    /// offline. Account sync sends recipes without their cooks and leaves these alone. One with a change still waiting to
+    /// be sent is left for the next load.
+    public func keepOwnCooks(_ cooks: [RecipeDetailRecentSpoon], recipeID: String) async throws {
+        let scope = currentQueueScope()
+        let saved = currentContentState.recipes.first { $0.id == recipeID }?.recentSpoons
+        let deleted = saved?.filter { $0.deletedAt != nil }.map(\.id) ?? []
+        let waiting = currentContentState.queuedMutations.compactMap(\.optimisticSpoonID)
+        let changed = cooks.filter {
+            $0.chefID == scope.accountID && saved?.contains($0) == false && !(deleted + waiting).contains($0.id)
+        }
+        guard !changed.isEmpty else {
+            return
+        }
+        let records = try changed.map {
+            NativeSyncCachedRecord(kind: .spoon, resourceID: $0.id, payload: try Self.encodedPayload($0), serverRevision: .updatedAt($0.updatedAt))
+        }
+        try await dependencies.syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
+            NativeQueueUpdate(queue: snapshot.queue, upsertingCachedRecords: records, deletingCachedRecordKeys: [])
+        }
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
+            recipes: currentContentState.recipes.map { $0.id == recipeID ? $0.keepingCooks(changed) : $0 }
+        )))
+    }
+
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can
     /// be uploaded to it.
     public func executeRecipeCreateRequest(_ request: APIRequestBuilder) async throws -> String? {

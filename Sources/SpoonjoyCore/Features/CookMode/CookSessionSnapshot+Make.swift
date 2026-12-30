@@ -1,7 +1,14 @@
 import Foundation
 
 extension CookSessionSnapshot {
-    public static func make(recipe: Recipe, progress: CookModeProgress, board: CookTimerBoard) -> CookSessionSnapshot {
+    /// With the steps' amounts off in the cook's layout there is nothing on the screen to check, so none are counted.
+    public static func make(
+        recipe: Recipe,
+        progress: CookModeProgress,
+        board: CookTimerBoard,
+        showsStepAmounts: Bool = true
+    ) -> CookSessionSnapshot {
+        let ingredientIDs = showsStepAmounts ? progress.ingredientIDs : []
         let index = progress.activeStepIndex
         let current = recipe.steps.indices.contains(index) ? recipe.steps[index] : nil
         let next = recipe.steps.indices.contains(index + 1) ? recipe.steps[index + 1] : nil
@@ -24,8 +31,8 @@ extension CookSessionSnapshot {
             stepTitle: current.map { truncated(title(for: $0), limit: maxTitleLength, maxBytes: maxTitleBytes) } ?? "",
             stepText: current.map { truncated($0.description, limit: maxStepTextLength, maxBytes: maxStepTextBytes) } ?? "",
             nextStepTitle: next.map { truncated(title(for: $0), limit: maxTitleLength, maxBytes: maxTitleBytes) },
-            checkedCount: Set(progress.checkedIngredientIDs).intersection(progress.ingredientIDs).count,
-            ingredientCount: progress.ingredientIDs.count,
+            checkedCount: Set(progress.checkedIngredientIDs).intersection(ingredientIDs).count,
+            ingredientCount: ingredientIDs.count,
             timers: Array(timers),
             timerCount: board.ordered.count
         )

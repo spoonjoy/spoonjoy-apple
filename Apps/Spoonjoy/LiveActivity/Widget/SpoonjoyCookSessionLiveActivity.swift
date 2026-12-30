@@ -384,17 +384,19 @@ private struct CookSessionButtons: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(intent: CheckCurrentStepIntent(recipeID: recipeID)) {
-                Label("Check", systemImage: "checkmark")
-                    .font(KitchenTableTheme.uiLabel)
-                    .padding(.horizontal, 14)
-                    .frame(maxWidth: .infinity, minHeight: height)
+            if CookSessionIslandLayout.offersCheck(in: snapshot) {
+                Button(intent: CheckCurrentStepIntent(recipeID: recipeID)) {
+                    Label("Check", systemImage: "checkmark")
+                        .font(KitchenTableTheme.uiLabel)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: height)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(KitchenTableTheme.ink)
+                .background(KitchenTableTheme.vellum, in: Capsule(style: .continuous))
+                .accessibilityLabel("Check off step \(snapshot.stepNumber)")
+                .accessibilityIdentifier("cookSession.liveActivity.check")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(KitchenTableTheme.ink)
-            .background(KitchenTableTheme.vellum, in: Capsule(style: .continuous))
-            .accessibilityLabel("Check off step \(snapshot.stepNumber)")
-            .accessibilityIdentifier("cookSession.liveActivity.check")
 
             if snapshot.nextStepTitle != nil {
                 Button(intent: NextCookSessionStepIntent(recipeID: recipeID)) {

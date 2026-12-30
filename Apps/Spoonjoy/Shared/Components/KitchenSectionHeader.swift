@@ -7,6 +7,8 @@ struct KitchenSectionHeader<Action: View>: View {
     let eyebrow: String?
     let title: String
     let meta: String?
+    /// Above 1 for a heading that grows with the cook's Larger text.
+    var titleScale: Double = 1
     @ViewBuilder let action: () -> Action
 
     init(eyebrow: String? = nil, title: String, meta: String? = nil, @ViewBuilder action: @escaping () -> Action) {
@@ -58,7 +60,7 @@ struct KitchenSectionHeader<Action: View>: View {
 
     private var titleText: some View {
         Text(title)
-            .font(KitchenTableTheme.sectionTitle)
+            .font(KitchenTypeRole.sectionTitle.font(scaledBy: titleScale))
             .foregroundStyle(KitchenTableTheme.ink)
             .accessibilityAddTraits(.isHeader)
             .accessibilityValue(meta ?? "")
@@ -80,5 +82,10 @@ extension KitchenSectionHeader where Action == EmptyView {
         self.init(eyebrow: eyebrow, title: title, meta: meta) {
             EmptyView()
         }
+    }
+
+    init(title: String, titleScale: Double) {
+        self.init(title: title)
+        self.titleScale = titleScale
     }
 }

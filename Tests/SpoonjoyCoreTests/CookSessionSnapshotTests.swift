@@ -47,6 +47,19 @@ struct CookSessionSnapshotTests {
         #expect(snap.timers == Self.board.ordered)
     }
 
+    @Test("with the steps' amounts off, nothing is counted and the Live Activity offers no Check")
+    func amountsOffCountsNothing() throws {
+        let recipe = Self.recipe(steps: Self.steps)
+        let progress = try CookModeProgress.starting(recipe: recipe, startedAt: "t").togglingIngredient(id: "i1", checked: true, updatedAt: "t")
+        let shown = CookSessionSnapshot.make(recipe: recipe, progress: progress, board: Self.board)
+        let off = CookSessionSnapshot.make(recipe: recipe, progress: progress, board: Self.board, showsStepAmounts: false)
+        #expect(shown.checkedCount == 1 && shown.ingredientCount == 2)
+        #expect(CookSessionIslandLayout.offersCheck(in: shown))
+        #expect(off.checkedCount == 0 && off.ingredientCount == 0)
+        #expect(!CookSessionIslandLayout.offersCheck(in: off))
+        #expect(CookSessionIslandLayout.compact(for: off, limitedWidth: false).trailing == .steps(current: 1, total: 3))
+    }
+
     @Test func sessionFinishesWithFinishCooking() throws {
         let recipe = Self.recipe(steps: Self.steps)
         let start = CookModeProgress.starting(recipe: recipe, startedAt: "t")

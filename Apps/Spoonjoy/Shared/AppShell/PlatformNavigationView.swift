@@ -92,6 +92,7 @@ struct PlatformNavigationView: View {
     private let requestSync: (@MainActor @Sendable () async -> Void)?
     private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void
     private let recordSentCookChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
+    private let keepOwnCooks: @MainActor @Sendable ([RecipeDetailRecentSpoon], String) async throws -> Void
     private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> String?
     private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
@@ -144,6 +145,7 @@ struct PlatformNavigationView: View {
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
         executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void,
         recordSentCookChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
+        keepOwnCooks: @escaping @MainActor @Sendable ([RecipeDetailRecentSpoon], String) async throws -> Void,
         executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> String?,
         executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
@@ -195,6 +197,7 @@ struct PlatformNavigationView: View {
         self.requestSync = requestSync
         self.executeRecipeEditorRequest = executeRecipeEditorRequest
         self.recordSentCookChanges = recordSentCookChanges
+        self.keepOwnCooks = keepOwnCooks
         self.executeRecipeCreateRequest = executeRecipeCreateRequest
         self.executeSettingsActionRequest = executeSettingsActionRequest
         self.executeCaptureImportRequest = executeCaptureImportRequest
@@ -1509,6 +1512,26 @@ struct PlatformNavigationView: View {
         .background(KitchenTableTheme.page.ignoresSafeArea())
     }
 
+    /// The server listed every cook of a recipe: the saved copy drops one deleted elsewhere, and keeps the reader's own,
+    /// whose next-time notes then show offline.
+    private func serverCooksDidLoad(_ cooks: [RecipeDetailRecentSpoon], recipeID: String) async {
+        // `contentState` here is from before the load began, so a cook saved meanwhile isn't mistaken for a deleted one.
+        guard let saved = recipe(id: recipeID) else { return }
+        try? await recordSentCookChanges(saved.missedCookDeletions(
+            serverCooks: cooks,
+            queuedMutations: contentState.queuedMutations,
+            at: Date().ISO8601Format()
+        ))
+        try? await keepOwnCooks(cooks, recipeID)
+    }
+
+    /// The reader's own next-time notes for a recipe, from its cooks the server just listed or, before that and offline,
+    /// from those saved on this device.
+    private func nextTimeNotes(for shown: Recipe, loadedCooks: [RecipeDetailRecentSpoon]) -> [String] {
+        let cooks = (recipe(id: shown.id) ?? shown).keepingCooks(loadedCooks).recentSpoons
+        return RecipeLayoutParts.nextTimeNotes(from: spoonCookLogViewModel(recipeID: shown.id, data: SpoonCookLogData(spoons: cooks)).rows)
+    }
+
     /// `tab` is the tab whose stack holds the page, or nil for the wide layout's only page.
     private func recipeDetailRoute(id: String, tab: CompactTab?) -> some View {
         RecipeDetailRouteView(
@@ -1528,15 +1551,7 @@ struct PlatformNavigationView: View {
             openRoute: openRoute,
             performRecipeAction: performRecipeAction,
             performSpoonCookLogAction: performSpoonCookLogAction,
-            serverCooksDidLoad: { cooks in
-                // `contentState` here is from before the load began, so a cook saved meanwhile isn't mistaken for a deleted one.
-                guard let saved = recipe(id: id) else { return }
-                try? await recordSentCookChanges(saved.missedCookDeletions(
-                    serverCooks: cooks,
-                    queuedMutations: contentState.queuedMutations,
-                    at: Date().ISO8601Format()
-                ))
-            },
+            serverCooksDidLoad: { await serverCooksDidLoad($0, recipeID: id) },
             recordSpoonCookLogDraft: recordSpoonCookLogDraft(_:forRecipeID:),
             discardSpoonCookLogConflict: discardSpoonCookLogConflict(clientMutationID:),
             performShoppingAction: performShoppingAction,
@@ -1632,6 +1647,9 @@ struct PlatformNavigationView: View {
                 progress: cookProgress(for:),
                 progressDidChange: recordCookProgress,
                 cookModeOpened: cookModeOpened,
+                spoonRepository: spoonCookLogRepository,
+                nextTimeNotes: nextTimeNotes(for:loadedCooks:),
+                serverCooksDidLoad: { await serverCooksDidLoad($0, recipeID: id) },
                 shoppingViewModel: shoppingViewModel,
                 performShoppingAction: performShoppingAction,
                 close: {
@@ -2320,9 +2338,13 @@ struct PlatformNavigationView: View {
         for viewModel: RecipeDetailScreenViewModel,
         summary: RecipeDetailSpoonSummary
     ) -> SpoonCookLogViewModel {
+        spoonCookLogViewModel(recipeID: viewModel.id, data: SpoonCookLogData(summary: summary))
+    }
+
+    private func spoonCookLogViewModel(recipeID: String, data: SpoonCookLogData) -> SpoonCookLogViewModel {
         SpoonCookLogViewModel(
-            recipeID: viewModel.id,
-            data: SpoonCookLogData(summary: summary),
+            recipeID: recipeID,
+            data: data,
             currentChefID: currentChefID,
             queuedMutations: contentState.queuedMutations,
             conflicts: contentState.syncConflicts,

@@ -5690,7 +5690,25 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 serverRevision: optimisticRevision(for: drainedMutations)
             )
         }
-        return (upserts, deletedCacheKeys)
+        let edited = try editedCooks(drainedMutations, in: snapshot).filter { !deletedCacheKeys.contains($0.cacheKey) }
+        return (upserts + edited, deletedCacheKeys)
+    }
+
+    /// The cooks kept beside their recipes (`NativeLiveAppStore.keepOwnCooks`) that these changes edited, as edited.
+    private static func editedCooks(_ mutations: [NativeQueuedMutation], in snapshot: NativeSyncSnapshot) throws -> [NativeSyncCachedRecord] {
+        let edits = Dictionary(grouping: mutations.filter { $0.queueableKind == .spoonUpdate }, by: \.optimisticSpoonID)
+        return try snapshot.cachedRecords.filter { $0.kind == .spoon }.compactMap { record in
+            guard let edits = edits[record.resourceID], let saved = try? record.payload.decoded(RecipeDetailRecentSpoon.self) else {
+                return nil
+            }
+            let cook = edits.reduce(saved) { $1.updatedSpoon($0, updatedAt: $1.createdAt) }
+            return NativeSyncCachedRecord(
+                kind: .spoon,
+                resourceID: record.resourceID,
+                payload: try JSONValue.encoded(cook),
+                serverRevision: record.serverRevision
+            )
+        }
     }
 
     static func drainedShoppingCachePatch(
