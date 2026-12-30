@@ -26,6 +26,26 @@ extension JourneyApp {
         )
     }
 
+    /// How far below `line`, the top of what the page shows, `step` starts, in heights of the step: steps wrap to other
+    /// heights in another layout, and the place is kept as a part of the way from one step to the next.
+    func place(of step: XCUIElement, below line: CGFloat) -> CGFloat {
+        (step.frame.minY - line) / step.frame.height
+    }
+
+    /// The page is back where it was, not a step or more away with `step` still in view.
+    func assertPlaceKept(_ step: XCUIElement, below line: @escaping @MainActor () -> CGFloat, at place: CGFloat, after move: String, file: StaticString = #filePath, line codeLine: UInt = #line) {
+        let isBack = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            step.exists && abs(self.place(of: step, below: line()) - place) < 0.5
+        }, object: nil)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [isBack], timeout: Self.interactionTimeout),
+            .completed,
+            "After \(move), the recipe is not at its place: the step at \(step.frame) starts \(self.place(of: step, below: line())) of its height below \(line()), and it was \(place). Screen: \(screen)",
+            file: file,
+            line: codeLine
+        )
+    }
+
     /// The editor is still the page, its step holds the typed text, the caret is still in that step, and the step is
     /// still in view.
     func assertEditorKept(step: String, after move: String, file: StaticString = #filePath, line: UInt = #line) {
