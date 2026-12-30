@@ -7,6 +7,12 @@ root="$GITHUB_WORKSPACE"; app="$root/release"; out="$RUNNER_TEMP/see-out"; dd="$
 mkdir -p "$out"
 has() { [[ " $WALKS " == *" $1 "* ]]; }
 
+compile() {
+  xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+    -destination 'generic/platform=iOS Simulator' "${only[@]}" -derivedDataPath "$dd" \
+    ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO > "$out/build.log" 2>&1
+}
+
 build() {
   set -e
   cd "$app"
@@ -21,9 +27,15 @@ build() {
   fi
   # Only tests differ from the release: everything the app is built from is as released.
   git status --short | tee "$out/changed-files.txt"
-  xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
-    -destination 'generic/platform=iOS Simulator' "${only[@]}" -derivedDataPath "$dd" \
-    ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO > "$out/build.log" 2>&1 || { grep -E "error:|FAILED" "$out/build.log" | head -40; tail -30 "$out/build.log"; exit 1; }
+  # The Xcode chosen for the phone, or 27.1, which both releases were built with, if that one can't build them.
+  xcodebuild -version | tee "$out/built-with.txt"
+  compile || {
+    grep -E "error:|FAILED" "$out/build.log" | head -40 || true
+    mv "$out/build.log" "$out/build-first.log"; rm -rf "$dd"
+    export DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer
+    { echo "failed; built with:"; xcodebuild -version; } | tee -a "$out/built-with.txt"
+    compile || { grep -E "error:|FAILED" "$out/build.log" | head -40; tail -30 "$out/build.log"; exit 1; }
+  }
   tail -2 "$out/build.log"
 }
 
@@ -110,9 +122,9 @@ walk() {
   if has cook; then
     iphone="$(phone '^iPhone Air$' see-iphone)"; se="$(phone '^iPhone SE' see-se)"
     # Together: the second phone has to be open while the first one finishes.
-    LIMIT=3000 run cook-b "$se" SpoonjoyJourneys/SeeFixes/testCookPhoneB > "$out/cook-b.txt" 2>&1 &
+    LIMIT=3000 run cook-b "$se" SpoonjoyJourneys/SeeFixes/testCookPhoneB > "$out/cook-b.txt" 2>&1 & local other=$!
     LIMIT=3000 run cook-a "$iphone" SpoonjoyJourneys/SeeFixes/testCookPhoneA
-    wait
+    wait "$other"
     cat "$out/cook-b.txt"
     xcrun simctl shutdown "$se"
   fi

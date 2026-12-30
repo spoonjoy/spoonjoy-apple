@@ -51,13 +51,13 @@ jobs:
           path: ouro-ui-apple
           persist-credentials: false
       - uses: ./.github/actions/select-xcode
+      - name: Select Xcode 27.2
+        # With 27.1 the phone gets iOS 27.0, and one of those, just booted, swamped the runner for good (two-phones.yml).
+        run: sh ouro-ui-apple/scripts/select-xcode.sh --exact 27.2 || echo "no Xcode 27.2 here; carrying on with 27.1"
       - name: Build the release from its commit
         id: build
         timeout-minutes: 60
         run: bash probe/see/see.sh build
-      - name: Select Xcode 27.2 for the phone
-        # With 27.1 the phone gets iOS 27.0, and one of those, just booted, swamped the runner for good (two-phones.yml).
-        run: sh ouro-ui-apple/scripts/select-xcode.sh --exact 27.2 || echo "no Xcode 27.2 here; carrying on with 27.1"
       - name: Create disposable QA accounts
         id: accounts
         run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 2 --out "$RUNNER_TEMP/see-secrets/accounts.json"
