@@ -960,6 +960,56 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.clashes.isEmpty)
     }
 
+    /// Keeps `store` busy until the semaphore it returns is signalled, so whatever is asked of it meanwhile waits in line.
+    private static func hold(_ store: FileBackedNativeSyncStore) async -> DispatchSemaphore {
+        let release = DispatchSemaphore(value: 0)
+        await withCheckedContinuation { held in
+            Task { await keepBusy(store, until: release, saying: held) }
+        }
+        return release
+    }
+
+    private nonisolated static func keepBusy(
+        _: isolated FileBackedNativeSyncStore, until release: DispatchSemaphore, saying held: CheckedContinuation<Void, Never>
+    ) {
+        held.resume()
+        _ = release.wait(timeout: .now() + 60)
+    }
+
+    @Test("ingredients added from the meal plan just before somebody else signs in are kept for their maker, behind the clear")
+    func mealPlanShoppingStaysWithItsMaker() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        let store = try FileBackedNativeSyncStore(fileURL: phone.syncFile)
+        try phone.launch(syncStore: store)
+        try await phone.signIn(as: "chef_ari")
+        let clear = try Self.shopping(.clearAll(clientMutationID: "cm_clear", confirmation: .confirmed))
+        // The clear asks the store whether it can go out, and gets no answer until this window has heard of Bo. So Bo
+        // comes on screen while the clear still has to be saved ahead of the ingredients.
+        let release = await Self.hold(store)
+        let clearing = Task { try await phone.app.performShoppingMutation(clear) }
+        try await phone.signInInAnotherWindow(as: "chef_bo")
+        let shopping = Task { try await Self.shopForTheDay(on: phone) }
+        let bosFirstSync = Task { await phone.app.bootstrap() }
+        await #expect(throws: CancellationError.self) { try await clearing.value }
+        release.signal()
+        #expect(try await shopping.value.remainingSubmittedClientMutationIDs == ["cm_shop"])
+        await bosFirstSync.value
+        await phone.app.bootstrap()
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        await Self.expectNothingOfAris(on: phone)
+        #expect(await phone.server.sentDirectly.isEmpty)
+
+        try await phone.signInInAnotherWindow(as: "chef_ari")
+        await phone.app.bootstrap()
+        try await Waiting.wait(for: "the changes kept for Ari to go out") { await phone.server.sent.count >= 2 }
+        #expect(await phone.server.sent == ["chef_ari: cm_clear", "chef_ari: cm_shop"])
+        #expect(await phone.server.clashes.isEmpty)
+        await phone.app.bootstrap()
+        #expect(await phone.server.sent.count == 2)
+        #expect(phone.content.queuedMutations.isEmpty)
+    }
+
     @Test("ticks made after a recipe add got no answer outlive the app closing, and go out behind it")
     func ticksFollowALostRecipeAdd() async throws {
         let phone = try Phone()
