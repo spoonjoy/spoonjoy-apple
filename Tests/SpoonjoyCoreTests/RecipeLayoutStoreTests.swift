@@ -100,6 +100,30 @@ struct RecipeLayoutStoreTests {
         }
     }
 
+    @Test("an answer that arrives after its cook signed out changes nothing, and a guest's choice goes to nobody's account")
+    func answeredAfterSigningOut() async throws {
+        try await Self.withKitchen { kitchen in
+            await kitchen.sync()
+            await kitchen.server.holdSaves()
+            kitchen.choose(.notes, false)
+            try await kitchen.server.waitForHeldSave()
+
+            try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
+            kitchen.choose(.largeText, true)
+            let guestsLayout = RecipeLayout(miseEnPlace: true, stepAmounts: true, notes: true, largeText: true)
+            #expect(kitchen.store.recipeLayout == guestsLayout)
+            await kitchen.server.answerSaves()
+            await kitchen.store.requestRecipeLayoutSync()?.value
+            #expect(kitchen.store.recipeLayout == guestsLayout)
+            #expect(await kitchen.server.saves.map(\.choices) == [["notes": false]])
+
+            try await kitchen.vault.saveSession(try Self.session("bea"))
+            await kitchen.sync()
+            #expect(kitchen.store.recipeLayout == .standard)
+            #expect(await kitchen.server.layout(of: "bea")["largeText"] == false)
+        }
+    }
+
     @Test("a choice made while another cook's session is already stored isn't sent as them")
     func anotherSessionIsStored() async throws {
         try await Self.withKitchen { kitchen in

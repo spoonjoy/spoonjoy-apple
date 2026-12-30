@@ -2837,7 +2837,7 @@ public final class NativeLiveAppStore: ObservableObject {
         // Someone else may sign in while the token or an answer is on its way. A choice goes only to the account of the
         // cook who made it, so each session is checked, a renewed one too.
         let session = try await dependencies.authSessionRepository.validSession()
-        guard session.accountID == owner else {
+        guard session.accountID == owner, !isStaleSyncPass, owner == recipeLayoutOwner else {
             return
         }
         let transport = makeTransport(NativeAuthSessionAPIRefresher(
@@ -2847,7 +2847,7 @@ public final class NativeLiveAppStore: ObservableObject {
         ))
         let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken)
         var hasAnswer = false
-        while !isStaleSyncPass, owner == recipeLayoutOwner {
+        while true {
             let sent = recipeLayoutRecord.nextToSend
             if sent.isEmpty, hasAnswer {
                 return
