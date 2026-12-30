@@ -4,7 +4,7 @@ public struct APIRequestBuilder: Equatable, Sendable {
     public let method: APIRequestMethod
     public let pathComponents: [String]
     public let queryItems: [URLQueryItem]
-    public let headers: [String: String]
+    public private(set) var headers: [String: String]
     public let body: Data?
     public let defaultAuthorization: APIAuthorizationPolicy
     public let responseCachePolicy: APIResponseCachePolicy?
@@ -73,18 +73,9 @@ public struct APIRequestBuilder: Equatable, Sendable {
 
     /// The same request with one more header.
     func adding(header name: String, value: String) -> APIRequestBuilder {
-        var headers = headers
-        headers[name] = value
-        return APIRequestBuilder(
-            method: method,
-            pathComponents: pathComponents,
-            queryItems: queryItems,
-            headers: headers,
-            body: body,
-            defaultAuthorization: defaultAuthorization,
-            responseCachePolicy: responseCachePolicy
-        )
-        .waiting(upTo: timeoutInterval)
+        var request = self
+        request.headers[name] = value
+        return request
     }
 
     private func resolvedResponseCachePolicy(includesBearerToken: Bool) -> APIResponseCachePolicy? {
