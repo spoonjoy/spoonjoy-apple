@@ -1896,12 +1896,14 @@ public final class NativeLiveAppStore: ObservableObject {
     private var configuration: APIClientConfiguration
     private var cacheEnvironment: NativeCacheEnvironment
     private var currentContentState: NativeShellContentState {
-        didSet { dropShoppingOfAnotherCook(than: Self.cook(in: oldValue)) }
+        didSet { showShoppingFeedbackToItsCook() }
     }
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
     private var sessionExpired = false
     /// Whose changes `shoppingMutationCoordinator` holds.
     private var shoppingCook: SignedInCook?
+    /// What it last said about them.
+    private var shoppingFeedback: ShoppingMutationFeedback?
     private lazy var shoppingMutationCoordinator = ShoppingMutationCoordinator(
         persistAlreadyAppliedBatch: { [unowned self] mutations in
             try await self.persistAlreadyAppliedShoppingBatch(mutations)
@@ -1913,10 +1915,13 @@ public final class NativeLiveAppStore: ObservableObject {
             return try await self.fetchShoppingListForReconciliation()
         },
         recordShoppingList: { [weak self] shoppingList in
-            self?.recordShoppingList(shoppingList)
+            // A change can be answered after someone else has come to use the app, whose list this isn't.
+            guard let self, self.isStillUsingApp(self.shoppingCook) else { return }
+            self.recordShoppingList(shoppingList)
         },
         recordFeedback: { [weak self] feedback in
-            self?.shoppingMutationFeedback = feedback
+            self?.shoppingFeedback = feedback
+            self?.showShoppingFeedbackToItsCook()
         },
         requestSync: { [weak self] in
             self?.queueVersion += 1
@@ -3017,10 +3022,8 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     /// The cook using the app now.
-    private var currentCook: SignedInCook? { Self.cook(in: currentContentState) }
-
-    private static func cook(in content: NativeShellContentState) -> SignedInCook? {
-        switch content.authSessionState {
+    private var currentCook: SignedInCook? {
+        switch currentContentState.authSessionState {
         case .signedOut: nil
         case .authenticated(let session), .refreshRequired(let session): SignedInCook(session)
         }
@@ -3119,11 +3122,13 @@ public final class NativeLiveAppStore: ObservableObject {
         shoppingCook = cook
     }
 
-    /// However someone else came to be using the app, a shopping change still on its way mustn't put its cook's list or
-    /// message on their screen.
-    private func dropShoppingOfAnotherCook(than cookBefore: SignedInCook?) {
-        guard let shoppingCook, let currentCook, currentCook != cookBefore, !shoppingCook.isSame(as: currentCook) else { return }
-        shoppingMutationCoordinator.resetScope()
+    /// Someone else using the app, or someone whose account isn't known yet, sees nothing of it. It is kept, so its cook has
+    /// it back once they have signed in again.
+    private func showShoppingFeedbackToItsCook() {
+        let feedback = isStillUsingApp(shoppingCook) ? shoppingFeedback : nil
+        if shoppingMutationFeedback != feedback {
+            shoppingMutationFeedback = feedback
+        }
     }
 
     public func executeSettingsActionRequest(

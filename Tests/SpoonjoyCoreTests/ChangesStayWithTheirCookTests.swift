@@ -413,7 +413,7 @@ struct ChangesStayWithTheirCookTests {
             #expect(kitchen.store.bootstrapState.contentState.sessionAccountID == "bea")
             await kitchen.server.answer()
 
-            await #expect(throws: CancellationError.self) { try await sending.value }
+            _ = await sending.result
             #expect(kitchen.store.bootstrapState.contentState.shoppingList?.items.isEmpty ?? true, "Ari's lemons aren't on Bea's list")
             #expect(kitchen.store.shoppingMutationFeedback == nil)
         }
@@ -455,6 +455,30 @@ struct ChangesStayWithTheirCookTests {
             }
             _ = try? await kitchen.store.retryShoppingMutationRecovery()
             #expect(await kitchen.server.changes == ["sj_ari"], "nothing was sent as the next cook")
+        }
+    }
+
+    @Test("a cook who signs in again after their session ended can still confirm a shopping change")
+    func shoppingChangeConfirmedAfterSigningInAgain() async throws {
+        try await Self.withKitchen { kitchen in
+            await kitchen.store.bootstrap()
+            await kitchen.server.breakDown()
+            #expect(try await kitchen.store.performShoppingMutation(try Self.checkLemons()) == .recovering)
+            let message = try #require(kitchen.store.shoppingMutationFeedback)
+            await kitchen.server.comeBack()
+
+            // A new sign-in names no account until the server has answered once.
+            await kitchen.server.goOffline()
+            try await kitchen.vault.saveSession(try Self.session("ari-again", hasAccount: false))
+            await kitchen.store.bootstrap()
+            #expect(kitchen.store.shoppingMutationFeedback == nil, "nobody knows yet that this is Ari")
+
+            await kitchen.server.comeBack()
+            await kitchen.store.bootstrap()
+            #expect(kitchen.store.bootstrapState.contentState.sessionAccountID == "ari")
+            #expect(kitchen.store.shoppingMutationFeedback == message)
+            _ = try? await kitchen.store.retryShoppingMutationRecovery()
+            #expect(await kitchen.server.changes == ["sj_ari", "sj_ari-again"], "his change is made again")
         }
     }
 
