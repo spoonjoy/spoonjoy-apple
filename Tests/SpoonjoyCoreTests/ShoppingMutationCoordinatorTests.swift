@@ -3226,6 +3226,64 @@ struct ShoppingMutationCoordinatorTests {
         await adds.resumeNext()
     }
 
+    @MainActor
+    @Test("before a change enters the queue another way, the ones waiting for an answer or for Retry are saved, and sign-out ends that wait")
+    func changesUnderWayAreSaved() async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let request = ShoppingMutationTestGate()
+        let save = ShoppingMutationTestGate()
+        var visible = baseline
+        var writes = 0
+        var saves: [[String]] = []
+        var feedback: ShoppingMutationFeedback?
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { batch in
+                saves.append(batch.map(\.clientMutationID))
+                if saves.count == 3 { try await save.wait() }
+            },
+            executeRemote: { _ in
+                writes += 1
+                if writes == 1 { throw Self.cancelled }
+                try await request.wait()
+            },
+            fetchShoppingList: { baseline },
+            recordShoppingList: { visible = $0 },
+            recordFeedback: { feedback = $0 },
+            sleep: ShoppingAddTestDeadline().sleep
+        )
+        let limit = endLongWaits(in: coordinator)
+        defer { limit.cancel() }
+        await coordinator.saveChangesUnderWay()
+        #expect(saves.isEmpty)
+
+        #expect(try await coordinator.submit(checkLemons(in: baseline, id: "cm_lost")) == .recovering)
+        await coordinator.saveChangesUnderWay()
+        #expect(saves == [["cm_lost"]])
+        #expect(feedback == nil)
+
+        let clear = Task { [plan = try viewModel(visible).plan(.clearAll(clientMutationID: "cm_clear", confirmation: .confirmed))] in
+            try await coordinator.submit(plan)
+        }
+        await request.waitUntilEntered(count: 1)
+        let add = Task { [plan = try addPlan("mint", to: visible)] in try await coordinator.submit(plan) }
+        while !visible.receiptItems.contains(where: { $0.name == "mint" }) { await Task.yield() }
+        await coordinator.saveChangesUnderWay()
+        #expect(saves == [["cm_lost"], ["cm_clear", "cm_mint"]])
+        #expect(try await clear.value == .queuedForSync)
+        #expect(try await add.value == .queuedForSync)
+
+        let tick = Task { [plan = try checkLemons(in: baseline, id: "cm_tick")] in try await coordinator.submit(plan) }
+        await request.waitUntilEntered(count: 2)
+        let handOver = Task { await coordinator.saveChangesUnderWay() }
+        await save.waitUntilEntered(count: 1)
+        coordinator.resetScope()
+        await handOver.value
+        await #expect(throws: CancellationError.self) { try await tick.value }
+        await save.resumeNext()
+        await request.resumeNext()
+        await request.resumeNext()
+    }
+
     /// A change the server never got, and the one made after it that sending it late would undo.
     enum LostChange: CaseIterable, Sendable {
         case clearAll, clearCompleted, tick, recipe
