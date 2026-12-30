@@ -514,6 +514,7 @@ struct NativeLiveStoreTests {
             let recipe = Self.sampleRecipe(id: "recipe_notes", title: "Noted Pasta")
             let syncData = try Self.sampleSyncData(
                 recipe: recipe,
+                otherRecipes: [Self.sampleRecipe(id: "recipe_other", title: "Other Pasta")],
                 shoppingItem: Self.sampleShoppingItem(id: "item_notes_salt", name: "salt"),
                 accountID: "chef_ari"
             )
@@ -542,6 +543,7 @@ struct NativeLiveStoreTests {
             #expect(shown() == [])
             try await liveStore.keepOwnCooks([mine, theirs], recipeID: recipe.id)
             #expect(shown() == [mine])
+            #expect(liveStore.bootstrapState.contentState.recipe(id: "recipe_other")?.recentSpoons == [])
 
             // The next sync sends the recipe again, without its cooks.
             await liveStore.bootstrap()
@@ -8596,12 +8598,13 @@ private extension NativeLiveStoreTests {
 
     static func sampleSyncData(
         recipe: Recipe,
+        otherRecipes: [Recipe] = [],
         cookbook: Cookbook? = nil,
         shoppingItem: ShoppingListItem?,
         accountID: String = "client_live",
         environment: NativeCacheEnvironment = .production
     ) throws -> NativeSyncData {
-        var entries = [
+        var entries = try ([recipe] + otherRecipes).map { recipe in
             NativeSyncEntry(
                 action: .upsert,
                 kind: .recipe,
@@ -8610,7 +8613,7 @@ private extension NativeLiveStoreTests {
                 payload: try jsonValue(recipe),
                 tombstone: nil
             )
-        ]
+        }
         if let cookbook {
             entries.append(NativeSyncEntry(
                 action: .upsert,
