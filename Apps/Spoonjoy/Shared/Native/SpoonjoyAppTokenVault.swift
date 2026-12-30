@@ -106,6 +106,12 @@ private actor SpoonjoyScreenshotValidationTokenVault: TokenVault {
     func clearSession() async throws {
         session = nil
     }
+
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+        guard session?.refreshToken == refreshToken else { return false }
+        session = nil
+        return true
+    }
 }
 #endif
 

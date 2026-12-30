@@ -2269,19 +2269,47 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// The server said the chef revoked this session on purpose ("sign out everywhere", a password change,
     /// account deletion). Unlike an expiry, the device forgets the account: search indexes, the cached kitchen
-    /// and its drafts, and the Keychain session.
+    /// and its drafts, and the Keychain session. Someone who signs in meanwhile stays signed in, and a sync runs for them.
     private func applySessionRevoked(restoredAuthState: NativeAuthSessionState) async {
+        // What waited for the launch restore was the last person's, so it goes with the rest, whoever is signed in by the end.
+        // Last, because the screen is still theirs until then. A guest's cooks and pages are kept in `GuestRecipeStore`.
+        defer { forgetPendingLaunchRecords() }
+        let revokedRefreshToken = await dependencies.authSessionRepository.revokedRefreshToken()
         sessionExpired = false
         let scope = restoredAuthState.keepingStoredScope
         if let cached = try? await restoreFromCache(authSessionState: scope) {
             currentContentState = cached
         }
+        let contentLeaving = currentContentState
         await wipeLocalAccountStores()
-        try? await dependencies.authSessionRepository.clearLocalSession()
-        // After the session is gone, when nothing can index this account again.
+        try? await dependencies.authSessionRepository.clearLocalSession(withRefreshToken: revokedRefreshToken)
+        // After the session is gone, when nothing can index this account again. A new sign-in can be on screen by now,
+        // and only the account that left is purged.
+        currentContentState = contentLeaving
         await purgeLocalAccountData()
         configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
-        apply(.signedOut(await signedOutContent()))
+        // Asked before the signed-out restore, which purges whoever the cache is saved for, and again after it.
+        guard await !startedNextSignIn(after: revokedRefreshToken) else {
+            return
+        }
+        let content = await signedOutContent()
+        if await !startedNextSignIn(after: revokedRefreshToken) {
+            apply(.signedOut(content))
+        }
+    }
+
+    /// Starts a sync for whoever signed in while the revoked session was being cleared. False when nobody did.
+    private func startedNextSignIn(after revokedRefreshToken: String?) async -> Bool {
+        guard let next = try? await dependencies.authSessionRepository.storedSession(), next.refreshToken != revokedRefreshToken else {
+            return false
+        }
+        // The wipe forgot the saved notifications setting. When the same person signs back in, the device looks set up already.
+        dependencies.deviceNotifications?.needsSettingUp()
+        apply(.restoringCache(emptyContent(authSessionState: .authenticated(next), display: .synced)))
+        // Their sign-in joined the sync that is ending here, so that sync goes once more, or a new one starts.
+        queueVersion += 1
+        requestSync()
+        return true
     }
 
     /// The sign-in screen needs nothing saved, so data that can't be read must not keep anyone from it. Changes an
@@ -3691,14 +3719,18 @@ public final class NativeLiveAppStore: ObservableObject {
         )
         let progress = pending.progressToReplay(over: currentContentState.cookProgressByRecipeID, at: dependencies.now())
         let route = routeAwaitingLaunchRestore ?? persisted.routeStateIdentifier.flatMap(AppRoute.init(stateIdentifier:))
-        cookProgressAwaitingLaunchRestore = []
-        routeAwaitingLaunchRestore = nil
         // If this clear fails, the next launch's replay skips what this one stores (or what has gone stale).
-        try? appStateStore?.clearPendingLaunchRecords()
+        forgetPendingLaunchRecords()
         progress.forEach(recordCookProgress)
         if let route {
             recordingOpenedRoute(route)
         }
+    }
+
+    private func forgetPendingLaunchRecords() {
+        cookProgressAwaitingLaunchRestore = []
+        routeAwaitingLaunchRestore = nil
+        try? dependencies.appStateStoreProvider()?.clearPendingLaunchRecords()
     }
 
     private func persistPendingLaunchRecords(_ appStateStore: NativeAppStateStore, update: (inout NativeLaunchPendingRecords) -> Void) {

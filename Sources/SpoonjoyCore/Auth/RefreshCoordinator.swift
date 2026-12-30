@@ -185,6 +185,23 @@ public actor RefreshCoordinator {
         try await vault.clearClientID()
     }
 
+    /// The refresh token the server said was revoked, until the session is cleared or another token is refused.
+    var revokedRefreshToken: String? {
+        rejectionWasRevocation ? rejectedRefreshToken : nil
+    }
+
+    /// Forgets the session only while the stored one still has `refreshToken`, and says whether it did. A refresh in
+    /// flight is left running, because it may be for a sign-in that came after.
+    func disconnect(refreshToken: String) async throws -> Bool {
+        rejectedRefreshToken = nil
+        rejectionWasRevocation = false
+        guard try await vault.clearSession(withRefreshToken: refreshToken) else {
+            return false
+        }
+        try await vault.clearClientID()
+        return true
+    }
+
     private func refreshedSession(from session: AuthSession, at date: Date) async throws -> AuthSession {
         let generation = refreshGeneration
         let refreshed = try await Self.value(of: inFlightRefresh ?? startRefresh(from: session, at: date))
