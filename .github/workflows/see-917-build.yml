@@ -1,0 +1,64 @@
+name: Build two releases to try (throwaway probe)
+# Builds the exact commits of two TestFlight releases once each, so see-917.yml can try them on ordinary Macs.
+on:
+  push:
+    branches: ['probe/see-917']
+    paths: ['.github/workflows/see-917-build.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.release }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: before, commit: 88291e6a508d9c548ff8e66debf4377da437b92f, ios: '285', mac: '199' }
+          - { release: after, commit: 04e60f5e5790b5de72c6677b990bc52b1a885bae, ios: '286', mac: '200' }
+    runs-on: xcode-27
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-xcode
+      - name: Build for the iPhone simulator
+        run: |
+          set -o pipefail
+          xcodebuild build -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/ios" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ matrix.ios }} > "$RUNNER_TEMP/ios.log" 2>&1 \
+            || { grep -E 'error:' "$RUNNER_TEMP/ios.log" | head -30; exit 1; }
+      - name: Build for the Mac
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          xcodebuild build -project Spoonjoy.xcodeproj -scheme "Spoonjoy macOS" -configuration BootstrapDebug \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ matrix.mac }} > "$RUNNER_TEMP/mac.log" 2>&1 \
+            || { grep -E 'error:' "$RUNNER_TEMP/mac.log" | head -30; exit 1; }
+      - name: Pack them
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          git rev-parse HEAD > "$RUNNER_TEMP/out/commit.txt"
+          for kind in ios mac; do
+            app="$(find "$RUNNER_TEMP/$kind/Build/Products" -maxdepth 2 -name 'Spoonjoy*.app' | grep -v Runner | head -1)"
+            [ -n "$app" ] || { echo "no $kind app"; continue; }
+            plist="$app/Info.plist"; [ -f "$plist" ] || plist="$app/Contents/Info.plist"
+            echo "$kind: $(basename "$app") $(plutil -extract CFBundleIdentifier raw "$plist") build $(plutil -extract CFBundleVersion raw "$plist") from $(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/out/built.txt"
+            tar -C "$(dirname "$app")" -czf "$RUNNER_TEMP/out/$kind.tgz" "$(basename "$app")"
+          done
+          ls -la "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ !cancelled() }}
+        with:
+          name: app-${{ matrix.release }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
