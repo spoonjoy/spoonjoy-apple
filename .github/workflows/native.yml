@@ -126,6 +126,7 @@ jobs:
         run: |
           ruby scripts/test/app_store_listing_test.rb
           ruby scripts/test/advisory_download_test.rb
+          ruby scripts/test/run_tests_and_sample_a_hang_test.rb
           ruby scripts/test/review_demo_kitchen_test.rb
           ruby scripts/test/testflight_crash_gate_test.rb
           ruby scripts/test/next_app_version_test.rb
@@ -236,7 +237,7 @@ jobs:
           coverage_log="$RUNNER_TEMP/swift-coverage.log"
           # SpoonjoyReinsTests run in the next step, in a process of their own: their network guard is process-wide, so
           # here it would also catch requests from unrelated tests running beside them.
-          swift test --skip-build --enable-code-coverage --disable-xctest --parallel --skip SpoonjoyReinsTests 2>&1 | tee "$coverage_log"
+          ruby scripts/run-tests-and-sample-a-hang.rb "$coverage_log" swift test --skip-build --enable-code-coverage --disable-xctest --parallel --skip SpoonjoyReinsTests
           ruby scripts/fail-on-warning.rb --log "$coverage_log"
           coverage_json="$(swift test --show-codecov-path)"
           ruby scripts/enforce-swift-coverage.rb --coverage-json "$coverage_json" --minimum 100 --include 'Sources/SpoonjoyCore'
@@ -246,7 +247,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           set -euo pipefail
-          swift test --skip-build --disable-xctest --filter SpoonjoyReinsTests 2>&1 | tee "$RUNNER_TEMP/reins.log"
+          ruby scripts/run-tests-and-sample-a-hang.rb "$RUNNER_TEMP/reins.log" swift test --skip-build --disable-xctest --filter SpoonjoyReinsTests
           grep -E '^. Test run with' "$RUNNER_TEMP/reins.log" >> "$GITHUB_STEP_SUMMARY" || true
           # A filter that matches nothing passes with no tests run, so the job counts them: at least one per journey file.
           ran=$(grep -Eo 'Test run with [0-9]+ tests' "$RUNNER_TEMP/reins.log" | grep -Eo '[0-9]+' | tail -1)
