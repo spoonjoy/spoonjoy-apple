@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # Reruns a run somebody started by hand on a branch when all that failed in it is jobs GitHub never gave a Mac. Such a
-# run waits hours for its turn in the by-hand lane (journeys.yml), so on 2026-12-29 three in a row were dropped with
-# nothing tested, and each stood still until somebody noticed. It goes to the back of the lane, up to attempt 10.
+# run waits hours for its turn in a by-hand lane (journeys.yml), so on 2026-12-29 three in a row were dropped with
+# nothing tested, and each stood still until somebody noticed. It goes to the back of its lane, up to attempt 10.
 # A run whose branch has moved on or is gone, that was started again since, or that has any other failure, is left for
 # whoever started it.
 #

@@ -292,7 +292,7 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal 1, called.fetch("jobs").size, "each job more is one more Mac GitHub may never place"
     job = called.fetch("jobs").values.first
     assert_equal "${{ inputs.ref }}", job.fetch("steps").first.fetch("with").fetch("ref"), "it checks out the named commit"
-    assert_match(/\A\$\{\{ inputs\.ref && format\(.* \|\| 'spoonjoy-macos-lane-by-hand' \}\}\z/, job.fetch("concurrency").fetch("group"),
+    assert_match(/\A\$\{\{ inputs\.ref && format\(.* \|\| format\('spoonjoy-macos-lane-by-hand-.* \}\}\z/, job.fetch("concurrency").fetch("group"),
                  "TestFlight names a commit, so its run waits in no lane, even when TestFlight was started by hand")
   end
 

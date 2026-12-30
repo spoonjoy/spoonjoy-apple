@@ -18,7 +18,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 5
     outputs:
@@ -56,7 +56,7 @@ jobs:
     runs-on: xcode-27
     # Lane c: see the note at the top of native.yml.
     concurrency:
-      group: ${{ github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || 'spoonjoy-macos-lane-c3' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
     timeout-minutes: 40
     strategy:
