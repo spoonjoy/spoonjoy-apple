@@ -52,23 +52,6 @@ enum See {
     static func labels(_ journey: JourneyApp, _ id: String) -> [String] {
         journey.app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex.map(\.label)
     }
-
-    // Two phones on one Mac tell each other how far they are with files.
-    static func post(_ name: String, _ text: String = "") {
-        try? Data(text.utf8).write(to: out.appendingPathComponent("said-\(name)"), options: .atomic)
-        note("said \(name)")
-    }
-
-    static func wait(for name: String, seconds: TimeInterval) -> String? {
-        let file = out.appendingPathComponent("said-\(name)")
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
-            if let data = try? Data(contentsOf: file) { return String(decoding: data, as: UTF8.self) }
-            pause(1)
-        }
-        note("never heard \(name) in \(Int(seconds)) s")
-        return nil
-    }
 }
 
 /// The account on QA's server, as another of its devices. A sign-in lasts 15 minutes and a walk lasts longer, so this
@@ -137,7 +120,7 @@ final class SeeFixes: JourneyTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         continueAfterFailure = true
-        executionTimeAllowance = 2400
+        executionTimeAllowance = 5400
     }
 
     private func signedIn(_ account: JourneyAccount) -> JourneyApp {
@@ -223,6 +206,7 @@ final class SeeFixes: JourneyTestCase {
         if close.exists { close.tap() }
         See.open(journey, "kitchen")
         lead(journey, "kitchen-keep-cooking")
+        See.note("walk complete")
     }
 
     private func lead(_ journey: JourneyApp, _ name: String) {
@@ -252,20 +236,20 @@ final class SeeFixes: JourneyTestCase {
 
     // MARK: a finished cook stays in Cooking now elsewhere (#663)
 
-    private struct Recipes: Codable {
+    private struct Recipes {
         /// Finished after a check and a turned page.
         var finished = ""
         /// Only closed: it has to stay.
         var closed = ""
         /// Finished after turning pages and checking nothing.
         var turnedOnly = ""
-        /// Finished while the other phone has it open.
-        var openElsewhere = ""
+        /// Finished after two others in the same sitting.
+        var thirdCook = ""
         /// Finished, and the app killed straight away.
         var killed = ""
 
         var all: [(String, String)] {
-            [("finished", finished), ("closed", closed), ("turnedOnly", turnedOnly), ("openElsewhere", openElsewhere), ("killed", killed)]
+            [("finished", finished), ("closed", closed), ("turnedOnly", turnedOnly), ("thirdCook", thirdCook), ("killed", killed)]
         }
     }
 
@@ -370,29 +354,27 @@ final class SeeFixes: JourneyTestCase {
         See.shot("\(name)-lower")
     }
 
-    /// The phone the cook finishes on.
-    func testCookPhoneA() async throws {
-        let account = try JourneyAccounts.account(4)
+    /// Every way of finishing on the phone itself. A cook finished elsewhere is OnePhone's walk.
+    func testCook() async throws {
+        let account = try JourneyAccounts.account(Int(See.env("SEE_ACCOUNT")) ?? 1)
         let client = try await SeeServer(account)
         var recipes = Recipes()
         recipes.finished = try await client.createRecipe(title: "Finished Fennel", steps: steps("fennel"))
         recipes.closed = try await client.createRecipe(title: "Closed Carrots", steps: steps("carrots"))
         recipes.turnedOnly = try await client.createRecipe(title: "Turned Turnips", steps: steps("turnips"))
-        recipes.openElsewhere = try await client.createRecipe(title: "Elsewhere Eggs", steps: steps("eggs"))
+        recipes.thirdCook = try await client.createRecipe(title: "Third Eggs", steps: steps("eggs"))
         recipes.killed = try await client.createRecipe(title: "Killed Kale", steps: steps("kale"))
         let journey = signedIn(account)
 
         cook(journey, recipes.finished); check(journey); turn(journey); close(journey)
         cook(journey, recipes.closed); check(journey); close(journey)
         cook(journey, recipes.turnedOnly); turn(journey); close(journey)
-        cook(journey, recipes.openElsewhere); check(journey); turn(journey); close(journey)
+        cook(journey, recipes.thirdCook); check(journey); turn(journey); close(journey)
         cook(journey, recipes.killed); check(journey); close(journey)
-        for name in ["finished", "closed", "turnedOnly", "openElsewhere", "killed"] {
+        for name in ["finished", "closed", "turnedOnly", "thirdCook", "killed"] {
             await server(client, recipes, waitsFor: name, listed: true, seconds: 30)
         }
         kitchen(journey, "a-before-finishing")
-        See.post("started", String(decoding: try JSONEncoder().encode(recipes), as: UTF8.self))
-        _ = See.wait(for: "b-open", seconds: 700)
 
         cook(journey, recipes.finished)
         page(journey, "a-finished-reopened")
@@ -410,10 +392,10 @@ final class SeeFixes: JourneyTestCase {
         if finish(journey, "a-turned-only") { See.pause(2); done(journey) }
         await server(client, recipes, waitsFor: "turnedOnly", listed: false)
 
-        cook(journey, recipes.openElsewhere)
+        cook(journey, recipes.thirdCook)
         turn(journey)
-        if finish(journey, "a-open-elsewhere") { See.pause(2); done(journey) }
-        await server(client, recipes, waitsFor: "openElsewhere", listed: false)
+        if finish(journey, "a-third-cook") { See.pause(2); done(journey) }
+        await server(client, recipes, waitsFor: "thirdCook", listed: false)
 
         cook(journey, recipes.killed)
         turn(journey, times: 2)
@@ -425,10 +407,6 @@ final class SeeFixes: JourneyTestCase {
         await server(client, recipes, waitsFor: "killed", listed: false)
         await server(client, recipes, "after every finish")
         kitchen(journey, "a-after-every-finish")
-        See.post("finished")
-        _ = See.wait(for: "b-done", seconds: 700)
-
-        await server(client, recipes, "after the other phone looked")
         journey.relaunch()
         kitchen(journey, "a-relaunched")
         cook(journey, recipes.finished)
@@ -449,40 +427,7 @@ final class SeeFixes: JourneyTestCase {
         }
         journey.relaunch()
         kitchen(journey, "a-last")
-    }
-
-    /// The cook's other phone, on the same account.
-    func testCookPhoneB() async throws {
-        let account = try JourneyAccounts.account(4)
-        let journey = signedIn(account)
-        guard let text = See.wait(for: "started", seconds: 1200),
-              let recipes = try? JSONDecoder().decode(Recipes.self, from: Data(text.utf8)) else {
-            return XCTFail("The other phone never started.")
-        }
-        let client = try await SeeServer(account)
-        journey.relaunch()
-        kitchen(journey, "b-before-finishing")
-        cook(journey, recipes.finished)
-        page(journey, "b-finished-before")
-        close(journey)
-        cook(journey, recipes.openElsewhere)
-        page(journey, "b-open-elsewhere-before")
-        See.post("b-open")
-
-        _ = See.wait(for: "finished", seconds: 1200)
-        See.pause(10)
-        page(journey, "b-open-elsewhere-still-open")
-        await server(client, recipes, "with the finished cook still open on the other phone")
-        close(journey)
-        kitchen(journey, "b-after-finishing")
-        await server(client, recipes, "after the other phone closed it")
-        journey.relaunch()
-        kitchen(journey, "b-relaunched")
-        cook(journey, recipes.finished)
-        page(journey, "b-finished-cooked-again")
-        close(journey)
-        await server(client, recipes, "after the other phone opened the finished recipe")
-        See.post("b-done")
+        See.note("walk complete")
     }
 
     // MARK: no recipes from a server of your own (#536)
@@ -491,9 +436,10 @@ final class SeeFixes: JourneyTestCase {
         let account = try JourneyAccounts.account(1)
         let address = try JourneySelfHostedServer.address()
         let server = try SpoonjoyServerAddress.parse(address)
-        let kitchen = try await JourneyQAClient.signIn(account, on: server.baseURL)
-        _ = try await kitchen.createRecipe(title: "Homegrown Lentil Soup", steps: steps("lentils"))
-        _ = try await kitchen.createCookbook(title: "Homegrown Suppers")
+        let first = try await JourneyQAClient.signIn(account, on: server.baseURL)
+        // A second try finds these already made.
+        _ = try? await first.createRecipe(title: "Homegrown Lentil Soup", steps: steps("lentils"))
+        _ = try? await first.createCookbook(title: "Homegrown Suppers")
         let journey = JourneyApp.launchFresh()
         journey.tap(JourneyID.signInServer)
         journey.tap(JourneyID.serverOwn)
@@ -506,13 +452,18 @@ final class SeeFixes: JourneyTestCase {
         mine(journey, "server-signed-in")
         journey.relaunch()
         mine(journey, "server-relaunched")
-        _ = try await kitchen.createRecipe(title: "Second Helping Stew", steps: steps("beans"))
+        // Signed in afresh: the first sign-in may have run out by now.
+        let later = try await JourneyQAClient.signIn(account, on: server.baseURL)
+        let stew = "\(See.walk.hasSuffix("2") ? "Third" : "Second") Helping Stew"
+        let made = try? await later.createRecipe(title: stew, steps: steps("beans"))
+        See.note("made \(stew) on the server: \(made != nil)")
         journey.relaunch()
         mine(journey, "server-new-recipe")
         journey.openTab(JourneyCopy.cookbooksTab)
         See.pause(4)
         See.note("cookbook shown: \(journey.app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Homegrown Suppers'")).firstMatch.exists)")
         See.shot("server-cookbooks")
+        See.note("walk complete")
     }
 
     private func mine(_ journey: JourneyApp, _ name: String) {

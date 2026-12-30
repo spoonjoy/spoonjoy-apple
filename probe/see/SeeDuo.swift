@@ -8,12 +8,12 @@ final class SeeDuo: JourneyTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         continueAfterFailure = true
-        executionTimeAllowance = 2400
+        executionTimeAllowance = 4200
     }
 
     private func note(_ text: String) {
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SEE_OUT"] ?? "", isDirectory: true)
-        let file = folder.appendingPathComponent("notes-duo.txt")
+        let file = folder.appendingPathComponent("notes-\(ProcessInfo.processInfo.environment["SEE_WALK"] ?? "duo").txt")
         let old = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
         print("SEE \(text)")
         try? (old + text + "\n").write(to: file, atomically: true, encoding: .utf8)
@@ -42,7 +42,7 @@ final class SeeDuo: JourneyTestCase {
     }
 
     func testSignInAndSearchOnTheDuo() async throws {
-        let account = try JourneyAccounts.account(5)
+        let account = try JourneyAccounts.account(Int(ProcessInfo.processInfo.environment["SEE_ACCOUNT"] ?? "") ?? 1)
         try DuoHinge.set(.closed)
         XCUIDevice.shared.orientation = .portrait
         let journey = JourneyApp.launchFresh()
@@ -84,6 +84,7 @@ final class SeeDuo: JourneyTestCase {
         try search(journey, "search-open-turned")
         try DuoHinge.set(.closed)
         try search(journey, "search-shut")
+        note("walk complete")
     }
 
     private func app(_ journey: JourneyApp, tapOrReturn id: String) {
