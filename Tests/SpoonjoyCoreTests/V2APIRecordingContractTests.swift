@@ -103,15 +103,6 @@ struct V2APIRecordingContractTests {
         }
     }
 
-    /// The answer that tells the app an address is a Spoonjoy server.
-    static func health(_ data: Data, status: Int) throws {
-        let url = URL(string: "https://spoonjoy.app/api/v1/health")!
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
-        guard SpoonjoyServerCheck.isSpoonjoyHealth(data, response: response) else {
-            throw RecordingError(description: "The app doesn't take this health answer for a Spoonjoy server's")
-        }
-    }
-
     /// The meal in the answer to adding or moving one. The app takes only its id from there; the rest comes by sync.
     struct PlanEntryAnswer: Decodable, Equatable {
         let entry: MealPlanEntry
@@ -123,10 +114,8 @@ struct V2APIRecordingContractTests {
 
     /// The recordings `decode(_:_:)` knows, one per endpoint response the app reads.
     static let decodedNames: Set<String> = [
-        "health",
         "native-app-challenge",
         "native-app-key",
-        "native-diagnostics",
         "recipe-layout-read",
         "recipe-layout-change",
         "auth-password-native",
@@ -149,8 +138,6 @@ struct V2APIRecordingContractTests {
         "recipe-covers-list",
         "recipe-cover-activate",
         "recipe-cover-from-spoon",
-        "recipe-cover-generate",
-        "recipe-cover-regenerate",
         "recipe-cover-set-no-cover",
         "recipe-cover-archive",
         "recipe-cover-generate",
@@ -300,10 +287,8 @@ struct V2APIRecordingContractTests {
             return true
         }
         switch name {
-        case "health": try health(data, status: status)
         case "native-app-challenge": try envelope(AppProof.Challenge.self, data)
         case "native-app-key": try envelope(AppProof.Kept.self, data)
-        case "native-diagnostics": try envelope(NativeDiagnosticsResponse.self, data)
         case "recipe-layout-read", "recipe-layout-change": try envelope(RecipeLayoutData.self, data)
         case "auth-password-native": try envelopeOrBare(OAuthTokenResponse.self, data)
         case "auth-apple-native": try envelopeOrBare(OAuthTokenResponse.self, data)
@@ -325,8 +310,6 @@ struct V2APIRecordingContractTests {
         case "recipe-covers-list": try envelope(RecipeCoverListData.self, data)
         case "recipe-cover-activate": try envelope(JSONValue.self, data)
         case "recipe-cover-from-spoon": try envelope(JSONValue.self, data)
-        case "recipe-cover-generate": try envelope(JSONValue.self, data)
-        case "recipe-cover-regenerate": try envelope(JSONValue.self, data)
         case "recipe-cover-set-no-cover": try envelope(JSONValue.self, data)
         case "recipe-cover-archive": try envelope(JSONValue.self, data)
         case "recipe-cover-generate": try envelope(JSONValue.self, data)
