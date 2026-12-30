@@ -1259,11 +1259,11 @@ struct NativeScenarioTests {
 
         try withTemporaryDirectory { directory in
             let outputURL = directory.appendingPathComponent("native-metadata.json")
-            let scratchURL = directory.appendingPathComponent("swiftpm-scratch")
+            let verifier = ["SPOONJOY_SCENARIO_VERIFIER": builtProduct("SpoonjoyScenarioVerifier").path]
             let success = try runProcess(
                 scriptURL.path,
                 arguments: ["--stage", "native-metadata", "--output", outputURL.path],
-                environment: ["SPOONJOY_SCENARIO_SCRATCH_PATH": scratchURL.path],
+                environment: verifier,
                 currentDirectoryURL: repoURL
             )
 
@@ -1282,10 +1282,7 @@ struct NativeScenarioTests {
             let failure = try runProcess(
                 scriptURL.path,
                 arguments: ["--stage", "native-metadata", "--output", missingOutputURL.path],
-                environment: [
-                    "SPOONJOY_SCENARIO_ROOT": missingSourceRoot.path,
-                    "SPOONJOY_SCENARIO_SCRATCH_PATH": scratchURL.path
-                ],
+                environment: verifier.merging(["SPOONJOY_SCENARIO_ROOT": missingSourceRoot.path]) { _, new in new },
                 currentDirectoryURL: repoURL
             )
 
@@ -1297,7 +1294,7 @@ struct NativeScenarioTests {
             let surfaces = try runProcess(
                 scriptURL.path,
                 arguments: ["--stage", "surfaces", "--output", surfacesOutputURL.path],
-                environment: ["SPOONJOY_SCENARIO_SCRATCH_PATH": scratchURL.path],
+                environment: verifier,
                 currentDirectoryURL: repoURL
             )
             let surfacesData = try Data(contentsOf: surfacesOutputURL)
@@ -1313,19 +1310,13 @@ struct NativeScenarioTests {
             let firstDefaultOutput = try runProcess(
                 scriptURL.path,
                 arguments: ["--stage", "native-metadata"],
-                environment: [
-                    "SPOONJOY_SCENARIO_SCRATCH_PATH": scratchURL.path,
-                    "TMPDIR": defaultOutputDirectory.path + "/"
-                ],
+                environment: verifier.merging(["TMPDIR": defaultOutputDirectory.path + "/"]) { _, new in new },
                 currentDirectoryURL: repoURL
             )
             let secondDefaultOutput = try runProcess(
                 scriptURL.path,
                 arguments: ["--stage", "native-metadata"],
-                environment: [
-                    "SPOONJOY_SCENARIO_SCRATCH_PATH": scratchURL.path,
-                    "TMPDIR": defaultOutputDirectory.path + "/"
-                ],
+                environment: verifier.merging(["TMPDIR": defaultOutputDirectory.path + "/"]) { _, new in new },
                 currentDirectoryURL: repoURL
             )
             let defaultArtifacts = try FileManager.default.contentsOfDirectory(
@@ -1338,6 +1329,11 @@ struct NativeScenarioTests {
             #expect(secondDefaultOutput.exitCode == 0, Comment(rawValue: secondDefaultOutput.combinedOutput))
             #expect(defaultArtifacts.count == 2)
         }
+    }
+
+    /// An executable of this package, built beside the tests, so a test that runs one doesn't compile it again.
+    private func builtProduct(_ name: String) -> URL {
+        Bundle(for: BesideTheTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent(name)
     }
 
     private var repoURL: URL {
@@ -1424,3 +1420,5 @@ private struct ProcessResult {
         output + error
     }
 }
+
+private final class BesideTheTests {}

@@ -67,6 +67,9 @@ let package = Package(
         // scripts/open-mac-app.sh compiles the same file.
         .target(name: "SpoonjoyMacOpenCheck", path: "scripts/open-mac-app", exclude: ["main.swift"]),
         .testTarget(name: "SpoonjoyMacOpenCheckTests", dependencies: ["SpoonjoyMacOpenCheck"]),
+        // The browser sign-in sheet the apps compile. A target here so its tests drive it with a pretend sheet.
+        .target(name: "SpoonjoyAppAuth", dependencies: ["SpoonjoyCore"], path: "Apps/Spoonjoy/Shared/Auth"),
+        .testTarget(name: "SpoonjoyAppAuthTests", dependencies: ["SpoonjoyAppAuth", "SpoonjoyCore"]),
         .testTarget(
             name: "SpoonjoyCoreTests",
             dependencies: [
@@ -80,7 +83,7 @@ let package = Package(
 
 // The iOS simulator job (browser-sign-in-simulator.yml) builds the package's tests for iOS, where
 // only SpoonjoyBrowserSignInTests compiles (the other test targets use AppKit and Process), so it sets
-// SPOONJOY_IOS_SIMULATOR_TESTS=1 to leave them out, and the Mac check, whose folder that job doesn't copy.
+// SPOONJOY_IOS_SIMULATOR_TESTS=1 to leave them out, and the two targets whose folders that job doesn't copy.
 if Context.environment["SPOONJOY_IOS_SIMULATOR_TESTS"] == "1" {
-    package.targets.removeAll { ($0.type == .test && $0.name != "SpoonjoyBrowserSignInTests") || $0.name == "SpoonjoyMacOpenCheck" }
+    package.targets.removeAll { ($0.type == .test && $0.name != "SpoonjoyBrowserSignInTests") || ["SpoonjoyMacOpenCheck", "SpoonjoyAppAuth"].contains($0.name) }
 }

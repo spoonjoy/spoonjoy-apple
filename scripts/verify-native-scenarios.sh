@@ -34,18 +34,10 @@ if [[ -z "$output" ]]; then
 fi
 
 # SPOONJOY_SCENARIO_VERIFIER names a verifier that is already built, so CI doesn't compile it again.
-swift_args=(run)
-if [[ -n "${SPOONJOY_SCENARIO_SCRATCH_PATH:-}" ]]; then
-  # A test asks for its own build, beside three others that each compile SpoonjoyCore too. With no limit they start
-  # one compiler for each processor each: 32 at once held 11.6 GB, on a Mac with 16 (2026-12-31).
-  swift_args+=(--scratch-path "$SPOONJOY_SCENARIO_SCRATCH_PATH" --jobs 3)
-fi
-swift_args+=(-Xswiftc -warnings-as-errors SpoonjoyScenarioVerifier --stage "$stage" --output "$output")
-
 if [[ -n "${SPOONJOY_SCENARIO_VERIFIER:-}" ]]; then
   "$SPOONJOY_SCENARIO_VERIFIER" --stage "$stage" --output "$output"
 else
-  swift "${swift_args[@]}"
+  swift run -Xswiftc -warnings-as-errors SpoonjoyScenarioVerifier --stage "$stage" --output "$output"
 fi
 
 ruby -rjson - "$output" "$stage" <<'RUBY'
