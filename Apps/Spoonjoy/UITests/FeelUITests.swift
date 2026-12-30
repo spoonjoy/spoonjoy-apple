@@ -223,8 +223,9 @@ final class FeelUITests: XCTestCase {
         openApp()
         save { $0.savePage("Kitchen") }
         // Tabs too: savePages() waits for a tab it tapped to be selected, and Search turns into its field instead.
-        for name in ["Recipes tab", "Cookbooks tab", "Shopping List tab", "Search tab", "Recipe", "Cookbook", "Chefs", "Account and settings", "Add a recipe"] {
-            let screen = try XCTUnwrap(Self.everyLanding.first { $0.name == name })
+        for name in ["Recipes tab", "Cookbooks", "Plan tab", "Shopping List tab", "Search tab", "Recipe", "Cookbook", "Chefs", "Account and settings", "Add a recipe"] {
+            // Not XCTUnwrap, which would stop here and lose every page after this one.
+            guard let screen = Self.everyLanding.first(where: { $0.name == name }) else { XCTFail("no screen is called \(name)"); continue }
             app.terminate()
             openApp()
             screen.parent(app)
