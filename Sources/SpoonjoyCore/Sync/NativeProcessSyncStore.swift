@@ -11,6 +11,9 @@ public enum NativeProcessSyncStore {
     public static let syncStoreFileName = "native-sync-store.json"
     public static let stagedMediaDirectoryName = "native-staged-media"
 
+    /// Who this device was told to forget, for every window of the app: they all save to the shared store.
+    public static let forgottenPeople = NativeForgottenPeople()
+
     private static let stores = Mutex<[String: FileBackedNativeSyncStore]>([:])
 
     /// The shared store for `appDirectory`, opened on first use. If the file cannot be opened, returns a store that
