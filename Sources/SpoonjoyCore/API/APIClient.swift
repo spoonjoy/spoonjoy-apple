@@ -21,9 +21,7 @@ public struct APIClientConfiguration: Equatable, Sendable {
 
     /// The same requests, belonging to `accountID`.
     func belonging(to accountID: String?) -> APIClientConfiguration {
-        APIClientConfiguration(baseURL: baseURL, bearerToken: bearerToken, cook: SignedInCook(
-            accountID: accountID, signInID: cook.signInID, unnamedWorkOwner: cook.unnamedWorkOwner
-        ))
+        APIClientConfiguration(baseURL: baseURL, bearerToken: bearerToken, cook: SignedInCook(accountID: accountID, signInID: cook.signInID, savedWorkID: cook.savedWorkID))
     }
 
     /// The configuration to send a refused request again with, from the session stored now. Another cook may have signed
