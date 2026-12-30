@@ -2750,7 +2750,26 @@ public final class NativeLiveAppStore: ObservableObject {
 
     public func performShoppingMutation(_ plan: ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome {
         _ = try await loadedCook()
+        Self.shoppingStores.removeAll { $0.store == nil || $0.store === self }
+        Self.shoppingStores.append(ShoppingStore(store: self))
         return try await shoppingMutationCoordinator.submit(plan)
+    }
+
+    private struct ShoppingStore {
+        weak var store: NativeLiveAppStore?
+    }
+
+    /// Every store a shopping change was made in. Each window on a Mac has its own.
+    private static var shoppingStores: [ShoppingStore] = []
+
+    /// Saves the shopping changes the app still has under way in `syncStore`'s queue, for `mutation`, which was made after
+    /// them and is about to enter that queue without the app, as Siri's changes do. A clear that entered behind an add
+    /// would remove it.
+    public static func saveShoppingChangesUnderWay(before mutation: NativeQueuedMutation, in syncStore: any NativeSyncStore) async {
+        guard mutation.mutatesShoppingCache else { return }
+        for store in shoppingStores.compactMap(\.store) where store.dependencies.syncStore === syncStore {
+            await store.shoppingMutationCoordinator.saveChangesUnderWay()
+        }
     }
 
     public func retryShoppingMutationRecovery() async throws -> ShoppingSurfaceMutationOutcome {
