@@ -108,7 +108,8 @@ final class See928: XCTestCase {
                 self.app.terminate()
                 try await self.launch()
                 try await self.settle()
-                return "\(said) | renewals held \(hits) | minutes left before \(before["minutesLeft"] ?? "?"), after \(after["minutesLeft"] ?? "?") | reopened: signed in=\(self.find("kitchen.root").exists || !self.find("native password sign-in").exists) | \(try await self.whereIs(name))"
+                try await self.open("spoonjoy://shopping-list"); try await self.wait(3)
+                return "\(said) | renewals held \(hits) | minutes left before \(before["minutesLeft"] ?? "?"), after \(after["minutesLeft"] ?? "?") | reopened: signed in=\(!self.find("native password sign-in").exists) | \(try await self.whereIs(name))"
             }
         }
     }
@@ -253,7 +254,9 @@ final class See928: XCTestCase {
             self.app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", title, title)).allElementsBoundByIndex.prefix(6)
                 .map { "\($0.identifier)[\($0.label)]" }.joined(separator: " ")
         }
-        return "Cooking now shown=\(find("kitchen.cookingNow").exists) | roast: \(here("Probe Roast")) | salad: \(here("Probe Salad"))"
+        let counter = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'On the counter' OR value BEGINSWITH[c] 'On the counter'")).firstMatch.exists
+        let cook = find("kitchen.recipe.cook")
+        return "main card=\(find("kitchen.recipe").exists ? find("kitchen.recipe").label : "none"), on the counter=\(counter), its button=\(cook.exists ? cook.label : "none") | Cooking now shown=\(find("kitchen.cookingNow").exists) | roast: \(here("Probe Roast")) | salad: \(here("Probe Salad"))"
     }
 
     private func launch(reset: Bool = false) async throws {

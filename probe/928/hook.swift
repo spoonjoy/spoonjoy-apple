@@ -25,7 +25,7 @@ enum See928Hook {
         }
         AddShoppingListItemAction.dialog = { input, result in
             let words = try await dialog(input, result)
-            log("SAYS \(input.name) | \(String(describing: words).replacingOccurrences(of: "\n", with: " ").prefix(600))")
+            log("SAYS \(input.name) | \(said(words))")
             return words
         }
         Task { @MainActor in
@@ -39,6 +39,12 @@ enum See928Hook {
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
+    }
+
+    private static func said(_ words: Any) -> String {
+        let all = String(describing: words).replacingOccurrences(of: "\n", with: " ")
+        guard let from = all.range(of: "key: \""), let to = all.range(of: "\"", range: from.upperBound..<all.endIndex) else { return String(all.prefix(600)) }
+        return String(all[from.upperBound..<to.lowerBound])
     }
 
     private static func log(_ text: String) {
