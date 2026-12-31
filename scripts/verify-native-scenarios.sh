@@ -37,7 +37,7 @@ fi
 swift_args=(run)
 if [[ -n "${SPOONJOY_SCENARIO_SCRATCH_PATH:-}" ]]; then
   # A test asks for its own build, beside three others that each compile SpoonjoyCore too. With no limit they start
-  # one compiler for each processor each: 38 at once, 6 GB, on a Mac with 16 (2026-12-31).
+  # one compiler for each processor each: 32 at once held 11.6 GB, on a Mac with 16 (2026-12-31).
   swift_args+=(--scratch-path "$SPOONJOY_SCENARIO_SCRATCH_PATH" --jobs 3)
 fi
 swift_args+=(-Xswiftc -warnings-as-errors SpoonjoyScenarioVerifier --stage "$stage" --output "$output")
