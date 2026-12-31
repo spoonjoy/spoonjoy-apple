@@ -367,6 +367,19 @@ struct SavedRecipesTests {
         #expect(try Self.after([Self.add("tart")], counts: [1], recipes: kitchen, saved: saved).cookbooks == ["winter 2 tart"], "Saved knows the tart was taken out since the recipe was synced")
     }
 
+    @Test("deleting a recipe lowers the count of the cookbooks Saved says it is in, whatever cookbooks it names")
+    func deletedWhereSavedSays() throws {
+        let delete = NativeQueuedMutation.recipeDelete(recipeID: "tart", clientMutationID: "delete", createdAt: Self.at)
+        let kitchen = [try Self.recipe("tart", in: "winter"), try Self.recipe("stew", in: "winter")]
+        #expect(try Self.after([delete], counts: [2, 1], recipes: kitchen).cookbooks == ["winter 1 ", "party 1 "])
+
+        let takenOut = try Self.saved([("tart", true, []), ("stew", false, ["winter"])])
+        #expect(try Self.after([delete], counts: [1, 0], recipes: kitchen, saved: takenOut).cookbooks == ["winter 1 ", "party 0 "])
+        let moved = try Self.saved([("tart", false, ["party"]), ("stew", false, ["winter"])])
+        #expect(try Self.after([delete], counts: [1, 2], recipes: kitchen, saved: moved).cookbooks == ["winter 1 ", "party 1 "])
+        #expect(try Self.after([Self.add("tart"), delete, delete], counts: [1, 0], recipes: kitchen, saved: takenOut).cookbooks == ["winter 1 ", "party 0 "])
+    }
+
     @Test("another cook's recipe counts in the cookbook it is added to, once, and taking it out takes only it back")
     func anotherCooksRecipe() throws {
         let empty = [0]
