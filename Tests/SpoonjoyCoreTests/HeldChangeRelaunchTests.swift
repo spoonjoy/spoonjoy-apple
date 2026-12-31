@@ -81,6 +81,28 @@ struct HeldChangeRelaunchTests {
         #expect(try await phone.saved().map(\.recipeEdit) == [Self.clash.resolved(keeping: choice)])
     }
 
+    @Test("an edit put on top of a newer version says why the server turned that down")
+    func turnedDownTheSecondTime() async throws {
+        let phone = try HeldChangePhone([Self.changes[0]])
+        defer { phone.erase() }
+        let rebased = NativeRecipeEdit(changes: [NativeRecipeFieldChange(field: .title, value: "Better soup", base: NativeRecipeFieldBase("Soup"))], expectedUpdatedAt: "2026-12-26T01:00:00.000Z")
+        let store = try await phone.launch(HeldChangeTransport(Self.recipe) { change in
+            change.recipeEdit == rebased ? Self.refusal : .retry(afterSeconds: 5, message: NativeRecipeEditConflict.message, rebased: rebased)
+        })
+        #expect(Self.held(in: store) == [Self.turnedDown])
+        #expect(try await phone.saved().map(\.recipeEdit) == [rebased])
+    }
+
+    @Test("a saved recipe the phone can't read doesn't stop the changes behind an edit the server already saved")
+    func unreadableRecipe() async throws {
+        let phone = try HeldChangePhone([Self.changes[0], Self.organize("cm_later")])
+        defer { phone.erase() }
+        var transport = HeldChangeTransport(Self.recipe, result: .success(serverRevision: nil, savedAt: "2026-12-26T01:00:00.000Z"))
+        transport.payload = .object(["title": .string("Soup")])
+        _ = try await phone.launch(transport)
+        #expect(try await phone.saved().isEmpty)
+    }
+
     @Test("once the server takes it, nothing says it was turned down")
     func acceptedLater() async throws {
         let phone = try HeldChangePhone([Self.changes[0]])
@@ -206,9 +228,9 @@ struct HeldChangePhone {
         ))
     }
 
-    /// Opens the app, and waits for its first sync.
-    func launch(_ transport: HeldChangeTransport) async throws -> NativeLiveAppStore {
-        let store = try await OrganizerStoreTests.store(directory, transport, FileBackedNativeSyncStore(fileURL: file))
+    /// Opens the app, `seconds` later than the first time, and waits for its first sync.
+    func launch(_ transport: HeldChangeTransport, after seconds: TimeInterval = 0) async throws -> NativeLiveAppStore {
+        let store = try await OrganizerStoreTests.store(directory, transport, FileBackedNativeSyncStore(fileURL: file), after: seconds)
         await store.bootstrap()
         await store.waitForSync()
         return store
@@ -244,6 +266,8 @@ struct HeldChangeTransport: NativeSyncTransport {
     let recipe: Recipe
     /// The recipe as the server has it now, when that changes during the test.
     var current: (@Sendable () async -> Recipe)?
+    /// What the phone gets in place of the recipe.
+    var payload: JSONValue?
     let answer: (@Sendable (NativeQueuedMutation) async throws -> NativeSyncMutationResult)?
 
     init(_ recipe: Recipe, answer: @escaping @Sendable (NativeQueuedMutation) async throws -> NativeSyncMutationResult) {
@@ -270,7 +294,7 @@ struct HeldChangeTransport: NativeSyncTransport {
                 accountID: "chef_ari", environment: .production, schemaVersion: 1, sourceEndpoint: "/api/v1/me/sync",
                 generatedAt: "2026-12-26T00:00:00.000Z", lastValidatedAt: "2026-12-26T00:00:00.000Z"
             ),
-            entries: [NativeSyncEntry(action: .upsert, kind: .recipe, resourceID: recipe.id, updatedAt: recipe.updatedAt, payload: try JSONValue.encoded(recipe), tombstone: nil)],
+            entries: [NativeSyncEntry(action: .upsert, kind: .recipe, resourceID: recipe.id, updatedAt: recipe.updatedAt, payload: try payload ?? JSONValue.encoded(recipe), tombstone: nil)],
             nextCursor: nil,
             hasMore: false
         ))
