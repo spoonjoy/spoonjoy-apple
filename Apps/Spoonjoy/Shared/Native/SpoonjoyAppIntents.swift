@@ -2754,7 +2754,8 @@ private struct SpoonjoyIntentStateWriter {
             // The session can be gone all the same, so the purge still runs.
             failure = error
         }
-        // Last: until the session is gone, a sync in the open app can index this account again.
+        // Both wait until the session is gone: until then a sync in the open app can save or index this account again.
+        try? await HouseholdSync.forget(on: syncStore)
         try await purgePrivateEntityIndexes(syncSnapshot: syncSnapshot, scope: scope)
         if let failure {
             throw failure

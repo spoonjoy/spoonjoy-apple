@@ -2298,6 +2298,8 @@ public final class NativeLiveAppStore: ObservableObject {
             guard case .authenticated(let session) = authState else {
                 apply(.signedOut(await signedOutContent()))
                 unusableSignIn = restoredAuthState
+                // However they signed out: another window or a shortcut can end the session without this store.
+                await forgetHouseholds()
                 return
             }
 
@@ -2508,6 +2510,8 @@ public final class NativeLiveAppStore: ObservableObject {
         let contentLeaving = currentContentState
         await wipeLocalAccountStores(of: scope)
         try? await dependencies.authSessionRepository.clearLocalSession(withRefreshToken: revokedRefreshToken)
+        // Again, because a read that was on its way saves them for as long as the session is there.
+        await forgetHouseholds(afterRevoking: revokedRefreshToken)
         // After the session is gone, when nothing can index this account again. A new sign-in can be on screen by now,
         // and only the account that left is purged.
         currentContentState = contentLeaving
@@ -3195,6 +3199,17 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         try await sync.refresh()
         try await showSavedHouseholds()
+    }
+
+    /// Takes the households off this device, because they hold what other people wrote, unless someone is signed in.
+    /// The session just revoked doesn't count as someone. A session that has only expired does: its cook comes back to
+    /// the kitchen they left.
+    public func forgetHouseholds(afterRevoking revokedRefreshToken: String? = nil) async {
+        let sessions = dependencies.authSessionRepository
+        try? await HouseholdSync.forget(on: dependencies.syncStore) {
+            let session = try await sessions.storedSession()
+            return session == nil || session?.refreshToken == revokedRefreshToken
+        }
     }
 
     /// Makes a change that needs a connection, and shows the household as it is afterwards. Throws the server's reason
