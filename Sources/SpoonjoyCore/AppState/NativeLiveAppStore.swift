@@ -2265,16 +2265,16 @@ public final class NativeLiveAppStore: ObservableObject {
         let emptyAppState = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: signedOutScope, environment: cacheEnvironment, savedAt: savedAt)
         let appState = try? dependencies.appStateStoreProvider()?.loadOrCreate(fallback: emptyAppState).value
         try? dependencies.appStateStoreProvider()?.save(emptyAppState)
-        await deletePhotos(of: waiting?.mutations ?? [], andDraftsIn: appState)
+        await deletePhotos(of: waiting?.mutations, andDraftsIn: appState)
     }
 
     /// Deletes the photo files of changes and drafts that are gone from the stores. Every cook's profile photo has the same
     /// file name, so a file that a change still waiting needs stays.
-    private func deletePhotos(of mutations: [NativeQueuedMutation], andDraftsIn appState: NativeAppSnapshot? = nil) async {
+    private func deletePhotos(of mutations: [NativeQueuedMutation]?, andDraftsIn appState: NativeAppSnapshot? = nil) async {
         guard let left = try? await dependencies.syncStore.loadSnapshot() else { return }
         let needed = (left.queue.mutations + left.parkedQueues.flatMap(\.queue.mutations)).flatMap(\.stagedMediaUploadStageIDs)
         let drafts = (appState?.spoonCookLogDraftsByRecipeID.values).map(Array.init) ?? []
-        let gone = Set(mutations.flatMap(\.stagedMediaUploadStageIDs) + drafts.compactMap { $0.stagedPhoto?.localStageID })
+        let gone = Set((mutations ?? []).flatMap(\.stagedMediaUploadStageIDs) + drafts.compactMap { $0.stagedPhoto?.localStageID })
         for stageID in gone.subtracting(needed) {
             try? dependencies.stagedMediaDirectory?.delete(localStageID: stageID)
         }
@@ -2299,7 +2299,7 @@ public final class NativeLiveAppStore: ObservableObject {
             theirs = saved
             try? store.save(emptyAppState)
         }
-        await deletePhotos(of: waiting?.mutations ?? [], andDraftsIn: theirs)
+        await deletePhotos(of: waiting?.mutations, andDraftsIn: theirs)
     }
 
     /// The server refused the stored refresh token for good. Syncing stops and a sign-in is offered, but the
@@ -3666,7 +3666,7 @@ public final class NativeLiveAppStore: ObservableObject {
         await wipeLocalAccountStores(of: cook)
         if let accountID = cook.accountID {
             let waiting = try? await dependencies.syncStore.forgetAccount(accountID, environment: cacheEnvironment)
-            await deletePhotos(of: waiting?.mutations ?? [])
+            await deletePhotos(of: waiting?.mutations)
         }
         try await endSession(by: .signOutLocally, leaving: (cook, content))
     }
