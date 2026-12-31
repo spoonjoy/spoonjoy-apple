@@ -7764,6 +7764,7 @@ private final class SignOutWindow {
         await spotlight.index(SpotlightIndexPlan.documents(
             recipes: content.recipes,
             cookbooks: content.cookbooks,
+            savedRecipes: content.savedRecipes,
             shoppingList: shoppingList,
             spoons: content.recipes.flatMap { recipe in
                 recipe.recentSpoons.map { SpoonEntityDescriptor(spoon: $0, recipe: recipe, scope: spoonScope) }
