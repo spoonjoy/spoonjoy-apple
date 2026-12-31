@@ -453,12 +453,13 @@ jobs:
       - name: Check the App Shortcuts Siri can reach
         run: ruby scripts/check-app-shortcuts.rb "$RUNNER_TEMP/DerivedData/Build/Products/BootstrapDebug-iphonesimulator/Spoonjoy.app/Metadata.appintents/extract.actionsdata"
       # App Store review rejects an upload whose bundle has no privacy manifest (ITMS-91053).
+      # The path is written out: asking xcodebuild -showBuildSettings for it hung for 68 minutes on 2026-12-31 (run 52924303857).
       - name: Check both app bundles ship the privacy manifest
         run: |
           set -euo pipefail
-          for spec in "Spoonjoy iOS|generic/platform=iOS Simulator|" "Spoonjoy macOS|generic/platform=macOS|Contents/Resources/"; do
-            IFS='|' read -r scheme destination resources <<<"$spec"
-            app="$(xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "$scheme" -configuration BootstrapDebug -destination "$destination" -showBuildSettings -json 2>/dev/null | ruby -rjson -e 'target = ARGV[0]; settings = JSON.parse(STDIN.read).find { |entry| entry["target"] == target }.fetch("buildSettings"); puts File.join(settings.fetch("BUILT_PRODUCTS_DIR"), settings.fetch("WRAPPER_NAME"))' "$scheme")"
+          for spec in "Spoonjoy iOS|BootstrapDebug-iphonesimulator|" "Spoonjoy macOS|BootstrapDebug|Contents/Resources/"; do
+            IFS='|' read -r scheme products resources <<<"$spec"
+            app="$RUNNER_TEMP/DerivedData/Build/Products/$products/Spoonjoy.app"
             manifest="$app/${resources}PrivacyInfo.xcprivacy"
             if [ ! -f "$manifest" ]; then
               echo "$scheme bundle is missing ${resources}PrivacyInfo.xcprivacy ($app)"
@@ -472,9 +473,9 @@ jobs:
         run: |
           set -euo pipefail
           fonts=("Fraunces[SOFT,WONK,opsz,wght].ttf" "SourceSerif4[opsz,wght].ttf" IBMPlexSansCondensed-{Regular,Medium,SemiBold,Bold}.ttf OFL-{Fraunces,SourceSerif4,IBMPlexSansCondensed}.txt)
-          for spec in "Spoonjoy iOS|generic/platform=iOS Simulator|" "Spoonjoy iOS|generic/platform=iOS Simulator|PlugIns/SpoonjoyCookTimerWidget.appex/" "Spoonjoy macOS|generic/platform=macOS|Contents/Resources/"; do
-            IFS='|' read -r scheme destination resources <<<"$spec"
-            app="$(xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "$scheme" -configuration BootstrapDebug -destination "$destination" -showBuildSettings -json 2>/dev/null | ruby -rjson -e 'target = ARGV[0]; settings = JSON.parse(STDIN.read).find { |entry| entry["target"] == target }.fetch("buildSettings"); puts File.join(settings.fetch("BUILT_PRODUCTS_DIR"), settings.fetch("WRAPPER_NAME"))' "$scheme")"
+          for spec in "Spoonjoy iOS|BootstrapDebug-iphonesimulator|" "Spoonjoy iOS|BootstrapDebug-iphonesimulator|PlugIns/SpoonjoyCookTimerWidget.appex/" "Spoonjoy macOS|BootstrapDebug|Contents/Resources/"; do
+            IFS='|' read -r scheme products resources <<<"$spec"
+            app="$RUNNER_TEMP/DerivedData/Build/Products/$products/Spoonjoy.app"
             for font in "${fonts[@]}"; do
               if [ ! -f "$app/$resources$font" ]; then
                 echo "$scheme bundle is missing $resources$font ($app)"
