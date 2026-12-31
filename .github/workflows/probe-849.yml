@@ -13,6 +13,7 @@ jobs:
       group: ${{ format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) }}
       queue: max
     timeout-minutes: 90
+    continue-on-error: true # a scratch run ends green; its verdict is in the summary
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +41,9 @@ jobs:
       - name: Try the faults
         timeout-minutes: 45
         run: bash probe-src/probe/see.sh walk
+      - name: Say how it went
+        if: always()
+        run: echo "Mac $BUILD ended as ${{ job.status }}. A person reads its pictures and readings." >> "$GITHUB_STEP_SUMMARY"
       - name: Copy app crash reports
         if: always()
         run: cp "$HOME/Library/Logs/DiagnosticReports"/Spoonjoy* "$RUNNER_TEMP/out/" 2>/dev/null || echo "No Spoonjoy crash reports"
