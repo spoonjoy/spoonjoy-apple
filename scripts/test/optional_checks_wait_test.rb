@@ -83,6 +83,14 @@ class OptionalChecksWaitTest < Minitest::Test
     end
   end
 
+  # Each Mac a check asks for waits its turn in main's lane, and GitHub often never gives one. Beta SDK asked four times
+  # for about 15 minutes of work, and no run from 27 to 30 December 2026 gave every answer (#685).
+  def test_beta_sdk_asks_for_one_mac
+    jobs = workflow("beta-sdk.yml").fetch("jobs")
+    assert_equal 1, jobs.size, "build every version in one job (scripts/build-beta-sdks.rb)"
+    refute jobs.values.first.key?("strategy"), "a matrix asks for a Mac for each version"
+  end
+
   def test_optional_workflows_are_callable_and_never_start_on_their_own_for_main
     OPTIONAL_WORKFLOWS.each do |name|
       on = triggers(workflow(name))
