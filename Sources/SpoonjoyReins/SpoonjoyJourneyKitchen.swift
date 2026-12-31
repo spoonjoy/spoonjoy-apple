@@ -108,13 +108,16 @@ public struct SpoonjoyJourneyKitchen {
         public let recipeIDs: [String]
         /// False sends the cookbook as the account sync does, with its cover and count but none of its recipes.
         public let sentWithRecipes: Bool
+        /// Those of its recipes that don't name it yet: putting a recipe in a cookbook sends only the cookbook again.
+        public let filedSinceSent: [String]
 
-        public init(_ id: String, _ title: String, chef: Chef = .me, recipeIDs: [String], sentWithRecipes: Bool = true) {
+        public init(_ id: String, _ title: String, chef: Chef = .me, recipeIDs: [String], sentWithRecipes: Bool = true, filedSinceSent: [String] = []) {
             self.id = id
             self.title = title
             self.chef = chef
             self.recipeIDs = recipeIDs
             self.sentWithRecipes = sentWithRecipes
+            self.filedSinceSent = filedSinceSent
         }
     }
 
@@ -259,7 +262,7 @@ public struct SpoonjoyJourneyKitchen {
                 "ingredients": step.ingredients.map { ["id": $0.id, "name": $0.name, "quantity": $0.quantity, "unit": $0.unit as Any? ?? NSNull()] },
             ]
         }
-        json["cookbooks"] = cookbooks.filter { $0.recipeIDs.contains(recipe.id) }.map {
+        json["cookbooks"] = cookbooks.filter { $0.recipeIDs.contains(recipe.id) && !$0.filedSinceSent.contains(recipe.id) }.map {
             ["id": $0.id, "title": $0.title, "href": "/cookbooks/\($0.id)", "canonicalUrl": "https://spoonjoy.app/cookbooks/\($0.id)"]
         }
         json["recentSpoons"] = recipe.cooks.map { cook -> [String: Any] in

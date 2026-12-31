@@ -157,6 +157,8 @@ public struct NativeLiveAppStoreDependencies {
     public let fixtureFallbackPolicy: NativeFixtureFallbackPolicy
     public let recipeEditorAPITransport: @Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport
     public let settingsSurfaceFetch: NativeSettingsSurfaceFetchOperation?
+    /// Reads the cook's Saved after each sync. Without it, Saved is what this device knows is in their cookbooks.
+    public let savedRecipesFetch: NativeSavedRecipesFetchOperation?
     public let stagedMediaDirectory: NativeStagedMediaDirectory?
     public let shoppingEntityIndexPurge: NativeShoppingEntityIndexPurgeOperation
     public let spoonEntityIndexPurge: NativeSpoonEntityIndexPurgeOperation
@@ -197,6 +199,7 @@ public struct NativeLiveAppStoreDependencies {
             URLSessionAPITransport(authenticationRefresher: refresher)
         },
         settingsSurfaceFetch: NativeSettingsSurfaceFetchOperation? = nil,
+        savedRecipesFetch: NativeSavedRecipesFetchOperation? = nil,
         stagedMediaDirectory: NativeStagedMediaDirectory? = nil,
         shoppingEntityIndexPurge: @escaping NativeShoppingEntityIndexPurgeOperation = { _ in },
         spoonEntityIndexPurge: @escaping NativeSpoonEntityIndexPurgeOperation = { _ in },
@@ -228,6 +231,7 @@ public struct NativeLiveAppStoreDependencies {
         self.fixtureFallbackPolicy = fixtureFallbackPolicy
         self.recipeEditorAPITransport = recipeEditorAPITransport
         self.settingsSurfaceFetch = settingsSurfaceFetch
+        self.savedRecipesFetch = savedRecipesFetch
         self.stagedMediaDirectory = stagedMediaDirectory
         self.shoppingEntityIndexPurge = shoppingEntityIndexPurge
         self.spoonEntityIndexPurge = spoonEntityIndexPurge
@@ -355,6 +359,9 @@ public struct NativeCachedProfile: Equatable, Sendable {
 public struct NativeShellContentState {
     public let recipes: [Recipe]
     public let cookbooks: [Cookbook]
+    /// The cook's Saved with the changes waiting to be sent, or nil when the server has never sent it (one from before
+    /// Saved had an API, or a first launch).
+    public let savedRecipes: SavedRecipes?
     public let cachedProfiles: [NativeCachedProfile]
     public let kitchen: KitchenFixtureState
     public let shoppingList: ShoppingListState?
@@ -408,23 +415,31 @@ public struct NativeShellContentState {
             return personalRecipeCatalogPage(rows: [])
         }
 
+        if let savedRecipes {
+            return personalRecipeCatalogPage(rows: savedRecipes.recipes.map(\.summary))
+        }
+
+        // The server's list hasn't come, so list what this device knows. Account sync sends a cookbook with its
+        // `recipeCount` and no recipes; the recipes it does send name their cookbooks.
+        let shelves = cookbooks.filter { $0.chef.id == currentChefID }.map { cookbook in
+            let filed = recipes.filter { recipe in recipe.cookbooks.contains { $0.id == cookbook.id } }
+            return (count: cookbook.recipeCount, recipes: cookbook.recipes + filed.map(RecipeSummary.init(recipe:)))
+        }
         var seenRecipeIDs = Set<String>()
-        let rows = cookbooks
-            .filter { $0.chef.id == currentChefID }
-            .flatMap(\.recipes)
-            .filter { recipe in
-                seenRecipeIDs.insert(recipe.id).inserted
-            }
-        return personalRecipeCatalogPage(rows: rows)
+        return personalRecipeCatalogPage(
+            rows: shelves.flatMap(\.recipes).filter { seenRecipeIDs.insert($0.id).inserted },
+            isComplete: shelves.allSatisfy { Set($0.recipes.map(\.id)).count >= $0.count }
+        )
     }
 
-    private func personalRecipeCatalogPage(rows: [RecipeSummary]) -> RecipeCatalogPage {
+    private func personalRecipeCatalogPage(rows: [RecipeSummary], isComplete: Bool = true) -> RecipeCatalogPage {
         RecipeCatalogPage(
             query: nil,
             limit: max(48, rows.count),
             cursor: nil,
             nextCursor: nil,
             hasMore: false,
+            isComplete: isComplete,
             rows: rows,
             source: recipeCatalogSource
         )
@@ -1112,6 +1127,7 @@ public struct NativeShellContentState {
     func copy(
         recipes: [Recipe]? = nil,
         cookbooks: [Cookbook]? = nil,
+        savedRecipes: SavedRecipes?? = nil,
         cachedProfiles: [NativeCachedProfile]? = nil,
         shoppingList: ShoppingListState? = nil,
         mealPlan: MealPlan? = nil,
@@ -1134,6 +1150,7 @@ public struct NativeShellContentState {
         NativeShellContentState(
             recipes: recipes ?? self.recipes,
             cookbooks: cookbooks ?? self.cookbooks,
+            savedRecipes: savedRecipes ?? self.savedRecipes,
             cachedProfiles: cachedProfiles ?? self.cachedProfiles,
             kitchen: kitchen,
             shoppingList: shoppingList ?? self.shoppingList,
@@ -1259,6 +1276,7 @@ public struct NativeShellContentState {
         return NativeShellContentState(
             recipes: recipes,
             cookbooks: cookbooks,
+            savedRecipes: syncSnapshot.savedRecipes?.applying(optimisticMutations + syncSnapshot.queue.mutations, known: recipes),
             cachedProfiles: cachedProfiles,
             kitchen: restoredKitchen(
                 cacheSnapshot: cacheSnapshot,
@@ -1762,6 +1780,7 @@ public struct NativeShellContentState {
     private init(
         recipes: [Recipe],
         cookbooks: [Cookbook],
+        savedRecipes: SavedRecipes? = nil,
         cachedProfiles: [NativeCachedProfile],
         kitchen: KitchenFixtureState,
         shoppingList: ShoppingListState?,
@@ -1786,6 +1805,7 @@ public struct NativeShellContentState {
         self.lastSyncedAt = lastSyncedAt
         self.recipes = recipes
         self.cookbooks = cookbooks
+        self.savedRecipes = savedRecipes
         self.cachedProfiles = cachedProfiles
         self.kitchen = kitchen
         self.shoppingList = shoppingList
@@ -2678,6 +2698,7 @@ public final class NativeLiveAppStore: ObservableObject {
             apply(.queuedWork(currentContentState.copy(
                 recipes: optimisticRecipes,
                 cookbooks: optimisticCookbooks,
+                savedRecipes: currentContentState.savedRecipes?.applying(mutations, known: optimisticRecipes),
                 shoppingList: optimisticShoppingList,
                 mealPlan: mutations.reduce(currentContentState.mealPlan) { plan, mutation in mutation.applying(to: plan) },
                 queuedMutations: nextQueue.mutations,
@@ -4649,12 +4670,16 @@ public final class NativeLiveAppStore: ObservableObject {
         let cookExchange = Task { @MainActor [self] in
             await runCookExchange(session: session)
         }
+        let savedRefresh = Task { @MainActor [self] in
+            await refreshSavedRecipes()
+        }
         await refreshSettingsAfterSync(authSessionState: boundAuthState, canReportFailure: settingsRefreshCanReportFailure)
         await cookExchange.value
         if report.drainedMutations.contains(where: { $0.queueableKind == .planShop }) {
             // The server put the planned meals' ingredients on the shopping list after this sync had read the list.
             try await bootstrapFromLiveAPI(session: session, trigger: trigger)
         }
+        await savedRefresh.value
         } catch {
             NativeLiveAppStoreTelemetry.bootstrapFailed(
                 stage: "liveAPI:\(String(describing: trigger))",
@@ -4665,6 +4690,60 @@ public final class NativeLiveAppStore: ObservableObject {
                 contentState: currentContentState
             )
             throw error
+        }
+    }
+
+    /// Reads the cook's Saved from the server and shows it with the changes still waiting here. When the server can't be
+    /// reached the last list stays; the next sync asks again.
+    private func refreshSavedRecipes() async {
+        let scope = currentQueueScope()
+        let environment = cacheEnvironment
+        // Read as the person on screen: `configuration` can already hold the session of someone who signed in from
+        // another window, and their Saved must not be kept as this person's.
+        guard let savedRecipesFetch = dependencies.savedRecipesFetch,
+              let session = currentContentState.authSessionState.session, let accountID = session.accountID else {
+            return
+        }
+        let isTheirs = { (snapshot: NativeSyncSnapshot) in snapshot.accountID == accountID && snapshot.environment == environment }
+        do {
+            let before = try await dependencies.syncStore.loadSnapshot()
+            let known = before.savedRecipes
+            let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
+            // Someone else may sign in while the server answers.
+            guard isTheirs(before),
+                  case let answer = try await savedRecipesFetch(configuration, known?.version), answer != .unchanged,
+                  isTheirs(try await dependencies.syncStore.loadSnapshot()), !isStaleSyncPass else {
+                return
+            }
+            try await dependencies.syncStore.updateQueue(accountID: accountID, environment: environment) { snapshot in
+                // A change the server took while it was answering isn't in this answer. The sync after that change asks again.
+                guard snapshot.savedRecipes == known else {
+                    return NativeQueueUpdate(queue: snapshot.queue)
+                }
+                guard case .list(let saved) = answer else {
+                    return NativeQueueUpdate(queue: snapshot.queue, deletingCachedRecordKeys: [NativeSyncCachedRecord.savedRecipesKey])
+                }
+                return NativeQueueUpdate(queue: snapshot.queue, upsertingCachedRecords: [try .savedRecipes(saved)])
+            }
+            let saved = try await dependencies.syncStore.loadSnapshot().savedRecipes
+            if currentQueueScope() == scope {
+                apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
+                    savedRecipes: .some(saved?.applying(currentContentState.queuedMutations, known: currentContentState.recipes))
+                )))
+            }
+        } catch {
+            // Being offline is no news. Anything else would keep an old list without a word.
+            guard !((error as? APITransportError).map { $0.urlErrorCode != nil || $0.kind == .cancelled } ?? (error is CancellationError || error is URLError)) else {
+                return
+            }
+            await reportNativeTelemetry(
+                name: .syncFailed,
+                stage: "savedRecipes",
+                error: error,
+                authState: currentContentState.authSessionState,
+                route: restoredRoute,
+                contentState: currentContentState
+            )
         }
     }
 

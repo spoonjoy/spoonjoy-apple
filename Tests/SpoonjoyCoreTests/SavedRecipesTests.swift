@@ -1,0 +1,249 @@
+import Foundation
+import Testing
+@testable import SpoonjoyCore
+
+/// The rules of the cook's Saved: how a change made here reads in the list, and what stays in the cache once it is sent.
+@Suite("Saved recipes")
+struct SavedRecipesTests {
+    static let at = "2026-12-26T09:00:00.000Z"
+
+    static func summary(_ id: String) throws -> RecipeSummary {
+        let sent = JSONValue.object([
+            "id": .string(id), "title": .string(id), "href": .string("/recipes/\(id)"),
+            "canonicalUrl": .string("https://spoonjoy.app/recipes/\(id)"),
+            "chef": .object(["id": .string("chef_jules"), "username": .string("jules")]),
+            "attribution": .object(["creditText": .string("jules"), "canonicalUrl": .string("https://spoonjoy.app/recipes/\(id)")]),
+            "createdAt": .string(at), "updatedAt": .string(at),
+        ])
+        return try JSONDecoder().decode(RecipeSummary.self, from: JSONEncoder().encode(sent))
+    }
+
+    /// A recipe on this device, naming the cookbooks it is in as account sync does.
+    private static func recipe(_ id: String, in cookbooks: String...) throws -> Recipe {
+        Recipe(
+            id: id, title: id, description: nil, servings: nil,
+            chef: ChefSummary(id: "chef_ari", username: "ari"), coverImageURL: nil, coverProvenanceLabel: nil, coverSourceType: nil, coverVariant: nil,
+            href: "/recipes/\(id)", canonicalURL: URL(string: "https://spoonjoy.app/recipes/\(id)")!,
+            attribution: try summary(id).attribution, createdAt: at, updatedAt: at, steps: [],
+            cookbooks: cookbooks.map { CookbookLink(id: $0, title: $0, href: "/cookbooks/\($0)", canonicalURL: URL(string: "https://spoonjoy.app/cookbooks/\($0)")!) }
+        )
+    }
+
+    private static func saved(_ recipes: [(id: String, inSaved: Bool, cookbooks: [String])]) throws -> SavedRecipes {
+        SavedRecipes(version: "v1", recipes: try recipes.map { SavedRecipe(summary: try summary($0.id), inSaved: $0.inSaved, cookbookIDs: $0.cookbooks) })
+    }
+
+    private static func list(_ saved: SavedRecipes) -> [String] {
+        saved.recipes.map { "\($0.summary.id) \($0.inSaved) \($0.cookbookIDs.joined(separator: "+"))" }
+    }
+
+    @Test("adding to a cookbook, taking out of one and deleting one change Saved too")
+    func cookbooks() throws {
+        let start = try Self.saved([("soup", true, []), ("stew", false, ["winter"]), ("tart", true, ["winter"])])
+
+        let added = start.applying([
+            .cookbookAddRecipe(cookbookID: "party", recipeID: "cake", clientMutationID: "a", createdAt: Self.at),
+            .cookbookAddRecipe(cookbookID: "party", recipeID: "tart", clientMutationID: "b", createdAt: Self.at),
+        ], known: [try Self.recipe("cake")])
+        #expect(Self.list(added) == ["tart true winter+party", "cake false party", "soup true ", "stew false winter"], "the last one added goes first")
+        #expect(added.version == nil, "a changed list asks the server for its own again")
+        #expect(Self.list(start.applying([
+            .cookbookRemoveRecipe(cookbookID: "winter", recipeID: "stew", clientMutationID: "c", createdAt: Self.at),
+        ], known: [])) == ["soup true ", "tart true winter"])
+        #expect(Self.list(start.applying([
+            .cookbookRemoveRecipe(cookbookID: "winter", recipeID: "tart", clientMutationID: "e", createdAt: Self.at),
+        ], known: [])) == ["soup true ", "stew false winter", "tart true "], "the tart is still in Saved and keeps its place")
+        #expect(Self.list(start.applying([
+            .cookbookDelete(cookbookID: "winter", clientMutationID: "d", createdAt: Self.at),
+        ], known: [])) == ["soup true ", "tart true "])
+    }
+
+    @Test("a change that changes nothing keeps the list and its version")
+    func unchanged() throws {
+        let start = try Self.saved([("soup", true, []), ("stew", false, ["winter"])])
+        let same = start.applying([
+            .cookbookRemoveRecipe(cookbookID: "winter", recipeID: "soup", clientMutationID: "a", createdAt: Self.at),
+            .cookbookRemoveRecipe(cookbookID: "winter", recipeID: "gone", clientMutationID: "b", createdAt: Self.at),
+            .cookbookAddRecipe(cookbookID: "winter", recipeID: "stew", clientMutationID: "c", createdAt: Self.at),
+            .cookbookAddRecipe(cookbookID: "winter", recipeID: "unknown", clientMutationID: "d", createdAt: Self.at),
+            .cookbookCreate(clientMutationID: "e", title: "Party", createdAt: Self.at),
+        ], known: [])
+        #expect(same == start)
+    }
+
+    @Test("a sent cookbook change is in the cached list, and only when the server has sent one")
+    func drainedPatch() throws {
+        let add = NativeQueuedMutation.cookbookAddRecipe(cookbookID: "winter", recipeID: "cake", clientMutationID: "a", createdAt: Self.at)
+        func cached(_ records: [NativeSyncCachedRecord], after change: NativeQueuedMutation) throws -> SavedRecipes? {
+            let cake = NativeSyncCachedRecord(kind: .recipe, resourceID: "cake", payload: try JSONValue.encoded(try Self.recipe("cake")), serverRevision: nil)
+            let patch = try NativeSyncEngine.drainedCachePatch(
+                drainedMutations: [change],
+                snapshot: NativeSyncSnapshot(checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: records + [cake]),
+                accountID: "chef_ari"
+            )
+            return NativeSyncSnapshot(checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: patch.upserting).savedRecipes
+        }
+        let soup = try NativeSyncCachedRecord.savedRecipes(try Self.saved([("soup", true, [])]))
+        #expect(try cached([soup], after: add).map(Self.list) == ["cake false winter", "soup true "])
+        #expect(try cached([soup], after: .cookbookDelete(cookbookID: "party", clientMutationID: "b", createdAt: Self.at)) == nil, "nothing changed, so nothing is written")
+        #expect(try cached([], after: add) == nil)
+    }
+
+    @MainActor
+    @Test("a list that has grown past its first page reloads whole")
+    func reloadsEveryRecipe() async throws {
+        let rows = try (1...60).map { try Self.summary("recipe\($0)") }
+        let page = RecipeCatalogPage(query: nil, limit: 60, cursor: nil, nextCursor: nil, hasMore: false, rows: rows, source: .cache(serverRevision: nil, lastValidatedAt: Date()))
+        let viewModel = RecipeCatalogViewModel(page: page)
+        try await viewModel.load(query: nil)
+        #expect(viewModel.state.rows.count == 60)
+    }
+
+    @Test("deleting a recipe takes it out of Saved")
+    func deletedRecipe() throws {
+        let start = try Self.saved([("soup", true, []), ("tart", true, ["winter"])])
+        #expect(Self.list(start.applying([
+            .recipeDelete(recipeID: "tart", clientMutationID: "a", createdAt: Self.at),
+        ], known: [])) == ["soup true "])
+    }
+
+    @Test("asking for Saved sends the version this device has, and reads each kind of answer")
+    func asksTheServer() async throws {
+        let soup = try JSONEncoder().encode(SavedRecipe(summary: try Self.summary("soup"), inSaved: true, cookbookIDs: ["winter"]))
+        let server = SavedRecipesServer([
+            (200, #"{"ok":true,"requestId":"r1","data":{"changed":true,"version":"v2","recipes":[\#(String(decoding: soup, as: UTF8.self))]}}"#),
+            (200, #"{"ok":true,"requestId":"r2","data":{"changed":false,"version":"v2"}}"#),
+            (404, #"{"ok":false,"requestId":"r3","error":{"code":"not_found","message":"No such route","status":404}}"#),
+            (403, #"{"ok":false,"requestId":"r4","error":{"code":"forbidden","message":"No","status":403}}"#),
+        ])
+        let fetch = SavedRecipesRequests.fetch(over: URLSessionAPITransport(session: server))
+
+        guard case .list(let saved) = try await fetch(Self.configuration, nil) else {
+            Issue.record("Expected the list")
+            return
+        }
+        #expect(saved.version == "v2")
+        #expect(Self.list(saved) == ["soup true winter"])
+        #expect(try await fetch(Self.configuration, "v2") == .unchanged)
+        #expect(try await fetch(Self.configuration, "v2") == .unavailable, "a server from before Saved had an API")
+        await #expect(throws: APITransportError.self) { try await fetch(Self.configuration, "v2") }
+
+        let asked = await server.requests.compactMap(\.url)
+        #expect(asked.first?.path == "/api/v1/saved-recipes")
+        #expect(asked.map(\.query) == [nil, "version=v2", "version=v2", "version=v2"])
+    }
+
+    @Test("an answer that says Saved changed but leaves out the recipes is an error, never an empty list")
+    func changedWithoutRecipes() async throws {
+        let server = SavedRecipesServer([(200, #"{"ok":true,"requestId":"r1","data":{"changed":true,"version":"v3"}}"#)])
+        let fetch = SavedRecipesRequests.fetch(over: URLSessionAPITransport(session: server))
+        let error = await #expect(throws: APITransportError.self) { try await fetch(Self.configuration, "v2") }
+        #expect(error?.kind == .malformedJSONResponse)
+    }
+
+    // MARK: What Saved lists
+
+    /// Two cookbooks as account sync sends them: how many recipes each holds, and none of the recipes.
+    private static func kitchen(counts: [Int], recipes: [Recipe] = [], saved: SavedRecipes? = nil) throws -> NativeShellContentState {
+        let shelves = zip(["winter", "party"], counts).map { id, count in
+            Cookbook(
+                id: id, title: id, chef: ChefSummary(id: "chef_ari", username: "ari"), recipeCount: count, cover: CookbookCover(imageURLs: []),
+                href: "/cookbooks/\(id)", canonicalURL: URL(string: "https://spoonjoy.app/cookbooks/\(id)")!,
+                attribution: CookbookAttribution(creditText: "ari", canonicalURL: URL(string: "https://spoonjoy.app/cookbooks/\(id)")!),
+                createdAt: at, updatedAt: at, recipes: []
+            )
+        }
+        return try NativeShellContentState.empty(
+            authSessionState: .authenticated(try AuthSession(
+                clientID: NativeAuthSession.nativeAppClientID,
+                accessToken: "sj_access",
+                refreshToken: "sj_refresh",
+                tokenType: "Bearer",
+                expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
+                scope: NativeAuthSession.defaultScope,
+                accountID: "chef_ari"
+            )),
+            environment: .production,
+            configuration: .spoonjoyProduction,
+            offlineIndicatorState: OfflineIndicatorState(display: .synced, dismissal: nil)
+        ).copy(recipes: recipes, cookbooks: shelves, savedRecipes: .some(saved))
+    }
+
+    /// What the page says: its recipes, the count under its title, and its message when it is empty.
+    @MainActor
+    private static func page(_ content: NativeShellContentState, searching query: String? = nil) async throws -> (rows: [String], count: String?, empty: RecipeCatalogEmptyState?) {
+        let viewModel = RecipeCatalogViewModel(page: content.savedRecipesCatalog)
+        try await viewModel.load(query: query)
+        let state = viewModel.state
+        return (state.rows.map(\.id), state.resultCountLabel, state.resolvedEmptyState(overridingDefaultWith: .noSavedRecipes))
+    }
+
+    @MainActor
+    @Test("Saved lists the server's recipes once each when the cookbooks came without theirs")
+    func listsTheServersRecipes() async throws {
+        let saved = try Self.saved([("stew", false, ["winter"]), ("tart", false, ["winter", "party"])])
+        let page = try await Self.page(try Self.kitchen(counts: [2, 1], recipes: [try Self.recipe("tart", in: "winter", "party")], saved: saved))
+        #expect(page.rows == ["stew", "tart"])
+        #expect(page.count == "2 recipes")
+        #expect(page.empty == nil)
+    }
+
+    @MainActor
+    @Test("without the server's list, a cookbook that says it has recipes keeps Saved from calling itself empty")
+    func unknownListIsNotEmpty() async throws {
+        let content = try Self.kitchen(counts: [2, 0])
+        for page in [try await Self.page(content), try await Self.page(content, searching: "stew")] {
+            #expect(page.rows == [])
+            #expect(page.count == nil)
+            #expect(page.empty == RecipeCatalogEmptyState(
+                title: "Your saved list hasn't loaded yet",
+                message: "The recipes you saved to your cookbooks are still there.",
+                systemImage: "bookmark"
+            ))
+        }
+    }
+
+    @MainActor
+    @Test("without the server's list, Saved lists the recipes that name a cookbook, and counts them only when they are all known")
+    func partlyKnownList() async throws {
+        let recipes = [try Self.recipe("toast"), try Self.recipe("tart", in: "winter", "party"), try Self.recipe("pie", in: "someone_elses")]
+        let part = try await Self.page(try Self.kitchen(counts: [2, 1], recipes: recipes))
+        #expect(part.rows == ["tart"])
+        #expect(part.count == nil)
+        #expect(part.empty == nil)
+
+        let whole = try await Self.page(try Self.kitchen(counts: [1, 1], recipes: recipes))
+        #expect(whole.rows == ["tart"])
+        #expect(whole.count == "1 recipe")
+        #expect(try await Self.page(try Self.kitchen(counts: [1, 1], recipes: recipes), searching: "stew").empty == .noMatches)
+    }
+
+    @MainActor
+    @Test("Saved with nothing in it says so, whether or not the server has answered")
+    func trulyEmpty() async throws {
+        for content in [try Self.kitchen(counts: []), try Self.kitchen(counts: [0, 0]), try Self.kitchen(counts: [0], saved: SavedRecipes(version: "v1", recipes: []))] {
+            let page = try await Self.page(content)
+            #expect(page.count == "0 recipes")
+            #expect(page.empty == .noSavedRecipes)
+        }
+    }
+
+    private static let configuration = APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_access")
+}
+
+/// Answers each request with the next of the given statuses and bodies.
+private actor SavedRecipesServer: URLSessionPerforming {
+    private var answers: [(status: Int, body: String)]
+    private(set) var requests: [URLRequest] = []
+
+    init(_ answers: [(status: Int, body: String)]) {
+        self.answers = answers
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        requests.append(request)
+        let answer = answers.removeFirst()
+        let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        return (Data(answer.body.utf8), response)
+    }
+}
