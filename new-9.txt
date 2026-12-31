@@ -1,0 +1,4 @@
+tap 140 575
+type Scrambled eggs on toast for two. 4 eggs, 2 slices bread, butter. 1. Toast the bread. 2. Scramble the eggs in butter.
+tap 336 575
+wait 3
