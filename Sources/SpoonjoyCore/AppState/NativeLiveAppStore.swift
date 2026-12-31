@@ -3781,8 +3781,11 @@ public final class NativeLiveAppStore: ObservableObject {
                 currentContentState = contentLeaving
             }
             await purgeLocalAccountData()
-            // They hold what other people wrote. After the session is gone, so a read still on its way saves nothing.
-            try? await HouseholdSync.forget(on: dependencies.syncStore)
+            // They hold what other people wrote. After the session is gone, so a read still on its way saves nothing. A
+            // deleted account's went with `forgetAccount`, and what is there by now is someone else's.
+            if leaving == nil {
+                try? await HouseholdSync.forget(on: dependencies.syncStore)
+            }
             if let failure {
                 throw failure
             }
