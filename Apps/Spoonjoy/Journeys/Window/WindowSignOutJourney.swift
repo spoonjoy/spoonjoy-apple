@@ -43,7 +43,11 @@ final class WindowSignOutJourney: JourneyTestCase {
         journey.work(inWindow: movedWindow)
 
         // That window goes elsewhere, and asking for the recipe again leaves it there and opens another.
-        journey.openTab(JourneyCopy.recipesTab)
+        if journey.hasSidebar {
+            journey.chooseInSidebar(JourneyCopy.recipesSidebarRow)
+        } else {
+            journey.openTab(JourneyCopy.recipesTab)
+        }
         let row = journey.element(JourneyID.recipesRow, labelContaining: title)
         XCTAssertTrue(row.waitForExistence(timeout: JourneyApp.networkTimeout), "Recipes does not list \(title). Screen: \(journey.screen)")
         row.press(forDuration: 1.2)
@@ -60,11 +64,15 @@ final class WindowSignOutJourney: JourneyTestCase {
         )
         journey.work(inWindow: recipeWindow)
 
-        journey.openTab(JourneyCopy.kitchenTab)
-        journey.openSettings()
+        if journey.hasSidebar {
+            journey.chooseInSidebar(JourneyCopy.settingsSidebarRow)
+        } else {
+            journey.openTab(JourneyCopy.kitchenTab)
+            journey.openSettings()
+        }
         XCTAssertTrue(
             journey.element(JourneyID.settingsSignOut).waitForExistence(timeout: JourneyApp.interactionTimeout),
-            "The Kitchen's account button did not open Settings. Screen: \(journey.screen)"
+            "Settings did not open. Screen: \(journey.screen)"
         )
         let before = journey.windowProbes
         XCTAssertTrue(before.contains { !$0.hasPrefix(recipeWindow) && $0.contains(" search") }, "The other window left its search before the sign-out: \(before).")

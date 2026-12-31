@@ -14,6 +14,9 @@ enum JourneyCopy {
     // Tab bar items cannot carry accessibility identifiers, so tabs are found by their titles.
     static let kitchenTab = "Kitchen"
     static let recipesTab = "Recipes"
+    // The same pages in a wide iPad window's sidebar, whose rows are found by their titles too.
+    static let recipesSidebarRow = "My Recipes"
+    static let settingsSidebarRow = "Settings"
     static let planTab = "Plan"
     static let moveMeal = "Move"
     /// On a planned meal once the server has put its ingredients on the shopping list.

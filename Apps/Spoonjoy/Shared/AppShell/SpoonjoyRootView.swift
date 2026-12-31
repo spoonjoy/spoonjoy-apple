@@ -1102,7 +1102,7 @@ struct SpoonjoyRootView: View {
         }
         let openWindow = openWindow
         return OpenInNewWindowAction(open: { route in
-            openWindow(value: SceneRouteBookLocation.store.load().value(toOpen: route, pagesNow: SceneRouteBookLocation.pagesNow))
+            openWindow(value: SceneRouteBookLocation.store.load().value(toOpen: route, pagesNow: SceneRouteBookLocation.loadedPages))
         })
     }
 #endif

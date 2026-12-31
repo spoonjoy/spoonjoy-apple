@@ -24,6 +24,32 @@ extension JourneyApp {
             .firstMatch
     }
 
+    /// Whether the window has the sidebar in place of the tab bar, as a wide iPad window does.
+    var hasSidebar: Bool {
+        let shell = window ?? app
+        let toggle = shell.buttons.matching(Self.sidebarToggle).firstMatch
+        let isUp = NSPredicate { _, _ in shell.tabBars.firstMatch.exists || toggle.exists }
+        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: isUp, object: nil)], timeout: JourneyApp.launchTimeout)
+        return !shell.tabBars.firstMatch.exists && toggle.exists
+    }
+
+    /// Chooses `title` in the sidebar, bringing the sidebar back first if the open page put it away.
+    func chooseInSidebar(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let shell = window ?? app
+        let toggle = shell.buttons.matching(Self.sidebarToggle).firstMatch
+        if toggle.label.lowercased().hasPrefix("show") {
+            toggle.tap()
+        }
+        // A pushed page's back button can carry the same title.
+        let row = shell.collectionViews.containing(NSPredicate(format: "identifier == 'sidebar.addRecipe'")).firstMatch
+            .descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+        XCTAssertTrue(waitForFront(row, timeout: JourneyApp.interactionTimeout), "The sidebar has no \(title). Screen: \(screen)", file: file, line: line)
+        row.tap()
+    }
+
+    /// The system's own button, "Show Sidebar" or "Hide Sidebar".
+    private static let sidebarToggle = NSPredicate(format: "label ENDSWITH[c] ' sidebar'")
+
     /// Waits until `count` windows of the app are connected and their probes satisfy `settled`, and returns the probes.
     /// A new window connects before the system names it and before it opens the page it was opened for, so a check
     /// on what it shows passes `settled` instead of reading the probes the moment the window appears.

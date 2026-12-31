@@ -114,7 +114,8 @@ struct SceneRouteBookTests {
         let recipe = AppRoute.recipeDetail(id: "r", presentation: .detail)
         let cook = AppRoute.recipeDetail(id: "r", presentation: .cook)
         #expect([recipe, cook, .recipeEditor(id: "r"), .recipeCoverControls(id: "r")].allSatisfy { $0.shows(recipe) })
-        #expect(!recipe.shows(cook))
+        #expect(cook.shows(cook))
+        #expect(![recipe, .recipeEditor(id: "r"), .recipeCoverControls(id: "r")].contains { $0.shows(cook) })
         #expect(![AppRoute.kitchen, .recipeEditor(id: nil), .recipeDetail(id: "other", presentation: .cook)].contains { $0.shows(recipe) })
     }
 
@@ -199,6 +200,13 @@ struct SceneRouteBookTests {
         #expect(asked(["recipe": .recipeEditor(id: "recipe_pasta")]) == value)
         #expect(asked(["recipe": .recipeEditor(id: "other")]) == new)
         #expect(asked(["recipe": .kitchen]) == new)
+        #expect(book.value(toOpen: Self.pastaCook, pagesNow: ["recipe": .recipeEditor(id: "recipe_pasta")], window: "2") == WindowRoute(Self.pastaCook, window: "2"))
+
+        // Not in the saved kitchen, another chef's recipe can't reopen there: the window would show the one it was opened for.
+        let other = AppRoute.recipeDetail(id: "other", presentation: .detail)
+        book.record(other, scene: "recipe", openedFor: value, at: Self.start)
+        #expect(book.value(toOpen: other, pagesNow: [:], window: "2") == WindowRoute(other, window: "2"))
+        #expect(book.value(toOpen: other, pagesNow: ["recipe": other]) == value)
 
         book.record(.shoppingList, scene: "recipe", openedFor: value, at: Self.start)
         #expect(asked() == new)

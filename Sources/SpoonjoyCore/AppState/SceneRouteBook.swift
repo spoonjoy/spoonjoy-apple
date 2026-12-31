@@ -79,10 +79,15 @@ public struct SceneRouteBook: Codable, Equatable, Sendable {
 
     /// What to ask the system for so that a window shows `route`: the window that has it already, or a new one. A window
     /// that was opened for it and has gone elsewhere stays where it is, since it may hold changes not saved yet.
-    /// `pagesNow` has the pages of the windows that are loaded, those the book doesn't keep included.
+    /// `pagesNow` has the pages of the windows that are loaded, those the book doesn't keep included. A window that isn't
+    /// reopens on the page it was opened for when it can't show its last one, so both have to be `route`.
     public func value(toOpen route: AppRoute, pagesNow: [String: AppRoute], window: String = UUID().uuidString) -> WindowRoute {
         pages.sorted { $0.key < $1.key }.first { scene, page in
-            page.openedFor != nil && (pagesNow[scene] ?? self.route(forScene: scene))?.shows(route) == true
+            guard let openedFor = page.openedFor else {
+                return false
+            }
+            let shown: [AppRoute?] = pagesNow[scene].map { [$0] } ?? [self.route(forScene: scene), openingPage(of: openedFor)]
+            return shown.allSatisfy { $0?.shows(route) == true }
         }?.value.openedFor ?? WindowRoute(route, visit: visit, window: window)
     }
 
