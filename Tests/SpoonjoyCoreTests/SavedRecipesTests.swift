@@ -87,6 +87,23 @@ struct SavedRecipesTests {
         #expect(try cached([soup], after: add).map(Self.list) == ["cake false winter", "soup true "])
         #expect(try cached([soup], after: .cookbookDelete(cookbookID: "party", clientMutationID: "b", createdAt: Self.at)) == nil, "nothing changed, so nothing is written")
         #expect(try cached([], after: add) == nil)
+
+        let cake = try NativeSyncCachedRecord.savedRecipes(try Self.saved([("cake", true, [])]))
+        let rename = NativeQueuedMutation.recipeUpdate(recipeID: "cake", clientMutationID: "c", title: "Plum cake", description: nil, servings: nil, createdAt: Self.at)
+        #expect(try cached([cake], after: rename)?.recipes.map(\.summary.title) == ["Plum cake"])
+    }
+
+    @Test("deleting a recipe takes it out of a cookbook that lists its recipes, and out of its count")
+    func deletedRecipeLeavesItsCookbook() throws {
+        let empty = try #require(try Self.kitchen(counts: [0]).cookbooks.first)
+        let kitchen = [try Self.recipe("tart", in: "winter"), try Self.recipe("stew", in: "winter")]
+        let after = [
+            NativeQueuedMutation.cookbookAddRecipe(cookbookID: "winter", recipeID: "tart", clientMutationID: "a", createdAt: Self.at),
+            .cookbookAddRecipe(cookbookID: "winter", recipeID: "stew", clientMutationID: "b", createdAt: Self.at),
+            .recipeDelete(recipeID: "tart", clientMutationID: "c", createdAt: Self.at),
+        ].applyingOptimistically(toRecipes: kitchen, cookbooks: [empty], fallbackChef: empty.chef)
+        #expect(after.cookbooks.map { $0.recipes.map(\.id) } == [["stew"]])
+        #expect(after.cookbooks.map(\.recipeCount) == [1])
     }
 
     @Test("a recipe created, put in a cookbook and renamed before anything was sent is in the cached list by its new name")
