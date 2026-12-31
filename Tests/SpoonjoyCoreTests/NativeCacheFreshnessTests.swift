@@ -753,6 +753,8 @@ private func runSwiftContractPackage(name: String, testSource: String) throws ->
                 "test",
                 "--package-path",
                 directory.path,
+                "--jobs",
+                "3",
                 "--disable-xctest",
                 "--parallel",
                 "-Xswiftc",

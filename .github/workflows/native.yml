@@ -229,7 +229,11 @@ jobs:
         # covered branch can read 0 (#327, #266).
         run: |
           set -euo pipefail
-          swift build --build-tests --enable-code-coverage -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all 2>&1 | tee "$RUNNER_TEMP/build.log"
+          # The local Mac has 16 GB and other work on it. Each compiler takes about 550 MB, so when macOS calls memory short, ten of
+          # them only make it swap: Swift tests took 46 minutes there on 2026-12-30, over the limit, and 9 when there was room.
+          jobs=()
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ] && [ "$(sysctl -n kern.memorystatus_vm_pressure_level)" -gt 1 ]; then jobs=(--jobs 4); fi
+          swift build --build-tests --enable-code-coverage -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all ${jobs[@]+"${jobs[@]}"} 2>&1 | tee "$RUNNER_TEMP/build.log"
           ruby scripts/fail-on-warning.rb --log "$RUNNER_TEMP/build.log"
           echo "SPOONJOY_BUILT=$(swift build --show-bin-path)" >> "$GITHUB_ENV"
       - name: Run Swift tests with coverage and enforce 100% SpoonjoyCore coverage
