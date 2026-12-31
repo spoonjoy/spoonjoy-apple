@@ -98,3 +98,74 @@ stateDiagram-v2
   class s4 blue
   class s5 teal
 ```
+
+## A saved change the app can't read
+
+`UnreadableChange.tla` follows four saved changes, in this order: an ordinary one to a recipe, one to that recipe's tags, categories and tools that this build can't read (a newer build saved it), one to another recipe, and a later one to the first recipe. The server can turn the first one down or ask for it later. It covers syncing, losing the connection, closing and opening the app, and discarding at any moment, even while a sync runs.
+
+| Rule | In your words |
+|---|---|
+| `OtherRecipesStillGo` | An unreadable change never keeps another recipe's change from being sent. |
+| `OnlyYouDiscardIt` | It stays until you discard it. |
+| `HeldChangeCanBeDiscarded` | Once the app has shown it as held, its recipe offers Discard whenever the app is open, connected or not. If a change ahead of it is held too, that one's banner comes first. |
+| `NothingToReviewOnceDiscarded` | Once nothing held is left, nothing asks you to review it after the sync ends. |
+| `SameRecipeWaitsItsTurn` | A later change to its recipe isn't sent ahead of the ones before it. |
+
+- `Unreadable.cfg`: the app now. Every rule holds.
+- `UnreadableReplaced.cfg`: the app also finds the change in the saved queue, but a sync that holds another change replaces what it shows. `HeldChangeCanBeDiscarded` breaks when the change ahead is turned down.
+- `UnreadableOnlyHeld.cfg`: the sync holds the change, and only a finished sync shows it. `HeldChangeCanBeDiscarded` breaks when the app opens again, until a sync ends, and `NothingToReviewOnceDiscarded` breaks when you discard it while a sync runs.
+- `UnreadableBefore.cfg`: the change stops the sync. `OtherRecipesStillGo` breaks.
+
+`OrganizerStoreTests` has the path of `UnreadableReplaced.cfg` and the two of `UnreadableOnlyHeld.cfg` (reopening without a connection) as tests, and one that relaunches with the change held, discards it and relaunches again. `RecipeOrganizeSendTests` has the path of `UnreadableBefore.cfg`.
+
+The model leaves out a sync that ends early to sign in again. It also covers only changes the app can't read: a change the *server* turned down shows its banner again only after the next sync that gets through.
+
+Each file allows two syncs, which keeps the chart small enough to draw.
+
+```sh
+statechart UnreadableChange.tla --config Unreadable.cfg --view unreadable-view.mjs --out /tmp/unreadable-change
+```
+
+```mermaid
+---
+title: "A saved change to a recipe's tags that can't be read"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: done
+    lg1: waiting
+  }
+  class lg0 teal
+  class lg1 blue
+  s0: Held with Discard, the other recipe's change waiting
+  s1: Discarded, other changes waiting
+  s2: App closed, change still saved
+  s3: App closed, change discarded
+  s4: Held with Discard, the other recipe's change sent
+  s5: Discarded, nothing left to send
+  s6: Held behind another held change to its recipe
+  [*] --> s0
+  s0 --> s1: you discard it
+  s0 --> s2: you close the app
+  s1 --> s3: you close the app
+  s2 --> s0: you open the app
+  s3 --> s1: you open the app
+  s0 --> s4: the other recipe's change is sent
+  s4 --> s2: you close the app
+  s4 --> s1: you discard it
+  s1 --> s5: the recipe's later change is sent or the other recipe's change is sent
+  s2 --> s4: you open the app
+  s0 --> s6: the sync ends
+  s4 --> s6: the sync ends
+  s5 --> s3: you close the app
+  s6 --> s2: you close the app
+  s6 --> s0: you discard the one ahead of it or a sync finds no connection or the sync ends
+  s6 --> s4: you discard the one ahead of it or a sync finds no connection or the sync ends
+  s3 --> s5: you open the app
+  class s0 blue
+  class s1 blue
+  class s2 blue
+  class s4 blue
+  class s5 teal
+  class s6 blue
+```

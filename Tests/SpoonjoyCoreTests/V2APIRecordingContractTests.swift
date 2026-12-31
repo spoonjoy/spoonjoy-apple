@@ -413,10 +413,11 @@ struct V2APIRecordingContractTests {
             try failure(code: "not_found", data)
         case "household-invite-preview-unknown":
             try failure(code: "validation_error", data)
-        // The app has no organizer (#591) or Saved (#672) models yet, so these check only what every answer has in common
-        // and the errors the app will act on.
-        case "organizers-read-empty", "organizers-read", "organizers-read-unchanged",
-             "recipe-organizers-change", "recipe-organizers-clear",
+        case "organizers-read-empty", "organizers-read", "organizers-read-unchanged":
+            try envelope(KitchenOrganizersAnswer.self, data)
+        // The app has no Saved (#672) models yet, so these check only what every answer has in common
+        // and the errors the app will act on. It reads nothing in the answer to a change of organizers.
+        case "recipe-organizers-change", "recipe-organizers-clear",
              "saved-recipes-read-empty", "saved-recipes-read", "saved-recipes-read-unchanged",
              "saved-recipe-keep", "saved-recipe-remove":
             try envelope(JSONValue.self, data)
@@ -738,6 +739,29 @@ struct V2APIRecordingContractTests {
                 serverRevision: nil,
                 cookbook: NativeSyncAnsweredCookbook(recipeCount: 1, updatedAt: "2026-01-01T00:00:00.000Z", isRepeat: false)
             ))
+        }
+    }
+
+    @Test("the recorded organizers show on their recipe, and a change is made, or tried again when the recipe's list moved on")
+    func organizerRecordings() async throws {
+        func server(_ read: String, _ change: String = "recipe-organizers-change") -> URLSessionNativeSyncTransport {
+            URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: RecordedServer(answers: [
+                "GET /api/v1/organizers": read, "PUT /api/v1/recipes/id_031/organizers": change,
+            ])))
+        }
+        guard case .changed(let organizers) = try await server("organizers-read").readOrganizers(knownVersion: nil, configuration: Self.planAPI) else {
+            throw RecordingError(description: "organizers-read says nothing changed")
+        }
+        #expect(organizers.line(on: "id_031") == "Cozy · Weeknight · Soup · Dutch oven")
+        #expect(try await server("organizers-read-unchanged").readOrganizers(knownVersion: organizers.version, configuration: Self.planAPI) == .unchanged)
+
+        let cozy = try #require(organizers.organizers.first { $0.name == "Cozy" })
+        let change = try NativeQueuedMutation.recipeOrganize(
+            recipeID: "id_031", clientMutationID: "cm_cozy", change: RecipeOrganizerChange(added: [], removed: [cozy]), createdAt: Self.createdAt
+        )
+        #expect(try await server("organizers-read").send(change, configuration: Self.planAPI) == .success(serverRevision: nil))
+        guard case .retry = try await server("organizers-read", "recipe-organizers-change-edit-conflict").send(change, configuration: Self.planAPI) else {
+            throw RecordingError(description: "The app doesn't try again when the recipe's list changed meanwhile")
         }
     }
 

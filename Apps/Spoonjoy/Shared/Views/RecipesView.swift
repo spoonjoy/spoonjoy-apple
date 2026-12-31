@@ -23,6 +23,9 @@ struct RecipesView: View {
     private let subtitleOverride: String?
     /// Loads the list again when it changes while it is open, as Saved does when the server answers after the page opened.
     private let followsChanges: Bool
+    /// My Recipes' filter; nil on the other lists, and while there is nothing to filter.
+    private let filtering: Binding<MyRecipesFiltering>?
+    @OuroKeptState private var isFilterPresented = false
     @OuroKeptState private var state: RecipeCatalogState
     @OuroKeptState private var query: String
     @State private var isLoading = false
@@ -44,7 +47,8 @@ struct RecipesView: View {
         emptyStateOverride: RecipeCatalogEmptyState? = nil,
         emptyAction: RecipesEmptyAction? = nil,
         subtitleOverride: String? = nil,
-        followsChanges: Bool = false
+        followsChanges: Bool = false,
+        filtering: Binding<MyRecipesFiltering>? = nil
     ) {
         self.viewModel = viewModel
         self.openRoute = openRoute
@@ -59,6 +63,7 @@ struct RecipesView: View {
         self.emptyAction = emptyAction
         self.subtitleOverride = subtitleOverride
         self.followsChanges = followsChanges
+        self.filtering = filtering
         _state = OuroKeptState(wrappedValue: viewModel.state)
         _query = OuroKeptState(wrappedValue: viewModel.state.query)
     }
@@ -72,12 +77,14 @@ struct RecipesView: View {
             KitchenTableHeader(
                 eyebrow: headerEyebrow,
                 title: title,
-                subtitle: subtitleOverride ?? state.resultCountLabel,
+                subtitle: subtitleOverride ?? filtering?.wrappedValue.subtitle(countLabel: state.resultCountLabel) ?? state.resultCountLabel,
                 hidesTitleInCompactNavigation: true
             )
 
             if isLoading && state.rows.isEmpty || state.emptyState == .loadingSaved {
                 KitchenTableLoadingStateView(title: loadingTitle, subtitle: loadingSubtitle, systemImage: "book")
+            } else if state.rows.isEmpty, let filteredOut = filtering?.wrappedValue.emptyState(query: query) {
+                filteredEmptyState(filteredOut)
             } else if let emptyState = state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride) {
                 recipesEmptyState(emptyState)
             } else {
@@ -89,6 +96,24 @@ struct RecipesView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
         .reloadsOnPull { await loadCatalog(query: query) }
         .searchable(text: $query, prompt: searchPrompt)
+        .toolbar {
+            if let filtering {
+                ToolbarItem(placement: .primaryAction) {
+                    filterButton(filtering.wrappedValue)
+                }
+            }
+        }
+        .ouroFoldSheet(isPresented: $isFilterPresented, closeLabel: nil) {
+            if let filtering {
+                RecipesFilterSheet(filtering: filtering, query: query)
+#if os(macOS)
+                    .frame(minWidth: 460, idealWidth: 520, minHeight: 480, idealHeight: 600)
+#endif
+            }
+        }
+        .onChange(of: filtering?.wrappedValue.filteredIDs) {
+            Task { await loadCatalog(query: query) }
+        }
         .onSubmit(of: .search) {
             Task {
                 await loadCatalog(query: query)
@@ -109,6 +134,31 @@ struct RecipesView: View {
                 )
             )
         }
+    }
+
+    private func filterButton(_ filtering: MyRecipesFiltering) -> some View {
+        Button {
+            isFilterPresented = true
+        } label: {
+            Label("Filter", systemImage: filtering.summary == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityValue(filtering.summary.map { "Recipes \($0)" } ?? "")
+        .accessibilityIdentifier("recipes.filter")
+    }
+
+    private func filteredEmptyState(_ emptyState: RecipeCatalogEmptyState) -> some View {
+        OuroEmptyState(emptyState.title, description: emptyState.message, alignment: .leading, variant: .outline) {
+            Button {
+                filtering?.wrappedValue.filter.clear()
+                query = ""
+                Task { await loadCatalog(query: "") }
+            } label: {
+                Label(query.isEmpty ? "Clear filters" : "Clear search and filters", systemImage: "xmark.circle")
+            }
+            .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
+            .accessibilityIdentifier("recipes.empty.clearFilters")
+        }
+        .accessibilityIdentifier("recipes.emptyState")
     }
 
     private func recipesEmptyState(_ emptyState: RecipeCatalogEmptyState) -> some View {
