@@ -22,7 +22,9 @@ final class FeelUITests: XCTestCase {
     }
 
     /// Opens the app upright on the kitchen. Each check calls it first: setUp is not on the main actor, and the app is.
-    private func openApp() {
+    /// Says whether the kitchen came up; if it did not, the test has failed.
+    @discardableResult
+    private func openApp() -> Bool {
         XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication()
         let environment = ProcessInfo.processInfo.environment
@@ -37,7 +39,9 @@ final class FeelUITests: XCTestCase {
         XCTAssertNotNil(recorder, "the UI test bundle carries OuroFeelRecorderInjectable")
         app.launchEnvironment.merge(recorder ?? [:]) { _, new in new }
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["kitchen.root"].waitForExistence(timeout: 60), "the kitchen opened")
+        let opened = app.descendants(matching: .any)["kitchen.root"].waitForExistence(timeout: 60)
+        XCTAssertTrue(opened, "the kitchen opened")
+        return opened
     }
 
     override func tearDown() async throws {
@@ -52,7 +56,7 @@ final class FeelUITests: XCTestCase {
     /// (jank item 7: a chef page had neither).
     func testTheWayBackFromChefs() {
         openApp()
-        let chefs = FeelEntry("Chefs") { Self.open(Self.chefs, in: $0) }
+        let chefs = FeelEntry("Chefs") { Self.openChefs($0) }
         let feel = OuroFeel(app)
         feel.expect(feel.wayBack(from: [chefs], follow: FeelFollow(types: [.button]), depth: 1, limit: 12))
     }
@@ -75,7 +79,7 @@ final class FeelUITests: XCTestCase {
                     if button.waitForExistence(timeout: 30) { button.tap() }
                 }
             }
-            + [FeelEntry("Cookbooks") { open(button("kitchen.cookbooks.seeAll"), in: $0) }, FeelEntry("Chefs") { open(chefs, in: $0) }, FeelEntry("Account and settings") { open(account, in: $0) }]
+            + [FeelEntry("Cookbooks") { open(button("kitchen.cookbooks.seeAll"), in: $0) }, FeelEntry("Chefs") { openChefs($0) }, FeelEntry("Account and settings") { openAccount($0) }]
     }
 
     /// What a walk of the whole app taps: rows, links and buttons, but nothing that deletes, signs out, pays or sends
@@ -192,7 +196,7 @@ final class FeelUITests: XCTestCase {
     /// current iPhone.
     func testEveryScreenIsClearAndWhole() {
         // A full-height sheet with its Done in the top corner: on a Duo folded shut, that corner is the clock's.
-        let sheet = Landing(name: "Font licences", parent: { Self.open(Self.account, in: $0) }, door: Self.button("settings.about.fontLicences"))
+        let sheet = Landing(name: "Font licences", parent: Self.openAccount, door: Self.button("settings.about.fontLicences"))
         let landings = [Landing(name: "Kitchen", parent: { _ in }, door: { _ in nil })] + Self.everyLanding + [sheet]
         for screen in landings {
             openApp()
@@ -220,8 +224,7 @@ final class FeelUITests: XCTestCase {
     /// Saves the app's pages for Ouro Feel's review of what grew since the last build (feel-each-build.yml). It judges nothing.
     func testSaveThePages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["OURO_FEEL_PAGES"] == "1", "feel-each-build.yml runs this once a build is out")
-        openApp()
-        save { $0.savePage("Kitchen") }
+        if openApp() { save { $0.savePage("Kitchen") } }
         // Tabs too: savePages() waits for a tab it tapped to be selected, and Search turns into its field instead.
         // Each with something only its own page has, so a tap that missed never saves another page by this one's name.
         let marked: (String) -> XCUIElement = { self.app.descendants(matching: .any)[$0].firstMatch }
@@ -263,7 +266,7 @@ final class FeelUITests: XCTestCase {
         // What people open Spoonjoy to do, a page at a time, so the review can count the taps. Last, because the
         // kitchen then offers to keep cooking.
         app.terminate()
-        openApp()
+        guard openApp() else { return }
         save { $0.savePage("Main job 1: Kitchen") }
         let cook = app.buttons["kitchen.recipe.cook"].firstMatch
         guard cook.waitForExistence(timeout: 30) else { return XCTFail("nothing on the kitchen starts cooking") }
@@ -332,6 +335,20 @@ final class FeelUITests: XCTestCase {
 
     static let chefs = inBar("kitchen.chefs", "Chefs")
     static let account = inBar("kitchen.account", "Account and settings", "Settings")
+    static let chefsLandmark = "chefs.chef.row"
+    static let accountLandmark = "settings.about.fontLicences"
+
+    /// Opens Chefs, or Account and settings, on the way to something else, and waits for the page itself: a tap in the
+    /// More menu doesn't, and a walk that started early would read the kitchen or the menu under the page's name.
+    static func openChefs(_ app: XCUIApplication) {
+        open(chefs, in: app)
+        _ = landed(on: "Chefs", landmark: chefsLandmark, in: app)
+    }
+
+    static func openAccount(_ app: XCUIApplication) {
+        open(account, in: app)
+        _ = landed(on: "Account and settings", landmark: accountLandmark, in: app)
+    }
 
     /// A button of the kitchen's bar. An iPhone Duo folded shut hasn't room for all of them, so iOS puts the last ones in
     /// a More menu, which this opens.
@@ -359,8 +376,13 @@ final class FeelUITests: XCTestCase {
 
     /// Whether the screen's landmark came up. If not, it fails the test, so the screen under it is never judged in its place.
     static func landed(on screen: Landing, in app: XCUIApplication) -> Bool {
-        guard let landmark = screen.landmark, !app.buttons[landmark].firstMatch.waitForExistence(timeout: 60) else { return true }
-        XCTFail("\(screen.name): it didn't open within a minute, so it was not checked")
+        guard let landmark = screen.landmark else { return true }
+        return landed(on: screen.name, landmark: landmark, in: app)
+    }
+
+    static func landed(on name: String, landmark: String, in app: XCUIApplication) -> Bool {
+        if app.buttons[landmark].firstMatch.waitForExistence(timeout: 60) { return true }
+        XCTFail("\(name): it didn't open within a minute, so it was not checked")
         return false
     }
 
@@ -416,12 +438,12 @@ final class FeelUITests: XCTestCase {
                 if let book = firstCookbook(app), book.waitForExistence(timeout: 30) { book.tap() }
                 Thread.sleep(forTimeInterval: 1)
             }), door: firstNumberedRecipe, arrival: .zooms, anchors: ["recipeDetail.title"]),
-            Landing(name: "Chefs", parent: kitchen, door: chefs, landmark: "chefs.chef.row"),
-            Landing(name: "Chef", parent: { open(chefs, in: $0) }, door: button("chefs.chef.row"), arrival: .loads),
+            Landing(name: "Chefs", parent: kitchen, door: chefs, landmark: chefsLandmark),
+            Landing(name: "Chef", parent: openChefs, door: button("chefs.chef.row"), arrival: .loads),
             Landing(name: "Search result", parent: then(tapTab("Search"), searchToast), door: button("search.result"),
                     arrival: .zooms, anchors: ["recipeDetail.title"]),
             Landing(name: "Cook mode", parent: kitchen, door: button("kitchen.recipe.cook")),
-            Landing(name: "Account and settings", parent: kitchen, door: account, landmark: "settings.about.fontLicences"),
+            Landing(name: "Account and settings", parent: kitchen, door: account, landmark: accountLandmark),
             Landing(name: "Add a recipe", parent: kitchen, door: button("kitchen.addRecipe")),
             Landing(name: "Add from recipe", parent: tapTab("Shopping"), door: button("Add from recipe")),
         ]
