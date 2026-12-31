@@ -166,6 +166,7 @@ jobs:
           ruby scripts/test/app_token_vault_test.rb
           ruby scripts/test/app_server_test.rb
           ruby scripts/test/macos_lanes_test.rb
+          ruby scripts/test/build_beta_sdks_test.rb
           ruby scripts/test/pick_mac_runner_test.rb
           ruby scripts/test/rerun_unplaced_mac_jobs_test.rb
           ruby scripts/test/rerun_by_hand_runs_test.rb

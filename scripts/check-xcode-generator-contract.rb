@@ -154,7 +154,8 @@ Dir[ROOT.join(".github/workflows/*.yml").to_s].sort.each do |path|
   end
   # beta-sdk.yml is the one workflow that builds with beta Xcodes; it never ships anything.
   if File.basename(path) == "beta-sdk.yml"
-    fail_check("beta-sdk.yml must select a beta Xcode explicitly, resolved on its own runner by version") unless text.include?('sudo xcode-select -s "$pick"') && text.include?('want="${{ matrix.xcode }}"') && text.include?("fromJSON(needs.discover.outputs.xcodes)")
+    beta_builds = ROOT.join("scripts/build-beta-sdks.rb").read
+    fail_check("beta-sdk.yml must select each beta Xcode explicitly, resolved on its own runner by version") unless text.include?("run: ruby scripts/build-beta-sdks.rb") && beta_builds.include?('"sudo", "xcode-select", "-s", xcode.path')
     next
   end
   fail_check("#{File.basename(path)} must select Xcode 27.1 explicitly") if text.include?("runs-on: xcode-27") && !text.include?("sudo xcode-select -s /Applications/Xcode_27.1.app") && !text.include?("uses: ./.github/actions/select-xcode")
