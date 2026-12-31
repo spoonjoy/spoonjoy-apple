@@ -1,0 +1,27 @@
+> tap 180 264: done
+> type Scrambled eggs on toast: done
+> tap 359 110: done
+> wait 3: done
+1. Plan
+2. Dec 28, 2026 – Jan 3, 2027
+3. Previous week, button
+4. Next week, button
+5. Earlier this week, 0 meals, Hidden, button
+6. Thursday, Dec 31
+7. Today
+8. Plan a meal for Thursday, button
+9. Friday, Jan 1
+10. Notes, image
+11. Dinner
+12. Scrambled eggs on toast
+13. More for Scrambled eggs on toast, Friday dinner, button
+14. Plan a meal for Friday, button
+15. Saturday, Jan 2
+16. Plan a meal for Saturday, button
+17. Sunday, Jan 3
+18. Plan a meal for Sunday, button
+19. Kitchen, button
+20. Recipes, button
+21. Plan, button, selected
+22. Shopping, button
+23. Search, button
