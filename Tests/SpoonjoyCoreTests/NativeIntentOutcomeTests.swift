@@ -209,6 +209,31 @@ struct NativeIntentOutcomeTests {
         #expect(NativeIntentDialog.failureMessage(for: CocoaError(.fileWriteUnknown)) == "Spoonjoy couldn't make that change. Try again, or make it in the app.")
     }
 
+    @Test("a change that was sent and never answered may already be made", arguments: [URLError.Code.networkConnectionLost, .timedOut, .cannotParseResponse])
+    func unansweredChange(code: URLError.Code) async throws {
+        let message = try await Self.messageRevokingAKey([.failure(URLError(code))])
+        #expect(message == "Spoonjoy didn't hear back, so this change may already have been made. Check in the app before you try again.")
+    }
+
+    @Test("a change that found no connection was never made", arguments: [URLError.Code.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost])
+    func unsentChange(code: URLError.Code) async throws {
+        let message = try await Self.messageRevokingAKey([.failure(URLError(code))])
+        #expect(message == "You're offline, and this change can't wait for a connection. Nothing was changed.")
+    }
+
+    @Test("a change the server refused stays unmade when renewing the sign-in loses the connection")
+    func refusedChangeWithNoRenewal() async throws {
+        let message = try await Self.messageRevokingAKey([.success(401)], renewing: .failure(Self.transportError(.offline)))
+        #expect(message == "You're offline, and this change can't wait for a connection. Nothing was changed.")
+    }
+
+    @Test("a change sent again after renewing the sign-in may be made when that answer is lost")
+    func resentChangeUnanswered() async throws {
+        let renewed = APIClientConfiguration(baseURL: APIClientConfiguration.spoonjoyProduction.baseURL, bearerToken: "sj_access_renewed")
+        let message = try await Self.messageRevokingAKey([.success(401), .failure(URLError(.networkConnectionLost))], renewing: .success(renewed))
+        #expect(message == NativeIntentDialog.mayHaveBeenDone)
+    }
+
     @Test("confirmations name what changed, and fall back to plain words for a blank name")
     func confirmationSentences() {
         #expect(NativeIntentDialog.addedShoppingItem(name: " eggs ") == "Added eggs to your shopping list.")
@@ -239,6 +264,20 @@ struct NativeIntentOutcomeTests {
     }
 
     // MARK: Helpers
+
+    /// What Siri says after asking to revoke an access key, which can't be queued, when the network answers with `answers` in turn.
+    private static func messageRevokingAKey(
+        _ answers: [Result<Int, URLError>],
+        renewing renewal: Result<APIClientConfiguration, APITransportError> = .failure(transportError(.offline))
+    ) async throws -> String? {
+        let transport = URLSessionAPITransport(session: ScriptedNetwork(answers), authenticationRefresher: ScriptedRenewal(result: renewal))
+        let configuration = APIClientConfiguration(baseURL: APIClientConfiguration.spoonjoyProduction.baseURL, bearerToken: "sj_access")
+        let request = TokenCredentialRequests.revokeToken(credentialID: "cred_1")
+        let error = await #expect(throws: APITransportError.self) {
+            _ = try await transport.send(request, configuration: configuration, decode: JSONValue.self)
+        }
+        return NativeIntentDialog.failureMessage(for: try #require(error))
+    }
 
     private static func report(drained: [String], conflicts: [NativeSyncConflict], answers: [String: MealPlanShopAnswer] = [:]) -> NativeSyncReport {
         NativeSyncReport(
@@ -304,5 +343,28 @@ struct NativeIntentOutcomeTests {
             candidate.deleteLastPathComponent()
         }
         return try String(contentsOf: candidate.appendingPathComponent(relativePath), encoding: .utf8)
+    }
+}
+
+private actor ScriptedNetwork: URLSessionPerforming {
+    private var answers: [Result<Int, URLError>]
+
+    init(_ answers: [Result<Int, URLError>]) {
+        self.answers = answers
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let statusCode = try answers.removeFirst().get()
+        let body = #"{"ok":false,"requestId":"req_1","error":{"code":"invalid_token","message":"Expired","status":\#(statusCode)}}"#
+        let response = HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        return (Data(body.utf8), response)
+    }
+}
+
+private struct ScriptedRenewal: APIAuthenticationRefresher {
+    let result: Result<APIClientConfiguration, APITransportError>
+
+    func refreshedConfiguration(after _: APIError, configuration _: APIClientConfiguration) async throws -> APIClientConfiguration {
+        try result.get()
     }
 }
