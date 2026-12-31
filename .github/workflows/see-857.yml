@@ -1,0 +1,64 @@
+name: See Mac 192's planner (throwaway probe)
+# spoonjoy-apple#857, for #534. Builds each release from its exact commit on one clean Mac. A person reads the results.
+on:
+  push:
+    branches: ['probe/see-857']
+permissions:
+  contents: read
+jobs:
+  see:
+    name: Mac 191, then Mac 192
+    runs-on: xcode-27
+    concurrency:
+      group: ${{ format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) }}
+      queue: max
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          # Files only, so the script can be corrected while this run waits for a Mac.
+          ref: probe/see-857-files
+          path: probe-src
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: 7dfcf91a1f74bf03322167b49a71608bc8d6a79d
+          path: app-192
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: fedc949732b13d3353ff75e63f8b328b0524c332
+          path: app-191
+          persist-credentials: false
+      - uses: ./app-192/.github/actions/select-xcode
+      - name: Let the driver press buttons
+        run: bash probe-src/probe/see.sh driver
+      - name: Build Mac 192 from its commit
+        run: bash probe-src/probe/see.sh build 192
+      - name: Build Mac 191 from its commit
+        run: bash probe-src/probe/see.sh build 191
+      - name: Make two disposable QA accounts
+        run: mkdir -p "$RUNNER_TEMP/private" && bash probe-src/scripts/journey-qa-accounts.sh create --base-url https://spoonjoy-v2-qa.mendelow-studio.workers.dev --count 2 --out "$RUNNER_TEMP/private/accounts.json"
+      - name: Look for a planner in Mac 191
+        timeout-minutes: 10
+        run: bash probe-src/probe/see.sh before 191
+      - name: Plan a week in Mac 192
+        if: success() || failure()
+        timeout-minutes: 30
+        run: bash probe-src/probe/see.sh plan 192
+      - name: Copy app crash reports
+        if: always()
+        run: cp "$HOME/Library/Logs/DiagnosticReports"/Spoonjoy* "$RUNNER_TEMP/out/" 2>/dev/null || echo "No Spoonjoy crash reports"
+      - name: Retire the accounts
+        if: always()
+        run: test ! -f "$RUNNER_TEMP/private/accounts.json" || bash probe-src/scripts/journey-qa-accounts.sh rotate --base-url https://spoonjoy-v2-qa.mendelow-studio.workers.dev --accounts "$RUNNER_TEMP/private/accounts.json"
+      - name: Check no password is in the results
+        id: scan
+        if: always()
+        run: test ! -f "$RUNNER_TEMP/private/accounts.json" || bash probe-src/scripts/journey-qa-accounts.sh scan --accounts "$RUNNER_TEMP/private/accounts.json" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && steps.scan.outcome == 'success'
+        with:
+          name: see-857-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
