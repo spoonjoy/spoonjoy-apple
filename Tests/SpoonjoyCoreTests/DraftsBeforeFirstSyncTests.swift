@@ -319,7 +319,7 @@ struct DraftsBeforeFirstSyncTests {
         }
 
         private let hasPhotoFolder: Bool
-        private(set) var syncStore: FileBackedNativeSyncStore!
+        private(set) var syncStore: (any NativeSyncStore)!
         private var forgottenPeople = NativeForgottenPeople()
         /// Where photos wait to be sent, on a phone that `hasPhotoFolder`.
         private var photoFolder: URL { directory.appendingPathComponent(NativeProcessSyncStore.stagedMediaDirectoryName) }
@@ -333,8 +333,8 @@ struct DraftsBeforeFirstSyncTests {
         }
 
         /// A new app process over the same files and Keychain.
-        func launch() throws {
-            syncStore = try FileBackedNativeSyncStore(fileURL: syncFile, mediaResolver: hasPhotoFolder ? NativeStagedMediaDirectory(directoryURL: photoFolder) : nil)
+        func launch(syncStore: (any NativeSyncStore)? = nil) throws {
+            self.syncStore = try syncStore ?? FileBackedNativeSyncStore(fileURL: syncFile, mediaResolver: hasPhotoFolder ? NativeStagedMediaDirectory(directoryURL: photoFolder) : nil)
             forgottenPeople = NativeForgottenPeople()
             app = openWindow()
         }
@@ -342,7 +342,7 @@ struct DraftsBeforeFirstSyncTests {
         /// A window of the app. Each has its own store, and they share the files and who was forgotten.
         func openWindow() -> NativeLiveAppStore {
             let clock: @Sendable () -> Date = { DraftsBeforeFirstSyncTests.now }
-            let syncStore: FileBackedNativeSyncStore = syncStore
+            let syncStore: any NativeSyncStore = syncStore
             let configuration = APIClientConfiguration.spoonjoyProduction
             let refresher = NativeAuthSessionAPIRefresher(authSessionRepository: repository(), baseURL: configuration.baseURL)
             let engine = NativeSyncEngine(store: syncStore, transport: Transport(server: server, refresher: refresher), clock: clock)
