@@ -26,23 +26,27 @@ public final class ModerationController {
     }
 
     public func report(_ target: ContentReportTarget, reason: ContentReportReason, details: String?) async throws {
+        let asker = accountID
         _ = try await send(try ModerationRequests.report(target: target, reason: reason, details: details), .refreshInBackground)
-        update { $0.hide(target) }
+        update(asker) { $0.hide(target) }
     }
 
     public func block(_ chef: BlockedChef, from target: ContentReportTarget?) async throws {
+        let asker = accountID
         _ = try await send(try ModerationRequests.block(chefID: chef.id), .refreshInBackground)
-        update { $0.block(chef, from: target) }
+        update(asker) { $0.block(chef, from: target) }
     }
 
     public func unblock(chefID: String) async throws {
+        let asker = accountID
         _ = try await send(ModerationRequests.unblock(chefID: chefID), .refreshInBackground)
-        update { $0.unblock(chefID: chefID) }
+        update(asker) { $0.unblock(chefID: chefID) }
     }
 
     public func refreshBlocks() async throws {
+        let asker = accountID
         if case .chefBlocks(let blocks)? = try await send(ModerationRequests.blocks(), .captureChefBlocks) {
-            update { $0.replaceBlocks(with: blocks) }
+            update(asker) { $0.replaceBlocks(with: blocks) }
         }
     }
 
@@ -52,10 +56,13 @@ public final class ModerationController {
         return !isOwner && chefID != accountID
     }
 
-    private func update(_ change: (inout ChefModerationLedger) -> Void) {
-        change(&ledger)
-        guard let accountID else { return }
-        try? store.save(ledger, accountID: accountID)
+    /// The answer can come once someone else uses the app. It still belongs in the asker's own ledger.
+    private func update(_ asker: String?, _ change: (inout ChefModerationLedger) -> Void) {
+        var changed = asker == accountID ? ledger : asker.map(store.load(accountID:)) ?? ChefModerationLedger()
+        change(&changed)
+        if asker == accountID { ledger = changed }
+        guard let asker else { return }
+        try? store.save(changed, accountID: asker)
     }
 
     /// What to tell the person when a report or block fails.

@@ -99,6 +99,18 @@ struct NativeSessionOriginTests {
         #expect(restored.clientID == nil)
     }
 
+    @Test("a session another server stored while the app was open is never handed out for a request")
+    func aSessionStoredByAnotherServerIsNotHandedOut() async throws {
+        let vault = InMemoryTokenVault()
+        let stored = try Self.session(clientID: "client_live", serverOrigin: "https://spoonjoy-v2-qa.example.workers.dev")
+        try await vault.saveSession(stored)
+
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await Self.repository(vault: vault, serverBaseURL: Self.production).validSession()
+        }
+        #expect(try await vault.loadSession() == stored)
+    }
+
     @Test("a session stored before origins were kept is forgotten when its derived client id names another server")
     func legacyDerivedClientIDNamesItsServer() async throws {
         let qaClientID = NativeAuthSession.nativeClientID(forServerBaseURL: Self.qa)

@@ -226,7 +226,8 @@ public actor RefreshCoordinator {
     }
 
     /// Forgets the session only while the stored one still has `refreshToken` and its server is still the chosen one, and
-    /// says whether it did. A refresh in flight is left running, because it may be for a sign-in that came after.
+    /// says whether it did. A refresh in flight is left running, because it may be for a sign-in that came after. One for
+    /// this session can't store its answer.
     func disconnect(refreshToken: String) async throws -> Bool {
         rejectedRefreshToken = nil
         rejectionWasRevocation = false
@@ -299,8 +300,7 @@ public actor RefreshCoordinator {
 
     private func sendAndStore(_ session: AuthSession, at date: Date, generation: Int) async throws -> AuthSession {
         let refreshed = try await send(session, at: date)
-        try await store(refreshed, replacing: session.refreshToken, generation: generation)
-        return refreshed
+        return try await store(refreshed, replacing: session.refreshToken, generation: generation)
     }
 
     private func send(_ session: AuthSession, at date: Date) async throws -> AuthSession {
@@ -328,18 +328,24 @@ public actor RefreshCoordinator {
         throw CancellationError()
     }
 
-    private func store(_ session: AuthSession, replacing refreshToken: String, generation: Int) async throws {
+    /// Stores the renewed session and returns it. A sign-out, another sign-in or a move to another server since
+    /// `sentToken` was sent stands: then nothing is stored.
+    private func store(_ session: AuthSession, replacing sentToken: String, generation: Int) async throws -> AuthSession {
         try ensureCurrentRefreshGeneration(generation)
-        guard try await replaceStoredSession(with: session, madeFrom: refreshToken, generation: generation) else {
+        guard try await replaceStoredSession(with: session, madeFrom: sentToken, generation: generation) else {
             if await isSignedOut() {
                 throw TokenRefreshError.missingSession
             }
-            // Someone signed in again or moved to another server, so this session is only good for the work under way.
-            return
+            if isChosenServer(), let stored = try? await storedSession(), stored.refreshToken != sentToken {
+                return stored
+            }
+            // They moved to another server, so this session is only good for the work under way.
+            return session
         }
         try ensureCurrentRefreshGeneration(generation)
         try await vault.saveClientID(session.clientID)
         try ensureCurrentRefreshGeneration(generation)
+        return session
     }
 
     /// False when Siri, another window or another server's sign-in has changed what is stored since `refreshToken` was read,

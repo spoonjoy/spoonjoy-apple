@@ -441,6 +441,11 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
         try copy(records: records.filter { $0.metadata.domain != .apnsStatus })
     }
 
+    /// This cache without the notifications setting of an account that was deleted while someone else used the app.
+    public func forgettingDeviceNotifications(of accountID: String) throws -> NativeDurableCacheSnapshot {
+        try copy(otherAccountsDeviceNotifications: otherAccountsDeviceNotifications.filter { $0.metadata.accountID != accountID })
+    }
+
     /// An empty cache for another account, which carries over only who has notifications on for this device.
     public func switchingAccount(to accountID: String, environment: NativeCacheEnvironment, at date: Date) throws -> NativeDurableCacheSnapshot {
         let turnedOn = otherAccountsDeviceNotifications + records.filter { $0.metadata.domain == .apnsStatus }
@@ -463,6 +468,7 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
         records: [NativeCacheRecord]? = nil,
         dismissedIndicators: [NativeIndicatorDismissal]? = nil,
         pendingMutationQueue: MutationQueue? = nil,
+        otherAccountsDeviceNotifications: [NativeCacheRecord]? = nil,
         insertingSecret secretMaterial: NativeCacheSecretMaterial? = nil
     ) throws -> NativeDurableCacheSnapshot {
         try NativeDurableCacheSnapshot(
@@ -473,7 +479,7 @@ public struct NativeDurableCacheSnapshot: Codable, Equatable, Sendable {
             records: records ?? self.records,
             dismissedIndicators: dismissedIndicators ?? self.dismissedIndicators,
             pendingMutationQueue: pendingMutationQueue ?? self.pendingMutationQueue,
-            otherAccountsDeviceNotifications: otherAccountsDeviceNotifications,
+            otherAccountsDeviceNotifications: otherAccountsDeviceNotifications ?? self.otherAccountsDeviceNotifications,
             secretMaterial: secretMaterial ?? self.secretMaterial
         )
     }
