@@ -77,6 +77,8 @@ public enum NativeSyncEntryKind: String, Codable, Equatable, Hashable, Sendable 
     case shoppingItem
     /// The meal plan, one record this device writes (`MealPlanSync`). The account sync never sends it.
     case mealPlan
+    /// The cook's whole Saved list, in one record. It comes from its own route, never from account sync.
+    case savedRecipes
 }
 
 public enum NativeSyncEntryAction: String, Codable, Equatable, Sendable {
@@ -1481,6 +1483,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
                 }
                 return cookbook.copy(
                     updatedAt: now,
+                    recipeCount: cookbook.recipeCount + 1,
                     recipes: cookbook.recipes + [summary]
                 )
             }
@@ -1493,9 +1496,11 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
                 guard cookbook.id == cookbookID else {
                     return cookbook
                 }
+                let recipes = cookbook.recipes.filter { $0.id != recipeID }
                 return cookbook.copy(
                     updatedAt: now,
-                    recipes: cookbook.recipes.filter { $0.id != recipeID }
+                    recipeCount: max(recipes.count, cookbook.recipeCount - 1),
+                    recipes: recipes
                 )
             }
         default:
@@ -3196,7 +3201,8 @@ private extension Recipe {
 }
 
 private extension Cookbook {
-    func copy(title: String? = nil, updatedAt: String, recipes: [RecipeSummary]? = nil) -> Cookbook {
+    /// The server syncs a cookbook with its `recipeCount` and no recipes, so the count can't be taken from them.
+    func copy(title: String? = nil, updatedAt: String, recipeCount: Int? = nil, recipes: [RecipeSummary]? = nil) -> Cookbook {
         let nextRecipes = recipes ?? self.recipes
         let nextTitle = title ?? self.title
         let nextCover = recipes.map { CookbookCover(imageURLs: $0.map(\.displayCoverImageURL)) } ?? cover
@@ -3204,7 +3210,7 @@ private extension Cookbook {
             id: id,
             title: nextTitle,
             chef: chef,
-            recipeCount: nextRecipes.count,
+            recipeCount: recipeCount ?? self.recipeCount,
             cover: nextCover,
             href: href,
             canonicalURL: canonicalURL,
@@ -5712,6 +5718,13 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         if let mealPlan = try MealPlanSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
             cachePatch.upserting.append(mealPlan)
         }
+        if let saved = snapshot.savedRecipes {
+            let known = snapshot.cachedRecords.filter { $0.kind == .recipe }.compactMap { try? $0.payload.decoded(Recipe.self) }
+            let changed = saved.applying(drainedMutations, known: known)
+            if changed != saved {
+                cachePatch.upserting.append(try .savedRecipes(changed))
+            }
+        }
         return cachePatch
     }
 
@@ -6005,6 +6018,30 @@ private extension JSONValue {
         default:
             return false
         }
+    }
+}
+
+// MARK: - Saved
+
+extension NativeQueuedMutation {
+    var cookbookID: String? {
+        stringValue("cookbookId")
+    }
+}
+
+extension NativeSyncCachedRecord {
+    private static let savedRecipesID = "me"
+    static let savedRecipesKey = "\(NativeSyncEntryKind.savedRecipes.rawValue):\(savedRecipesID)"
+
+    static func savedRecipes(_ saved: SavedRecipes) throws -> NativeSyncCachedRecord {
+        NativeSyncCachedRecord(kind: .savedRecipes, resourceID: savedRecipesID, payload: try JSONValue.encoded(saved), serverRevision: nil)
+    }
+}
+
+extension NativeSyncSnapshot {
+    /// The cook's Saved as this device last had it, or nil when the server has never sent it.
+    var savedRecipes: SavedRecipes? {
+        try? cachedRecords.first { $0.kind == .savedRecipes }?.payload.decoded(SavedRecipes.self)
     }
 }
 

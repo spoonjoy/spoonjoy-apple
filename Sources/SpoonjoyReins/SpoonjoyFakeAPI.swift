@@ -9,6 +9,8 @@ import SpoonjoyCore
 /// ingredient, the sync feed (empty, for the signed-in kitchen), and recipe edits, which it applies only to the version
 /// they were based on and otherwise answers `409 edit_conflict` with its own version, as the real server does.
 /// It also keeps each account's recipe layout.
+/// It also lists the cook's Saved, as `GET /api/v1/saved-recipes` does, unless `hasSaved` is false: then it answers that
+/// 404, as a self-hosted server from before Saved had an API.
 /// Any other request is answered 404 and recorded under `unexpected`.
 public actor SpoonjoyFakeAPI: URLSessionPerforming {
     public struct Request: Sendable, Equatable {
@@ -40,6 +42,9 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     private let accountID: String
     /// Other cooks' accounts, by their access token. Any other token is `accountID`'s.
     private let otherAccounts: [String: String]
+    private var savedIDs: [String]
+    private let cookbooksOfRecipe: [String: [String]]
+    private var hasSaved: Bool
     private var revision = 0
     /// Recipes the server won't show the reader: deleted, or private. It answers 404 for both.
     private var hidden: Set<String> = []
@@ -55,15 +60,22 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     public private(set) var requests: [Request] = []
     public private(set) var unexpected: [Request] = []
 
+    /// `saved` are the recipes kept in Saved, last saved first; `inCookbooks` names the cookbooks holding others.
     /// `now` is the server's clock; give it the app's when a journey lets time pass.
     public init(
         recipes: [Recipe],
         accountID: String = SpoonjoyFixtureKitchen.accountID,
         otherAccounts: [String: String] = [:],
+        saved: [String] = [],
+        inCookbooks: [String: [String]] = [:],
+        hasSaved: Bool = true,
         now: @escaping @Sendable () -> Date = SpoonjoyReinsFixtures().now
     ) {
         self.now = now
         self.recipes = recipes
+        savedIDs = saved
+        cookbooksOfRecipe = inCookbooks
+        self.hasSaved = hasSaved
         self.accountID = accountID
         self.otherAccounts = otherAccounts
         versions = Dictionary(uniqueKeysWithValues: recipes.map {
@@ -107,6 +119,16 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     /// While true, the account's sync is answered 503.
     public func setSyncFailing(_ failing: Bool) {
         isSyncFailing = failing
+    }
+
+    /// The server is put back to a version from before Saved had an API.
+    public func removeSaved() {
+        hasSaved = false
+    }
+
+    /// Another device keeps a recipe in Saved.
+    public func keepInSaved(_ recipeID: String) {
+        savedIDs = [recipeID] + savedIDs.filter { $0 != recipeID }
     }
 
     public func requests(_ method: String, _ path: String) -> [Request] {
@@ -154,6 +176,8 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
                 "nextCursor": NSNull(),
                 "hasMore": false,
             ])
+        case ("GET", ["api", "v1", "saved-recipes"]) where hasSaved:
+            return try answerSaved(url, knownVersion: query["version"])
         case ("GET", ["api", "v1", "me", "recipe-layout"]):
             return try ok(url, ["layout": layouts[request.accountID ?? accountID, default: Layout()].choices])
         case ("PATCH", ["api", "v1", "me", "recipe-layout"]):
@@ -192,6 +216,21 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         }
         layouts[account] = layout
         return try ok(url, ["layout": layout.choices])
+    }
+
+    private func answerSaved(_ url: URL, knownVersion: String?) throws -> (Data, URLResponse) {
+        let ids = savedIDs + cookbooksOfRecipe.keys.sorted().filter { !savedIDs.contains($0) }
+        let version = "saved:" + ids.map { savedIDs.contains($0) ? $0 : "(\($0))" }.joined(separator: ",")
+        guard knownVersion != version else {
+            return try ok(url, ["changed": false, "version": version])
+        }
+        let rows = try ids.compactMap { id in recipes.first { $0.id == id } }.map { recipe -> [String: Any] in
+            var row = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RecipeSummary(recipe: recipe))) as? [String: Any] ?? [:]
+            row["inSaved"] = savedIDs.contains(recipe.id)
+            row["cookbooks"] = (cookbooksOfRecipe[recipe.id] ?? []).map { ["id": $0, "title": $0] }
+            return row
+        }
+        return try ok(url, ["changed": true, "version": version, "recipes": rows])
     }
 
     private func search(_ url: URL, query: String, scope: String, limit: Int) throws -> (Data, URLResponse) {
@@ -293,6 +332,7 @@ extension SpoonjoyReinsFixtures {
         fixtures.syncTransport = URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: api))
         fixtures.catalogTransport = URLSessionAPITransport(session: api)
         fixtures.cookSessionClient = { _ in SpoonjoyOffCookSessionClient() }
+        fixtures.savedRecipesFetch = SavedRecipesRequests.fetch(over: URLSessionAPITransport(session: api))
         return fixtures
     }
 

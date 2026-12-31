@@ -29,7 +29,15 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
 
     public static let noSavedRecipes = RecipeCatalogEmptyState(
         title: "No saved recipes yet",
-        message: "Recipes you save to your cookbooks will appear here.",
+        message: "Recipes you save will appear here.",
+        systemImage: "bookmark"
+    )
+
+    /// The cook's cookbooks hold recipes this device doesn't know of: the server's list hasn't come yet, can't be
+    /// reached, or an older self-hosted server has none to send.
+    public static let savedNotLoaded = RecipeCatalogEmptyState(
+        title: "Your saved list hasn't loaded yet",
+        message: "The recipes you saved to your cookbooks are still there.",
         systemImage: "bookmark"
     )
 
@@ -41,6 +49,8 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
             noMatches
         case noSavedRecipes.title:
             noSavedRecipes
+        case savedNotLoaded.title:
+            savedNotLoaded
         default:
             RecipeCatalogEmptyState(title: title, message: "", systemImage: "book")
         }
@@ -92,6 +102,8 @@ public struct RecipeCatalogState: Equatable, Sendable {
     public let cursor: PaginationCursor?
     public let nextCursor: PaginationCursor?
     public let hasMore: Bool
+    /// `RecipeCatalogPage.isComplete`.
+    public let isComplete: Bool
     public let rows: [RecipeCatalogRowViewModel]
     public let source: RecipeCatalogDataSource?
     public let offlineIndicator: OfflineIndicatorState
@@ -105,8 +117,12 @@ public struct RecipeCatalogState: Equatable, Sendable {
         Array(rows.dropFirst())
     }
 
-    public var resultCountLabel: String {
-        "\(rows.count) \(rows.count == 1 ? "recipe" : "recipes")"
+    /// Nil when the cook has recipes for this list that this device doesn't know of yet.
+    public var resultCountLabel: String? {
+        guard isComplete else {
+            return nil
+        }
+        return "\(rows.count) \(rows.count == 1 ? "recipe" : "recipes")"
     }
 
     public func resolvedEmptyState(overridingDefaultWith override: RecipeCatalogEmptyState?) -> RecipeCatalogEmptyState? {
@@ -122,6 +138,7 @@ public struct RecipeCatalogState: Equatable, Sendable {
         cursor: PaginationCursor?,
         nextCursor: PaginationCursor?,
         hasMore: Bool,
+        isComplete: Bool = true,
         rows: [RecipeCatalogRowViewModel],
         source: RecipeCatalogDataSource?,
         offlineIndicator: OfflineIndicatorState,
@@ -132,6 +149,7 @@ public struct RecipeCatalogState: Equatable, Sendable {
         self.cursor = cursor
         self.nextCursor = nextCursor
         self.hasMore = hasMore
+        self.isComplete = isComplete
         self.rows = rows
         self.source = source
         self.offlineIndicator = offlineIndicator
@@ -174,8 +192,9 @@ public struct RecipeCatalogState: Equatable, Sendable {
         self.init(repository: repository, initialState: Self.state(from: page, now: now()), now: now)
     }
 
-    public func load(query: String?, limit: Int = 48, cursor: PaginationCursor? = nil) async throws {
-        let request = RecipeCatalogListRequest(query: query, limit: limit, cursor: cursor)
+    /// Loads as many recipes as the list now has room for, unless told otherwise.
+    public func load(query: String?, limit: Int? = nil, cursor: PaginationCursor? = nil) async throws {
+        let request = RecipeCatalogListRequest(query: query, limit: limit ?? state.limit, cursor: cursor)
         let page = try await repository.listRecipes(request: request)
         state = Self.state(from: page, now: now())
     }
@@ -197,10 +216,11 @@ public struct RecipeCatalogState: Equatable, Sendable {
             cursor: page.cursor,
             nextCursor: page.nextCursor,
             hasMore: page.hasMore,
+            isComplete: page.isComplete,
             rows: rows,
             source: page.source,
             offlineIndicator: page.offlineIndicator(now: now),
-            emptyState: rows.isEmpty ? emptyState(for: query) : nil
+            emptyState: rows.isEmpty ? (page.isComplete ? emptyState(for: query) : .savedNotLoaded) : nil
         )
     }
 

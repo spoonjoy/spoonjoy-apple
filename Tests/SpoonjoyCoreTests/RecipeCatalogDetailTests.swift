@@ -86,6 +86,8 @@ struct RecipeCatalogDetailTests {
         #expect(noMatches == .noMatches)
         #expect(noSavedRecipes == .noSavedRecipes)
         #expect(RecipeCatalogState.empty().resolvedEmptyState(overridingDefaultWith: .noSavedRecipes) == .noSavedRecipes)
+        let savedNotLoaded: RecipeCatalogEmptyState = "Your saved list hasn't loaded yet"
+        #expect(savedNotLoaded == .savedNotLoaded)
         #expect(RecipeCatalogState.empty().resolvedEmptyState(overridingDefaultWith: nil) == .noRecipes)
         #expect(RecipeCatalogState.empty(query: "lemon").resolvedEmptyState(overridingDefaultWith: .noSavedRecipes) == .noMatches)
         #expect(RecipeCatalogState.empty(query: "lemon").resolvedEmptyState(overridingDefaultWith: nil) == .noMatches)
