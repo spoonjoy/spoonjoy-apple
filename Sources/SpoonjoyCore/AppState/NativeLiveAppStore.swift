@@ -2114,6 +2114,9 @@ public final class NativeLiveAppStore: ObservableObject {
     private var activeHouseholdRead: Task<Void, Never>?
     /// Counts the times the households were asked for; the read goes again only when this changed while it was running.
     private var householdReadVersion = 0
+    private var sharedShoppingRetry = SharedShoppingRetry()
+    /// A sync lost its connection, or a shared list couldn't be read, and no shared list has been read since.
+    private var sharedShoppingLostConnection = false
 
     /// The one task that reads the meal plan after a sync. The sync doesn't wait for it, so a slow answer holds up no
     /// change waiting to be sent.
@@ -2308,6 +2311,7 @@ public final class NativeLiveAppStore: ObservableObject {
             }
             try await bootstrapFromLiveAPI(session: session, trigger: trigger)
         } catch let error as APITransportError where error.isOffline {
+            sharedShoppingLostConnection = true
             NativeLiveAppStoreTelemetry.bootstrapOffline(
                 stage: "launch",
                 error: error,
@@ -3210,6 +3214,29 @@ public final class NativeLiveAppStore: ObservableObject {
         try? await HouseholdSync.forget(on: dependencies.syncStore) {
             let session = try await sessions.storedSession()
             return session == nil || session?.refreshToken == revokedRefreshToken
+        }
+    }
+
+    /// Keeps an open shared list up to date both ways: sends again what didn't get through, once its wait has passed, then
+    /// reads what others changed.
+    public func refreshSharedLists() async throws {
+        let scope = currentQueueScope()
+        // The queue as it is saved: after a sync that failed, the screen may not have the time of the next try yet.
+        let queue = try await dependencies.syncStore.queuedMutations(accountID: scope.accountID, environment: scope.environment)
+        if sharedShoppingRetry.isDue(queue, at: dependencies.now()) {
+            await requestSync().value
+        }
+        do {
+            try await refreshHouseholds()
+        } catch {
+            sharedShoppingLostConnection = true
+            throw error
+        }
+        // The connection is back, so the waits that grew without it end. They stay when only the sync fails with an answer
+        // from the server, which would otherwise be asked again every few seconds.
+        if sharedShoppingLostConnection {
+            sharedShoppingLostConnection = false
+            sharedShoppingRetry = SharedShoppingRetry()
         }
     }
 

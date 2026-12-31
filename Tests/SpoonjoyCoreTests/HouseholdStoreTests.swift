@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import SpoonjoyCore
 
@@ -13,6 +14,30 @@ struct HouseholdStoreTests {
         .householdAddItem(text, to: "list_home", in: "home", clientMutationID: id, createdAt: createdAt)
     }
 
+    /// The time on the device, which a test moves on.
+    fileprivate final class Clock: Sendable {
+        private let time = Mutex(HouseholdStoreTests.now)
+        var now: Date { time.withLock { $0 } }
+        func pass(_ seconds: TimeInterval) { time.withLock { $0 += seconds } }
+    }
+
+    /// The download that starts every sync, before anything waiting is sent.
+    fileprivate final class Downloads: Sendable {
+        private let state = Mutex<(count: Int, failure: APITransportError?)>((0, nil))
+        var count: Int { state.withLock { $0.count } }
+        func fail(_ kind: APITransportErrorKind?, statusCode: Int? = nil) {
+            state.withLock {
+                $0.failure = kind.map { APITransportError(kind: $0, requestID: nil, statusCode: statusCode, apiError: nil, retryDecision: .doNotRetry) }
+            }
+        }
+        func start() throws {
+            try state.withLock {
+                $0.count += 1
+                if let failure = $0.failure { throw failure }
+            }
+        }
+    }
+
     fileprivate struct App {
         /// The app opened again on the same device.
         let reopen: @MainActor @Sendable () -> NativeLiveAppStore
@@ -22,6 +47,8 @@ struct HouseholdStoreTests {
         let syncStore: InMemoryNativeSyncStore
         /// Where the kitchen is saved.
         let kitchen: URL
+        let clock: Clock
+        let downloads: Downloads
 
         @MainActor var households: Households? { store.bootstrapState.contentState.households }
         @MainActor var items: [String]? { households?.household(id: "home")?.lists.flatMap(\.items).map(\.text) }
@@ -39,9 +66,11 @@ struct HouseholdStoreTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeHouseholdServer()
+        let clock = Clock()
+        let downloads = Downloads()
         let configuration = APIClientConfiguration.spoonjoyProduction
         let syncStore = InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
-        let engine = NativeSyncEngine(store: syncStore, transport: FakePlanSyncTransport(server: server), clock: { now })
+        let engine = NativeSyncEngine(store: syncStore, transport: FakePlanSyncTransport(server: server, download: { try downloads.start() }), clock: { clock.now })
         let vault = InMemoryTokenVault()
         try await vault.saveClientID("client_live")
         let tokens = OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
@@ -51,7 +80,7 @@ struct HouseholdStoreTests {
         let makeStore: @MainActor @Sendable () -> NativeLiveAppStore = { NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
             authSessionRepository: NativeAuthSessionRepository(
                 vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
-                exchangeCode: { _, _, _, _ in tokens }, refresh: { _, _ in tokens }, revoke: { _, _ in }, now: { now }
+                exchangeCode: { _, _, _, _ in tokens }, refresh: { _, _ in tokens }, revoke: { _, _ in }, now: { clock.now }
             ),
             cacheStore: NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")),
             syncStore: syncStore,
@@ -62,9 +91,9 @@ struct HouseholdStoreTests {
             cacheEnvironment: .production,
             cookSessionClient: { _ in OffCookSessionClient() },
             householdTransport: readsHouseholds ? transport : nil,
-            now: { now }
+            now: { clock.now }
         )) }
-        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore, kitchen: directory.appendingPathComponent("cache.json"))
+        let app = App(reopen: makeStore, store: makeStore(), server: server, vault: vault, syncStore: syncStore, kitchen: directory.appendingPathComponent("cache.json"), clock: clock, downloads: downloads)
         try await app.signIn("chef_ari")
         await server.start("home", role: "owner", items: ["eggs"])
         try await body(app)
@@ -155,7 +184,7 @@ struct HouseholdStoreTests {
             app.store.requestSync()
             await app.store.waitForSyncAndHouseholds()
             await app.store.waitForSyncAndHouseholds()
-            let gone = "You're no longer in that household, so this wasn't added."
+            let gone = "You're no longer in that household."
             #expect(app.households?.all.isEmpty == true)
             #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.refusal) == [gone])
             #expect(app.store.bootstrapState.contentState.syncConflicts.map(\.message) == [gone])
@@ -394,6 +423,99 @@ struct HouseholdStoreTests {
             let ended = try await Self.addMilk(app, asMakerLeavesBy: departure)
             #expect(throws: (any Error).self) { try ended.added.get() }
             #expect(!ended.showsFailure)
+        }
+    }
+
+    @Test("while a shared list is open, a change the server failed to take goes again once its wait has passed, and no sooner")
+    func sendingAgain() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSyncAndHouseholds()
+            await app.server.fail("cm_milk", .init(status: 500, code: "internal_error"))
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            await app.store.requestSync().value
+            await app.store.waitForSyncAndHouseholds()
+
+            // The seconds since the last try, and how often the change has gone out by then.
+            for (seconds, sent) in [(4.0, 1), (1, 2), (29, 2), (1, 3)] {
+                if sent == 3 {
+                    await app.server.fail("cm_milk", nil)
+                }
+                app.clock.pass(seconds)
+                try await app.store.refreshSharedLists()
+                await app.store.waitForSyncAndHouseholds()
+                #expect(await app.server.count(of: "POST", "/api/v1/households") == sent)
+            }
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+            #expect(app.items == ["eggs", "milk"])
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+        }
+    }
+
+    @Test("after minutes without a connection, a change goes soon after the open list is read again", arguments: [true, false])
+    func connectionBack(readsFailedToo: Bool) async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSyncAndHouseholds()
+            app.downloads.fail(.offline)
+            await app.server.setOnline(!readsFailedToo)
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            await app.store.waitForSyncAndHouseholds()
+            for seconds in [0.0, 5, 30, 300] {
+                app.clock.pass(seconds)
+                try? await app.store.refreshSharedLists()
+                await app.store.waitForSyncAndHouseholds()
+            }
+            #expect(app.store.bootstrapState.contentState.queuedMutations.map(\.nextRetryAt) == [nil])
+
+            app.downloads.fail(nil)
+            await app.server.setOnline(true)
+            for seconds in [60.0, 10, 10] {
+                app.clock.pass(seconds)
+                try await app.store.refreshSharedLists()
+                await app.store.waitForSyncAndHouseholds()
+            }
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
+        }
+    }
+
+    @Test("a sync the server answers with an error isn't asked for more often because the open list can be read")
+    func syncFailsAlone() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSyncAndHouseholds()
+            app.downloads.fail(.apiError, statusCode: 500)
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            await app.store.waitForSyncAndHouseholds()
+            let before = app.downloads.count
+            // The seconds since the last try, and the syncs asked for by then.
+            for (seconds, syncs) in [(0.0, 0), (5, 1), (29, 1), (1, 2), (299, 2), (1, 3)] {
+                app.clock.pass(seconds)
+                try await app.store.refreshSharedLists()
+                await app.store.waitForSyncAndHouseholds()
+                #expect(app.downloads.count - before == syncs)
+            }
+        }
+    }
+
+    @Test("while a shared list is open, a change whose answer timed out goes again, and is there once")
+    func askingAgain() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSyncAndHouseholds()
+            await app.server.loseAnswer(to: "cm_milk")
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            await app.store.requestSync().value
+            await app.store.waitForSyncAndHouseholds()
+            #expect(app.store.bootstrapState.contentState.queuedMutations.count == 1)
+
+            await app.server.add("salt", to: "home")
+            app.clock.pass(5)
+            try await app.store.refreshSharedLists()
+            await app.store.waitForSyncAndHouseholds()
+            #expect(app.items == ["eggs", "milk", "salt"])
+            #expect(app.store.bootstrapState.contentState.queuedMutations.isEmpty)
         }
     }
 
