@@ -1,0 +1,9 @@
+> tap 90 724: done
+1. dismiss popup
+2. Serves 4, Decrement, button
+3. Serves 4, Increment, button
+4. Serves 4
+5. Every amount on the page scales with it, and cook mode opens at it.
+6. Units, Original, button
+7. Units
+8. Ruler With Measurement Marks, image
