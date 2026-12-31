@@ -64,7 +64,7 @@ class RunTestsAndSampleAHangTest < Minitest::Test
     run_script("echo started; sleep 600 & wait", idle: "2") do |output, status, log|
       assert_equal 1, status.exitstatus
       assert_equal "started\n", log
-      assert_includes output, "::error::The tests wrote nothing and did nothing for 2 seconds"
+      assert_includes output, "::error::`sh` wrote nothing and did nothing for 2 seconds"
       assert_includes output, "sampled sleep 600"
     end
   end

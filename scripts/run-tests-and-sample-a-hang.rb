@@ -1,7 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Runs a test command, copying its output to a log. If for IDLE_SECONDS it writes nothing and none of its processes
+# Runs a test or build command, copying its output to a log. If for IDLE_SECONDS it writes nothing and none of its processes
 # does any work, prints a sample of each process (what every thread is waiting in) and stops them, so a hang names its
 # cause and costs minutes instead of the job's whole limit (#558). Silence alone proves nothing: healthy runs are quiet
 # for up to 13 minutes while tests compile things.
@@ -76,7 +76,7 @@ File.open(log_path, "wb") do |log|
       next if IO.select([reader, ended], nil, nil, 0)
 
       hung = true
-      puts "::error::The tests wrote nothing and did nothing for #{IDLE_SECONDS.to_i} seconds, so they were stopped. The samples above say what each process was waiting in; add them to #558."
+      puts "::error::`#{command.first}` wrote nothing and did nothing for #{IDLE_SECONDS.to_i} seconds, so it was stopped. The samples above say what each process was waiting in; add them to #558."
       work.keys.reverse_each { |process| stop(process) }
       next
     end
