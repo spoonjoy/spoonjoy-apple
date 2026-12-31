@@ -30,8 +30,8 @@ allow() { # database, service, client, client type
   sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version) VALUES ('$2','$3',$4,2,4,1);"
 }
 read_index() { echo "-- the app's search index"; : > "$t/r.txt"; open -W -n -a "$t/IndexReader.app" --stdout "$t/r.txt" --args spotlight; tee -a "$out/index-$1.txt" < "$t/r.txt"; }
-read_reminders() { # name; presses Allow for the reader's own question meanwhile
-  echo "-- Reminders $1"; : > "$t/r.txt"; open -W -n -a "$t/ListReader.app" --stdout "$t/r.txt" --args reminders & local asked=$!
+read_reminders() { # name, reminders | make-list; presses Allow for the reader's own question meanwhile
+  echo "-- Reminders $1"; : > "$t/r.txt"; open -W -n -a "$t/ListReader.app" --stdout "$t/r.txt" --args "${2:-reminders}" & local asked=$!
   while kill -0 "$asked" 2> /dev/null; do "$see" allow; sleep 1; done
   tee "$out/reminders-$1.txt" < "$t/r.txt"
 }
@@ -77,16 +77,16 @@ send() { # recipe id, name of the reading
   link "spoonjoy://recipes/$1"
   "$see" menu recipeDetail.actions "Send to Reminders"
   for _ in 1 2 3; do sleep 2; "$see" allow; done
-  # These releases' list picker opens too small to click in on a Mac (#949), so its one list is pressed by name.
-  "$see" axpress reminders.list; sleep 5
+  sleep 5
   look "$2"; read_reminders "$2"
 }
 
 reminders() {
   part "Reminders: whole, brackets, large, each; sent three times"
-  read_reminders before
+  # These releases' list picker opens too small to use on a Mac (#949). Spoonjoy asks for no list when there is a Groceries one.
+  read_reminders before make-list
   for n in 1 2 3; do send "$counts" "counts-send-$n"; done
-  grep -q "\[Reminders\]" "$out/reminders-counts-send-3.txt" || { echo "::error::nothing reached Reminders, so its readings don't count"; failed=1; }
+  grep -q "\[Groceries\]" "$out/reminders-counts-send-3.txt" || { echo "::error::nothing reached Reminders, so its readings don't count"; failed=1; }
   part "Reminders: two recipes with a toe and a tablespoon of garlic; three rounds"
   for n in 1 2 3; do send "$toes1" "toes-bread-$n"; send "$toes2" "toes-soup-$n"; done
   part "Reminders: to taste"
@@ -138,7 +138,7 @@ walk() {
   link "spoonjoy://recipes/$words"; look words-recipe
   grep -q "sea salt" "$out/words-recipe.txt" || { echo "::error::the kitchen is still empty, so nothing below would count"; tail -40 "$log"; kill "$proxy"; exit 1; }
   if [[ "$BUILD" != 190 ]]; then reminders; fi
-  if [[ "$BUILD" != 189 ]]; then
+  if [[ "$BUILD" == 190 ]]; then # Mac 191 did its rounds in run 52910443034
     n=0
     for kind in plain launch unhide plain launch; do
       n=$((n + 1)); if (( n > 1 )); then sign_in_again; look "in-$n"; fi
