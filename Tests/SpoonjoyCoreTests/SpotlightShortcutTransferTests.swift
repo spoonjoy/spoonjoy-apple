@@ -504,6 +504,7 @@ struct SpotlightShortcutTransferTests {
         let documents = SpotlightIndexPlan.documents(
             recipes: [],
             cookbooks: [],
+            savedRecipes: nil,
             shoppingList: shoppingList,
             spoons: [SpoonEntityDescriptor.placeholder],
             captureDrafts: [CaptureDraftEntityDescriptor.placeholder],
