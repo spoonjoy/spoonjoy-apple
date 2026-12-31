@@ -139,6 +139,10 @@ struct RecipeCatalogDetailTests {
 
         #expect(missed.map(\.optimisticSpoonID) == ["spoon_gone"])
         #expect(missed.map(\.queueableKind) == [.spoonDelete])
+
+        // The cook may only be hidden while its chef is blocked, so nothing saved keeps it away once the server lists it again.
+        let patch = try NativeSyncEngine.drainedCachePatch(drainedMutations: missed, snapshot: .empty, accountID: kept.chefID)
+        #expect(patch.upserting.filter { $0.kind == .spoon }.isEmpty)
     }
 
     @Test("cooks without a cooked date sort by when they were logged, and ties keep one order")

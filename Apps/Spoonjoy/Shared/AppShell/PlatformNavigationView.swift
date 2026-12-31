@@ -97,7 +97,7 @@ struct PlatformNavigationView: View {
     private let requestSync: (@MainActor @Sendable () async -> Void)?
     private let executeRecipeEditorRequest: @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void
     private let recordSentCookChanges: @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void
-    private let keepOwnCooks: @MainActor @Sendable ([RecipeDetailRecentSpoon], String) async throws -> Void
+    private let keepOwnCooks: @MainActor @Sendable ([RecipeDetailRecentSpoon], String) async throws -> [RecipeDetailRecentSpoon]
     private let executeRecipeCreateRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> String?
     private let executeSettingsActionRequest: @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?
     private let executeCaptureImportRequest: @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse
@@ -150,7 +150,7 @@ struct PlatformNavigationView: View {
         requestSync: (@MainActor @Sendable () async -> Void)? = nil,
         executeRecipeEditorRequest: @escaping @MainActor @Sendable (APIRequestBuilder, NativeQueuedMutation?) async throws -> Void,
         recordSentCookChanges: @escaping @MainActor @Sendable ([NativeQueuedMutation]) async throws -> Void,
-        keepOwnCooks: @escaping @MainActor @Sendable ([RecipeDetailRecentSpoon], String) async throws -> Void,
+        keepOwnCooks: @escaping @MainActor @Sendable ([RecipeDetailRecentSpoon], String) async throws -> [RecipeDetailRecentSpoon],
         executeRecipeCreateRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> String?,
         executeSettingsActionRequest: @escaping @MainActor @Sendable (APIRequestBuilder, SettingsActionResponseHandling) async throws -> SettingsActionOutcome?,
         executeCaptureImportRequest: @escaping @MainActor @Sendable (APIRequestBuilder) async throws -> RecipeImportResponse,
@@ -1565,16 +1565,16 @@ struct PlatformNavigationView: View {
     }
 
     /// The server listed every cook of a recipe: the saved copy drops one deleted elsewhere, and keeps the reader's own,
-    /// whose next-time notes then show offline.
-    private func serverCooksDidLoad(_ cooks: [RecipeDetailRecentSpoon], recipeID: String) async {
+    /// whose next-time notes then show offline. Returns the cooks to show, without what the reader changed meanwhile.
+    private func serverCooksDidLoad(_ cooks: [RecipeDetailRecentSpoon], recipeID: String) async -> [RecipeDetailRecentSpoon] {
         // `contentState` here is from before the load began, so a cook saved meanwhile isn't mistaken for a deleted one.
-        guard let saved = recipe(id: recipeID) else { return }
+        guard let saved = recipe(id: recipeID) else { return cooks }
         try? await recordSentCookChanges(saved.missedCookDeletions(
             serverCooks: cooks,
             queuedMutations: contentState.queuedMutations,
             at: Date().ISO8601Format()
         ))
-        try? await keepOwnCooks(cooks, recipeID)
+        return (try? await keepOwnCooks(cooks, recipeID)) ?? cooks
     }
 
     /// The reader's own next-time notes for a recipe, from its cooks the server just listed or, before that and offline,

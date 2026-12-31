@@ -359,6 +359,26 @@ struct APITransportTests {
         #expect(rename == .conflict(kind: .validation, serverRevision: nil, message: "Shopping item not found."))
     }
 
+    @Test("a sent cook edit brings back the server's time for it")
+    func sentCookEditBringsBackTheServersTime() async throws {
+        let session = RecordingURLSession(responses: [.success(Self.response(
+            statusCode: 200,
+            headers: ["Content-Type": "application/json"],
+            body: Data(#"{"ok":true,"requestId":"req_cook","data":{"updated":true,"spoon":{"id":"spoon_1","updatedAt":"2026-10-09T08:00:05.000Z"}}}"#.utf8)
+        ))])
+        let transport = URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: session))
+
+        let result = try await transport.send(
+            .spoonUpdate(
+                recipeID: "recipe_1", spoonID: "spoon_1", clientMutationID: "cm_cook", note: "Good.", nextTime: nil,
+                cookedAt: nil, photoURL: nil, createdAt: "2026-10-09T08:00:00.000Z"
+            ),
+            configuration: Self.configuration(bearerToken: "sj_access_native")
+        )
+
+        #expect(result == .success(serverRevision: .updatedAt("2026-10-09T08:00:05.000Z")))
+    }
+
     @Test("URLSession native sync transport returns typed recipe import blockers")
     func urlSessionNativeSyncTransportReturnsTypedRecipeImportBlockers() async throws {
         let session = RecordingURLSession(

@@ -2234,6 +2234,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     }
 
     private static let internalValueKeys: Set<String> = [
+        "serverUpdatedAt",
         "serverRecipeId",
         "serverStepId",
         "serverStepIds",
@@ -2738,6 +2739,26 @@ extension NativeQueuedMutation {
         var nextValues = values
         nextValues["addedItems"] = value
         return replacingValues(nextValues)
+    }
+
+    /// The version of a cook that the server's answer to an edit holds; nil for every other change.
+    func cookRevision(from responseData: JSONValue) -> NativeServerRevision? {
+        guard queueableKind == .spoonUpdate else { return nil }
+        return responseData.objectValue("spoon")?.stringValue("updatedAt").map(NativeServerRevision.updatedAt)
+    }
+
+    /// This sent edit of a cook with the time the server made it, which tells an older copy of the cook from a newer
+    /// one whatever this device's clock says.
+    func recordingCookRevision(_ revision: NativeServerRevision?) -> NativeQueuedMutation {
+        guard queueableKind == .spoonUpdate, case .updatedAt(let updatedAt)? = revision else { return self }
+        var nextValues = values
+        nextValues["serverUpdatedAt"] = .string(updatedAt)
+        return replacingValues(nextValues)
+    }
+
+    /// When a change was made: by the server's clock where it said, otherwise by this device's.
+    var madeAt: String {
+        stringValue("serverUpdatedAt") ?? createdAt
     }
 
     func addedShoppingItems(from responseData: JSONValue) -> NativeSyncAddedShoppingItems? {
@@ -4653,7 +4674,7 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
                 let envelope = try await apiTransport.send(builder, configuration: configuration, decode: JSONValue.self)
                 NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: "ok")
                 return .success(
-                    serverRevision: nil,
+                    serverRevision: mutation.cookRevision(from: envelope.data),
                     idRemaps: mutation.idRemaps(from: envelope.data),
                     addedItems: mutation.addedShoppingItems(from: envelope.data),
                     planShop: mutation.queueableKind == .planShop ? MealPlanShopAnswer(envelope.data) : nil
@@ -5130,7 +5151,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 case .success(let revision, let idRemaps, let addedItems, let planShop):
                     planShopAnswers[mutation.clientMutationID] = planShop
                     drainedClientMutationIDs.append(mutation.clientMutationID)
-                    drainedMutations.append(mutation.recordingIDRemaps(idRemaps).recordingAddedShoppingItems(addedItems))
+                    drainedMutations.append(mutation.recordingIDRemaps(idRemaps).recordingAddedShoppingItems(addedItems).recordingCookRevision(revision))
                     for remap in idRemaps {
                         idReplacements[remap.localID] = remap.serverID
                     }
@@ -5725,7 +5746,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             .compactMap { try? $0.payload.decoded(Recipe.self) }
         let fallbackChef = cachedRecipes.first?.chef ?? ChefSummary(id: accountID, username: "Spoonjoy")
         let updatedRecipes = drainedMutations.reduce(cachedRecipes) { recipes, mutation in
-            mutation.applyingOptimisticRecipeMutation(to: recipes, fallbackChef: fallbackChef, now: mutation.createdAt)
+            mutation.applyingOptimisticRecipeMutation(to: recipes, fallbackChef: fallbackChef, now: mutation.madeAt)
         }
         var deletedCacheKeys = Set(Set(cachedRecipes.map(\.id)).subtracting(updatedRecipes.map(\.id)).map { "\(NativeSyncEntryKind.recipe.rawValue):\($0)" })
         let deletedSpoonCacheKeys = drainedMutations.compactMap { mutation -> String? in
@@ -5745,7 +5766,27 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             )
         }
         let edited = try editedCooks(drainedMutations, in: snapshot).filter { !deletedCacheKeys.contains($0.cacheKey) }
-        return (upserts + edited, deletedCacheKeys)
+        let deleted = try deletedCooks(drainedMutations, of: accountID)
+        return (upserts + edited + deleted, deletedCacheKeys)
+    }
+
+    /// What stays of a cook the person deleted: that it is deleted, and nothing it said. A page that loaded it before can
+    /// then never bring it back. A missed deletion leaves nothing, because a cook is also missing from the server's list
+    /// while its chef is blocked.
+    private static func deletedCooks(_ mutations: [NativeQueuedMutation], of accountID: String) throws -> [NativeSyncCachedRecord] {
+        try mutations.compactMap { mutation in
+            guard mutation.queueableKind == .spoonDelete, !mutation.isMissedCookDeletion,
+                  let spoonID = mutation.optimisticSpoonID,
+                  let recipeID = mutation.recipeID else {
+                return nil
+            }
+            let cook = RecipeDetailRecentSpoon(
+                id: spoonID, chefID: accountID, recipeID: recipeID, cookedAt: nil, photoURL: nil, note: nil, nextTime: nil,
+                deletedAt: mutation.createdAt, createdAt: mutation.createdAt, updatedAt: mutation.createdAt,
+                chef: ChefSummary(id: accountID, username: "")
+            )
+            return NativeSyncCachedRecord(kind: .spoon, resourceID: spoonID, payload: try JSONValue.encoded(cook), serverRevision: nil)
+        }
     }
 
     /// The cooks kept beside their recipes (`NativeLiveAppStore.keepOwnCooks`) that these changes edited, as edited.
@@ -5755,7 +5796,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             guard let edits = edits[record.resourceID], let saved = try? record.payload.decoded(RecipeDetailRecentSpoon.self) else {
                 return nil
             }
-            let cook = edits.reduce(saved) { $1.updatedSpoon($0, updatedAt: $1.createdAt) }
+            let cook = edits.reduce(saved) { $1.updatedSpoon($0, updatedAt: $1.madeAt) }
             return NativeSyncCachedRecord(
                 kind: .spoon,
                 resourceID: record.resourceID,

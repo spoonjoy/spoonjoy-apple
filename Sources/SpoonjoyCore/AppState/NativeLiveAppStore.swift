@@ -1310,8 +1310,9 @@ public struct NativeShellContentState {
                     return recipe
                 }
                 let retainedSummarySpoons = recipe.recentSpoons.filter { !tombstonedSpoonIDs.contains($0.id) }
+                // One the cook deleted stays as deleted, so a page that loaded it before can't show it again.
                 let restoredSpoons = syncedSpoons
-                    .filter { !tombstonedSpoonIDs.contains($0.id) }
+                    .filter { $0.deletedAt != nil || !tombstonedSpoonIDs.contains($0.id) }
                     .reduce(retainedSummarySpoons) { $0.upsertingRestoredRecentSpoon($1) }
                 guard restoredSpoons != recipe.recentSpoons else {
                     return recipe
@@ -2975,13 +2976,13 @@ public final class NativeLiveAppStore: ObservableObject {
             baseURL: dependencies.configuration.baseURL
         )
         let transport = dependencies.recipeEditorAPITransport(refresher)
-        _ = try await transport.send(
+        let answer = try await transport.send(
             request,
             configuration: configuration,
             decode: JSONValue.self
         )
         // The change is made, so a failed cache write must not report it as failed.
-        try? await recordSentCookChanges(change.map { [$0] } ?? [])
+        try? await recordSentCookChanges(change.map { [$0.recordingCookRevision($0.cookRevision(from: answer.data))] } ?? [])
         await bootstrap()
     }
 
@@ -3004,34 +3005,51 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         let fallbackChef = optimisticRecipeChef
         let recipes = changes.reduce(currentContentState.recipes) { recipes, change in
-            change.applyingOptimisticRecipeMutation(to: recipes, fallbackChef: fallbackChef, now: change.createdAt)
+            change.applyingOptimisticRecipeMutation(to: recipes, fallbackChef: fallbackChef, now: change.madeAt)
         }
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(recipes: recipes)))
     }
 
     /// Keeps the signed-in cook's own cooks of a saved recipe, as the server listed them, so their next-time notes show
     /// offline. Account sync sends recipes without their cooks and leaves these alone. One with a change still waiting to
-    /// be sent is left for the next load.
-    public func keepOwnCooks(_ cooks: [RecipeDetailRecentSpoon], recipeID: String) async throws {
+    /// be sent is left for the next load. Returns the list to show: a load can end after the cook deleted or edited one of
+    /// these, and what they did since wins.
+    @discardableResult
+    public func keepOwnCooks(_ cooks: [RecipeDetailRecentSpoon], recipeID: String) async throws -> [RecipeDetailRecentSpoon] {
         let scope = currentQueueScope()
-        let saved = currentContentState.recipes.first { $0.id == recipeID }?.recentSpoons
-        let deleted = saved?.filter { $0.deletedAt != nil }.map(\.id) ?? []
+        let saved = currentContentState.recipe(id: recipeID)?.recentSpoons
         let waiting = currentContentState.queuedMutations.compactMap(\.optimisticSpoonID)
-        let changed = cooks.filter {
-            $0.chefID == scope.accountID && saved?.contains($0) == false && !(deleted + waiting).contains($0.id)
+        let changed = currentCooks(cooks, recipeID: recipeID).filter {
+            $0.chefID == scope.accountID && saved?.contains($0) == false && !waiting.contains($0.id)
         }
         guard !changed.isEmpty else {
-            return
-        }
-        let records = try changed.map {
-            NativeSyncCachedRecord(kind: .spoon, resourceID: $0.id, payload: try NativeShellContentState.encodedPayload($0), serverRevision: .updatedAt($0.updatedAt))
+            return currentCooks(cooks, recipeID: recipeID)
         }
         try await dependencies.syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
-            NativeQueueUpdate(queue: snapshot.queue, upsertingCachedRecords: records, deletingCachedRecordKeys: [])
+            // A deletion or edit is saved here just before it shows, so this copy can know of one the screen doesn't yet.
+            let kept = snapshot.cachedRecords.filter { $0.kind == .spoon }
+                .compactMap { try? $0.payload.decoded(RecipeDetailRecentSpoon.self) }
+            let records = try changed.filter { cook in !kept.contains { $0.outlasts(cook) } }.map {
+                NativeSyncCachedRecord(kind: .spoon, resourceID: $0.id, payload: try NativeShellContentState.encodedPayload($0), serverRevision: .updatedAt($0.updatedAt))
+            }
+            return NativeQueueUpdate(queue: snapshot.queue, upsertingCachedRecords: records, deletingCachedRecordKeys: [])
         }
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
             recipes: currentContentState.recipes.map { $0.id == recipeID ? $0.keepingCooks(changed) : $0 }
         )))
+        return currentCooks(cooks, recipeID: recipeID)
+    }
+
+    /// The cooks a load brought, without what the signed-in cook deleted or edited since it began.
+    private func currentCooks(_ cooks: [RecipeDetailRecentSpoon], recipeID: String) -> [RecipeDetailRecentSpoon] {
+        guard let accountID = currentQueueScope().accountID, let recipe = currentContentState.recipe(id: recipeID) else {
+            return cooks
+        }
+        return recipe.currentCooks(
+            cooks,
+            of: accountID,
+            waiting: Set(currentContentState.queuedMutations.compactMap(\.optimisticSpoonID))
+        )
     }
 
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can

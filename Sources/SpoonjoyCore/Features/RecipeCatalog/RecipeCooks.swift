@@ -24,12 +24,12 @@ public extension Recipe {
     }
 
     /// This recipe with the cooks a page already loaded for it. The server's account sync sends recipes without their
-    /// cooks, so a saved copy would otherwise empty the list. The loaded version of a cook wins, since a saved copy can
-    /// hold an older one, unless the saved copy says it was deleted since. Changes still waiting to be sent are made by
-    /// `SpoonCookLogViewModel.rows`.
+    /// cooks, so a saved copy would otherwise empty the list. The newer version of a cook wins, and one the saved copy
+    /// says was deleted stays deleted. Changes still waiting to be sent are made by `SpoonCookLogViewModel.rows`.
     func keepingCooks(_ loaded: [RecipeDetailRecentSpoon]) -> Recipe {
-        let deleted = Set(recentSpoons.filter { $0.deletedAt != nil }.map(\.id))
-        let ours = loaded.filter { $0.recipeID == id && !deleted.contains($0.id) }
+        let ours = loaded.filter { cook in
+            cook.recipeID == id && !recentSpoons.contains { $0.outlasts(cook) }
+        }
         guard !ours.isEmpty else {
             return self
         }
@@ -41,6 +41,18 @@ public extension Recipe {
         })
     }
 
+    /// The cooks a load just brought, as they are now: those `chefID` deleted since it began are left out, and those they
+    /// edited since read as edited. Someone else's cook, or one with a change still waiting to be sent, stays as loaded.
+    func currentCooks(_ loaded: [RecipeDetailRecentSpoon], of chefID: String, waiting: Set<String>) -> [RecipeDetailRecentSpoon] {
+        loaded.compactMap { cook in
+            guard cook.chefID == chefID, !waiting.contains(cook.id),
+                  let saved = recentSpoons.first(where: { $0.outlasts(cook) }) else {
+                return cook
+            }
+            return saved.deletedAt == nil ? saved : nil
+        }
+    }
+
     /// The deletions this saved copy missed: its cooks that the server's full list no longer has, such as one deleted
     /// on the web. A cook still waiting to be sent isn't on the server yet, so it isn't one of them.
     func missedCookDeletions(
@@ -50,8 +62,24 @@ public extension Recipe {
     ) -> [NativeQueuedMutation] {
         let known = Set(serverCooks.map(\.id) + queuedMutations.compactMap(\.optimisticSpoonID))
         return recentSpoons.filter { $0.deletedAt == nil && !known.contains($0.id) }.map {
-            .spoonDelete(recipeID: id, spoonID: $0.id, clientMutationID: "missed-\($0.id)", createdAt: deletedAt)
+            .spoonDelete(recipeID: id, spoonID: $0.id, clientMutationID: NativeQueuedMutation.missedCookDeletionPrefix + $0.id, createdAt: deletedAt)
         }
+    }
+}
+
+extension NativeQueuedMutation {
+    static let missedCookDeletionPrefix = "missed-"
+
+    /// Whether this deletion was worked out from the server's list (`Recipe.missedCookDeletions`), not made by the person.
+    var isMissedCookDeletion: Bool {
+        clientMutationID.hasPrefix(Self.missedCookDeletionPrefix)
+    }
+}
+
+extension RecipeDetailRecentSpoon {
+    /// Whether this saved cook says more than a loaded copy of it: that it was deleted, or something newer.
+    func outlasts(_ loaded: RecipeDetailRecentSpoon) -> Bool {
+        id == loaded.id && (deletedAt != nil || updatedAt > loaded.updatedAt)
     }
 }
 

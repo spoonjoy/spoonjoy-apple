@@ -582,6 +582,128 @@ struct NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("a load that began before the cook deleted or edited a cook never undoes it, sent at once or later", arguments: [true, false])
+    func lateLoadNeverUndoesAChangeToACook(sentLater: Bool) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let recipe = Self.sampleRecipe(id: "recipe_late", title: "Late Pasta")
+            let syncData = try Self.sampleSyncData(recipe: recipe, shoppingItem: nil, accountID: "chef_ari")
+            func cook(_ id: String, by chefID: String = "chef_ari", nextTime: String, updated: TimeInterval = -60) -> RecipeDetailRecentSpoon {
+                let made = Self.isoString(Self.now.addingTimeInterval(-60))
+                return RecipeDetailRecentSpoon(
+                    id: id, chefID: chefID, recipeID: recipe.id, cookedAt: made, photoURL: nil, note: nil, nextTime: nextTime,
+                    deletedAt: nil, createdAt: made, updatedAt: Self.isoString(Self.now.addingTimeInterval(updated)),
+                    chef: ChefSummary(id: chefID, username: chefID)
+                )
+            }
+            let mine = cook("spoon_mine", nextTime: "Less salt.")
+            let gone = cook("spoon_gone", nextTime: "More pepper.")
+            let theirs = cook("spoon_theirs", by: "chef_other", nextTime: "More salt.")
+            let loadedBefore = [mine, gone, theirs]
+            let serverTime = Self.isoString(Self.now)
+            let syncStoreURL = directory.appendingPathComponent("sync.json")
+            let syncStore = try FileBackedNativeSyncStore(fileURL: syncStoreURL)
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: syncStore,
+                transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData), answeringAt: serverTime),
+                recipeEditorAPITransport: { _ in CookEditAPITransport(updatedAt: serverTime) }
+            )
+            @MainActor func shown(in store: NativeLiveAppStore) -> [String: String?]? {
+                store.bootstrapState.contentState.recipe(id: recipe.id).map { recipe in
+                    Dictionary(uniqueKeysWithValues: recipe.recentSpoons.filter { $0.deletedAt == nil }.map { ($0.id, $0.nextTime) })
+                }
+            }
+            await liveStore.bootstrap()
+            #expect(try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipe.id) == loadedBefore)
+
+            // This device's clock is an hour slow, so only the server's time can say the edit is the newer version.
+            let deviceTime = Self.isoString(Self.now.addingTimeInterval(-3_600))
+            let changes: [NativeQueuedMutation] = [
+                .spoonDelete(recipeID: recipe.id, spoonID: gone.id, clientMutationID: "cm_gone", createdAt: deviceTime),
+                .spoonUpdate(
+                    recipeID: recipe.id, spoonID: mine.id, clientMutationID: "cm_mine", note: nil, nextTime: "Half the salt.",
+                    cookedAt: mine.cookedAt, photoURL: nil, createdAt: deviceTime
+                )
+            ]
+            if sentLater {
+                try await liveStore.queueMutations(changes)
+                try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipe.id)
+                #expect(shown(in: liveStore) == [mine.id: "Half the salt."])
+                await liveStore.bootstrap()
+            } else {
+                for change in changes {
+                    try await liveStore.executeRecipeEditorRequest(try change.requestBuilder(), making: change)
+                }
+            }
+            #expect(liveStore.bootstrapState.contentState.queuedMutations.isEmpty)
+            for _ in 0..<2 {
+                let current = try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipe.id)
+                #expect(current.map(\.id) == [mine.id, theirs.id])
+                #expect(current.map(\.nextTime) == ["Half the salt.", "More salt."])
+                #expect(shown(in: liveStore) == [mine.id: "Half the salt."])
+                await liveStore.bootstrap()
+            }
+
+            let offline = APITransportError(
+                kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil)
+            )
+            let restarted = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: try FileBackedNativeSyncStore(fileURL: syncStoreURL),
+                transport: ThrowingLiveStoreSyncTransport(error: offline)
+            )
+            await restarted.bootstrap()
+            #expect(shown(in: restarted) == [mine.id: "Half the salt."])
+            try await restarted.keepOwnCooks(loadedBefore, recipeID: recipe.id)
+            #expect(shown(in: restarted) == [mine.id: "Half the salt."])
+
+            // Words changed on the web after that are the newer version.
+            let onTheWeb = cook(mine.id, nextTime: "No salt.", updated: 60)
+            #expect(try await restarted.keepOwnCooks([onTheWeb], recipeID: recipe.id) == [onTheWeb])
+            #expect(shown(in: restarted) == [mine.id: "No salt."])
+        }
+    }
+
+    @MainActor
+    @Test("a deletion saved on this device but not on screen yet isn't overwritten by a load")
+    func deletionNotOnScreenYetIsKept() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let recipe = Self.sampleRecipe(id: "recipe_race", title: "Race Pasta")
+            let syncStore = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue())
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: try await Self.signedInVault(accountID: "chef_ari"),
+                syncStore: syncStore,
+                transport: CapturingLiveStoreSyncTransport(
+                    bootstrap: .syncData(try Self.sampleSyncData(recipe: recipe, shoppingItem: nil, accountID: "chef_ari"))
+                )
+            )
+            let made = Self.isoString(Self.now)
+            let cook = RecipeDetailRecentSpoon(
+                id: "spoon_race", chefID: "chef_ari", recipeID: recipe.id, cookedAt: made, photoURL: nil, note: "Good.", nextTime: nil,
+                deletedAt: nil, createdAt: made, updatedAt: made, chef: ChefSummary(id: "chef_ari", username: "ari")
+            )
+            let deletion = NativeQueuedMutation.spoonDelete(recipeID: recipe.id, spoonID: cook.id, clientMutationID: "cm_race", createdAt: made)
+            await liveStore.bootstrap()
+            try await syncStore.updateQueue(accountID: "chef_ari", environment: .production) { snapshot in
+                let patch = try NativeSyncEngine.drainedCachePatch(drainedMutations: [deletion], snapshot: snapshot, accountID: "chef_ari")
+                return NativeQueueUpdate(
+                    queue: snapshot.queue, upsertingCachedRecords: patch.upserting, deletingCachedRecordKeys: patch.deletingCacheKeys
+                )
+            }
+
+            try await liveStore.keepOwnCooks([cook], recipeID: recipe.id)
+            await liveStore.bootstrap()
+
+            let saved = try #require(liveStore.bootstrapState.contentState.recipe(id: recipe.id))
+            #expect(saved.recentSpoons.filter { $0.deletedAt == nil }.isEmpty)
+        }
+    }
+
+    @MainActor
     @Test("live store restores queued spoon mutations as optimistic recipe detail")
     func liveStoreRestoresQueuedSpoonMutationsAsOptimisticRecipeDetail() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
@@ -7667,13 +7789,16 @@ private actor CapturingLiveStoreSyncTransport: NativeSyncTransport {
     private var bootstrapResults: [NativeSyncBootstrapResult]
     private var bearerTokens: [String?] = []
     private var sent: [String] = []
+    private let answerTime: String?
 
-    init(bootstrap: NativeSyncBootstrapResult) {
+    init(bootstrap: NativeSyncBootstrapResult, answeringAt answerTime: String? = nil) {
         self.bootstrapResults = [bootstrap]
+        self.answerTime = answerTime
     }
 
     init(bootstraps: [NativeSyncBootstrapResult]) {
         self.bootstrapResults = bootstraps
+        self.answerTime = nil
     }
 
     func bootstrap(request _: APIRequest, configuration: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
@@ -7686,7 +7811,7 @@ private actor CapturingLiveStoreSyncTransport: NativeSyncTransport {
 
     func send(_ mutation: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
         sent.append(mutation.clientMutationID)
-        return .success(serverRevision: .updatedAt(mutation.createdAt))
+        return .success(serverRevision: .updatedAt(answerTime ?? mutation.createdAt))
     }
 
     func capturedBearerTokens() -> [String?] {
@@ -8051,6 +8176,21 @@ private struct EncodableShoppingListResponse: Encodable {
     let chef: ChefSummary
     let items: [ShoppingListItem]
     let updatedAt: String
+}
+
+private struct CookEditAPITransport: SpoonjoyAPITransport {
+    let updatedAt: String
+
+    func send<Value: Decodable & Equatable>(
+        _: APIRequestBuilder,
+        configuration _: APIClientConfiguration,
+        decode _: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        guard let data = JSONValue.object(["spoon": .object(["updatedAt": .string(updatedAt)])]) as? Value else {
+            throw NativeLiveStoreTestError.unexpectedEnvelopeType
+        }
+        return APIEnvelope(requestID: "cook-edit-ok", data: data)
+    }
 }
 
 private struct RefreshingRecipeEditorAPITransport: SpoonjoyAPITransport {
