@@ -232,6 +232,7 @@ enum JourneyID {
     static let searchResult = "search.result"
     /// Search's own field, on the left page of an iPhone Duo held open like a book; elsewhere the system draws it.
     static let searchField = "search.field"
+    static let searchScopes = "search.scopes"
 
     /// A cookbook page's "Search this cookbook" field and its no-match message.
     static let cookbookSearchField = "cookbook.search.field"
