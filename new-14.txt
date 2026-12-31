@@ -1,0 +1,10 @@
+> tap 76 548: done
+> wait 2: done
+1. Close, button
+2. Plan a meal
+3. Recipe, button, selected
+4. Note, button
+5. No recipes yet
+6. Recipes you add or save show up here.
+7. Add a recipe, button
+8. Search recipes, search field
