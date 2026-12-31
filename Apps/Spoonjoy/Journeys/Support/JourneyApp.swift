@@ -696,6 +696,34 @@ final class JourneyApp {
         swipeUpUntilHittable(element, swipesLeft: swipesLeft - 1)
     }
 
+    /// The Shopping List's row for the item named `name`, ignoring case: the web API stores item names lowercased.
+    func shoppingRow(named name: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS[c] %@", JourneyID.shoppingItemPrefix, name))
+            .firstMatch
+    }
+
+    /// Proves that pulling the open page down shows `row`, which was added outside the app. The row must first stay
+    /// away on its own, or a sync that was running anyway would pass for the pull. The page must be at its top.
+    func assertPullingDownShows(_ row: XCUIElement, on page: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(
+            row.waitForExistence(timeout: 5),
+            "\(page) showed the change before the pull, so this proves nothing about pulling. Screen: \(screen)",
+            file: file,
+            line: line
+        )
+        // Right of the middle, clear of an iPad's sidebar.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.35))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.9))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.5)
+        XCTAssertTrue(
+            row.waitForExistence(timeout: Self.networkTimeout),
+            "Pulling \(page) down did not show what was added outside the app. Screen: \(screen)",
+            file: file,
+            line: line
+        )
+    }
+
     /// Drags until `element` sits fully below the navigation bar and above the tab bar or keyboard, for a control
     /// the status bar or a translucent bar can cover while it still reads as hittable.
     func scrollClearOfBars(_ element: XCUIElement) {

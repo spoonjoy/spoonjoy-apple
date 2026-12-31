@@ -3,7 +3,8 @@ import XCTest
 
 /// Making an iPad's window narrower and wider again keeps what the cook was doing, as folding an iPhone Duo does
 /// (DuoFoldKeepsWorkJourney): the narrow window has the phone's layout. The window is dragged by its corner, as a person
-/// does. It has a target of its own because only an iPad can run it: the one in the Parity capture job.
+/// does. It has a target of its own because only an iPad can run it: the one in the Parity capture job. Pulling a page
+/// down in the iPad's wide layout is here for the same reason.
 @MainActor
 final class WindowWidthJourney: JourneyTestCase {
     /// A long recipe is scrolled to its ninth step; then the editor holds a rewritten step, not saved, with the caret in it.
@@ -58,6 +59,59 @@ final class WindowWidthJourney: JourneyTestCase {
             XCTAssertTrue(
                 journey.element(JourneyID.recipeDetailStep(1), descendantLabelContaining: typedStep).waitForExistence(timeout: JourneyApp.networkTimeout),
                 "The recipe does not show the step typed before the window changed. Screen: \(journey.screen)"
+            )
+        }
+    }
+
+    /// In the wide layout, pulling down on My Recipes and on the Shopping List brings in what was added on another
+    /// device (#971).
+    func testAPullShowsWhatChangedElsewhereInTheWideLayoutJourney() async throws {
+        let account = try JourneyAccounts.account(1)
+        let token = try JourneyAccounts.runToken()
+        let firstRecipe = "Journey \(token) Pull Pasta"
+        let addedRecipe = "Journey \(token) Pull Filo"
+        let firstItem = "Journey\(token)capers"
+        let addedItem = "Journey\(token)anchovies"
+        let shoppingLink = try XCTUnwrap(URL(string: "spoonjoy://shopping-list"))
+        let qa = try await JourneyQAClient.signIn(account)
+        // Two, because the Kitchen offers See all only for the recipes below its lead.
+        _ = try await qa.createRecipe(title: "Journey \(token) Pull Chickpeas", steps: JourneyRecipes.chickpeasSteps)
+        _ = try await qa.createRecipe(title: firstRecipe, steps: JourneyRecipes.pastaSteps)
+        let journey = JourneyApp.launchFresh()
+        journey.signIn(as: account.username, password: account.password)
+        let seeAll = journey.element(JourneyID.kitchenSeeAllRecipes)
+        XCTAssertTrue(
+            seeAll.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The Kitchen does not show the account's recipes. Screen: \(journey.screen)"
+        )
+        XCTAssertGreaterThan(journey.app.frame.width, 600, "The window is narrow, so this is not the wide layout.")
+
+        journey.scrollClearOfBars(seeAll)
+        seeAll.tap()
+        XCTAssertTrue(
+            journey.element(JourneyID.recipesRow, labelContaining: firstRecipe).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "See all did not open My Recipes. Screen: \(journey.screen)"
+        )
+        _ = try await qa.createRecipe(title: addedRecipe, steps: JourneyRecipes.filoSteps)
+        journey.assertPullingDownShows(journey.element(JourneyID.recipesRow, labelContaining: addedRecipe), on: "My Recipes")
+        journey.attachScreenshot(named: "pull-1-my-recipes-wide", to: self)
+
+        // The link starts the app again, and the first item on screen means the sync that start runs is over.
+        try await qa.addShoppingItem(name: firstItem, quantity: 1, unit: "jar")
+        journey.openLink(shoppingLink)
+        XCTAssertTrue(
+            journey.shoppingRow(named: firstItem).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The Shopping List does not show the account's item. Screen: \(journey.screen)"
+        )
+        try await qa.addShoppingItem(name: addedItem, quantity: 1, unit: "tin")
+        journey.assertPullingDownShows(journey.shoppingRow(named: addedItem), on: "the Shopping List")
+        journey.attachScreenshot(named: "pull-2-shopping-list-wide", to: self)
+
+        verifyAfterRelaunch(journey) {
+            journey.openLink(shoppingLink)
+            XCTAssertTrue(
+                journey.shoppingRow(named: addedItem).waitForExistence(timeout: JourneyApp.networkTimeout),
+                "The Shopping List lost the item the pull brought in. Screen: \(journey.screen)"
             )
         }
     }
