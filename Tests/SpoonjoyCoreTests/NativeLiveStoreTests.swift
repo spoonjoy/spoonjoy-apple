@@ -7586,6 +7586,10 @@ private actor FlakyRestoreNativeSyncStore: NativeSyncStore {
     func queuedClientMutationIDs() throws -> Set<String> {
         []
     }
+
+    func forgetAccount(_: String, environment _: NativeCacheEnvironment) throws -> NativeMutationQueue {
+        NativeMutationQueue()
+    }
 }
 
 private actor CapturingLiveStoreSyncTransport: NativeSyncTransport {

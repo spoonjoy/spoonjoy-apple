@@ -226,6 +226,30 @@ struct TokenRefreshTests {
         #expect(await gate.calls == 1)
     }
 
+    @Test("a renewal answered after its session was cleared neither brings it back nor replaces the next sign-in", arguments: [true, false])
+    func renewalAnsweredAfterItsSessionWasCleared(someoneSignsIn: Bool) async throws {
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try authSession(accessToken: "sj_access_old", refreshToken: "ort_refresh_old", expiresAt: now.addingTimeInterval(-1)))
+        let gate = RefreshGate(response: tokenResponse(accessToken: "sj_access_new", refreshToken: "ort_refresh_new", expiresIn: 600))
+        let coordinator = RefreshCoordinator(vault: vault) { clientID, refreshToken in
+            try await gate.refresh(clientID: clientID, refreshToken: refreshToken)
+        }
+
+        async let renewed = coordinator.validSession(at: now)
+        await gate.waitUntilStarted()
+        #expect(try await coordinator.disconnect(refreshToken: "ort_refresh_old"))
+        let next = try authSession(accessToken: "sj_access_next", refreshToken: "ort_refresh_next", expiresAt: now.addingTimeInterval(600))
+        if someoneSignsIn {
+            try await vault.saveSession(next)
+        }
+        await gate.finish()
+        let result = try? await renewed
+
+        #expect(result == (someoneSignsIn ? next : nil))
+        #expect(try await vault.loadSession() == (someoneSignsIn ? next : nil))
+        #expect(try await vault.loadClientID() == nil)
+    }
+
     @Test("missing sessions are invalid refresh state")
     func missingSessionsAreInvalidRefreshState() async throws {
         let coordinator = RefreshCoordinator(vault: InMemoryTokenVault()) { _, _ in

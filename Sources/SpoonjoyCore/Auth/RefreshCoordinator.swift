@@ -191,7 +191,7 @@ public actor RefreshCoordinator {
     }
 
     /// Forgets the session only while the stored one still has `refreshToken`, and says whether it did. A refresh in
-    /// flight is left running, because it may be for a sign-in that came after.
+    /// flight is left running, because it may be for a sign-in that came after. One for this session can't store its answer.
     func disconnect(refreshToken: String) async throws -> Bool {
         rejectedRefreshToken = nil
         rejectionWasRevocation = false
@@ -264,8 +264,7 @@ public actor RefreshCoordinator {
 
     private func sendAndStore(_ session: AuthSession, at date: Date, generation: Int) async throws -> AuthSession {
         let refreshed = try await send(session, at: date)
-        try await store(refreshed, generation: generation)
-        return refreshed
+        return try await store(refreshed, replacing: session.refreshToken, generation: generation)
     }
 
     private func send(_ session: AuthSession, at date: Date) async throws -> AuthSession {
@@ -293,12 +292,20 @@ public actor RefreshCoordinator {
         throw CancellationError()
     }
 
-    private func store(_ session: AuthSession, generation: Int) async throws {
+    /// Stores the renewed session and returns it. A sign-out or another sign-in since `sentToken` was sent stands: then
+    /// nothing is stored, and whoever is signed in now is returned.
+    private func store(_ session: AuthSession, replacing sentToken: String, generation: Int) async throws -> AuthSession {
+        try ensureCurrentRefreshGeneration(generation)
+        guard try await vault.replaceSession(withRefreshToken: sentToken, by: session) else {
+            guard let stored = try await storedSession() else {
+                throw TokenRefreshError.missingSession
+            }
+            return stored
+        }
         try ensureCurrentRefreshGeneration(generation)
         try await vault.saveClientID(session.clientID)
         try ensureCurrentRefreshGeneration(generation)
-        try await vault.saveSession(session)
-        try ensureCurrentRefreshGeneration(generation)
+        return session
     }
 
     /// The session another writer stored in place of `sentToken`, waiting briefly for a write still in progress.

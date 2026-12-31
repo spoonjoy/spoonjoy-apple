@@ -206,6 +206,8 @@ public struct NativeSyncCheckpoint: Codable, Equatable, Sendable {
 public enum NativeSyncStoreError: Error, Equatable, Sendable {
     case missingCheckpoint
     case unavailable(String)
+    /// The account was deleted on the server, so nothing is kept for it any more.
+    case accountDeleted
 }
 
 public struct NativeSyncCachedRecord: Codable, Equatable, Sendable {
@@ -341,6 +343,11 @@ public protocol NativeSyncStore: Actor {
     ) throws -> NativeQueueUpdate
     /// The client mutation IDs queued now.
     func queuedClientMutationIDs() throws -> Set<String>
+    /// Removes everything kept for an account that was deleted on the server, whichever account the store serves now,
+    /// and leaves every other account's data alone. A sync still running for it can't save anything afterwards: `apply`
+    /// and `updateQueue` throw `accountDeleted`. Returns the edits it removed.
+    @discardableResult
+    func forgetAccount(_ accountID: String, environment: NativeCacheEnvironment) throws -> NativeMutationQueue
 }
 
 /// What one `updateQueue` step writes: the next queue and the cache records that change with it.
@@ -424,6 +431,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
     private var records: [String: NativeSyncCachedRecord]
     public private(set) var tombstones: NativeSyncTombstoneLog
     private var parkedQueues: [NativeParkedMutationQueue] = []
+    private var deletedAccounts = Set<String>()
 
     public init(
         accountID: String? = nil,
@@ -525,6 +533,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
     }
 
     public func apply(syncData: NativeSyncData, validatedAt: Date) throws -> NativeSyncApplyResult {
+        if deletedAccounts.contains(syncData.freshness.accountID) { throw NativeSyncStoreError.accountDeleted }
         if shouldResetForIncomingSyncData(syncData) {
             enterScope(accountID: syncData.freshness.accountID, environment: syncData.freshness.environment)
         }
@@ -596,6 +605,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
         environment: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
+        if let accountID, deletedAccounts.contains(accountID) { throw NativeSyncStoreError.accountDeleted }
         let scopeMatches = self.accountID == accountID && self.environment == environment
         if !scopeMatches && accountID == nil {
             let update = try transform(NativeSyncSnapshot(
@@ -620,6 +630,22 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
 
     public func queuedClientMutationIDs() -> Set<String> {
         Set(queue.mutations.map(\.clientMutationID))
+    }
+
+    @discardableResult
+    public func forgetAccount(_ accountID: String, environment: NativeCacheEnvironment) -> NativeMutationQueue {
+        deletedAccounts.insert(accountID)
+        let parked = NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues)
+        parkedQueues = parked.parked
+        var removed = parked.queue
+        if self.accountID == accountID, self.environment == environment {
+            removed = NativeMutationQueueParking.merged([removed, queue])
+            queue = NativeMutationQueue()
+            records = [:]
+            checkpoint = nil
+            tombstones = NativeSyncTombstoneLog()
+        }
+        return removed
     }
 
     private func snapshot(queue: NativeMutationQueue) -> NativeSyncSnapshot {
@@ -658,6 +684,8 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     private var records: [String: NativeSyncCachedRecord]
     private var tombstones: [NativeSyncTombstone]
     private var parkedQueues: [NativeParkedMutationQueue]
+    /// Kept in memory only, because a sync that could bring an account back ends with the app.
+    private var deletedAccounts = Set<String>()
 
     public init(
         fileURL: URL,
@@ -782,6 +810,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     public func apply(syncData: NativeSyncData, validatedAt: Date) throws -> NativeSyncApplyResult {
+        if deletedAccounts.contains(syncData.freshness.accountID) { throw NativeSyncStoreError.accountDeleted }
         if shouldResetForIncomingSyncData(syncData) {
             enterScope(accountID: syncData.freshness.accountID, environment: syncData.freshness.environment)
         }
@@ -854,6 +883,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         environment: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
+        if let accountID, deletedAccounts.contains(accountID) { throw NativeSyncStoreError.accountDeleted }
         let scopeMatches = self.accountID == accountID && self.environment == environment
         if !scopeMatches && accountID == nil {
             let update = try transform(NativeSyncSnapshot(
@@ -880,6 +910,23 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
 
     public func queuedClientMutationIDs() -> Set<String> {
         Set(queue.mutations.map(\.clientMutationID))
+    }
+
+    @discardableResult
+    public func forgetAccount(_ accountID: String, environment: NativeCacheEnvironment) throws -> NativeMutationQueue {
+        deletedAccounts.insert(accountID)
+        let parked = NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues)
+        parkedQueues = parked.parked
+        var removed = parked.queue
+        if self.accountID == accountID, self.environment == environment {
+            removed = NativeMutationQueueParking.merged([removed, queue])
+            queue = NativeMutationQueue()
+            records = [:]
+            checkpoint = nil
+            tombstones = []
+        }
+        try persist()
+        return removed
     }
 
     private func persist() throws {
@@ -972,6 +1019,10 @@ public actor UnavailableNativeSyncStore: NativeSyncStore {
     }
 
     public func queuedClientMutationIDs() throws -> Set<String> {
+        throw NativeSyncStoreError.unavailable(message)
+    }
+
+    public func forgetAccount(_: String, environment _: NativeCacheEnvironment) throws -> NativeMutationQueue {
         throw NativeSyncStoreError.unavailable(message)
     }
 }

@@ -1120,6 +1120,9 @@ struct NativeSyncEngineTests {
         #expect(previousScopedSnapshot.queue.mutations == [localMutation])
 
         let unavailable = UnavailableNativeSyncStore(message: "native sync unavailable")
+        await #expect(throws: NativeSyncStoreError.unavailable("native sync unavailable")) {
+            try await unavailable.forgetAccount("chef_ari", environment: .production)
+        }
         do {
             _ = try await unavailable.loadQueue()
             Issue.record("Expected unavailable loadQueue to throw")

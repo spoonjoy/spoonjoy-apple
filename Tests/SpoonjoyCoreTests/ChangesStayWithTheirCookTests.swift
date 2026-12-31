@@ -43,6 +43,14 @@ struct ChangesStayWithTheirCookTests {
         let server: HeldKitchenServer
         let cookServer: HeldCookServer
         let vault: NamesKeptVault
+        let revoking: Gate
+        let search: PurgedSearch
+        let readingSettings: Gate
+        /// Where the app keeps its files.
+        let directory: URL
+        var cacheStore: NativeDurableCacheStore { NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")) }
+        var appStateStore: NativeAppStateStore { NativeAppStateStore(fileURL: directory.appendingPathComponent("state/native-app-state.json")) }
+        var photos: NativeStagedMediaDirectory { NativeStagedMediaDirectory(directoryURL: directory.appendingPathComponent("photos")) }
 
         /// The session on this device is Bea's now, and Ari's token is worth nothing.
         func signInBea(hasAccount: Bool = true) async throws {
@@ -58,6 +66,61 @@ struct ChangesStayWithTheirCookTests {
             try #require((store.bootstrapState.contentState.sessionAccountID != nil) == knowsAccount)
         }
 
+        /// Signs a cook in and waits for their kitchen.
+        @MainActor func open(as cook: String) async throws {
+            try await vault.saveSession(try ChangesStayWithTheirCookTests.session(cook))
+            await store.bootstrap()
+            await store.waitForSyncAndMealPlan()
+        }
+
+        /// Saves the cache file as Bea's, with other cooks who still get notifications on this device.
+        func saveBeasCache(notifying others: [String] = []) throws {
+            try cacheStore.save(NativeDurableCacheSnapshot(
+                schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: "bea", environment: .production,
+                createdAt: ChangesStayWithTheirCookTests.now, records: [try ChangesStayWithTheirCookTests.notifications(for: "bea")],
+                dismissedIndicators: [], otherAccountsDeviceNotifications: try others.map(ChangesStayWithTheirCookTests.notifications)
+            ))
+        }
+
+        func waitUntilSignedOut() async throws {
+            let deadline = ContinuousClock.now + .seconds(60)
+            while try await vault.loadSession() != nil {
+                try #require(ContinuousClock.now < deadline, "nobody was signed out")
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
+        /// Adds a change that waits to be sent to the queue of the cook using the app.
+        func wait(_ clientMutationID: String, for cook: String) async throws {
+            try await wait(.cookbookCreate(clientMutationID: clientMutationID, title: "Weeknights", createdAt: "2026-06-01T12:00:00.000Z"), for: cook)
+        }
+
+        func wait(_ waiting: NativeQueuedMutation, for cook: String) async throws {
+            try waiting.saveStagedMedia(to: photos)
+            try await syncStore.updateQueue(accountID: cook, environment: .production) {
+                NativeQueueUpdate(queue: try NativeMutationQueue(mutations: $0.queue.mutations + [waiting]))
+            }
+        }
+
+        /// What the app shows and keeps for the cook using it.
+        @MainActor func kept() async throws -> Kept {
+            let content = store.bootstrapState.contentState
+            let saved = await syncStore.loadSnapshot()
+            return Kept(
+                recipes: content.recipes.map(\.id),
+                signedIn: content.authSessionState,
+                session: try await vault.loadSession(),
+                savedFor: saved.accountID,
+                waiting: saved.queue.mutations.map(\.clientMutationID),
+                saved: saved.cachedRecords,
+                cache: try cacheStore.loadOrRecover(fallback: NativeDurableCacheSnapshot(
+                    schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: "none", environment: .production,
+                    createdAt: ChangesStayWithTheirCookTests.now, records: [], dismissedIndicators: []
+                )).value,
+                appState: try appStateStore.loadOrCreate(fallback: NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "none", savedAt: "x")).value
+            )
+        }
+
         @MainActor func sync(ariHasAccount: Bool = true, scope: NativeSyncExecutionScope) async throws -> NativeSyncReport {
             try await engine.bootstrapAndDrain(
                 configuration: APIClientConfiguration(
@@ -70,8 +133,19 @@ struct ChangesStayWithTheirCookTests {
         }
     }
 
+    private struct Kept: Equatable {
+        let recipes: [String]
+        let signedIn: NativeAuthSessionState
+        let session: AuthSession?
+        let savedFor: String?
+        let waiting: [String]
+        let saved: [NativeSyncCachedRecord]
+        let cache: NativeDurableCacheSnapshot
+        let appState: NativeAppSnapshot
+    }
+
     private static func withKitchen(
-        ariHasAccount: Bool = true, queued: [NativeQueuedMutation] = [], _ body: @MainActor (Kitchen) async throws -> Void
+        ariHasAccount: Bool = true, queued: [NativeQueuedMutation] = [], readsSettings: Bool = false, _ body: @MainActor (Kitchen) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-own-cook-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -80,6 +154,9 @@ struct ChangesStayWithTheirCookTests {
         let cookServer = HeldCookServer()
         let configuration = APIClientConfiguration.spoonjoyProduction
         let vault = NamesKeptVault()
+        let revoking = Gate()
+        let readingSettings = Gate()
+        let search = PurgedSearch()
         try await vault.saveClientID("client_live")
         try await vault.saveSession(try session("ari", hasAccount: ariHasAccount))
         let tokens = OAuthTokenResponse(accessToken: "sj_ari-renewed", refreshToken: "refresh_new", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
@@ -88,7 +165,7 @@ struct ChangesStayWithTheirCookTests {
             exchangeCode: { _, _, _, _ in tokens }, refresh: { _, _ in
                 try await server.renew()
                 return tokens
-            }, revoke: { _, _ in }, now: { now }
+            }, revoke: { _, _ in await revoking.pass() }, now: { now }
         )
         let syncStore = InMemoryNativeSyncStore(
             accountID: ariHasAccount ? "ari" : nil, environment: ariHasAccount ? .production : nil,
@@ -100,6 +177,13 @@ struct ChangesStayWithTheirCookTests {
             clock: { now }
         )
         let stateFile = directory.appendingPathComponent("state/native-app-state.json")
+        let fetchSettings: NativeSettingsSurfaceFetchOperation = { _, _, _, _, _ in
+            await readingSettings.pass()
+            return SettingsSurfaceResult(data: SettingsSurfaceData(
+                account: nil, notifications: nil, apiTokens: [], oauthConnections: [], environment: .production,
+                offline: .available(snapshotCount: 1, lastRestoredAt: nil), source: .live(requestID: "req", validatedAt: now)
+            ), persistedRecords: [])
+        }
         let store = NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
             authSessionRepository: repository,
             cacheStore: NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")),
@@ -110,10 +194,16 @@ struct ChangesStayWithTheirCookTests {
             configuration: configuration,
             cacheEnvironment: .production,
             recipeEditorAPITransport: { URLSessionAPITransport(session: server, authenticationRefresher: $0) },
+            settingsSurfaceFetch: readsSettings ? fetchSettings : nil,
+            stagedMediaDirectory: NativeStagedMediaDirectory(directoryURL: directory.appendingPathComponent("photos")),
+            chefProfileEntityIndexPurge: { await search.purged(of: $0.accountID) },
             cookSessionClient: { CookClient(server: cookServer, token: $0.bearerToken ?? "") },
             now: { now }
         ))
-        try await body(Kitchen(store: store, engine: engine, syncStore: syncStore, server: server, cookServer: cookServer, vault: vault))
+        try await body(Kitchen(
+            store: store, engine: engine, syncStore: syncStore, server: server, cookServer: cookServer, vault: vault,
+            revoking: revoking, search: search, readingSettings: readingSettings, directory: directory
+        ))
     }
 
     // MARK: Sent straight away
@@ -514,6 +604,329 @@ struct ChangesStayWithTheirCookTests {
         }
     }
 
+    // MARK: Answered after another cook signed in
+
+    /// Each thing a cook asks for whose answer changes the app or goes back to the screen that asked.
+    enum Asked: CaseIterable, Sendable {
+        case deletingTheAccount, importingARecipe, newRecipe, recipeChange, changingASetting, makingAToken, exportingTheData, listingBlockedCooks
+
+        var answer: String {
+            get throws {
+                switch self {
+                case .deletingTheAccount: #"{"deleted":true,"reassignedRecipes":0,"deletedRecipes":1}"#
+                case .importingARecipe: #"{"recipe":\#(try ChangesStayWithTheirCookTests.json("ari_import"))}"#
+                case .newRecipe: #"{"recipe":{"id":"ari_stew"}}"#
+                case .recipeChange, .changingASetting, .exportingTheData: "{}"
+                case .listingBlockedCooks: #"{"blocks":[]}"#
+                case .makingAToken: #"{"token":"sj_secret","credential":{"id":"cred","name":"Pan","tokenPrefix":"sj_s","scopes":["kitchen:read"],"createdAt":"2026-06-01T12:00:00.000Z","updatedAt":"2026-06-01T12:00:00.000Z"}}"#
+                }
+            }
+        }
+
+        /// Asks as the app does. True when the screen that asked got something back.
+        @MainActor func ask(_ store: NativeLiveAppStore) async -> Bool {
+            let change = ChangesStayWithTheirCookTests.change
+            do {
+                switch self {
+                case .deletingTheAccount:
+                    return try await store.executeSettingsActionRequest(
+                        PrivateAccountRequests.deleteAccount(confirmUsername: "ari", proof: .password("pw")),
+                        responseHandling: .deleteAccountThenSignOutLocally
+                    ) != nil
+                case .importingARecipe: return try await store.executeCaptureImportRequest(change.requestBuilder()).recipe != nil
+                case .newRecipe: return try await store.executeRecipeCreateRequest(change.requestBuilder()) != nil
+                case .recipeChange:
+                    try await store.executeRecipeEditorRequest(change.requestBuilder(), making: .spoonDelete(
+                        recipeID: "ari_soup", spoonID: "spoon", clientMutationID: "cm_ari", createdAt: change.createdAt
+                    ))
+                    return false
+                case .changingASetting:
+                    return try await store.executeSettingsActionRequest(change.requestBuilder(), responseHandling: .refreshOnly) != nil
+                case .listingBlockedCooks:
+                    return try await store.executeSettingsActionRequest(ModerationRequests.blocks(), responseHandling: .captureChefBlocks) != nil
+                case .makingAToken:
+                    return try await store.executeSettingsActionRequest(
+                        TokenCredentialRequests.createToken(name: "Pan", scopes: ["kitchen:read"]), responseHandling: .captureCreatedAPIToken
+                    ) != nil
+                case .exportingTheData:
+                    return try await store.executeSettingsActionRequest(
+                        PrivateAccountRequests.exportAccount(), responseHandling: .captureAccountExport(username: "ari")
+                    ) != nil
+                }
+            } catch {
+                return false
+            }
+        }
+    }
+
+    nonisolated private static func json(_ recipeID: String) throws -> String {
+        String(decoding: try JSONEncoder().encode(CookingNowTests.recipe(recipeID, title: recipeID, cover: nil)), as: UTF8.self)
+    }
+
+    /// Ari has asked, and the server has not answered yet.
+    private static func whileAriWaits(
+        for asked: Asked, knowsAccount: Bool = true, _ body: @MainActor (_ kitchen: Kitchen, _ asking: Task<Bool, Never>) async throws -> Void
+    ) async throws {
+        try await withKitchen(ariHasAccount: knowsAccount) { kitchen in
+            await kitchen.server.keep("ari_soup", try json("ari_soup"), for: "ari")
+            await kitchen.server.keep("bea_bread", try json("bea_bread"), for: "bea")
+            await kitchen.server.answer(changesWith: try asked.answer)
+            try await kitchen.open(knowsAccount: knowsAccount)
+            await kitchen.store.waitForSyncAndMealPlan()
+            #expect(kitchen.store.bootstrapState.contentState.recipes.map(\.id) == (knowsAccount ? ["ari_soup"] : []))
+            await kitchen.server.hold(.changes)
+            let asking = Task { @MainActor in await asked.ask(kitchen.store) }
+            try await kitchen.server.waitUntilHeld()
+            try await body(kitchen, asking)
+        }
+    }
+
+    @Test("an answer for a cook who left changes nothing for the next one", arguments: Asked.allCases, [true, false])
+    func answeredAfterAnotherCookSignedIn(_ asked: Asked, ariSignsOut: Bool) async throws {
+        try await Self.whileAriWaits(for: asked) { kitchen, asking in
+            // After an expired session the next cook can sign in without a sign-out.
+            if ariSignsOut { try await kitchen.store.performSettingsSessionOperation(.signOutLocally) }
+            try await kitchen.open(as: "bea")
+            try await kitchen.wait("cm_bea", for: "bea")
+            try kitchen.saveBeasCache()
+            let before = try await kitchen.kept()
+            #expect(before.recipes == ["bea_bread"])
+
+            await kitchen.server.answer()
+            #expect(await asking.value == false, "Ari's answer went to Bea's screen")
+            await kitchen.store.waitForSyncAndMealPlan()
+            #expect(try await kitchen.kept() == before)
+        }
+    }
+
+    @Test("an answer for a cook who signed out and in again still counts", arguments: Asked.allCases)
+    func answeredAfterSigningBackIn(_ asked: Asked) async throws {
+        try await Self.whileAriWaits(for: asked) { kitchen, asking in
+            try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
+            try await kitchen.open(as: "ari")
+            await kitchen.server.answer()
+
+            #expect(await asking.value == (![.recipeChange, .changingASetting].contains(asked)))
+            await kitchen.store.waitForSyncAndMealPlan()
+            let after = try await kitchen.kept()
+            switch asked {
+            case .deletingTheAccount:
+                #expect(after.signedIn == .signedOut)
+                #expect(after.session == nil)
+                #expect(after.recipes == [])
+            case .importingARecipe: #expect(after.recipes == ["ari_import", "ari_soup"])
+            case .newRecipe, .recipeChange, .changingASetting, .makingAToken, .exportingTheData, .listingBlockedCooks:
+                #expect(after.recipes == ["ari_soup"])
+            }
+        }
+    }
+
+    @Test("a recipe whose import was answered while another cook used the app is there when its cook signs in again")
+    func importedWhileAnotherCookUsedTheApp() async throws {
+        try await Self.whileAriWaits(for: .importingARecipe) { kitchen, asking in
+            try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
+            try await kitchen.open(as: "bea")
+            await kitchen.server.keep("ari_import", try Self.json("ari_import"), for: "ari")
+            await kitchen.server.answer()
+            #expect(await asking.value == false)
+            await kitchen.store.waitForSyncAndMealPlan()
+            #expect(try await kitchen.kept().recipes == ["bea_bread"])
+
+            try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
+            try await kitchen.open(as: "ari")
+            #expect(try await kitchen.kept().recipes == ["ari_import"])
+        }
+    }
+
+    @Test("deleting an account never signs out a cook whose session is stored but not on screen yet", arguments: [true, false], [true, false])
+    func deletedAsAnotherCookSignsIn(ariHasAccount: Bool, beaHasAccount: Bool) async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount, knowsAccount: ariHasAccount) { kitchen, asking in
+            let bea = try Self.session("bea", hasAccount: beaHasAccount)
+            try await kitchen.vault.saveSession(bea)
+            await kitchen.server.answer()
+
+            #expect(await asking.value == false)
+            await kitchen.store.waitForSyncAndMealPlan()
+            #expect(try await kitchen.vault.loadSession()?.accessToken == "sj_bea")
+            #expect(try await kitchen.kept().recipes == ["bea_bread"])
+            if ariHasAccount { #expect(await kitchen.search.accounts.contains("ari"), "Ari's kitchen is gone from search") }
+        }
+    }
+
+    @Test("someone who signs in while a deleted account is cleared away stays signed in")
+    func signedInWhileTheAccountIsClearedAway() async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            // The session is still Ari's when the answer looks at it, and Bea's right after.
+            await kitchen.vault.saveAfterNextRead(try Self.session("bea"))
+            await kitchen.server.answer()
+
+            #expect(await asking.value == false)
+            await kitchen.store.waitForSyncAndMealPlan()
+            let kept = try await kitchen.kept()
+            #expect(kept.session?.accessToken == "sj_bea")
+            #expect(kept.recipes == ["bea_bread"])
+            #expect(await kitchen.search.accounts.contains("ari"), "Ari's kitchen is gone from search")
+        }
+    }
+
+    nonisolated private static func notifications(for cook: String) throws -> NativeCacheRecord {
+        try NativeCacheRecord(
+            id: NativeCacheDomain.apnsStatus.stableRecordID,
+            metadata: NativeCacheRecordMetadata(
+                accountID: cook, environment: .production, schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, domain: .apnsStatus,
+                fetchedAt: now, lastValidatedAt: now, sourceEndpoint: "/api/v1/me/apns-devices", serverRevision: nil
+            ),
+            payload: .apnsStatus(deviceID: "phone_\(cook)", registrationState: .registered)
+        )
+    }
+
+    @Test("a deleted account's notifications setting goes with it, and other cooks keep theirs")
+    func deletedAccountsNotifications() async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
+            try await kitchen.open(as: "bea")
+            // Ari and Cat both signed out without a connection, so the server still notifies this device for them.
+            try kitchen.saveBeasCache(notifying: ["ari", "cat"])
+            await kitchen.server.answer()
+            _ = await asking.value
+
+            let cache = try await kitchen.kept().cache
+            #expect(cache.accountID == "bea")
+            #expect(cache.records.map(\.metadata.accountID) == ["bea"])
+            #expect(cache.otherAccountsDeviceNotifications.map(\.metadata.accountID) == ["cat"])
+        }
+    }
+
+    @Test("deleting an account keeps the changes another cook left waiting on the device")
+    func deletedWithSomeoneElsesChangesWaiting() async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            // The store still serves Bea, as it does until Ari's first sync moves it.
+            try await kitchen.wait("cm_bea", for: "bea")
+            await kitchen.server.answer()
+            #expect(await asking.value)
+
+            let saved = await kitchen.syncStore.loadSnapshot()
+            #expect((saved.parkedQueues.flatMap(\.queue.mutations) + saved.queue.mutations).map(\.clientMutationID) == ["cm_bea"])
+            #expect(try await kitchen.kept().signedIn == .signedOut)
+        }
+    }
+
+    @Test("a sync that ends after its account was deleted doesn't bring the account back")
+    func syncAfterDeletion() async throws {
+        try await Self.withKitchen { kitchen in
+            await kitchen.server.keep("ari_soup", try Self.json("ari_soup"), for: "ari")
+            await kitchen.server.answer(changesWith: try Asked.deletingTheAccount.answer)
+            try await kitchen.open()
+            await kitchen.store.waitForSyncAndMealPlan()
+            await kitchen.server.hold(.reads)
+            let syncing = Task { @MainActor in await kitchen.store.bootstrap() }
+            try await kitchen.server.waitUntilHeld()
+            let deleting = Task { @MainActor in await Asked.deletingTheAccount.ask(kitchen.store) }
+            try await kitchen.waitUntilSignedOut()
+            await kitchen.server.answer()
+            await syncing.value
+            #expect(await deleting.value)
+
+            let after = try await kitchen.kept()
+            #expect(after.savedFor != "ari")
+            #expect(after.saved == [])
+            #expect(after.signedIn == .signedOut)
+            #expect(after.recipes == [])
+        }
+    }
+
+    @Test("settings that arrive after an account was deleted don't bring its saved data back")
+    func settingsAfterDeletion() async throws {
+        try await Self.withKitchen(readsSettings: true) { kitchen in
+            await kitchen.server.answer(changesWith: try Asked.deletingTheAccount.answer)
+            await kitchen.readingSettings.close()
+            let syncing = Task { @MainActor in await kitchen.store.bootstrap() }
+            try await kitchen.readingSettings.waitUntilHeld()
+            let deleting = Task { @MainActor in await Asked.deletingTheAccount.ask(kitchen.store) }
+            try await kitchen.waitUntilSignedOut()
+            await kitchen.readingSettings.open()
+            await syncing.value
+            #expect(await deleting.value)
+            #expect(try await kitchen.kept().cache.accountID != "ari")
+        }
+    }
+
+    @Test("a deleted account's waiting changes go with it, and the next cook's stay", arguments: [true, false])
+    func deletedAccountsWaitingChanges(beaSignsIn: Bool) async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            try await kitchen.wait("cm_ari", for: "ari")
+            try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
+            if beaSignsIn {
+                try await kitchen.open(as: "bea")
+                try await kitchen.wait("cm_bea", for: "bea")
+            }
+            await kitchen.server.answer()
+            _ = await asking.value
+
+            let saved = await kitchen.syncStore.loadSnapshot()
+            #expect(saved.queue.mutations.map(\.clientMutationID) == (beaSignsIn ? ["cm_bea"] : []))
+            #expect(saved.parkedQueues.flatMap(\.queue.mutations).map(\.clientMutationID) == [])
+            let after = try await kitchen.kept()
+            #expect(!saved.cachedRecords.contains { $0.resourceID == "ari_soup" })
+            #expect(after.cache.accountID != "ari")
+            #expect(after.appState.accountID != "ari")
+        }
+    }
+
+    private static func photo(_ name: String) -> NativeStagedMediaUpload {
+        NativeStagedMediaUpload(localStageID: name, fileName: "photo.jpg", contentType: "image/jpeg", data: Data("photo".utf8))
+    }
+
+    private static func cookLog(_ clientMutationID: String, photo name: String) -> NativeQueuedMutation {
+        .spoonCreatePhoto(
+            recipeID: "soup", photo: photo(name), clientMutationID: clientMutationID, note: nil, nextTime: nil, cookedAt: nil,
+            useAsRecipeCover: false, createdAt: "2026-06-01T12:00:00.000Z"
+        )
+    }
+
+    enum PhotosAre: CaseIterable, Sendable { case waiting, parked, leftBehind }
+
+    @Test("a deleted account's photos go with it, and a photo another cook's change needs stays", arguments: PhotosAre.allCases)
+    func deletedAccountsPhotos(_ photosAre: PhotosAre) async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            try await kitchen.wait(Self.cookLog("cm_ari", photo: "ari-waiting"), for: "ari")
+            try await kitchen.wait(Self.cookLog("cm_ari_shared", photo: "same-name"), for: "ari")
+            if photosAre != .leftBehind {
+                kitchen.store.recordSpoonCookLogDraft(SpoonCookLogDraftState(
+                    recipeID: "ari_soup", note: nil, nextTime: nil, stagedPhoto: Self.photo("ari-draft"), useAsRecipeCover: false, updatedAt: "2026-06-01T12:00:00.000Z"
+                ), forRecipeID: "ari_soup")
+                #expect(throws: Never.self) { try kitchen.photos.data(for: Self.photo("ari-draft")) }
+            } else {
+                try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
+                try await kitchen.open(as: "bea")
+            }
+            if photosAre != .waiting { try await kitchen.wait(Self.cookLog("cm_bea", photo: "same-name"), for: "bea") }
+            await kitchen.server.answer()
+            _ = await asking.value
+
+            let left = try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path)
+            #expect(left.count == (photosAre == .waiting ? 0 : 1))
+            if photosAre != .waiting { #expect(throws: Never.self) { try kitchen.photos.data(for: Self.photo("same-name")) } }
+        }
+    }
+
+    @Test("an account deleted while its cook is signing out leaves the sign-in screen to the sign-out")
+    func deletedWhileSigningOut() async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            await kitchen.revoking.close()
+            let signingOut = Task { @MainActor in try await kitchen.store.performSettingsSessionOperation(.revokeAndLogout) }
+            try await kitchen.revoking.waitUntilHeld()
+            await kitchen.server.answer()
+            _ = await asking.value
+
+            // Somebody who signed in now would be signed out again when the first sign-out ends.
+            #expect(kitchen.store.bootstrapState.contentState.authSessionState == .authenticated(try Self.session("ari")))
+            await kitchen.revoking.open()
+            try await signingOut.value
+            #expect(kitchen.store.bootstrapState.contentState.authSessionState == .signedOut)
+        }
+    }
+
     // MARK: Cook progress
 
     private static func cooking(_ recipeID: String, scale: Double) throws -> CookModeProgress {
@@ -735,6 +1148,35 @@ private actor NamesKeptVault: TokenVault {
     }
 }
 
+/// The accounts whose cooks were taken out of the system search.
+private actor PurgedSearch {
+    private(set) var accounts: [String?] = []
+    func purged(of account: String?) { accounts.append(account) }
+}
+
+/// Holds whoever passes while it is closed.
+private actor Gate {
+    private var isClosed = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func close() { isClosed = true }
+    func open() {
+        isClosed = false
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+    func pass() async {
+        if isClosed { await withCheckedContinuation { waiting.append($0) } }
+    }
+    func waitUntilHeld() async throws {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while waiting.isEmpty {
+            try #require(ContinuousClock.now < deadline, "nobody came")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+}
+
 /// Spoonjoy's sync page and an accepted change, for requests as the app sends them. It can hold its answers.
 private actor HeldKitchenServer: URLSessionPerforming {
     enum Kind { case reads, changes, renewals }
@@ -746,12 +1188,17 @@ private actor HeldKitchenServer: URLSessionPerforming {
     private var isOffline = false
     private var isBroken = false
     private var refusesRenewals = false
+    /// Each cook's one recipe, and the answer to a change, as JSON.
+    private var recipes: [String: (id: String, json: String)] = [:]
+    private var changeAnswer: String?
     private var held: Kind?
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
     /// The token is worth nothing any more, as after a sign-out.
     func end(_ token: String) { ended.insert(token) }
     func goOffline() { isOffline = true }
+    func keep(_ recipeID: String, _ recipe: String, for cook: String) { recipes[cook] = (recipeID, recipe) }
+    func answer(changesWith body: String) { changeAnswer = body }
     /// Answers never arrive, so nobody can tell what became of a change.
     func breakDown() { isBroken = true }
     func comeBack() {
@@ -791,7 +1238,9 @@ private actor HeldKitchenServer: URLSessionPerforming {
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let token = String((request.value(forHTTPHeaderField: "Authorization") ?? "").dropFirst("Bearer ".count))
-        let kind: Kind = request.httpMethod == "GET" ? .reads : .changes
+        // An export and the list of blocked cooks are asked for by hand, like a change.
+        let isAskedByHand = ["export", "blocks"].contains(request.url?.lastPathComponent)
+        let kind: Kind = request.httpMethod == "GET" && !isAskedByHand ? .reads : .changes
         if kind == .reads { reads.append(token) } else { changes.append(token) }
         if kind == held {
             await withCheckedContinuation { waiting.append($0) }
@@ -804,11 +1253,13 @@ private actor HeldKitchenServer: URLSessionPerforming {
             body = #"{"ok":false,"requestId":"req","error":{"code":"invalid_token","message":"Sign in again.","status":401}}"#
         } else if kind == .reads {
             let cook = token.dropFirst("sj_".count).split(separator: "-")[0]
-            body = #"{"ok":true,"requestId":"req","data":{"freshness":{"accountId":"\#(cook)","environment":"production","schemaVersion":1,"sourceEndpoint":"/api/v1/me/sync","generatedAt":"2026-06-01T12:00:00.000Z","lastValidatedAt":"2026-06-01T12:00:00.000Z"},"entries":[],"nextCursor":null,"hasMore":false}}"#
-        } else if request.url?.lastPathComponent == "recipes" {
-            body = #"{"ok":true,"requestId":"req","data":{"recipe":{"id":"ari_stew"}}}"#
+            let entries = recipes[String(cook)].map {
+                #"{"action":"upsert","kind":"recipe","resourceId":"\#($0.id)","updatedAt":"2026-06-01T12:00:00.000Z","payload":\#($0.json),"tombstone":null}"#
+            } ?? ""
+            body = #"{"ok":true,"requestId":"req","data":{"freshness":{"accountId":"\#(cook)","environment":"production","schemaVersion":1,"sourceEndpoint":"/api/v1/me/sync","generatedAt":"2026-06-01T12:00:00.000Z","lastValidatedAt":"2026-06-01T12:00:00.000Z"},"entries":[\#(entries)],"nextCursor":null,"hasMore":false}}"#
         } else {
-            body = #"{"ok":true,"requestId":"req","data":{}}"#
+            let isNewRecipe = request.url?.lastPathComponent == "recipes"
+            body = #"{"ok":true,"requestId":"req","data":\#(changeAnswer ?? (isNewRecipe ? #"{"recipe":{"id":"ari_stew"}}"# : "{}"))}"#
         }
         return (
             Data(body.utf8),

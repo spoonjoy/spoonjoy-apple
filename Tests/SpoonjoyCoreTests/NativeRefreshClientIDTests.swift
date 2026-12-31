@@ -696,7 +696,7 @@ struct NativeRefreshClientIDTests {
         }
     }
 
-    @Test("under the refresh lock, a session another server stored is not adopted; this server's token is refreshed")
+    @Test("under the refresh lock, a session another server stored is neither adopted nor replaced")
     func lockedRefreshDoesNotAdoptAnotherServersSession() async throws {
         let vault = OneSwapVault(
             first: try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"),
@@ -713,9 +713,11 @@ struct NativeRefreshClientIDTests {
             refreshLock: RefreshLock(),
             rotationSettleDelays: []
         )
-        let session = try await coordinator.validSession(at: Self.now)
-        #expect(session.refreshToken == "sj_refresh_rotated")
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await coordinator.validSession(at: Self.now)
+        }
         #expect(await sent.entries.map(\.refreshToken) == ["sj_refresh_old"])
+        #expect(try await vault.loadSession()?.refreshToken == "sj_refresh_qa")
     }
 
     @Test("a coordinator for one server treats a session another server issued as missing")

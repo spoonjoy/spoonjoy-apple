@@ -115,6 +115,7 @@ public actor NativeAuthSessionRepository {
                 }
                 return derivedClientID
             },
+            serverBaseURL: serverBaseURL,
             refreshLock: refreshLock
         )
     }
