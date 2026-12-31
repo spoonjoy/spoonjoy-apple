@@ -104,6 +104,14 @@ struct ChangesStayWithTheirCookTests {
             }
         }
 
+        func saveHouseholds(of cook: String) async throws {
+            try await syncStore.updateQueue(accountID: cook, environment: .production) {
+                NativeQueueUpdate(queue: $0.queue, upsertingCachedRecords: [
+                    NativeSyncCachedRecord(kind: .households, resourceID: HouseholdSync.recordID, payload: try JSONValue.encoded(Households.unread), serverRevision: nil),
+                ])
+            }
+        }
+
         /// Saves a cook's unfinished cook log, as when they are the one using the app.
         @discardableResult
         func saveDraft(of cook: String, photo: NativeStagedMediaUpload? = nil) throws -> NativeAppSnapshot {
@@ -839,6 +847,8 @@ struct ChangesStayWithTheirCookTests {
         try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
             // The session is still Ari's when the answer looks at it, and Bea's right after.
             await kitchen.vault.saveAfterNextRead(try Self.session("bea"))
+            // Hers are read before the clearing away is over.
+            await kitchen.search.duringNextPurge { try? await kitchen.saveHouseholds(of: "bea") }
             await kitchen.server.answer()
 
             #expect(await asking.value == false)
@@ -846,7 +856,21 @@ struct ChangesStayWithTheirCookTests {
             let kept = try await kitchen.kept()
             #expect(kept.session?.accessToken == "sj_bea")
             #expect(kept.recipes == ["bea_bread"])
+            #expect(kept.saved.contains { $0.kind == .households }, "Bea's households stay")
             #expect(await kitchen.search.accounts.contains("ari"), "Ari's kitchen is gone from search")
+        }
+    }
+
+    @Test("a deleted account's households go with it", arguments: [true, false])
+    func deletedAccountsHouseholds(isExpired: Bool) async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            try await kitchen.saveHouseholds(of: "ari")
+            // With no session left there is nothing to sign out of.
+            if isExpired { try await kitchen.vault.clearSession() }
+            await kitchen.server.answer()
+            _ = await asking.value
+            await kitchen.store.waitForSyncAndMealPlan()
+            #expect(try await kitchen.kept().saved.contains { $0.kind == .households } == false)
         }
     }
 
@@ -1322,7 +1346,14 @@ private actor NamesKeptVault: TokenVault {
 /// The accounts whose cooks were taken out of the system search.
 private actor PurgedSearch {
     private(set) var accounts: [String?] = []
-    func purged(of account: String?) { accounts.append(account) }
+    private var meanwhile: (@Sendable () async -> Void)?
+    func duringNextPurge(_ meanwhile: @escaping @Sendable () async -> Void) { self.meanwhile = meanwhile }
+    func purged(of account: String?) async {
+        accounts.append(account)
+        let happening = meanwhile
+        meanwhile = nil
+        await happening?()
+    }
 }
 
 /// Holds whoever passes while it is closed.

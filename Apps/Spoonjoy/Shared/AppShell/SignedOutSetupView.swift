@@ -20,6 +20,8 @@ struct SignedOutSetupView: View {
     let onSignedIn: @MainActor () async -> Void
     /// Runs before the app moves to another server, whose store takes the place of this one.
     let beforeServerChange: @MainActor () async -> Void
+    /// Runs after Disconnect, whether or not it worked: the session can be gone all the same.
+    let onDisconnect: @MainActor () async -> Void
     /// A cook left part-way through while signed out, and the way back to it.
     let continueCooking: ContinueCooking?
     let appleSignInTelemetry: NativeAppleSignInTelemetry.Client
@@ -58,9 +60,11 @@ struct SignedOutSetupView: View {
         appleSignInTelemetry: NativeAppleSignInTelemetry.Client = .disabled,
         onSignedIn: @escaping @MainActor () async -> Void = {},
         beforeServerChange: @escaping @MainActor () async -> Void = {},
+        onDisconnect: @escaping @MainActor () async -> Void = {},
         continueCooking: ContinueCooking? = nil
     ) {
         self.beforeServerChange = beforeServerChange
+        self.onDisconnect = onDisconnect
         self.continueCooking = continueCooking
         self.authRepository = authRepository
         self.pendingRoute = pendingRoute
@@ -924,12 +928,14 @@ struct SignedOutSetupView: View {
     private func revokeAndLogout() async -> Bool {
         do {
             try await authRepository.revokeAndLogout()
+            await onDisconnect()
             authStatus = "Signed out."
             statusTone = .neutral
             canDisconnect = false
             isSigningIn = false
             return true
         } catch {
+            await onDisconnect()
             statusTone = .error
             authStatus = "Could not disconnect this device. Check your connection and try again."
             return false
