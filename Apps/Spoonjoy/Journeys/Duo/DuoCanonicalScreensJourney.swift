@@ -83,6 +83,10 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
             text: [ParityCapture.searchResultsLine],
             controls: [JourneyID.searchField, JourneyID.searchScopes, JourneyID.searchResult]
         ))
+        // UI: every scope is read whole. "Shopping" was cut to "Shoppi…" while they sat on the narrower right page.
+        try JourneyTruncation.assertSegmentsWhole(
+            journey, in: JourneyID.searchScopes, labels: JourneyCopy.searchScopes, on: "Search on the open Duo"
+        )
         // UI: opened from another page without a query, Search has one field, the page's own, with the caret in it.
         journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://kitchen")))
         XCTAssertTrue(
@@ -115,5 +119,23 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         journey.relaunch()
         try capture.cookStep(kitchen)
         try capture.cookFinish()
+
+        // UI: at the largest text size too, every Search scope is read whole and off the fold.
+        journey.useLargestAccessibilityTextOnNextLaunch()
+        journey.relaunch()
+        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://search?q=lemon")))
+        XCTAssertTrue(
+            journey.element(JourneyID.searchResult).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Search for lemon lists nothing at the largest text size. Screen: \(journey.screen)"
+        )
+        try DuoHinge.shot("search-largest-text")
+        try DuoHinge.attachShot("search-largest-text", to: self)
+        try JourneyTruncation.assertSegmentsWhole(
+            journey, in: JourneyID.searchScopes, labels: JourneyCopy.searchScopes, on: "Search on the open Duo at the largest text size"
+        )
+        try DuoHinge.assertOffTheFold(journey, on: "Search at the largest text size", expecting: FoldEvidence(
+            text: [],
+            controls: [JourneyID.searchField, JourneyID.searchScopes]
+        ))
     }
 }

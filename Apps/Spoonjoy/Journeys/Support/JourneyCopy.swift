@@ -34,6 +34,8 @@ enum JourneyCopy {
     static let mineScope = "Mine"
     static let everyoneScope = "Everyone"
     static let cookbooksScope = "Cookbooks"
+    /// Search's scopes, in order.
+    static let searchScopes = ["All", "Recipes", "Books", "Chefs", "Shopping"]
 
     /// The not-found page's message for a recipe link that matches no recipe.
     static let recipeNotFound = "We couldn't find this recipe."

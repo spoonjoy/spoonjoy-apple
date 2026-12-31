@@ -64,4 +64,40 @@ enum JourneyTruncation {
         }
         XCTAssertTrue(failures.isEmpty, "\(screen): \(failures.joined(separator: "; "))", file: file, line: line)
     }
+
+    /// Fails unless the segmented control `identifier` holds exactly the segments `labels` and the text read inside it is
+    /// those labels, whole, in order and on one line, so a segment cut to "Shoppi…" fails. The control is read as one
+    /// line because the text recognition may join neighbouring segments. Segments are the buttons inside the control:
+    /// they carry no identifier of their own.
+    static func assertSegmentsWhole(
+        _ journey: JourneyApp,
+        in identifier: String,
+        labels: [String],
+        on screen: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let measurement = try LayoutAuditCollector.measure(journey.app)
+        let controls = measurement.elements.filter { $0.type == "segmentedControl" && $0.identifier == identifier }
+        XCTAssertEqual(controls.count, 1, "\(screen): \(identifier) is on the screen \(controls.count) times.", file: file, line: line)
+        let control = try XCTUnwrap(controls.first, file: file, line: line)
+        let segments = measurement.elements.filter { $0.type == "button" && $0.ancestors.contains(control.index) }
+        XCTAssertEqual(segments.map(\.label), labels, "\(screen): \(identifier) holds other segments.", file: file, line: line)
+        let row = LayoutAuditElement(
+            index: control.index,
+            ancestors: control.ancestors,
+            role: control.role,
+            type: control.type,
+            identifier: control.identifier,
+            label: labels.joined(separator: " "),
+            frame: control.frame,
+            viewport: control.viewport,
+            container: control.container
+        )
+        let read = measurement.drawnText.filter { control.frame.intersection($0.frame) != nil }.map(\.text)
+        XCTAssertEqual(
+            LayoutAudit.labelLines(of: row, drawnText: measurement.drawnText, screen: measurement.screen), .oneLine,
+            "\(screen): \(identifier) does not show \(labels) whole on one line. Read: \(read)", file: file, line: line
+        )
+    }
 }

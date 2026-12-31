@@ -6,6 +6,36 @@ import SwiftUI
 import UIKit
 #endif
 
+#if os(iOS)
+/// Puts the caret after the words when the page's own field takes over from the system's as an open Duo is turned. The
+/// system's field reports its caret at the start as it goes, and Ouro, which carries the caret across, gives the new field
+/// that, so typing on would go in front of what was typed.
+@MainActor
+private final class SearchCaretHandover {
+    /// A turn swaps the fields well within this. A field the cook left longer ago hands nothing over.
+    private static let moment: TimeInterval = 2
+    private var systemFieldLeftAt: Date?
+
+    func ended(_ field: Any?) {
+        systemFieldLeftAt = field is UISearchTextField ? Date() : nil
+    }
+
+    func began(_ field: Any?) {
+        let leftAt = systemFieldLeftAt
+        systemFieldLeftAt = nil
+        guard let leftAt, Date().timeIntervalSince(leftAt) < Self.moment,
+              let field = field as? UITextField, !(field is UISearchTextField) else { return }
+        Task {
+            // Ouro places the caret just after the field takes it.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard field.isFirstResponder, field.hasText, let caret = field.selectedTextRange, caret.isEmpty,
+                  field.compare(caret.start, to: field.beginningOfDocument) == .orderedSame else { return }
+            field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+        }
+    }
+}
+#endif
+
 struct SearchView: View {
     private static let screenshotAccountIDEnvironmentKey = "SPOONJOY_SCREENSHOT_ACCOUNT_ID"
     private static let screenshotDisableSearchFocusEnvironmentKey = "SPOONJOY_SCREENSHOT_DISABLE_SEARCH_FOCUS"
@@ -19,6 +49,9 @@ struct SearchView: View {
     @FocusState private var isPageFieldFocused: Bool
     /// Whether the page draws the field, so focus is asked for the one field there is.
     @State private var drawsField = false
+#if os(iOS)
+    @State private var caretHandover = SearchCaretHandover()
+#endif
 
     private let viewModel: SearchSurfaceViewModel
     private let openRoute: (AppRoute) -> Void
@@ -89,8 +122,12 @@ struct SearchView: View {
 #if os(iOS)
         // The field says itself that it has the caret, which uses the request up. A focus flag can't: it reads true from when
         // the caret is asked for, field or no field.
-        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { notification in
             focusRequest.end()
+            caretHandover.began(notification.object)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification)) { notification in
+            caretHandover.ended(notification.object)
         }
         // A field asked before it is in a window doesn't take the caret, and asking again changes nothing until the flag
         // has gone back, so ask anew for a few seconds.
@@ -172,13 +209,16 @@ struct SearchView: View {
         return $isSearchFieldFocused
     }
 
-    /// Held open like a book, the field takes the left page and the scopes and results the right, as on the web, so
-    /// nothing sits on the hinge (spoonjoy-apple#654). The system's field spans the whole bar, across the hinge, so here
-    /// the page draws the field.
+    /// Held open like a book, the field takes the left page and the results the right, as on the web, so nothing sits on
+    /// the hinge (spoonjoy-apple#654). The system's field spans the whole bar, across the hinge, so here the page draws the
+    /// field. The scopes sit under it, not over the results: the right page is narrower, and cut "Shopping" short.
     private func spread(_ layout: BookSpreadLayout) -> some View {
         KitchenTableSpread(layout: layout) {
             KitchenTableSpreadPage(.leading) {
                 pageField
+#if os(iOS)
+                scopePicker
+#endif
                 offlineStatus
             }
         } trailing: {
@@ -186,12 +226,6 @@ struct SearchView: View {
                 resultsHeader
                 results
             }
-#if os(iOS)
-            .safeAreaBar(edge: .top) {
-                scopePicker
-                    .spreadPagePadding(.trailing, top: 0, bottom: 8)
-            }
-#endif
         }
         .tint(KitchenTableTheme.herb)
 #if os(iOS)

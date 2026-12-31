@@ -69,6 +69,16 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         XCTAssertEqual(uprightText, token, "Turning the open Duo upright lost the caret or what was typed. Screen: \(journey.screen)")
         XCTAssertEqual(turnedOnText, token, "Turning the open Duo sideways lost the caret or what was typed. Screen: \(journey.screen)")
 
+        // UI: typing goes on where it stopped, so the letters come out in order. The caret used to come back in front of them.
+        let typedOn = text(in: pageField)
+        pageField.typeText("q")
+        let withOneMore = text(in: pageField)
+        try capture("fold-search-2d-typed-on")
+        pageField.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(typedOn, token, "Turning the open Duo all the way round lost the caret or what was typed. Screen: \(journey.screen)")
+        XCTAssertEqual(withOneMore, token + "q", "Typing on after turning the open Duo did not add to the end. Screen: \(journey.screen)")
+        journey.assertFieldValue(JourneyID.searchField, equals: token)
+
         // UI: shut again, the same in the Search tab's field.
         try DuoHinge.set(.closed)
         try capture("fold-search-3-closed-again")
