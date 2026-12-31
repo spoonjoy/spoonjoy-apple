@@ -359,9 +359,15 @@ public protocol NativeSyncStore: Actor {
     func hasUnseenDamagedFile() -> Bool
     /// The person has been told. The files stay.
     func markDamagedFilesSeen() throws
+    /// Whether this queued change can be sent now. One that is in the file waits while the file can't be written, and so
+    /// does every change while the file still holds one that has left the queue: once the app closed, the old file would
+    /// send it again, after changes made later.
+    func canSend(_ clientMutationID: String) -> Bool
 }
 
 public extension NativeSyncStore {
+    /// A store with no file has nothing to fall back to.
+    func canSend(_: String) -> Bool { true }
     func hasUnseenDamagedFile() -> Bool { false }
     func markDamagedFilesSeen() throws {}
 }
@@ -373,6 +379,21 @@ public struct NativeQueueUpdate: Sendable {
     public let deletingCachedRecordKeys: Set<String>
     /// The sign-in whose edits `queue` has taken over. The same save empties its own entry.
     let takingOverFrom: String?
+
+    /// What a store that can't write this to its file does about it.
+    /// Public because the update stores it: other modules that hold an update need this type to link in Release.
+    public enum NotWritten: Sendable {
+        /// Keeps it in memory, and fails.
+        case fail
+        /// Goes back to what it had, and fails.
+        case takeBack
+        /// Keeps it in memory, where a later write takes it along, and says so in `isWritten`.
+        case keep
+    }
+
+    private(set) var ifNotWritten = NotWritten.fail
+    /// Whether what the store returns is in its file too.
+    fileprivate(set) var isWritten = true
 
     public init(
         queue: NativeMutationQueue,
@@ -392,6 +413,21 @@ public struct NativeQueueUpdate: Sendable {
         self.queue = queue
         self.upsertingCachedRecords = upsertingCachedRecords
         self.deletingCachedRecordKeys = deletingCachedRecordKeys
+    }
+
+    /// For a change whose maker is told when it couldn't be saved. Left in the queue, it would be sent all the same, and
+    /// saving it again would fail because it is queued already.
+    public func takenBackIfNotWritten() -> NativeQueueUpdate {
+        var update = self
+        update.ifNotWritten = .takeBack
+        return update
+    }
+
+    /// For what is worth going on with though it couldn't be saved: a full disk mustn't keep changes from being sent.
+    func keptIfNotWritten() -> NativeQueueUpdate {
+        var update = self
+        update.ifNotWritten = .keep
+        return update
     }
 }
 
@@ -415,7 +451,7 @@ extension NativeSyncStore {
         upsertingCachedRecords cachedRecords: [NativeSyncCachedRecord] = []
     ) throws -> NativeMutationQueue {
         try updateQueue(accountID: accountID, environment: environment) { snapshot in
-            NativeQueueUpdate(queue: try snapshot.queue.appending(contentsOf: mutations), upsertingCachedRecords: cachedRecords)
+            NativeQueueUpdate(queue: try snapshot.queue.appending(contentsOf: mutations), upsertingCachedRecords: cachedRecords).takenBackIfNotWritten()
         }.queue
     }
 
@@ -435,7 +471,7 @@ extension NativeSyncStore {
             return NativeQueueUpdate(
                 queue: try snapshot.queue.appending(contentsOf: mutations),
                 upsertingCachedRecords: canSeed ? shoppingRecords : []
-            )
+            ).takenBackIfNotWritten()
         }.queue
     }
 
@@ -723,6 +759,9 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     /// Kept in memory only, because a sync that could bring an account back ends with the app.
     private var deletedAccounts = Set<String>()
     private var isOpen: Bool
+    /// Every change in the file, for whoever made it.
+    private var savedChangeIDs = Set<String>()
+    private var lastWriteFailed = false
 
     /// A store that opens its file the first time it is used. While the file can't be read, every call fails and leaves
     /// the file as it is, and the next call tries again. A file that can be read but is damaged is moved aside, never
@@ -762,6 +801,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             tombstones = snapshot.tombstones
             parkedQueues = snapshot.parkedQueues
             try removeDeletedAccounts()
+            savedChangeIDs = changeIDs
         } else {
             let keptURL = fileURL.deletingLastPathComponent().appendingPathComponent(damagedFilePrefix + UUID().uuidString)
             try FileManager.default.moveItem(at: fileURL, to: keptURL)
@@ -824,6 +864,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         self.records = Dictionary(uniqueKeysWithValues: snapshot.cachedRecords.map { ($0.cacheKey, $0) })
         self.tombstones = snapshot.tombstones
         self.parkedQueues = snapshot.parkedQueues
+        self.savedChangeIDs = Set((snapshot.parkedQueues.map(\.queue) + [snapshot.queue]).flatMap { $0.mutations.map(\.clientMutationID) })
     }
 
     public func loadQueue() throws -> NativeMutationQueue {
@@ -861,10 +902,11 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             enterScope(accountID: accountID, environment: environment)
             queue = NativeMutationQueueParking.saving(queue, after: self.queue)
         }
-        try commit(queue, upsertingCachedRecords: cachedRecords, deletingCachedRecordKeys: deletedCacheKeys)
+        try install(queue, upsertingCachedRecords: cachedRecords, deletingCachedRecordKeys: deletedCacheKeys)
+        try persist()
     }
 
-    private func commit(
+    private func install(
         _ queue: NativeMutationQueue,
         upsertingCachedRecords cachedRecords: [NativeSyncCachedRecord],
         deletingCachedRecordKeys deletedCacheKeys: Set<String>
@@ -876,7 +918,6 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             records[cachedRecord.cacheKey] = cachedRecord
         }
         self.queue = try resolved(queue)
-        try persist()
     }
 
     private func resolved(_ queue: NativeMutationQueue) throws -> NativeMutationQueue {
@@ -918,19 +959,19 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     public func saveCheckpoint(_ checkpoint: NativeSyncCheckpoint) throws {
         try open()
         self.checkpoint = checkpoint
-        try persist()
+        persistWhatASyncRead()
     }
 
     public func clearCheckpoint() throws {
         try open()
         checkpoint = nil
-        try persist()
+        persistWhatASyncRead()
     }
 
     public func appendTombstone(_ tombstone: NativeSyncTombstone) throws {
         try open()
         tombstones.append(tombstone)
-        try persist()
+        persistWhatASyncRead()
     }
 
     public func cachedRecord(kind: NativeSyncEntryKind, resourceID: String) throws -> NativeSyncCachedRecord? {
@@ -989,7 +1030,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
             )
         }
 
-        try persist()
+        persistWhatASyncRead()
         return NativeSyncApplyResult(
             upsertedCacheKeys: upserted,
             removedCacheKeys: removed,
@@ -1017,22 +1058,28 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
                 checkpoint: nil,
                 queue: try resolved(NativeMutationQueueParking.unnamedQueue(of: accountID, environment: environment, in: parkedQueues))
             ))
+            let before = (queue, records, parkedQueues)
             parkedQueues = NativeMutationQueueParking.replacingUnnamedQueue(of: accountID, environment: environment, with: update.queue, in: parkedQueues)
-            try persist()
-            return NativeQueueUpdate(queue: update.queue)
+            var saved = NativeQueueUpdate(queue: update.queue)
+            saved.isWritten = try write(update, after: before)
+            return saved
         }
         if !scopeMatches {
             enterScope(accountID: accountID, environment: environment)
             queue = try resolved(queue)
         }
         let update = try transform(snapshot())
+        let before = (queue, records, parkedQueues)
         parkedQueues = NativeMutationQueueParking.emptying(update.takingOverFrom, environment: environment, in: parkedQueues)
-        try commit(update.queue, upsertingCachedRecords: update.upsertingCachedRecords, deletingCachedRecordKeys: update.deletingCachedRecordKeys)
-        return NativeQueueUpdate(
+        try install(update.queue, upsertingCachedRecords: update.upsertingCachedRecords, deletingCachedRecordKeys: update.deletingCachedRecordKeys)
+        let isWritten = try write(update, after: before)
+        var saved = NativeQueueUpdate(
             queue: queue,
             upsertingCachedRecords: update.upsertingCachedRecords,
             deletingCachedRecordKeys: update.deletingCachedRecordKeys
         )
+        saved.isWritten = isWritten
+        return saved
     }
 
     public func queuedMutations(accountID: String?, environment: NativeCacheEnvironment?) throws -> [NativeQueuedMutation] {
@@ -1059,7 +1106,42 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     private func persist() throws {
+        lastWriteFailed = true
         try store.save(snapshot())
+        lastWriteFailed = false
+        savedChangeIDs = changeIDs
+    }
+
+    /// Every change here, for whoever made it.
+    private var changeIDs: Set<String> {
+        Set((parkedQueues.map(\.queue) + [queue]).flatMap { $0.mutations.map(\.clientMutationID) })
+    }
+
+    public func canSend(_ clientMutationID: String) -> Bool {
+        let fileMustChange = savedChangeIDs.contains(clientMutationID) || !savedChangeIDs.isSubset(of: changeIDs)
+        guard lastWriteFailed, fileMustChange else { return true }
+        return (try? persist()) != nil
+    }
+
+    /// Writes the file once `update` is in memory, and returns whether it could. `before` is what it changed there.
+    private func write(
+        _ update: NativeQueueUpdate,
+        after before: (NativeMutationQueue, [String: NativeSyncCachedRecord], [NativeParkedMutationQueue])
+    ) throws -> Bool {
+        do {
+            try persist()
+            return true
+        } catch {
+            if update.ifNotWritten == .takeBack { (queue, records, parkedQueues) = before }
+            guard update.ifNotWritten == .keep else { throw error }
+            return false
+        }
+    }
+
+    /// The server has all of this. When it can't be written, the sync still goes on to send the changes waiting here,
+    /// and a later write takes it along.
+    private func persistWhatASyncRead() {
+        try? persist()
     }
 
     private func snapshot(queue: NativeMutationQueue? = nil) -> NativeSyncSnapshot {
@@ -3072,10 +3154,18 @@ extension NativeQueuedMutation {
         switch queueableKind {
         case .shoppingAddItem: answered = responseData.objectValue("item").map { [.object($0)] } ?? []
         case .shoppingAddFromRecipe: answered = responseData.objectArrayValue("items")
+        case .shoppingCheckItem, .shoppingDeleteItem, .shoppingClearCompleted, .shoppingClearAll:
+            return responseData.isRepeatedAnswer ? NativeSyncAddedShoppingItems(items: [], isRepeat: true) : nil
         default: return nil
         }
         guard !answered.isEmpty, let items = try? answered.map({ try $0.decoded(ShoppingListItem.self) }) else { return nil }
-        return NativeSyncAddedShoppingItems(items: items, isRepeat: responseData.objectValue("mutation")?["replayed"] == .bool(true))
+        return NativeSyncAddedShoppingItems(items: items, isRepeat: responseData.isRepeatedAnswer)
+    }
+
+    /// A check, removal or clear the server made earlier and only answers again. The sync downloaded what came of it
+    /// before sending it, so making it here too would undo what was added or changed since.
+    var isRepeatedShoppingChange: Bool {
+        ![.shoppingAddItem, .shoppingAddFromRecipe].contains(queueableKind) && addedShoppingItems?.isRepeat == true
     }
 
     /// Files a recipe in a cookbook, or takes it out.
@@ -4705,6 +4795,10 @@ public enum NativeSyncMutationBlocker: Equatable, Sendable {
 }
 
 public struct NativeSyncReport: Equatable, Sendable {
+    /// Whether what came of the sync is in the file, so a relaunch starts from it.
+    var isWritten = true
+    /// Whether changes wait until the device has room to save what comes of them.
+    var isHeldForSpace = false
     public let trigger: NativeCacheRevalidationTrigger
     public let bootstrapCursor: PaginationCursor?
     public let accountID: String?
@@ -5007,10 +5101,15 @@ public struct NativeSyncIDRemap: Equatable, Sendable {
     }
 }
 
-/// The shopping items the server answered an add with.
+private extension JSONValue {
+    /// Whether the server had taken this change before, and answers it as it did then.
+    var isRepeatedAnswer: Bool { objectValue("mutation")?["replayed"] == .bool(true) }
+}
+
+/// The shopping items the server answered an add with. A check, removal or clear has none, and is only noted as a repeat.
 public struct NativeSyncAddedShoppingItems: Codable, Equatable, Sendable {
     public let items: [ShoppingListItem]
-    /// The server had taken this add before, so `items` are as they were then and may have changed since.
+    /// The server had taken this change before, so `items` are as they were then and may have changed since.
     public let isRepeat: Bool
 
     public init(items: [ShoppingListItem], isRepeat: Bool) {
@@ -5534,7 +5633,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             // this session expects, in one step: the other account's edits are parked, and this account's come back,
             // including any queued while the bootstrap request was in flight.
             originalQueue = try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
-                NativeQueueUpdate(queue: snapshot.queue)
+                NativeQueueUpdate(queue: snapshot.queue).keptIfNotWritten()
             }.queue
         } else {
             originalQueue = NativeMutationQueue()
@@ -5549,6 +5648,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         var blockedDependencyKeys = Set<String>()
         var pausedReason: NativeSyncPauseReason?
         var retryAfterSeconds: Int?
+        var isHeldForSpace = false
         // A page may still name a meal or a shared item by the id it had here before the server took it.
         var idReplacements: [String: String] = [:]
         if originalQueue.mutations.contains(where: \.changesThingMadeHere) {
@@ -5640,13 +5740,22 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     continue
                 }
 
+                let canSend: Bool
                 if next.isMarkedBeforeSending, !next.mayBeOnServer {
                     // Saved first: if the answer never comes, `MealPlanSync` and `HouseholdSync` must know the server may
                     // have made the change.
                     let marked = next.recordingSend()
-                    try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
-                        NativeQueueUpdate(queue: snapshot.queue.replacing(marked))
-                    }
+                    canSend = (try? await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
+                        NativeQueueUpdate(queue: snapshot.queue.replacing(marked)).takenBackIfNotWritten()
+                    }) != nil
+                } else {
+                    canSend = await store.canSend(next.clientMutationID)
+                }
+                guard canSend else {
+                    // The device is full. This waits for room, and everything behind it does too, to stay in order.
+                    remaining.append(contentsOf: originalQueue.mutations.dropFirst(index).map { $0.replacingResourceIDs(idReplacements) })
+                    isHeldForSpace = true
+                    break
                 }
 
                 guard let (mutation, result) = try await send(next, configuration: configuration.belonging(to: queueAccountID), queueAccountID: queueAccountID, queueEnvironment: queueEnvironment) else {
@@ -5679,7 +5788,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                             }),
                             // In the same save, so an item never leaves the screen if the app quits before this sync ends.
                             upsertingCachedRecords: try HouseholdSync.cachedRecord(applyingSent: accepted, in: snapshot).map { [$0] } ?? []
-                        )
+                        ).keptIfNotWritten()
                     }
                     if case .tombstone(let token)? = revision {
                         try await store.appendTombstone(mutation.tombstone(token: token, at: clock()))
@@ -5697,7 +5806,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
                         NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.map { queued in
                             queued.clientMutationID == conflict.clientMutationID ? queued.recording(conflict) : queued
-                        }))
+                        })).keptIfNotWritten()
                     }
                     blockedDependencyKeys.insert(mutation.dependencyKey)
                     blockedDependencyKeys.formUnion(mutation.dependentDependencyKeysBlockedWithThisMutation)
@@ -5707,7 +5816,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     let refused = mutation.recordingRefusal(message)
                     originalQueue = originalQueue.replacing(refused)
                     try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
-                        NativeQueueUpdate(queue: snapshot.queue.replacing(refused))
+                        NativeQueueUpdate(queue: snapshot.queue.replacing(refused)).keptIfNotWritten()
                     }
                     continue
                 case .authFailure(let message):
@@ -5775,7 +5884,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 ),
                 upsertingCachedRecords: cachePatch.upserting,
                 deletingCachedRecordKeys: cachePatch.deletingCacheKeys
-            )
+            ).keptIfNotWritten()
         }
         let removedCacheKeys = Set(bootstrapRemovedCacheKeys).union(savedDrain.deletingCachedRecordKeys)
         let currentShoppingRequestStart = shoppingEntityPurgeIdentifiers.count
@@ -5959,7 +6068,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         recipeCookbookEntityPurgeIdentifiers = Self.uniquePreservingOrder(recipeCookbookEntityPurgeIdentifiers)
         recipeCookbookEntityPurgeDomainIdentifiers = Self.uniquePreservingOrder(recipeCookbookEntityPurgeDomainIdentifiers)
 
-        return NativeSyncReport(
+        var report = NativeSyncReport(
             trigger: trigger,
             bootstrapCursor: bootstrapCursor,
             accountID: bootstrapAccountID,
@@ -5987,6 +6096,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             pausedReason: pausedReason,
             retryAfterSeconds: retryAfterSeconds
         )
+        report.isWritten = savedDrain.isWritten
+        report.isHeldForSpace = isHeldForSpace
+        return report
     }
 
     private func applyBootstrap(
@@ -6308,6 +6420,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         snapshot: NativeSyncSnapshot,
         accountID: String
     ) throws -> (upserting: [NativeSyncCachedRecord], deletingCacheKeys: Set<String>) {
+        let drainedMutations = drainedMutations.filter { !$0.isRepeatedShoppingChange }
         guard let firstMutation = drainedMutations.first else {
             NativeSyncTelemetry.drainCachePatchSkipped(reason: "no_shopping_mutations", mutations: 0)
             return ([], [])
