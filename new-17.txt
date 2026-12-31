@@ -1,0 +1,22 @@
+> tap 65 860: done
+> wait 2: done
+> tap 377 91: done
+> wait 2: done
+1. Kitchen, button
+2. Settings
+3. Account
+4. Email
+5. codex-native-r52597735909a1xe1c71f-1@example.com
+6. Change your email in Account settings on spoonjoy-v2-qa.mendelow-studio.workers.dev, button
+7. Password and Passkeys, button
+8. Provider Links, button
+9. Sign Out, button
+10. Profile
+11. Username, codex_native_r52597735909a1xe1c71f_1, text field
+12. Save Profile, button, dimmed
+13. Upload Photo, button
+14. Kitchen, button, selected
+15. Recipes, button
+16. Plan, button
+17. Shopping, button
+18. Search, button
