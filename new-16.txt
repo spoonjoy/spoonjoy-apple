@@ -1,0 +1,4 @@
+tap 180 264
+type Scrambled eggs on toast
+tap 359 110
+wait 3
