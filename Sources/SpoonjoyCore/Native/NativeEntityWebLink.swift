@@ -43,6 +43,8 @@ public enum NativeEntityWebLink {
             "/plan"
         case .shoppingList:
             "/shopping-list"
+        case .household(let id):
+            "/households/\(segment(id))"
         case .search:
             "/search"
         case .settings:
