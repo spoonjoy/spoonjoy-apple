@@ -1,0 +1,11 @@
+type bread
+tap 320 233
+wait 2
+tap 150 233
+type butter
+tap 320 233
+wait 2
+drag 210 400 210 700
+wait 1
+tap 211 860
+wait 2
