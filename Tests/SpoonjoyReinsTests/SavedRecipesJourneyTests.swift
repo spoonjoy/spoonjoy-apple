@@ -14,7 +14,7 @@ struct SavedRecipesJourney {
     static let soup = "recipe_saved_soup"
     static let tart = "recipe_saved_tart"
     static let stew = "recipe_saved_stew"
-    static let notLoaded = "Your saved list hasn't loaded yet"
+    static let notLoaded = "Your saved list hasn't loaded"
 
     /// The stew and the tart are in the cook's own cookbooks; the soup is in none. `filedSinceSent` recipes were put in
     /// a cookbook after this device last had them, so only the cookbook's count tells of them.

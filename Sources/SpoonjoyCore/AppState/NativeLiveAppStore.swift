@@ -1255,7 +1255,7 @@ public struct NativeShellContentState {
         let cookbooks = cookbooksByApplyingQueuedCookbookMutations(
             optimisticMutations + syncSnapshot.queue.mutations,
             to: cachedCookbooks,
-            recipes: recipes,
+            recipes: recipes + cachedRecipes,
             authSessionState: authSessionState
         )
         let cachedProfiles = restoredProfiles(cacheSnapshot: cacheSnapshot, syncSnapshot: syncSnapshot)
@@ -2748,7 +2748,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 mutation.applyingOptimisticCookbookMutation(
                     to: cookbooks,
                     fallbackChef: fallbackChef,
-                    recipes: optimisticRecipes,
+                    recipes: optimisticRecipes + currentContentState.recipes,
                     now: mutation.createdAt
                 )
             }

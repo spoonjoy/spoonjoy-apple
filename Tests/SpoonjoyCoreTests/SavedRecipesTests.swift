@@ -196,7 +196,7 @@ struct SavedRecipesTests {
             #expect(page.rows == [])
             #expect(page.count == nil)
             #expect(page.empty == RecipeCatalogEmptyState(
-                title: "Your saved list hasn't loaded yet",
+                title: "Your saved list hasn't loaded",
                 message: "The recipes you saved to your cookbooks are still there.",
                 systemImage: "bookmark"
             ))
