@@ -1,0 +1,22 @@
+> tap 42 110: done
+> wait 2: done
+> tap 308 618: done
+1. Kitchen, button
+2. Capture
+3. Recipes sent by your Spoonjoy agent appear here for review. Shortcuts and Siri use the same local retry flow.
+4. Import queue
+5. Inbox, image
+6. Waiting for import
+7. Use your Spoonjoy agent or Shortcuts to create a capture.
+8. Open Shortcuts, link
+9. Magic Wand With Stars, image
+10. Spoonjoy agent
+11. Send an import-ready recipe capture from the Spoonjoy agent.
+12. Sparkle, image
+13. Shortcuts & Siri
+14. Open, submit, and delete captures from Shortcuts and Siri.
+15. Kitchen, button, selected
+16. Recipes, button
+17. Plan, button
+18. Shopping, button
+19. Search, button
