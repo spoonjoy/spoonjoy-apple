@@ -77,13 +77,34 @@ class GreenCommitTest < Minitest::Test
       own = green_jobs.map { |job| job["name"] == "Contracts" ? job : job.merge("conclusion" => "skipped") }
       GreenCommit.checks_for(SHA, Queue.new(runs, { 5 => base_jobs, 6 => own }, { SHA => { parent: base, files: files } }))
     end
-    assert_equal green_jobs, carried.(changed("changes/a-tale.md", ".github/workflows/feel.yml")).values
+    assert_equal ["App bundle", "Swift tests"], carried.(changed("changes/a-tale.md", ".github/workflows/feel.yml")).keys.sort,
+                 "Contracts reads those files, so it never carries over"
     assert_nil carried.(changed("changes/a-tale.md", "Sources/SpoonjoyCore/A.swift"))
     assert_nil carried.([{ "filename" => "changes/a.md", "previous_filename" => "docs/source/a.md" }]), "a file moved out of what they read"
     assert_nil carried.(changed(*Array.new(300) { |n| "changes/#{n}.md" })), "GitHub cuts the list there"
     assert_nil carried.(nil)
     red = green_jobs.map { |job| job["name"] == "App bundle" ? job.merge("conclusion" => "failure") : job }
     assert_nil carried.(changed("changes/a-tale.md"), red), "the commit before failed"
+  end
+
+  def test_a_failed_mac_check_in_between_stops_the_look_back
+    a, b, c = %w[a b c].map { |letter| letter * 40 }
+    look = lambda do |conclusion|
+      between = green_jobs.map { |job| job["name"] == "Contracts" ? job : job.merge("conclusion" => conclusion) }
+      runs = { b => queue_run("id" => 6, "head_sha" => b), c => queue_run("head_sha" => c) }
+      commits = { a => { parent: b, files: changed("changes/a.md") }, b => { parent: c, files: changed("changes/b.md") } }
+      GreenCommit.checks_for(a, Queue.new(runs, { 5 => green_jobs, 6 => between }, commits))
+    end
+    refute_nil look.("skipped")
+    assert_nil look.("failure")
+  end
+
+  def test_the_verifier_parses_with_the_ruby_the_swift_tests_run_it_with
+    skip "only on a Mac" unless RUBY_PLATFORM.include?("darwin") && File.executable?("/usr/bin/ruby")
+
+    %w[scripts/lib/green_commit.rb scripts/verify-testflight-release-candidate.rb].each do |path|
+      assert system("/usr/bin/ruby", "-c", File.join(ROOT, path), out: File::NULL), path
+    end
   end
 
   def test_it_looks_past_commits_the_queue_skipped_and_stops_at_one_that_could_matter
