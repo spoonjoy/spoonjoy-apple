@@ -1442,6 +1442,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         self.dependencyKey == dependencyKey || dependentDependencyKeysBlockedWithThisMutation.contains(dependencyKey)
     }
 
+    /// `recipes` include one this deletes, which says which cookbooks it was in.
     public func applyingOptimisticCookbookMutation(
         to cookbooks: [Cookbook],
         fallbackChef: ChefSummary,
@@ -1502,6 +1503,15 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
                     recipeCount: max(recipes.count, cookbook.recipeCount - 1),
                     recipes: recipes
                 )
+            }
+        case .recipeDelete:
+            let deleted = recipes.first { $0.id == recipeID }
+            return cookbooks.map { cookbook in
+                let rows = cookbook.recipes.filter { $0.id != recipeID }
+                guard rows.count < cookbook.recipes.count || deleted?.cookbooks.contains(where: { $0.id == cookbook.id }) == true else {
+                    return cookbook
+                }
+                return cookbook.copy(updatedAt: cookbook.updatedAt, recipeCount: max(rows.count, cookbook.recipeCount - 1), recipes: rows)
             }
         default:
             return cookbooks
@@ -2322,7 +2332,8 @@ extension NativeQueuedMutation {
              .cookbookUpdate,
              .cookbookDelete,
              .cookbookAddRecipe,
-             .cookbookRemoveRecipe:
+             .cookbookRemoveRecipe,
+             .recipeDelete:
             return true
         default:
             return false
