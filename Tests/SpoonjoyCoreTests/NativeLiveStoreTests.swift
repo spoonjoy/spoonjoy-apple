@@ -11685,4 +11685,29 @@ extension NativeLiveStoreTests {
             #expect(await syncStore.loadSnapshot().savedRecipes == nil)
         }
     }
+
+    @MainActor
+    @Test("Saved failing to load after its cook signed out isn't reported as a failure of whoever uses the app next")
+    func signOutDuringTheRead() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let answers = SavedAnswers()
+            let telemetry = NativeTelemetryRecorder()
+            let store = try await Self.savingStore(
+                in: directory,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                answers: answers,
+                telemetry: telemetry
+            )
+            let screen = ScreenAfterLeaving()
+            await answers.then { @MainActor in
+                screen.leaving = Task.immediate { try await store.performSettingsSessionOperation(.signOutLocally) }
+                throw APITransportError(kind: .apiError, requestID: "req_saved", statusCode: 401, apiError: nil, retryDecision: .doNotRetry)
+            }
+            await store.bootstrap()
+            try await #require(screen.leaving).value
+
+            #expect(store.bootstrapState.contentState.authSessionState == .signedOut)
+            #expect(await telemetry.recordedEvents().filter { $0.stage == "savedRecipes" }.isEmpty)
+        }
+    }
 }

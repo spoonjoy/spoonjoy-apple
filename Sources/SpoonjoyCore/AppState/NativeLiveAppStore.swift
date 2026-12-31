@@ -4862,8 +4862,9 @@ public final class NativeLiveAppStore: ObservableObject {
                 )))
             }
         } catch {
-            // Being offline is no news. Anything else would keep an old list without a word.
-            guard !((error as? APITransportError).map { $0.urlErrorCode != nil || $0.kind == .cancelled } ?? (error is CancellationError || error is URLError)) else {
+            // Being offline is no news, and a failure after its cook left isn't about whoever uses the app now. Anything
+            // else would keep an old list without a word.
+            guard !isStaleSyncPass, !((error as? APITransportError).map { $0.urlErrorCode != nil || $0.kind == .cancelled } ?? (error is CancellationError || error is URLError)) else {
                 return
             }
             await reportNativeTelemetry(
