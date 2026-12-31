@@ -1,12 +1,19 @@
 import Foundation
 
 /// The page a window was asked to open on: the value `openWindow(value:)` hands a new window, which the system also
-/// keeps with the window for state restoration.
+/// keeps with the window for state restoration. Asking for a value that has a window brings that window forward, wherever
+/// it has gone since, so each window has a value of its own (`SceneRouteBook.value(toOpen:pagesNow:)`).
 public struct WindowRoute: Codable, Hashable, Sendable {
     public let stateIdentifier: String
+    /// `SceneRouteBook.visit` when the window was asked for.
+    public let visit: String?
+    /// Nil in a window opened before windows had one.
+    public let window: String?
 
-    public init(_ route: AppRoute) {
+    public init(_ route: AppRoute, visit: String? = nil, window: String? = nil) {
         stateIdentifier = route.stateIdentifier
+        self.visit = visit
+        self.window = window
     }
 
     public var route: AppRoute? {
@@ -21,10 +28,13 @@ public struct SceneRouteBook: Codable, Equatable, Sendable {
     public struct Page: Codable, Equatable, Sendable {
         public let route: String
         public let savedAt: Date
+        /// What the window was opened for, if another window asked for it.
+        public let openedFor: WindowRoute?
 
-        public init(route: String, savedAt: Date) {
+        public init(route: String, savedAt: Date, openedFor: WindowRoute? = nil) {
             self.route = route
             self.savedAt = savedAt
+            self.openedFor = openedFor
         }
     }
 
@@ -35,6 +45,9 @@ public struct SceneRouteBook: Codable, Equatable, Sendable {
     public private(set) var pages: [String: Page]
     /// Whose pages these are; nil until an account is known, and once it has signed out.
     public private(set) var account: String?
+    /// Names the time since the last sign-out or change of account. Nil in a book saved before it did, while the person
+    /// who was signed in then still is.
+    public private(set) var visit: String?
 
     public init(pages: [String: Page] = [:]) {
         self.pages = pages
@@ -44,8 +57,8 @@ public struct SceneRouteBook: Codable, Equatable, Sendable {
         pages[scene].flatMap { AppRoute(stateIdentifier: $0.route) }
     }
 
-    public mutating func record(_ route: AppRoute, scene: String, at date: Date) {
-        pages[scene] = Page(route: route.stateIdentifier, savedAt: date)
+    public mutating func record(_ route: AppRoute, scene: String, openedFor: WindowRoute? = nil, at date: Date) {
+        pages[scene] = Page(route: route.stateIdentifier, savedAt: date, openedFor: openedFor)
         let overflow = pages.count - Self.capacity
         guard overflow > 0 else {
             return
@@ -58,19 +71,34 @@ public struct SceneRouteBook: Codable, Equatable, Sendable {
         }
     }
 
-    /// Turns every window's page to the kitchen when the account they belong to signs out or gives way to another. A
-    /// page is replaced, not dropped, so a window that isn't loaded can't fall back on the page it was opened for. A
-    /// window that hears of the change late starts nothing over again: the book already belongs to the new account.
-    public mutating func belong(to newAccount: String?, at date: Date) {
-        guard newAccount != account else {
-            return
-        }
-        if account != nil {
-            for scene in pages.keys {
-                pages[scene] = Page(route: AppRoute.kitchen.stateIdentifier, savedAt: date)
-            }
-        }
+    /// The page a window was opened for, unless somebody signed out since. A window's own page can be missing from the
+    /// book, which holds only so many.
+    public func openingPage(of value: WindowRoute?) -> AppRoute? {
+        value.flatMap { $0.visit == visit ? $0.route : nil }
+    }
+
+    /// What to ask the system for so that a window shows `route`: the window that has it already, or a new one. A window
+    /// that was opened for it and has gone elsewhere stays where it is, since it may hold changes not saved yet.
+    /// `pagesNow` has the pages of the windows that are loaded, those the book doesn't keep included.
+    public func value(toOpen route: AppRoute, pagesNow: [String: AppRoute], window: String = UUID().uuidString) -> WindowRoute {
+        pages.sorted { $0.key < $1.key }.first { scene, page in
+            page.openedFor != nil && (pagesNow[scene] ?? self.route(forScene: scene))?.shows(route) == true
+        }?.value.openedFor ?? WindowRoute(route, visit: visit, window: window)
+    }
+
+    /// Turns every window's page to the kitchen when the account they belong to signs out or gives way to another, and
+    /// says whether it did. A book that never named an account does so too when nobody is signed in: its pages are those
+    /// of somebody who signed out before.
+    @discardableResult
+    public mutating func belong(to newAccount: String?, at date: Date, newVisit: String = UUID().uuidString) -> Bool {
+        let startsOver = account == nil ? newAccount == nil && visit == nil : newAccount != account
         account = newAccount
+        guard startsOver else {
+            return false
+        }
+        visit = newVisit
+        pages = pages.mapValues { _ in Page(route: AppRoute.kitchen.stateIdentifier, savedAt: date) }
+        return true
     }
 
     public mutating func forget<Scenes: Sequence>(scenes: Scenes) where Scenes.Element == String {
@@ -135,9 +163,11 @@ public struct SceneRouteBookStore {
         (try? store.load())?.value ?? SceneRouteBook()
     }
 
-    public func update(_ change: (inout SceneRouteBook) -> Void) {
+    @discardableResult
+    public func update<Result>(_ change: (inout SceneRouteBook) -> Result) -> Result {
         var book = load()
-        change(&book)
+        let result = change(&book)
         try? store.save(book)
+        return result
     }
 }

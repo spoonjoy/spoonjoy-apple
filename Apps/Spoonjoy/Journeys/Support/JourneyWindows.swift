@@ -17,6 +17,13 @@ extension JourneyApp {
             .compactMap { $0.value as? String }
     }
 
+    /// From here on, reads and drives only the window the system calls `sceneID`, the first word of its probe value.
+    func work(inWindow sceneID: String) {
+        window = app.windows
+            .containing(NSPredicate(format: "identifier == 'journey.window' AND value BEGINSWITH %@", "\(sceneID) "))
+            .firstMatch
+    }
+
     /// Waits until `count` windows of the app are connected and their probes satisfy `settled`, and returns the probes.
     /// A new window connects before the system names it and before it opens the page it was opened for, so a check
     /// on what it shows passes `settled` instead of reading the probes the moment the window appears.

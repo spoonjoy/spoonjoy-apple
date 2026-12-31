@@ -22,8 +22,12 @@ final class WindowWidthJourney: JourneyTestCase {
         )
         journey.openLink(recipeLink)
         XCTAssertTrue(journey.comesIntoView(journey.element(JourneyID.recipeDetailCover)), "The link did not open the recipe. Screen: \(journey.screen)")
+        // The iPad keeps a window's size from run to run, and a run that failed can leave it narrow.
+        if journey.app.frame.width <= 600 {
+            dragCorner(journey, by: CGVector(dx: 800 - journey.app.frame.width, dy: 0))
+        }
         let wide = journey.app.frame.width
-        XCTAssertGreaterThan(wide, 600, "The window is narrow already: the iPad keeps a window's size from run to run.")
+        XCTAssertGreaterThan(wide, 600, "The window did not get wider.")
         // Short enough that the corner stays clear of the keyboard.
         dragCorner(journey, by: CGVector(dx: 0, dy: 730 - journey.app.frame.height))
 

@@ -29,11 +29,13 @@ struct SpoonjoyiOSApp: App {
 
     var body: some Scene {
         // Each window carries the page it was opened for; the system keeps that value with the window, and the root
-        // view keeps where the window went from there. Opening a recipe that already has a window brings that window
-        // forward, so a recipe is never open twice.
+        // view keeps where the window went from there. Opening a recipe that a window opened for it still shows brings
+        // that window forward.
         WindowGroup(for: WindowRoute.self) { $windowRoute in
             LaunchSafeModeGate(controller: launchSafeMode) {
-                SpoonjoyRootView(liveStore: server.liveStore, cookingNow: cookingNow, windowValue: windowRoute)
+                SpoonjoyRootView(
+                    liveStore: server.liveStore, windowPages: server.windowPages, cookingNow: cookingNow, windowValue: windowRoute
+                )
                     .id(server.serverBaseURL)
             }
             .debugReduceMotion()
@@ -66,6 +68,7 @@ final class SpoonjoyiOSAppDelegate: NSObject, UIApplicationDelegate {
     /// A window the chef closed will not come back, so its page leaves the book.
     func application(_ application: UIApplication, didDiscardSceneSessions sceneSessions: Set<UISceneSession>) {
         let identifiers = sceneSessions.map(\.persistentIdentifier)
+        identifiers.forEach { SceneRouteBookLocation.pagesNow[$0] = nil }
         SceneRouteBookLocation.store.update { book in
             book.forget(scenes: identifiers)
         }

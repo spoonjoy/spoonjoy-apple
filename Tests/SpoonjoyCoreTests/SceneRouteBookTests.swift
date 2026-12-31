@@ -30,37 +30,92 @@ struct SceneRouteBookTests {
         #expect(book.pages.keys.sorted() == ["right"])
     }
 
-    @Test("when an account signs out every window's page turns to the kitchen, once")
+    static let pastaCook = AppRoute.recipeDetail(id: "recipe_pasta", presentation: .cook)
+
+    /// A book as the version before visits saved it.
+    static func olderBook(account: String?) throws -> SceneRouteBook {
+        let owner = account.map { #","account":"\#($0)""# } ?? ""
+        return try JSONDecoder().decode(
+            SceneRouteBook.self, from: Data(#"{"pages":{"left":{"route":"recipes","savedAt":0}}\#(owner)}"#.utf8)
+        )
+    }
+
+    @Test("signing out turns every window's page to the kitchen, for the next account and the same one")
     func signOut() {
         var book = SceneRouteBook()
-        // A page saved before the book knew whose it was stays: the account signed in now is the one that opened it.
-        book.record(.recipeDetail(id: "recipe_pasta", presentation: .cook), scene: "left", at: Self.start)
+        let startedOver1 = book.belong(to: "ari", at: Self.start)
+        #expect(!startedOver1)
+        book.record(Self.pastaCook, scene: "left", at: Self.start)
         book.record(.shoppingList, scene: "right", at: Self.start)
-        book.belong(to: "ari", at: Self.start)
-        #expect(book.route(forScene: "left") == .recipeDetail(id: "recipe_pasta", presentation: .cook))
+        let startedOver2 = book.belong(to: "ari", at: Self.start)
+        #expect(!startedOver2)
+        #expect(book.route(forScene: "left") == Self.pastaCook)
 
-        book.belong(to: nil, at: Self.start)
+        let startedOver3 = book.belong(to: nil, at: Self.start)
+        #expect(startedOver3)
+        let startedOver4 = book.belong(to: "ari", at: Self.start)
+        #expect(!startedOver4)
         #expect(book.route(forScene: "left") == .kitchen)
         #expect(book.route(forScene: "right") == .kitchen)
 
-        book.belong(to: "sam", at: Self.start)
         book.record(.recipes, scene: "left", at: Self.start)
-        // The other window hears of Sam only now.
-        book.belong(to: "sam", at: Self.start)
-        #expect(book.route(forScene: "left") == .recipes)
-
-        // Nobody saw the sign-out between these two.
-        book.belong(to: "ari", at: Self.start)
+        let startedOver5 = book.belong(to: "sam", at: Self.start)
+        #expect(startedOver5, "nobody saw the sign-out between these two")
         #expect(book.route(forScene: "left") == .kitchen)
         #expect(book.route(forScene: "missing") == nil)
     }
 
-    @Test("a book saved before it named an account still opens")
-    func olderBook() throws {
-        let saved = Data(#"{"pages":{"left":{"route":"recipes","savedAt":0}}}"#.utf8)
-        let book = try JSONDecoder().decode(SceneRouteBook.self, from: saved)
-        #expect(book.route(forScene: "left") == .recipes)
-        #expect(book.account == nil)
+    @Test("after the update, whoever stayed signed in keeps their pages, and nobody gets those of someone who had left")
+    func olderBooks() throws {
+        var unnamed = try Self.olderBook(account: nil)
+        let startedOver6 = unnamed.belong(to: "ari", at: Self.start)
+        #expect(!startedOver6)
+        #expect(unnamed.route(forScene: "left") == .recipes)
+        #expect(unnamed.openingPage(of: WindowRoute(Self.pastaCook)) == Self.pastaCook)
+
+        var named = try Self.olderBook(account: "ari")
+        let startedOver7 = named.belong(to: "ari", at: Self.start)
+        #expect(!startedOver7)
+        #expect(named.route(forScene: "left") == .recipes)
+
+        var signedOut = try Self.olderBook(account: nil)
+        let startedOver8 = signedOut.belong(to: nil, at: Self.start)
+        #expect(startedOver8)
+        let startedOver9 = signedOut.belong(to: nil, at: Self.start)
+        #expect(!startedOver9)
+        let startedOver10 = signedOut.belong(to: "sam", at: Self.start)
+        #expect(!startedOver10)
+        #expect(signedOut.route(forScene: "left") == .kitchen)
+        #expect(signedOut.openingPage(of: WindowRoute(Self.pastaCook)) == nil)
+    }
+
+    @Test("a window the book has no room for opens on its recipe, until somebody signs out")
+    func openingPage() throws {
+        var book = SceneRouteBook()
+        book.belong(to: nil, at: Self.start)
+        book.belong(to: "ari", at: Self.start)
+        let value = WindowRoute(Self.pastaCook, visit: book.visit)
+        (0...SceneRouteBook.capacity).forEach { index in
+            book.record(Self.pastaCook, scene: "scene-\(index)", at: Self.start.addingTimeInterval(TimeInterval(index)))
+        }
+        #expect(book.route(forScene: "scene-0") == nil)
+        #expect(book.openingPage(of: value) == Self.pastaCook)
+        #expect(book.openingPage(of: nil) == nil)
+
+        book.belong(to: nil, at: Self.start)
+        book.belong(to: "sam", at: Self.start)
+        #expect(book.openingPage(of: value) == nil)
+        #expect(book.openingPage(of: WindowRoute(Self.pastaCook, visit: book.visit)) == Self.pastaCook)
+        #expect(try JSONDecoder().decode(SceneRouteBook.self, from: JSONEncoder().encode(book)) == book)
+    }
+
+    @Test("a window already on the recipe, cooking it or editing it stays as it is when the recipe is asked for")
+    func showsPage() {
+        let recipe = AppRoute.recipeDetail(id: "r", presentation: .detail)
+        let cook = AppRoute.recipeDetail(id: "r", presentation: .cook)
+        #expect([recipe, cook, .recipeEditor(id: "r"), .recipeCoverControls(id: "r")].allSatisfy { $0.shows(recipe) })
+        #expect(!recipe.shows(cook))
+        #expect(![AppRoute.kitchen, .recipeEditor(id: nil), .recipeDetail(id: "other", presentation: .cook)].contains { $0.shows(recipe) })
     }
 
     @Test("past capacity the oldest page goes first, oldest by time then by name")
@@ -125,5 +180,40 @@ struct SceneRouteBookTests {
         #expect(reopened.route(forScene: "right") == .shoppingList)
         try Data("not json".utf8).write(to: directory.appendingPathComponent(SceneRouteBookStore.fileName))
         #expect(store.load() == SceneRouteBook())
+    }
+
+    @Test("asking for a recipe brings its window forward only while that window has it; any other keeps its page")
+    func recipeWindow() {
+        let recipe = AppRoute.recipeDetail(id: "recipe_pasta", presentation: .detail)
+        var book = SceneRouteBook()
+        let new = WindowRoute(recipe, window: "new")
+        func asked(_ pagesNow: [String: AppRoute] = [:]) -> WindowRoute {
+            book.value(toOpen: recipe, pagesNow: pagesNow, window: "new")
+        }
+        book.record(recipe, scene: "main", at: Self.start)
+        #expect(asked() == new, "the app's own window can't be asked for")
+
+        let value = WindowRoute(recipe, window: "1")
+        book.record(Self.pastaCook, scene: "recipe", openedFor: value, at: Self.start)
+        #expect(asked() == value)
+        #expect(asked(["recipe": .recipeEditor(id: "recipe_pasta")]) == value)
+        #expect(asked(["recipe": .recipeEditor(id: "other")]) == new)
+        #expect(asked(["recipe": .kitchen]) == new)
+
+        book.record(.shoppingList, scene: "recipe", openedFor: value, at: Self.start)
+        #expect(asked() == new)
+
+        #expect(book.value(toOpen: recipe, pagesNow: [:]) != book.value(toOpen: recipe, pagesNow: [:]))
+    }
+
+    @Test("a recipe asked for after a sign-out never brings forward a window from before it")
+    func recipeWindowAfterSignOut() {
+        let recipe = AppRoute.recipeDetail(id: "recipe_pasta", presentation: .detail)
+        let value = WindowRoute(recipe, window: "1")
+        var book = SceneRouteBook()
+        book.belong(to: "ari", at: Self.start)
+        book.record(recipe, scene: "recipe", openedFor: value, at: Self.start)
+        book.belong(to: nil, at: Self.start)
+        #expect(book.value(toOpen: recipe, pagesNow: [:], window: "new") == WindowRoute(recipe, visit: book.visit, window: "new"))
     }
 }

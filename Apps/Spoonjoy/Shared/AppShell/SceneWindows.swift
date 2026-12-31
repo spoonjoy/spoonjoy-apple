@@ -25,6 +25,31 @@ extension EnvironmentValues {
     }
 }
 
+#if os(iOS)
+#if DEBUG
+/// A journey starts with one window: the system brings back those an earlier one left, even one that failed.
+@MainActor
+enum JourneyWindowReset {
+    private static var isDone = !NativeJourneyLaunchReset.isRequested(environment: ProcessInfo.processInfo.environment)
+
+    static func closeOtherWindows(than sceneID: String) {
+        guard !isDone else {
+            return
+        }
+        // The window in front is the one the journey drives, and another can load before it.
+        let session = UIApplication.shared.openSessions.first { $0.persistentIdentifier == sceneID }
+        guard session?.scene?.activationState != .background else {
+            return
+        }
+        isDone = true
+        for session in UIApplication.shared.openSessions where session.persistentIdentifier != sceneID {
+            UIApplication.shared.requestSceneSessionDestruction(session, options: nil)
+        }
+    }
+}
+#endif
+#endif
+
 /// The "Open in New Window" item for a context menu, or nothing where the device cannot show another window.
 struct OpenInNewWindowButton: View {
     let route: AppRoute
@@ -48,6 +73,8 @@ enum SceneRouteBookLocation {
     static let store = SceneRouteBookStore(
         directory: NativeAppStateLocation.defaultFileURL().deletingLastPathComponent()
     )
+    /// Each loaded window's page, including those the book doesn't keep, such as an editor.
+    static var pagesNow: [String: AppRoute] = [:]
 }
 
 #if os(iOS)

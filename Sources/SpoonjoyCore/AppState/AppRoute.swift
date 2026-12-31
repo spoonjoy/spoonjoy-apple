@@ -48,6 +48,17 @@ public enum AppRoute: Hashable, Sendable {
     case settings
     case unknownLink
 
+    /// Whether someone who asks for `page` has it in front of them here: that page, the recipe page's own cook mode, or an
+    /// editor of that recipe, which may hold changes not saved yet.
+    public func shows(_ page: AppRoute) -> Bool {
+        switch (self, page) {
+        case (.recipeDetail(let shown, .cook), .recipeDetail(let asked, _)): shown == asked
+        case (.recipeEditor(let shown), .recipeDetail(let asked, _)): shown == asked
+        case (.recipeCoverControls(let shown), .recipeDetail(let asked, _)): shown == asked
+        default: self == page
+        }
+    }
+
     public var section: AppSection? {
         switch self {
         case .kitchen:

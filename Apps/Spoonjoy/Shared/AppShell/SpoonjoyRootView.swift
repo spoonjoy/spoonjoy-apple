@@ -32,8 +32,9 @@ struct SpoonjoyRootView: View {
     @State private var pageAfterSignIn = PageAfterSignIn()
     /// Holds the page this window opened until the system names the window, as for the link that launched the app.
     @State private var pageRecorder = OpenedPageRecorder()
-    /// Whose pages this window has shown since its last sign-out.
-    @State private var pagesOwner: String?
+    @ObservedObject private var windowPages: WindowPagesOwner
+    /// The last of `windowPages.freshStarts` this window has made.
+    @State private var freshStartsMade: Int
 #if os(macOS)
     /// This window's own last page worth reopening on, which New Window opens when this window is in front. Nil until the
     /// window has opened on its first page.
@@ -61,13 +62,16 @@ struct SpoonjoyRootView: View {
 
     init(
         router: DeepLinkRouter = .spoonjoy,
-        liveStore: NativeLiveAppStore = NativeLiveAppStore(dependencies: Self.defaultDependencies()),
+        liveStore: NativeLiveAppStore,
+        windowPages: WindowPagesOwner,
         cookingNow: CookingNowCenter = CookingNowCenter(),
         windowValue: WindowRoute? = nil
     ) {
         self.router = router
         self.windowValue = windowValue
         _liveStore = StateObject(wrappedValue: liveStore)
+        _windowPages = ObservedObject(wrappedValue: windowPages)
+        _freshStartsMade = State(initialValue: windowPages.freshStarts)
         _cookingNow = State(initialValue: cookingNow)
         _guest = State(initialValue: GuestRecipeStore.onThisDevice(server: liveStore.bootstrapState.contentState.configuration.baseURL))
         _moderation = State(initialValue: ModerationController(
@@ -191,6 +195,9 @@ struct SpoonjoyRootView: View {
                 )
                 followAccountOnGuestPages()
             }
+            .onChange(of: windowPages.freshStarts) {
+                leavePagesOfAccountSignedOut()
+            }
             .onChange(of: guestPages) { old, pages in
                 guard liveStore.bootstrapState.isGuest, pages.route != old.route else {
                     return
@@ -227,6 +234,11 @@ struct SpoonjoyRootView: View {
                 await syncWhenNetworkRecovers()
             }
             .onChange(of: navigation.route) { _, route in
+#if os(iOS)
+                if let sceneID {
+                    SceneRouteBookLocation.pagesNow[sceneID] = route
+                }
+#endif
                 rememberWindowPage(route)
             }
             .onChange(of: liveStore.restoredRoute) { _, _ in
@@ -243,6 +255,10 @@ struct SpoonjoyRootView: View {
             .readingSceneIdentifier($sceneID)
             .onChange(of: sceneID) { _, sceneID in
                 if let sceneID {
+#if DEBUG
+                    JourneyWindowReset.closeOtherWindows(than: sceneID)
+#endif
+                    SceneRouteBookLocation.pagesNow[sceneID] = navigation.route
                     saveWindowPage(pageRecorder.sceneIdentified(sceneID))
                 }
                 applyRestoredRouteIfNeeded()
@@ -981,6 +997,7 @@ struct SpoonjoyRootView: View {
     }
 
     private func applyURL(_ url: URL) {
+        leavePagesOfAccountSignedOut()
         let route = router.route(for: url)
         search.apply(route: route)
         navigation.navigate(to: route)
@@ -988,6 +1005,7 @@ struct SpoonjoyRootView: View {
     }
 
     private func applySpotlightIdentifier(_ uniqueIdentifier: String) {
+        leavePagesOfAccountSignedOut()
         let route: AppRoute
         if let scope = liveStore.bootstrapState.contentState.spotlightIndexScope {
             route = SpotlightIndexPlan.route(uniqueIdentifier: uniqueIdentifier, scope: scope)
@@ -1047,13 +1065,14 @@ struct SpoonjoyRootView: View {
             return
         }
         let content = liveStore.bootstrapState.contentState
-        let scenePage = SceneRouteBookLocation.store.load().route(forScene: sceneID)?.restorable(
+        let book = SceneRouteBookLocation.store.load()
+        let scenePage = book.route(forScene: sceneID)?.restorable(
             recipeIDs: Set(content.recipes.map(\.id)),
             cookbookIDs: Set(content.cookbooks.map(\.id))
         )
         let restored = SceneRestoration.route(
             scenePage: scenePage,
-            windowValue: windowValue?.route,
+            windowValue: book.openingPage(of: windowValue),
             appLastRoute: liveStore.restoredRoute,
             isOnlyWindow: SceneWindowCount.isOnlyWindow
         )
@@ -1083,7 +1102,7 @@ struct SpoonjoyRootView: View {
         }
         let openWindow = openWindow
         return OpenInNewWindowAction(open: { route in
-            openWindow(value: WindowRoute(route))
+            openWindow(value: SceneRouteBookLocation.store.load().value(toOpen: route, pagesNow: SceneRouteBookLocation.pagesNow))
         })
     }
 #endif
@@ -1104,22 +1123,14 @@ struct SpoonjoyRootView: View {
     /// Signing out in one window signs out every window, and nobody who signs in next, in any of them, gets a page from
     /// before. Settings stays, because it is the same page for everyone.
     private func leavePagesOfAccountSignedOut() {
-        let account = liveStore.bootstrapState.contentState.trustedAccountID
-        guard account != pagesOwner, account != nil || liveStore.bootstrapState.isGuest else {
+        let freshStarts = windowPages.freshStarts
+        guard freshStartsMade != freshStarts else {
             return
         }
-        defer { pagesOwner = account }
-#if os(iOS)
-        // The windows that aren't loaded now too, which reopen on their page in the book.
-        SceneRouteBookLocation.store.update { book in
-            book.belong(to: account, at: Date())
-        }
-#endif
-        guard pagesOwner != nil else {
-            return
-        }
+        freshStartsMade = freshStarts
+        // The app's last page can be read again once somebody is signed in, and it can be from before.
+        hasAppliedRestoredRoute = true
 #if os(macOS)
-        SpoonjoyMacWindow.pagesForNewWindows = []
         newWindowPage = nil
         lastPage = .kitchen
 #endif
@@ -1152,7 +1163,7 @@ struct SpoonjoyRootView: View {
             return
         }
         SceneRouteBookLocation.store.update { book in
-            book.record(page.route, scene: page.sceneID, at: Date())
+            book.record(page.route, scene: page.sceneID, openedFor: windowValue, at: Date())
         }
 #else
         _ = page

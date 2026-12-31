@@ -12,6 +12,9 @@ final class JourneyApp {
     private static let pasteMenuTitle = "Paste"
 
     let app: XCUIApplication
+    /// The window that is read and driven while the app has more than one (`work(inWindow:)`), or the whole app.
+    var window: XCUIElement?
+    private var root: XCUIElement { window ?? app }
 
     private init(app: XCUIApplication) {
         self.app = app
@@ -185,7 +188,7 @@ final class JourneyApp {
     }
 
     func element(_ id: String, labelContaining text: String) -> XCUIElement {
-        app.descendants(matching: .any)
+        root.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", id, text))
             .firstMatch
     }
@@ -278,8 +281,8 @@ final class JourneyApp {
     /// The closed iPhone Duo can show the tabs as a rail at the side, which XCUITest does not report as a tab bar;
     /// there the tab is the button with its title.
     func openTab(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabButtons = app.tabBars.buttons
-        let railTab = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        let tabButtons = root.tabBars.buttons
+        let railTab = root.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
         XCTAssertTrue(
             tabButtons.firstMatch.waitForExistence(timeout: Self.launchTimeout) || railTab.exists,
             "The tab bar is missing.",
@@ -612,7 +615,7 @@ final class JourneyApp {
     /// element on screen: with the editor form and keyboard up that took seconds per lookup, dropped
     /// keystrokes, and once crashed the app while fetching a placeholder (runs 36331139692, 36332727373).
     private func query(_ id: String) -> XCUIElementQuery {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", id))
+        root.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", id))
     }
 
     /// A text input found by its type as well as its identifier. The editor form holds dozens of elements, and
@@ -627,7 +630,7 @@ final class JourneyApp {
     private func fieldQuery(_ id: String) -> XCUIElementQuery {
         let named = NSPredicate(format: "identifier == %@", id)
         let isTextView = id == JourneyID.editorPasteText
-        return (isTextView ? app.textViews : app.textFields).matching(named)
+        return (isTextView ? root.textViews : root.textFields).matching(named)
     }
 
     private static let fieldCentre = CGVector(dx: 0.5, dy: 0.5)

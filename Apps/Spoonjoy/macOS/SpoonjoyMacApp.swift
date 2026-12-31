@@ -61,7 +61,7 @@ private struct SpoonjoyMacWindowRoot: View {
     @ObservedObject private var server = Self.sharedServer
 
     var body: some View {
-        SpoonjoyRootView(liveStore: server.liveStore, cookingNow: Self.sharedCookingNow)
+        SpoonjoyRootView(liveStore: server.liveStore, windowPages: server.windowPages, cookingNow: Self.sharedCookingNow)
             .id(server.serverBaseURL)
     }
 }

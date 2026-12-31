@@ -1,7 +1,7 @@
 import SpoonjoyCore
 import XCTest
 
-/// Two iPad windows are one account's (#935). Signing out in one used to leave the other on the page and the search of
+/// Every iPad window is one account's (#935). Signing out in one used to leave the others on the page and the search of
 /// the account before, for whoever signed in next.
 @MainActor
 final class WindowSignOutJourney: JourneyTestCase {
@@ -34,13 +34,41 @@ final class WindowSignOutJourney: JourneyTestCase {
         let recipeBesideSearch: @Sendable ([String]) -> Bool = { windows in
             windows.contains { $0.contains(recipeID) } && windows.contains { $0.contains(" search") }
         }
-        let before = journey.waitForWindows(2, settled: recipeBesideSearch)
-        XCTAssertTrue(recipeBesideSearch(before), "The recipe is not open beside the search: \(before). Screen: \(journey.screen)")
-        XCTAssertTrue(journey.windowSearches.contains("[\(title)]"), "No window holds the search: \(journey.windowSearches).")
+        let opened = journey.waitForWindows(2, settled: recipeBesideSearch)
+        XCTAssertTrue(recipeBesideSearch(opened), "The recipe is not open beside the search: \(opened). Screen: \(journey.screen)")
         journey.attachScreenshot(named: "window-sign-out-1-two-windows", to: self, wholeScreen: true)
 
-        // The recipe's window is in front, so it is the one that turns to Settings and signs out.
-        journey.openLink(try XCTUnwrap(URL(string: "spoonjoy://settings")))
+        // From here on nothing opens a link, which starts the app again and empties every window by itself.
+        let movedWindow = try XCTUnwrap(opened.first { $0.contains(recipeID) }?.components(separatedBy: " ").first)
+        journey.work(inWindow: movedWindow)
+
+        // That window goes elsewhere, and asking for the recipe again leaves it there and opens another.
+        journey.openTab(JourneyCopy.recipesTab)
+        let row = journey.element(JourneyID.recipesRow, labelContaining: title)
+        XCTAssertTrue(row.waitForExistence(timeout: JourneyApp.networkTimeout), "Recipes does not list \(title). Screen: \(journey.screen)")
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(
+            openInNewWindow.waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "The row's menu has no Open in New Window. Screen: \(journey.screen)"
+        )
+        openInNewWindow.tap()
+        let again = journey.waitForWindows(3, settled: recipeBesideSearch)
+        XCTAssertTrue(again.contains("\(movedWindow) recipes"), "The window on Recipes was moved: \(again). Screen: \(journey.screen)")
+        let recipeWindow = try XCTUnwrap(
+            again.first { $0.contains(recipeID) }?.components(separatedBy: " ").first,
+            "No window shows the recipe: \(again). Screen: \(journey.screen)"
+        )
+        journey.work(inWindow: recipeWindow)
+
+        journey.openTab(JourneyCopy.kitchenTab)
+        journey.openSettings()
+        XCTAssertTrue(
+            journey.element(JourneyID.settingsSignOut).waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "The Kitchen's account button did not open Settings. Screen: \(journey.screen)"
+        )
+        let before = journey.windowProbes
+        XCTAssertTrue(before.contains { !$0.hasPrefix(recipeWindow) && $0.contains(" search") }, "The other window left its search before the sign-out: \(before).")
+        XCTAssertTrue(journey.windowSearches.contains("[\(title)]"), "The other window's search is empty before the sign-out: \(journey.windowSearches).")
         journey.signOut()
         journey.tap(JourneyID.settingsSignIn)
         journey.signIn(as: next.username, password: next.password)
@@ -51,16 +79,18 @@ final class WindowSignOutJourney: JourneyTestCase {
             journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
             "Signing in as the next account did not open the kitchen. Screen: \(journey.screen)"
         )
-        let after = journey.waitForWindows(2, settled: everyWindowOnTheKitchen)
+        let after = journey.waitForWindows(3, settled: everyWindowOnTheKitchen)
         journey.attachScreenshot(named: "window-sign-out-2-next-account", to: self, wholeScreen: true)
-        XCTAssertGreaterThanOrEqual(after.count, 2, "The other window is gone: \(after). Screen: \(journey.screen)")
+        XCTAssertGreaterThanOrEqual(after.count, 3, "A window is gone: \(after). Screen: \(journey.screen)")
         XCTAssertTrue(everyWindowOnTheKitchen(after), "A window still shows the first account's page: \(after). Screen: \(journey.screen)")
         XCTAssertEqual(Set(journey.windowSearches), ["[]"], "A window still holds the first account's search.")
 
+        journey.window = nil
         verifyAfterRelaunch(journey) {
             let restored = journey.waitForWindowsRestored(to: after)
             XCTAssertFalse(restored.isEmpty, "No window came back after a relaunch. Screen: \(journey.screen)")
             XCTAssertTrue(everyWindowOnTheKitchen(restored), "A window reopened on the first account's page: \(restored). Screen: \(journey.screen)")
+            XCTAssertEqual(Set(journey.windowSearches), ["[]"], "A window reopened on the first account's search.")
         }
     }
 }

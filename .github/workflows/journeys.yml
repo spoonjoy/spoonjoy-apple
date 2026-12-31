@@ -553,7 +553,7 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/parity/ParityJourneys.xcresult"
       - name: Create a fresh QA account for the retry
         if: ${{ contains(fromJSON('["network","launch"]'), steps.attempt1.outputs.class) }}
-        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/parity-secrets/retry-accounts.json"
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count "${{ matrix.device == 'ipad' && 2 || 1 }}" --out "$RUNNER_TEMP/parity-secrets/retry-accounts.json"
       - name: Reboot the simulator for the retry
         if: ${{ contains(fromJSON('["network","launch"]'), steps.attempt1.outputs.class) }}
         timeout-minutes: 12
