@@ -76,11 +76,13 @@ enum SceneRouteBookLocation {
     /// The page each window is on, including those the book doesn't keep, such as an editor.
     static var pagesNow: [String: AppRoute] = [:]
 
+#if os(iOS)
     /// `pagesNow` without the windows the system has unloaded, which reopen on their page in the book.
     static var loadedPages: [String: AppRoute] {
         let loaded = Set(UIApplication.shared.openSessions.filter { $0.scene != nil }.map(\.persistentIdentifier))
         return pagesNow.filter { loaded.contains($0.key) }
     }
+#endif
 }
 
 #if os(iOS)
