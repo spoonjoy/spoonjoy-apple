@@ -523,8 +523,8 @@ public struct NativeLaunchPendingRecords: Codable, Equatable {
 
 /// The app state file: the snapshot in use, written as it always was, and beside it the work of whoever else has used
 /// this device. Theirs stays until they sign in again, and no other account is shown it.
-/// Not private, because Swift 6.4 crashes compiling the app's store when it is.
-struct NativeAppStateFile: Codable, Equatable {
+/// Public because `NativeAppStateStore` stores it: app code that holds a store needs this type to link in Release.
+public struct NativeAppStateFile: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case setAside
     }
@@ -536,12 +536,12 @@ struct NativeAppStateFile: Codable, Equatable {
         self.current = current
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         current = try NativeAppSnapshot(from: decoder)
         setAside = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([NativeAppSnapshot].self, forKey: .setAside) ?? []
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         try current.encode(to: encoder)
         if !setAside.isEmpty {
             var container = encoder.container(keyedBy: CodingKeys.self)
