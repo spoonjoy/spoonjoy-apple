@@ -85,8 +85,15 @@ class PickMacRunnerTest < Minitest::Test
     calls = steps.scan(/xcodebuild -project[^\n]*/)
     refute_empty calls
     calls.each { |call| assert_includes call, "-derivedDataPath \"$RUNNER_TEMP/DerivedData\"" }
-    assert calls.any? { |call| call.include?("$BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys 2>&1") },
+    assert calls.any? { |call| call.end_with?("$BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys") },
            "the merge queue may be the only build before merging, so it compiles the live journeys too"
+  end
+
+  def test_app_bundle_stops_an_xcodebuild_that_stalls
+    steps = native.fetch("jobs").fetch("app-bundle").fetch("steps").map { |step| step["run"].to_s }.join("\n")
+    builds = steps.lines.map(&:strip).grep(/xcodebuild -/)
+    refute_empty builds
+    builds.each { |line| assert_match(/\Aruby scripts\/run-tests-and-sample-a-hang\.rb "\$\w+" xcodebuild /, line) }
   end
 
   def trusted?(event, ref = "refs/pull/1/merge", head: "o/r", author: "arimendelow", sender: "arimendelow", action: "synchronize")
