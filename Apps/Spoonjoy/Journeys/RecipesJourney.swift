@@ -2,7 +2,7 @@ import SpoonjoyCore
 import XCTest
 
 /// The recipe lists at the largest accessibility text size: the Kitchen's lead keeps both actions reachable and
-/// My Recipes' index row wraps inside the screen. Editing, search and scaling are proved headless in
+/// My Recipes' index row wraps inside the screen. Also, that pulling a page down syncs it. Editing, search and scaling are proved headless in
 /// SpoonjoyReinsTests.
 @MainActor
 final class RecipesJourney: JourneyTestCase {
@@ -96,6 +96,55 @@ final class RecipesJourney: JourneyTestCase {
             )
             JourneyTruncation.assertNone(journey, on: "The recipe page at the largest text size")
             journey.attachScreenshot(named: "06c-recipe-accessibility-text-size", to: self)
+        }
+    }
+
+    /// Pulling down on the Shopping List and on My Recipes brings in what was added on another device (#971).
+    func testAPullShowsWhatChangedElsewhereJourney() async throws {
+        let account = try JourneyAccounts.account(1)
+        let token = try JourneyAccounts.runToken()
+        let firstItem = "Journey\(token)capers"
+        let addedItem = "Journey\(token)anchovies"
+        let firstRecipe = "Journey \(token) Pull Pasta"
+        let addedRecipe = "Journey \(token) Pull Filo"
+        let qa = try await JourneyQAClient.signIn(account)
+        try await qa.addShoppingItem(name: firstItem, quantity: 1, unit: "jar")
+        _ = try await qa.createRecipe(title: firstRecipe, steps: JourneyRecipes.pastaSteps)
+        let journey = JourneyApp.launchFresh()
+        journey.signIn(as: account.username, password: account.password)
+        XCTAssertTrue(
+            journey.element(JourneyID.kitchenRoot).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Signing in did not open the kitchen. Screen: \(journey.screen)"
+        )
+
+        // The first item on screen means the sync that signing in starts is over.
+        journey.openTab(JourneyCopy.shoppingTab)
+        XCTAssertTrue(
+            journey.shoppingRow(named: firstItem).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "The Shopping List does not show the account's item. Screen: \(journey.screen)"
+        )
+        try await qa.addShoppingItem(name: addedItem, quantity: 1, unit: "tin")
+        journey.assertPullingDownShows(journey.shoppingRow(named: addedItem), on: "the Shopping List")
+
+        journey.openTab(JourneyCopy.recipesTab)
+        XCTAssertTrue(
+            journey.element(JourneyID.recipesRow, labelContaining: firstRecipe).waitForExistence(timeout: JourneyApp.networkTimeout),
+            "My Recipes does not show the account's recipe. Screen: \(journey.screen)"
+        )
+        _ = try await qa.createRecipe(title: addedRecipe, steps: JourneyRecipes.filoSteps)
+        journey.assertPullingDownShows(journey.element(JourneyID.recipesRow, labelContaining: addedRecipe), on: "My Recipes")
+
+        verifyAfterRelaunch(journey) {
+            journey.openTab(JourneyCopy.recipesTab)
+            XCTAssertTrue(
+                journey.element(JourneyID.recipesRow, labelContaining: addedRecipe).waitForExistence(timeout: JourneyApp.networkTimeout),
+                "My Recipes lost the recipe the pull brought in. Screen: \(journey.screen)"
+            )
+            journey.openTab(JourneyCopy.shoppingTab)
+            XCTAssertTrue(
+                journey.shoppingRow(named: addedItem).waitForExistence(timeout: JourneyApp.networkTimeout),
+                "The Shopping List lost the item the pull brought in. Screen: \(journey.screen)"
+            )
         }
     }
 }

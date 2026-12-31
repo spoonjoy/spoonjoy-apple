@@ -58,6 +58,10 @@ enum JourneyID {
     static let recipesPicker = "recipes.picker"
     /// See all on the Kitchen's cookbook shelf, which opens the Cookbooks page.
     static let kitchenSeeAllCookbooks = "kitchen.cookbooks.seeAll"
+    /// See all on the Kitchen's recipes, which opens My Recipes.
+    static let kitchenSeeAllRecipes = "kitchen.recipes.seeAll"
+    /// How every item row on the Shopping List starts; the rest is the item's own id.
+    static let shoppingItemPrefix = "shopping.item."
 
     /// The Plan page, its buttons, and the sheets that plan and move a meal.
     static let planRoot = "plan.root"

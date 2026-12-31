@@ -100,8 +100,6 @@ struct NativeQuickWinsTests {
             let source = try readRepoFile("Apps/Spoonjoy/Shared/Views/\(file).swift")
             #expect(source.contains(".reloadsOnPull"), "\(file) needs pull to refresh")
         }
-        let navigation = try readRepoFile("Apps/Spoonjoy/Shared/AppShell/PlatformNavigationView.swift")
-        #expect(navigation.contains(".shellRefreshable(for: route)"))
         let shopping = try readRepoFile("Apps/Spoonjoy/Shared/Views/ShoppingListView.swift")
         #expect(shopping.contains(".sensoryFeedback(.selection, trigger: checkHapticTick)"))
 
