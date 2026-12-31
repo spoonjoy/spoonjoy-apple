@@ -1,0 +1,14 @@
+> tap 62 870: done
+1. Back, button
+2. Settings
+3. Session
+4. Sign In, button
+5. About
+6. Privacy Policy, link
+7. Terms of Service, link
+8. Support, link
+9. Contact Spoonjoy, link
+10. Font licences, button
+11. Environment
+12. Environment
+13. preview:spoonjoy-v2-qa.mendelow-studio.workers.dev
