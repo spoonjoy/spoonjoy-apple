@@ -23,6 +23,7 @@ extension SpoonjoyReinsShell {
         // Saved follows its list while it is open, as `SavedRecipesView` does; the others keep what they loaded.
         let state = (route == .savedRecipes ? nil : page.recipeCatalogs[route.stateIdentifier]) ?? recipeCatalogViewModel(for: route).state
         let ids = state.rows.map(\.id)
+        let filtering = route == .recipes ? content.myRecipesFiltering(page.recipesFilter) : nil
         var actions = [chooseScope]
         if !ids.isEmpty {
             actions.append(ReinsAction("openRecipe", "Open a recipe", input: RecipeID.self) { [unowned self] in
@@ -31,6 +32,12 @@ extension SpoonjoyReinsShell {
         }
         if route == .recipes {
             actions.append(ReinsAction("addRecipe", "Add a recipe") { [unowned self] in self.presentAddRecipe() })
+        }
+        if filtering != nil {
+            actions.append(ReinsAction("filter", "Filter my recipes by tag, category or tool") { [unowned self] in self.sheet = .filterRecipes })
+        }
+        if filtering?.summary != nil, state.rows.isEmpty {
+            actions.append(ReinsAction("clearFilters", "Clear filters") { [unowned self] in await self.setRecipesFilter(OrganizerFilter()) })
         }
         return ReinsNode("recipes", state: [
             "scope": .string(scope),
@@ -43,12 +50,13 @@ extension SpoonjoyReinsShell {
                 ]
                 return .object(fields)
             }),
-            "count": state.resultCountLabel.map(ReinsValue.string) ?? .null,
+            "count": (filtering?.subtitle(countLabel: state.resultCountLabel) ?? state.resultCountLabel).map(ReinsValue.string) ?? .null,
             "loading": .bool(state.emptyState?.isLoading == true),
-            "empty": state.resolvedEmptyState(
-                overridingDefaultWith: route == .savedRecipes ? .noSavedRecipes : nil,
-                noMatches: route == .savedRecipes ? .noSavedMatches : route == .everyoneRecipes ? .noEveryoneMatches : nil
-            )
+            "empty": ((state.rows.isEmpty ? filtering?.emptyState(query: state.query) : nil)
+                ?? state.resolvedEmptyState(
+                    overridingDefaultWith: route == .savedRecipes ? .noSavedRecipes : nil,
+                    noMatches: route == .savedRecipes ? .noSavedMatches : route == .everyoneRecipes ? .noEveryoneMatches : nil
+                ))
                 .flatMap { $0.isLoading ? nil : .string($0.title) } ?? .null,
         ], actions: actions)
     }
@@ -68,7 +76,7 @@ extension SpoonjoyReinsShell {
             page = content.savedRecipesCatalog
             repository = content.savedRecipeCatalogRepository()
         default:
-            page = content.myRecipesCatalog
+            page = content.myRecipesCatalog(filteredBy: self.page.recipesFilter)
             repository = content.personalRecipeCatalogRepository(page: page)
         }
         let viewModel = RecipeCatalogViewModel(repository: repository)

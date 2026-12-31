@@ -128,6 +128,19 @@ enum JourneyID {
     /// The "Edit recipe" item in the detail page's actions menu.
     static let recipeDetailEdit = "recipeDetail.edit"
 
+    /// "Organize" in your own recipe's actions menu, the line of names on the page, and the sheet's parts.
+    static let recipeDetailOrganize = "recipeDetail.organize"
+    static let recipeDetailOrganizers = "recipeDetail.organizers"
+    static let organizeTagField = "organize.tag.field"
+    static let organizeTagAdd = "organize.tag.add"
+    static let organizeCategoryField = "organize.category.field"
+    static let organizeSave = "organize.save"
+    static let organizeCancel = "organize.cancel"
+    /// My Recipes' Filter button and its sheet: each name's row, and the button that shows the list.
+    static let recipesFilter = "recipes.filter"
+    static let filterHas = "filter.has"
+    static let filterShow = "filter.show"
+
     /// "Log" in the detail page's actions menu, which opens the Cooks sheet; the sheet's "I cooked this" button and
     /// its "What changed?" note.
     static let recipeDetailLogCook = "recipeDetail.logCook"

@@ -223,23 +223,32 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
     }
 
     private func filteredRows(for request: RecipeCatalogListRequest) -> [RecipeSummary] {
-        guard let query = request.query?.lowercased(), !query.isEmpty else {
-            return page.rows
+        page.rows.filter { row in
+            row.matches(
+                request.query,
+                ingredients: detailsByID[row.id]?.recipe.ingredientNames ?? [],
+                cookbooks: page.cookbooksByRecipeID[row.id, default: []]
+            )
         }
+    }
+}
 
-        // As My Recipes on the web: the title, description, servings, chef and, for a recipe this device holds, its
-        // ingredients; and, in Saved, the cook's cookbooks it is in.
-        return page.rows.filter { row in
-            let fields: [String?] = [row.title, row.description, row.servings, row.chef.username]
-            let words = fields.compactMap { $0 } + page.cookbooksByRecipeID[row.id, default: []]
-            if words.contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
-                return true
-            }
-            let steps = detailsByID[row.id]?.recipe.steps ?? []
-            return steps.contains { step in
-                step.ingredients.contains { $0.name.localizedCaseInsensitiveContains(query) }
-            }
+extension RecipeSummary {
+    /// Whether a search for `query` keeps the recipe, as My Recipes on the web: by its title, description, servings, chef
+    /// and, for a recipe this device holds, its ingredients; and, in Saved, by the cook's cookbooks it is in. No query
+    /// keeps every recipe.
+    func matches(_ query: String?, ingredients: [String], cookbooks: [String] = []) -> Bool {
+        guard let query else {
+            return true
         }
+        let fields: [String?] = [title, description, servings, chef.username]
+        return (fields.compactMap(\.self) + cookbooks + ingredients).contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+extension Recipe {
+    var ingredientNames: [String] {
+        steps.flatMap(\.ingredients).map(\.name)
     }
 }
 

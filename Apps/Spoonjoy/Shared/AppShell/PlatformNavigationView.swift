@@ -59,6 +59,8 @@ struct PlatformNavigationView: View {
     @State private var isRetryingCoverUpload = false
     /// Add a recipe replaces the old New Recipe form: every create entry, ⌘N and `/recipes/new` open this sheet.
     @State private var isAddRecipePresented = false
+    /// My Recipes' filter, kept while the app runs.
+    @State private var recipesFilter = OrganizerFilter()
     /// Where the Cooks sheet is up. The shell holds it, so that going back or switching tabs closes it.
     @State private var cookLogSheet: CookLogSheetPlace?
     /// What happened after a recipe row's Add to list, shown briefly over the page.
@@ -1624,6 +1626,7 @@ struct PlatformNavigationView: View {
             .environment(\.spoonjoyBackToRecipes) { openRoute(.recipes) }
             // A recipe row's long-press menu adds its ingredients to the shopping list.
             .environment(\.spoonjoyAddRecipeToList, addRecipeToList)
+            .environment(\.recipeOrganizing, contentState.organizers.map { RecipeOrganizing(organizers: $0, save: organizeRecipe) })
             // Folding an iPhone Duo or resizing an iPad window swaps the shell and builds the page again: what the
             // cook had open and typed on it is kept until they leave it. The same page on another tab is another page.
             .ouroKeptPage("\((tab ?? currentShell.compactTabs.selectedTab).rawValue).\(pageIdentity(for: route))")
@@ -1655,7 +1658,10 @@ struct PlatformNavigationView: View {
             RecipesView(
                 viewModel: myRecipesCatalogViewModel,
                 openRoute: openRoute,
-                emptyAction: RecipesEmptyAction(title: "Add a recipe", systemImage: "plus", perform: createRecipe)
+                emptyAction: RecipesEmptyAction(title: "Add a recipe", systemImage: "plus", perform: createRecipe),
+                filtering: contentState.myRecipesFiltering(recipesFilter).map { filtering in
+                    Binding(get: { filtering }, set: { recipesFilter = $0.filter })
+                }
             )
         case .savedRecipes:
             SavedRecipesView(viewModel: savedRecipesCatalogViewModel, openRoute: openRoute)
@@ -2211,7 +2217,7 @@ struct PlatformNavigationView: View {
     }
 
     private var myRecipesCatalogRepository: any RecipeCatalogRepository {
-        personalRecipeCatalogRepository(page: contentState.myRecipesCatalog)
+        personalRecipeCatalogRepository(page: contentState.myRecipesCatalog(filteredBy: recipesFilter))
     }
 
     /// Every recipe cover the app already holds, so a search result shows the photo the Recipes list shows. The
@@ -2231,7 +2237,7 @@ struct PlatformNavigationView: View {
 
     private var myRecipesCatalogViewModel: RecipeCatalogViewModel {
         let viewModel = RecipeCatalogViewModel(repository: myRecipesCatalogRepository)
-        viewModel.apply(page: contentState.myRecipesCatalog)
+        viewModel.apply(page: contentState.myRecipesCatalog(filteredBy: recipesFilter))
         return viewModel
     }
 
@@ -2606,6 +2612,17 @@ struct PlatformNavigationView: View {
 
     private func performRecipeAction(_ plan: RecipeActionPlan) async throws {
         _ = try await perform(plan.remoteRequestBuilder, queued: plan.queuedMutation, offlineFallback: plan.offlineFallbackMutation)
+    }
+
+    private func organizeRecipe(id: String, change: RecipeOrganizerChange) async throws {
+        _ = try await queueMutations([.recipeOrganize(
+            recipeID: id,
+            clientMutationID: "organize-\(UUID().uuidString)",
+            change: change,
+            createdAt: Date().ISO8601Format()
+        )], false)
+        // Saved here, so the sheet can close; sending it doesn't hold the sheet open.
+        Task { await runForegroundSync() }
     }
 
     private func performCookbookAction(_ plan: CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation? {
