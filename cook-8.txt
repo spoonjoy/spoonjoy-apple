@@ -1,0 +1,11 @@
+> tap 286 325: done
+> tap 286 325: done
+1. dismiss popup
+2. Serves 6, Decrement, button
+3. Serves 6, Increment, button
+4. Serves 6
+5. Every amount on the page scales with it, and cook mode opens at it.
+6. Back to the recipe's amounts, button
+7. Units, Original, button
+8. Units
+9. Ruler With Measurement Marks, image
