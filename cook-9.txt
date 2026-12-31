@@ -1,0 +1,20 @@
+> tap 380 640: done
+> drag 380 780 380 250: done
+1. Recipes, button
+2. Share, button
+3. More, button
+4. Soften the onion
+5. STEP 1
+6. 8 min timer
+7. 8 min timer, image
+8. INGREDIENTS
+9. yellow onion, 1 ½, Produce, not used, button
+10. olive oil, 3 tbsp, Pantry, not used, button
+11. Cook the onion in the oil over medium heat until it is soft.
+12. Simmer the lentils
+13. STEP 2
+14. 20 min timer
+15. 20 min timer, image
+16. INGREDIENTS
+17. Recipes, Collapsed, button, selected
+18. Search, button
