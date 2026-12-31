@@ -21,21 +21,20 @@ struct NativeProcessSyncStoreTests {
         #expect(try await reopened.loadQueue().mutations == [fromSiri, fromApp])
     }
 
-    @Test("a store file that cannot be opened reports it on use and is opened again once it is readable")
-    func unreadableStoreIsNotCached() async throws {
+    @Test("a store file that cannot be opened reports it on use, and the same store opens it once it is readable")
+    func unreadableStoreOpensLater() async throws {
         let appDirectory = try Self.makeAppDirectory()
         let fileURL = appDirectory.appendingPathComponent(NativeProcessSyncStore.syncStoreFileName)
-        try Data("not json".utf8).write(to: fileURL)
+        try FileManager.default.createDirectory(at: fileURL, withIntermediateDirectories: false)
 
-        let unavailable = NativeProcessSyncStore.shared(appDirectory: appDirectory)
+        let store = NativeProcessSyncStore.shared(appDirectory: appDirectory)
         await #expect(throws: NativeSyncStoreError.self) {
-            try await unavailable.loadQueue()
+            try await store.loadQueue()
         }
 
         try FileManager.default.removeItem(at: fileURL)
-        let recovered = NativeProcessSyncStore.shared(appDirectory: appDirectory)
-        #expect(try await recovered.loadQueue().mutations.isEmpty)
-        #expect(ObjectIdentifier(recovered) == ObjectIdentifier(NativeProcessSyncStore.shared(appDirectory: appDirectory)))
+        #expect(try await store.loadQueue().mutations.isEmpty)
+        #expect(ObjectIdentifier(store) == ObjectIdentifier(NativeProcessSyncStore.shared(appDirectory: appDirectory)))
     }
 
     private static func makeAppDirectory() throws -> URL {
