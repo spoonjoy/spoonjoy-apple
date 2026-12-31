@@ -701,6 +701,23 @@ struct V2APIRecordingContractTests {
         return MealPlanSync.shownPlan(in: await store.loadSnapshot())
     }
 
+    @Test("the recorded answers to filing a recipe and taking it out say how many recipes the cookbook has now")
+    func cookbookAnswerRecordings() async throws {
+        let transport = URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: RecordedServer(answers: [
+            "POST /api/v1/cookbooks/weeknight/recipes/pasta": "cookbook-add-recipe",
+            "DELETE /api/v1/cookbooks/weeknight/recipes/pasta": "cookbook-remove-recipe",
+        ])))
+        for change in [
+            NativeQueuedMutation.cookbookAddRecipe(cookbookID: "weeknight", recipeID: "pasta", clientMutationID: "a", createdAt: Self.createdAt),
+            .cookbookRemoveRecipe(cookbookID: "weeknight", recipeID: "pasta", clientMutationID: "b", createdAt: Self.createdAt),
+        ] {
+            #expect(try await transport.send(change, configuration: Self.planAPI) == .success(
+                serverRevision: nil,
+                cookbook: NativeSyncAnsweredCookbook(recipeCount: 1, updatedAt: "2026-01-01T00:00:00.000Z", isRepeat: false)
+            ))
+        }
+    }
+
     @Test("a meal removed since is not brought back by the recorded answer that still has it")
     func replayedPlanAddRecording() async throws {
         let store = try Self.leftovers()
