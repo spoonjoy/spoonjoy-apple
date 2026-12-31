@@ -411,6 +411,36 @@ public struct CookbookDetailViewModel: Sendable {
         availableActionIDs.contains(.removeRecipe)
     }
 
+    /// How many of the cookbook's recipes this device doesn't have.
+    private var missingRecipeCount: Int {
+        max(0, cookbook.recipeCount - recipes.count)
+    }
+
+    /// What Contents says when it is empty or doesn't list every recipe. `whileReading` is while the live copy is on its
+    /// way, when missing recipes are nothing to mention yet.
+    public func contentsNote(whileReading: Bool = false) -> CookbookContentsNote? {
+        if missingRecipeCount == 0 {
+            return recipes.isEmpty ? .empty(canAddRecipes: isOwner) : nil
+        }
+        if recipes.isEmpty {
+            return whileReading ? .loading : .notLoaded
+        }
+        return whileReading ? nil : .moreNotLoaded(missingRecipeCount)
+    }
+
+    /// This copy of the page, with the recipes only the one already `open` lists when this is the device's copy, given
+    /// because the live one couldn't be read. A live copy stands, and so does one that shows the cookbook has changed.
+    public func replacing(_ open: CookbookDetailViewModel?) -> CookbookDetailViewModel {
+        guard let open, result.standsInForLive, open.id == id, open.cookbook.recipeCount == cookbook.recipeCount else {
+            return self
+        }
+        let own = Dictionary(cookbook.recipes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard Set(own.keys).isSubset(of: open.cookbook.recipes.map(\.id)) else {
+            return self
+        }
+        return applying(updatedCookbook: cookbook.holding(open.cookbook.recipes.map { own[$0.id] ?? $0 }, recipeCount: cookbook.recipeCount))
+    }
+
     private let result: CookbookSurfaceDetailResult
     private let context: CookbookSurfaceContext
     private let queuedMutations: [NativeQueuedMutation]
@@ -822,6 +852,7 @@ private extension Array where Element == RecipeSummary {
 }
 
 private extension Cookbook {
+    /// Recipes this device doesn't have stay in `recipeCount`.
     func copy(title: String? = nil, recipes: [RecipeSummary]? = nil) -> Cookbook {
         let nextRecipes = recipes ?? self.recipes
         let nextTitle = title ?? self.title
@@ -829,7 +860,7 @@ private extension Cookbook {
             id: id,
             title: nextTitle,
             chef: chef,
-            recipeCount: nextRecipes.count,
+            recipeCount: max(nextRecipes.count, recipeCount + nextRecipes.count - self.recipes.count),
             cover: cover,
             href: href,
             canonicalURL: canonicalURL,

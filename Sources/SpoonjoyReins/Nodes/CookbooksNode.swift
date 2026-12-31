@@ -13,7 +13,7 @@ extension SpoonjoyReinsShell {
         let source = CookbookShelfSnapshot.source(display: content.offlineIndicatorState.display, cookbooks: content.cookbooks, now: fixtures.now())
         let currentChefID = content.trustedAccountID
         let viewModel = CookbookSurfaceViewModel(
-            repository: CookbookShelfSnapshot.repository(cookbooks: content.cookbooks, recipes: content.recipes, source: source),
+            repository: CookbookShelfSnapshot.repository(cookbooks: content.cookbooksWithKnownRecipes, recipes: content.recipes, source: source),
             context: CookbookSurfaceContext(
                 currentChefID: currentChefID,
                 currentChef: content.recipes.first?.chef ?? content.cookbooks.first?.chef ?? currentChefID.map { ChefSummary(id: $0, username: "Spoonjoy") },
