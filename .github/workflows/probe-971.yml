@@ -1,0 +1,111 @@
+name: Pulling a page down syncs it (throwaway probe)
+# spoonjoy-apple#971. Gates nothing. The run always ends green: each job's real result is in the run's summary and in
+# outcome.txt in its probe-logs artifact.
+on:
+  push:
+    branches: [probe/pull-syncs-1]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-26-intel
+    continue-on-error: true
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-swift-toolchain
+      - name: Contracts, Swift tests with coverage, Reins journeys and journey rules
+        timeout-minutes: 90
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          failed=0
+          check() {
+            local name="$1"
+            shift
+            if "$@" > "$out/$name.log" 2>&1; then echo "passed: $name"; else echo "FAILED: $name"; failed=1; fi | tee -a "$out/results.txt"
+            ! grep -q "^FAILED: $name$" "$out/results.txt" || failed=1
+          }
+          check xcode-project bundle exec ruby scripts/check-xcode-project-contract.rb
+          check app-intents ruby scripts/check-app-intents-contract.rb
+          check kitchen-recipe ruby scripts/check-kitchen-recipe-surfaces.rb
+          check cook-shopping ruby scripts/check-cook-shopping-surfaces.rb
+          check search-capture-settings ruby scripts/check-search-capture-settings-surfaces.rb
+          check changelog ruby scripts/changelog.rb validate
+          check tests swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests
+          check coverage ruby scripts/enforce-swift-coverage.rb --coverage-json "$(swift test --show-codecov-path)" --minimum 100 --include 'Sources/SpoonjoyCore'
+          check reins swift test --disable-xctest --filter SpoonjoyReinsTests
+          check journey-rules swift run SpoonjoyJourneyRules Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh
+          exit "$failed"
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## Contracts, Swift tests and journey rules: $RESULT"
+            echo '```'
+            cat "$RUNNER_TEMP/out/results.txt" 2>/dev/null || true
+            grep -hE "recorded an issue|Test run with|error:" "$RUNNER_TEMP"/out/*.log 2>/dev/null | head -100 || true
+            tail -n 20 "$RUNNER_TEMP/out/coverage.log" "$RUNNER_TEMP/out/journey-rules.log" 2>/dev/null || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-swift
+          path: ${{ runner.temp }}/out
+  apps:
+    runs-on: xcode-27
+    continue-on-error: true
+    timeout-minutes: 60
+    env:
+      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO ENABLE_PREVIEWS=NO DEBUG_INFORMATION_FORMAT=dwarf GCC_GENERATE_DEBUGGING_SYMBOLS=NO
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+      - uses: ./.github/actions/select-xcode
+      - name: Build the iOS app with its iPhone and iPad journeys, and the Mac app
+        timeout-minutes: 50
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys -only-testing:SpoonjoyWindowJourneys > "$out/ios.log" 2>&1
+          ruby scripts/fail-on-warning.rb --log "$out/ios.log"
+          echo "passed: iOS app and journeys" >> "$out/results.txt"
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build > "$out/mac.log" 2>&1
+          ruby scripts/fail-on-warning.rb --log "$out/mac.log"
+          echo "passed: Mac app" >> "$out/results.txt"
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## iOS and Mac app builds: $RESULT"
+            echo '```'
+            cat "$RUNNER_TEMP/out/results.txt" 2>/dev/null || true
+            grep -hE "(error|warning):|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP"/out/*.log 2>/dev/null | head -60 || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-apps
+          path: ${{ runner.temp }}/out
