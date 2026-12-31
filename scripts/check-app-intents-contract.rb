@@ -502,11 +502,12 @@ if domain == "shopping"
     failures
   )
 
-  # Sign-out runs the account purge through purgeLocalAccountData(), which also serves account deletion.
+  # Sign-out runs the account purge through endSession and purgeLocalAccountData(), which also serve account deletion.
+  require_body_tokens(live_store, "performSettingsSessionOperation", /\bfunc\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)/, ["await endSession(by: operation)"], failures)
   require_body_tokens(
     live_store,
-    "performSettingsSessionOperation",
-    /\bfunc\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)/,
+    "endSession",
+    /\bfunc\s+endSession\(by operation: SettingsSessionOperation,/,
     [
       "case .logout, .revokeAndLogout",
       "await purgeLocalAccountData()"
@@ -809,11 +810,12 @@ if domain == "spoon"
     failures
   )
 
-  # Sign-out runs the account purge through purgeLocalAccountData(), which also serves account deletion.
+  # Sign-out runs the account purge through endSession and purgeLocalAccountData(), which also serve account deletion.
+  require_body_tokens(live_store, "performSettingsSessionOperation", /\bfunc\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)/, ["await endSession(by: operation)"], failures)
   require_body_tokens(
     live_store,
-    "performSettingsSessionOperation",
-    /\bfunc\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)/,
+    "endSession",
+    /\bfunc\s+endSession\(by operation: SettingsSessionOperation,/,
     [
       "case .logout, .revokeAndLogout",
       "await purgeLocalAccountData()"
@@ -1305,7 +1307,8 @@ if domain == "capture-draft"
     failures
   )
 
-  require_body_tokens(live_store, "performSettingsSessionOperation", /func\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)/, ["await purgeLocalAccountData()"], failures)
+  require_body_tokens(live_store, "performSettingsSessionOperation", /\bfunc\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)/, ["await endSession(by: operation)"], failures)
+  require_body_tokens(live_store, "endSession", /\bfunc\s+endSession\(by operation: SettingsSessionOperation,/, ["await purgeLocalAccountData()"], failures)
   require_body_tokens(live_store, "purgeLocalAccountData", /func\s+purgeLocalAccountData\(\)/, ["CaptureDraftEntityIndexPurgePlan.accountScopePurge", "CaptureDraftEntityCatalog.purgeEntityIdentifiers(", "CaptureDraftEntityCatalog.purgeDomainIdentifiers(", "purgeCaptureDraftEntityIdentifiers"], failures)
   require_body_tokens(live_store, "restoreFromCache account or environment switch", /func\s+restoreFromCache\(\s*authSessionState: NativeAuthSessionState,\s*optimisticMutations: \[NativeQueuedMutation\] = \[\]\s*\)/, ["preFilterCacheRecord", "preFilterAppStateRecord", "dependencies.cacheStore.loadOrRecover(fallback:", "appStateStore.loadOrCreate(fallback:", "previousCacheSnapshot", "previousAppSnapshot", "preFilterCacheRecord.value", "preFilterAppStateRecord.value", "previousCacheSnapshot.accountID", "previousCacheSnapshot.environment", "previousAppSnapshot.accountID", "previousAppSnapshot.environment", "CaptureDraftEntityIndexPurgePlan.accountScopePurge", "CaptureDraftEntityCatalog.purgeEntityIdentifiers(", "CaptureDraftEntityCatalog.purgeDomainIdentifiers(", "purgeCaptureDraftEntityIdentifiers", "accountID: previousCacheSnapshot.accountID", "environment: previousCacheSnapshot.environment", "accountID: previousAppSnapshot.accountID", "environment: previousAppSnapshot.environment", "!= accountID(for: authSessionState)", "!= cacheEnvironment"], failures)
   require_body_tokens(live_store, "discardCaptureDraft", /func\s+discardCaptureDraft\(id draftID: String\)/, ["CaptureDraftEntityIndexPurgePlan.draftDiscardPurge", "CaptureDraftEntityCatalog.purgeEntityIdentifiers(", "purgeCaptureDraftEntityIdentifiers"], failures)
