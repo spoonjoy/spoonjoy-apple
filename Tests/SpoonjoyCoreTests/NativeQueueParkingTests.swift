@@ -259,6 +259,48 @@ struct NativeQueueParkingTests {
         }
     }
 
+    @Test("forgetting a deleted account removes all it kept, and nothing of the next cook's", arguments: [true, false], [true, false])
+    func forgettingAnAccount(isOnDisk: Bool, nextCookIsIn: Bool) async throws {
+        try await Self.withDirectory { directory in
+            let fileURL = directory.appendingPathComponent("sync.json")
+            let checkpoint = try NativeSyncCheckpoint(globalCursor: PaginationCursor(rawValue: "cursor"), shoppingCursor: nil, updatedAt: "2026-10-09T08:00:00.000Z")
+            let profile = NativeSyncCachedRecord(kind: .profile, resourceID: "chef", payload: .object([:]), serverRevision: nil)
+            let store: any NativeSyncStore = if isOnDisk {
+                try FileBackedNativeSyncStore(fileURL: fileURL)
+            } else {
+                InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue())
+            }
+            // The cook who is in was the last to save something.
+            for (account, edit) in nextCookIsIn ? [("ari", "cm_ari"), ("bea", "cm_bea")] : [("bea", "cm_bea"), ("ari", "cm_ari")] {
+                try await store.appendMutations([Self.edit(edit)], accountID: account, environment: .production, upsertingCachedRecords: [profile])
+                try await store.saveCheckpoint(checkpoint)
+            }
+
+            let removed = try await store.forgetAccount("ari", environment: .production)
+            #expect(removed.mutations.map(\.clientMutationID) == ["cm_ari"])
+
+            // A sync still running for the deleted account can't put anything back.
+            let page = NativeSyncData(
+                freshness: NativeSyncFreshness(
+                    accountID: "ari", environment: .production, schemaVersion: 1, sourceEndpoint: "/api/v1/me/sync",
+                    generatedAt: "2026-10-09T08:00:00.000Z", lastValidatedAt: "2026-10-09T08:00:00.000Z"
+                ),
+                entries: [], nextCursor: nil, hasMore: false
+            )
+            await #expect(throws: NativeSyncStoreError.accountDeleted) { try await store.apply(syncData: page, validatedAt: Date()) }
+            await #expect(throws: NativeSyncStoreError.accountDeleted) {
+                try await store.appendMutations([Self.edit("cm_late")], accountID: "ari", environment: .production)
+            }
+
+            let reader: any NativeSyncStore = isOnDisk ? try FileBackedNativeSyncStore(fileURL: fileURL) : store
+            let left = try await reader.loadSnapshot()
+            #expect(left.queue.mutations.map(\.clientMutationID) == (nextCookIsIn ? ["cm_bea"] : []))
+            #expect(left.cachedRecords == (nextCookIsIn ? [profile] : []))
+            #expect(left.checkpoint == (nextCookIsIn ? checkpoint : nil))
+            #expect(left.parkedQueues.flatMap(\.queue.mutations).map(\.clientMutationID) == (nextCookIsIn ? [] : ["cm_bea"]))
+        }
+    }
+
     @Test("store files written before parked edits existed still open")
     func snapshotWithoutParkedQueuesDecodes() throws {
         let snapshot = try JSONDecoder().decode(NativeSyncSnapshot.self, from: Data(#"{"accountID":"chef_ari","environment":"production"}"#.utf8))

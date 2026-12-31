@@ -666,15 +666,17 @@ struct NativeRefreshClientIDTests {
         #expect(await server.refreshCount == 1)
     }
 
-    private static func session(issuedBy server: URL, refresh: String) throws -> AuthSession {
+    private static func session(
+        issuedBy server: URL, refresh: String, account: String = "chef_ari", expiresIn: TimeInterval = -60
+    ) throws -> AuthSession {
         try AuthSession(
             clientID: "cm_old",
             accessToken: "sj_access_old",
             refreshToken: refresh,
             tokenType: "Bearer",
-            expiresAt: now.addingTimeInterval(-60),
+            expiresAt: now.addingTimeInterval(expiresIn),
             scope: NativeAuthSession.defaultScope,
-            accountID: "chef_ari",
+            accountID: account,
             serverOrigin: NativeAuthSession.canonicalOrigin(of: server)
         )
     }
@@ -696,7 +698,7 @@ struct NativeRefreshClientIDTests {
         }
     }
 
-    @Test("under the refresh lock, a session another server stored is not adopted; this server's token is refreshed")
+    @Test("under the refresh lock, a session another server stored is neither adopted nor replaced")
     func lockedRefreshDoesNotAdoptAnotherServersSession() async throws {
         let vault = OneSwapVault(
             first: try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"),
@@ -713,9 +715,10 @@ struct NativeRefreshClientIDTests {
             refreshLock: RefreshLock(),
             rotationSettleDelays: []
         )
-        let session = try await coordinator.validSession(at: Self.now)
-        #expect(session.refreshToken == "sj_refresh_rotated")
+        // The work already under way can finish on this server.
+        #expect(try await coordinator.validSession(at: Self.now).refreshToken == "sj_refresh_rotated")
         #expect(await sent.entries.map(\.refreshToken) == ["sj_refresh_old"])
+        #expect(try await vault.loadSession()?.refreshToken == "sj_refresh_qa")
     }
 
     @Test("a coordinator for one server treats a session another server issued as missing")
@@ -1096,14 +1099,15 @@ struct NativeRefreshClientIDTests {
     @Test("a sync that learns whose session it was doesn't write that over a new sign-in to the same server")
     func lateBindingLeavesANewSignIn() async throws {
         let vault = InMemoryTokenVault()
-        try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
-        let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in")
+        let old = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old")
+        try await vault.saveSession(old)
+        let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in", account: "chef_bea", expiresIn: 600)
         let window = Self.repository(vault: vault, serverBaseURL: Self.productionURL) { _, _ in
             try await vault.saveSession(signedIn)
             return Self.response()
         }
 
-        await #expect(throws: TokenRefreshError.missingSession) { try await window.bindAccountID("chef_ari", to: signedIn) }
+        await #expect(throws: TokenRefreshError.missingSession) { try await window.bindAccountID("chef_ari", to: old) }
         #expect(try await vault.loadSession() == signedIn)
     }
 
@@ -1139,7 +1143,7 @@ struct NativeRefreshClientIDTests {
     func lateRefreshLeavesANewSignIn() async throws {
         let vault = InMemoryTokenVault()
         try await vault.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
-        let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in")
+        let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in", expiresIn: 600)
         let window = RefreshCoordinator(vault: vault, refresh: { _, _ in
             try await vault.saveSession(signedIn)
             return Self.response()
@@ -1194,7 +1198,7 @@ struct NativeRefreshClientIDTests {
         for signsIn in [true, false] {
             let inner = InMemoryTokenVault()
             try await inner.saveSession(try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_old"))
-            let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in")
+            let signedIn = try Self.session(issuedBy: Self.productionURL, refresh: "sj_refresh_signed_in", expiresIn: 600)
             let vault = FailingReadVault(inner)
             await vault.failNextReplace {
                 if signsIn { try await inner.saveSession(signedIn) }

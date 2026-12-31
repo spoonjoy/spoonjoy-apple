@@ -12,11 +12,14 @@ struct ModerationControllerTests {
         var sent: [(String, SettingsActionResponseHandling)] = []
         var blocks: [ChefBlock] = []
         var error: Error?
+        /// Runs while a request waits for its answer.
+        var whileWaiting: () -> Void = {}
     }
 
     private static func controller(_ directory: URL, recorder: Recorder) -> ModerationController {
         ModerationController(store: ChefModerationLedgerStore(directoryURL: directory)) { request, handling in
             recorder.sent.append(("\(request.method.rawValue) /\(request.pathComponents.joined(separator: "/"))", handling))
+            recorder.whileWaiting()
             if let error = recorder.error { throw error }
             return handling == .captureChefBlocks ? .chefBlocks(recorder.blocks) : nil
         }
@@ -66,6 +69,48 @@ struct ModerationControllerTests {
         #expect(!moderation.ledger.isBlocked(chefID: "chef_sam"))
         moderation.useAccount("chef_me")
         #expect(moderation.ledger.isBlocked(chefID: "chef_sam"))
+    }
+
+    @Test("a block, report or unblock answered after someone else signed in stays in the asker's own ledger", arguments: ["chef_next", nil])
+    func answeredForSomeoneElse(next: String?) async throws {
+        let recorder = Recorder()
+        let moderation = Self.controller(Self.directory(), recorder: recorder)
+        let ann = BlockedChef(id: "chef_ann", username: "ann")
+        moderation.useAccount("chef_me")
+        try await moderation.block(ann, from: nil)
+        moderation.useAccount("chef_next")
+        try await moderation.block(ann, from: nil)
+
+        recorder.whileWaiting = { moderation.useAccount(next) }
+        let changes: [() async throws -> Void] = [
+            { try await moderation.block(Self.chef, from: nil) },
+            { try await moderation.report(Self.recipe, reason: .spam, details: nil) },
+            { try await moderation.unblock(chefID: ann.id) },
+        ]
+        for change in changes {
+            moderation.useAccount("chef_me")
+            try await change()
+            #expect(moderation.ledger.blockedChefs == (next == nil ? [] : [ann]))
+            #expect(!moderation.ledger.isHidden(Self.recipe))
+        }
+
+        moderation.useAccount("chef_next")
+        #expect(moderation.ledger.blockedChefs == [ann])
+        moderation.useAccount("chef_me")
+        #expect(moderation.ledger.blockedChefs == [Self.chef])
+        #expect(moderation.ledger.isHidden(Self.recipe))
+    }
+
+    @Test("a block sent while nobody is signed in leaves the next person's ledger alone")
+    func sentWhileSignedOut() async throws {
+        let recorder = Recorder()
+        let moderation = Self.controller(Self.directory(), recorder: recorder)
+        recorder.whileWaiting = { moderation.useAccount("chef_next") }
+        try await moderation.block(Self.chef, from: Self.recipe)
+        #expect(moderation.accountID == "chef_next")
+        #expect(!moderation.ledger.isBlocked(chefID: "chef_sam"))
+        moderation.useAccount("chef_next")
+        #expect(!moderation.ledger.isBlocked(chefID: "chef_sam"))
     }
 
     @Test("refreshing blocks replaces the ledger's list, and with no account nothing is saved")

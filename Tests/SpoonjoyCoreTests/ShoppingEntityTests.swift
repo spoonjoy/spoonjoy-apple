@@ -167,8 +167,15 @@ struct ShoppingEntityTests {
             contracts: [
                 (
                     relativePath: "Sources/SpoonjoyCore/AppState/NativeLiveAppStore.swift",
-                    label: "performSettingsSessionOperation purges account data",
+                    label: "performSettingsSessionOperation ends the session",
                     pattern: #"func\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)"#,
+                    requiredTokens: ["await endSession(by: operation)"],
+                    forbiddenTokens: []
+                ),
+                (
+                    relativePath: "Sources/SpoonjoyCore/AppState/NativeLiveAppStore.swift",
+                    label: "endSession purges account data",
+                    pattern: #"func\s+endSession\(by operation: SettingsSessionOperation,"#,
                     requiredTokens: [
                         "case .logout, .revokeAndLogout",
                         "await purgeLocalAccountData()"
