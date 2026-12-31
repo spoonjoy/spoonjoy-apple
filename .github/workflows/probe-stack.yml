@@ -1,0 +1,362 @@
+name: Stack on current main (throwaway probe)
+# Gates nothing. The run always ends green: each job's real result is in the run's summary and in outcome.txt in its
+# probe-logs artifact.
+on:
+  push:
+    branches: [probe/saved-list-from-the-server-1-c]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      # A stalled fetch once used the whole job (#769), so the first attempt gets a minute and the second what is left.
+      - name: Check out
+        if: ${{ !cancelled() }}
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out (second attempt)
+        id: check-out-second-attempt
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - name: Take this workflow out, which no contract knows
+        if: ${{ !cancelled() }}
+        id: take-this-workflow-out-which-no-contract-knows
+        run: rm .github/workflows/probe-stack.yml
+      - name: The simulator helper picks and lists simulators right (offline, no simulator)
+        if: ${{ !cancelled() }}
+        id: the-simulator-helper-picks-and-lists-simulators-right-offlin
+        run: python3 -I .github/scripts/test_create_newest_simulator.py
+      - name: Store scenes come out of their result bundle by name (offline)
+        if: ${{ !cancelled() }}
+        id: store-scenes-come-out-of-their-result-bundle-by-name-offline
+        run: python3 -I .github/scripts/test_export_store_scenes.py
+      - name: The Siri journey picker pairs an Xcode with a runtime of its own version (offline)
+        if: ${{ !cancelled() }}
+        id: the-siri-journey-picker-pairs-an-xcode-with-a-runtime-of-its
+        run: python3 -I .github/scripts/test_pick_matching_xcode.py
+      - name: Check native design-language contract
+        if: ${{ !cancelled() }}
+        id: check-native-design-language-contract
+        run: ruby scripts/check-native-design-language.rb --web-design-doc docs/source/spoonjoy-v2-design-language.md
+      - name: Check web palette contract
+        if: ${{ !cancelled() }}
+        id: check-web-palette-contract
+        run: ruby scripts/check-native-web-palette-contract.rb --web-css docs/source/spoonjoy-v2-tailwind-colors.css
+      - name: Check the aisle rules are generated from the spoonjoy-v2 contract copy
+        if: ${{ !cancelled() }}
+        id: check-the-aisle-rules-are-generated-from-the-spoonjoy-v2-con
+        run: ruby scripts/generate-ingredient-aisles.rb --check
+      - name: Check Xcode generator contract
+        if: ${{ !cancelled() }}
+        id: check-xcode-generator-contract
+        run: bundle exec ruby scripts/check-xcode-generator-contract.rb
+      - name: Check coverage and warning gates
+        if: ${{ !cancelled() }}
+        id: check-coverage-and-warning-gates
+        run: ruby scripts/check-coverage-warning-contract.rb
+      - name: Check launch screenshot contract
+        if: ${{ !cancelled() }}
+        id: check-launch-screenshot-contract
+        run: ruby scripts/check-launch-screenshot-contract.rb
+      - name: Check design accessibility contract
+        if: ${{ !cancelled() }}
+        id: check-design-accessibility-contract
+        run: ruby scripts/check-design-accessibility-contract.rb
+      - name: Check App Intents contract (every domain)
+        if: ${{ !cancelled() }}
+        id: check-app-intents-contract-every-domain
+        run: bundle exec ruby scripts/check-app-intents-contract.rb --domain all
+      - name: Check iOS and Mac are on one release train
+        if: ${{ !cancelled() }}
+        id: check-ios-and-mac-are-on-one-release-train
+        run: |
+          ruby scripts/test/release_train_test.rb
+          ruby scripts/check-release-train.rb
+      - name: Check App Store listing and review demo kitchen
+        if: ${{ !cancelled() }}
+        id: check-app-store-listing-and-review-demo-kitchen
+        run: |
+          ruby scripts/test/app_store_listing_test.rb
+          ruby scripts/test/advisory_download_test.rb
+          ruby scripts/test/review_demo_kitchen_test.rb
+          ruby scripts/test/testflight_crash_gate_test.rb
+          ruby scripts/test/next_app_version_test.rb
+          ruby scripts/test/testflight_builds_test.rb
+          ruby scripts/test/open_mac_app_before_upload_test.rb
+          ruby scripts/test/app_store_candidate_test.rb
+          ruby scripts/test/app_store_workflow_test.rb
+          ruby scripts/test/app_store_preview_test.rb
+          ruby scripts/test/verify_testflight_release_candidate_test.rb
+          ruby scripts/test/green_commit_test.rb
+          ruby scripts/test/app_store_release_test.rb
+          ruby scripts/test/app_store_review_messages_test.rb
+          ruby scripts/test/app_store_crash_diagnostics_test.rb
+          ruby scripts/test/app_store_submission_diagnostics_test.rb
+          ruby scripts/test/demo_kitchen_capture_test.rb
+          ruby scripts/test/layout_audit_gate_test.rb
+          ruby scripts/test/xray_expectations_test.rb
+          ruby scripts/test/ouro_ui_pin_test.rb
+          ruby scripts/test/live_journey_failure_test.rb
+          ruby scripts/test/v2_file_test.rb
+          ruby scripts/test/v2_copies_test.rb
+          ruby scripts/test/requests_have_recordings_test.rb
+          ruby scripts/test/journey_time_allowance_test.rb
+          ruby scripts/test/parity_sheet_test.rb
+          ruby scripts/test/release_workflow_test.rb
+          ruby scripts/test/optional_checks_wait_test.rb
+          ruby scripts/test/local_actions_exist_test.rb
+          ruby scripts/test/daily_walks_test.rb
+          ruby scripts/test/push_environment_test.rb
+          ruby scripts/test/released_self_hosted_server_test.rb
+          ruby scripts/test/draft_runs_lane_b_test.rb
+          ruby scripts/test/no_design_hex_test.rb
+          ruby scripts/test/siri_journey_isolation_test.rb
+          ruby scripts/test/app_shortcuts_test.rb
+          ruby scripts/test/app_token_vault_test.rb
+          ruby scripts/test/app_server_test.rb
+          ruby scripts/test/macos_lanes_test.rb
+          ruby scripts/test/pick_mac_runner_test.rb
+          ruby scripts/test/rerun_unplaced_mac_jobs_test.rb
+          ruby scripts/test/rerun_by_hand_runs_test.rb
+          ruby scripts/test/fetch_swift_packages_test.rb
+          ruby scripts/stage-app-store-listing.rb --validate-only
+          ruby scripts/stage-app-store-listing.rb --validate-only --platform MAC_OS
+          ruby scripts/seed-review-demo-account.rb --validate-only
+      - name: Requests have recordings (saved-recipes is expected to be missing)
+        if: ${{ !cancelled() }}
+        id: requests-have-recordings
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          set -o pipefail
+          ruby scripts/check-requests-have-recordings.rb 2>&1 | tee "$RUNNER_TEMP/out/recordings.log"
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## Contracts: $RESULT"
+            echo '```'
+            echo "$STEPS" | jq -r 'to_entries[] | "\(.key): \(.value.outcome)"'
+            grep -hE "recorded an issue|Test run with|error:|warning:" /dev/null 2>/dev/null | sort -u | head -100 || true
+            cat "$RUNNER_TEMP/out/recordings.log" 2>/dev/null || true
+            tail -n 40 "$RUNNER_TEMP/out/coverage.log" 2>/dev/null || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-contracts
+          path: ${{ runner.temp }}/out
+
+  swift:
+    runs-on: macos-26-intel
+    continue-on-error: true
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        output: [file]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - uses: ./.github/actions/select-swift-toolchain
+      - name: Check native project and surface contracts
+        if: ${{ !cancelled() }}
+        id: check-native-project-and-surface-contracts
+        # These read the Xcode project with plutil, sips and sw_vers, so they stay on macOS.
+        run: |
+          set -euo pipefail
+          bundle exec ruby scripts/check-xcode-project-contract.rb
+          ruby scripts/check-kitchen-recipe-surfaces.rb
+          ruby scripts/check-cook-shopping-surfaces.rb
+          ruby scripts/check-search-capture-settings-surfaces.rb
+      - name: Watch for a stop
+        if: ${{ !cancelled() }}
+        id: watch-for-a-stop
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cat > "$RUNNER_TEMP/watch.sh" <<'W'
+          out="$1"
+          while sleep 20; do
+            helper="$(pgrep -f swiftpm-testing-helper | head -1)"
+            [ -n "$helper" ] && [ -s "$out/tests.log" ] || continue
+            quiet=$(( $(date +%s) - $(stat -f %m "$out/tests.log") ))
+            echo "$(date -u) helper $helper quiet for ${quiet}s"
+            [ "$quiet" -gt 900 ] || continue
+            ps -axo pid,ppid,stat,etime,%cpu,rss,command > "$out/processes.txt"
+            pids="$(pgrep -f swiftpm-testing-helper) $(pgrep -x swift-package) $(pgrep -x swift-test)"
+            for pid in $pids; do
+              sample "$pid" 3 -file "$out/sample-$pid.txt" > /dev/null 2>&1
+              lsof -p "$pid" > "$out/files-$pid.txt" 2>&1
+            done
+            kill -9 $pids
+            exit 0
+          done
+          W
+          nohup bash "$RUNNER_TEMP/watch.sh" "$RUNNER_TEMP/out" > "$RUNNER_TEMP/out/watch.log" 2>&1 &
+      - name: Swift tests and coverage
+        if: ${{ !cancelled() }}
+        id: swift-tests-and-coverage
+        timeout-minutes: 50
+        env:
+          OUTPUT: ${{ matrix.output }}
+        run: |
+          set -euo pipefail
+          run() {
+            swift test --enable-code-coverage --disable-xctest --parallel -Xswiftc -warnings-as-errors -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip SpoonjoyReinsTests
+          }
+          passed=true
+          if [ "$OUTPUT" = pipe ]; then
+            run 2>&1 | tee "$RUNNER_TEMP/out/tests.log" || passed=false
+          else
+            run > "$RUNNER_TEMP/out/tests.log" 2>&1 || passed=false
+          fi
+          grep -E "recorded an issue|Test run with|error:" "$RUNNER_TEMP/out/tests.log" || true
+          ruby scripts/enforce-swift-coverage.rb --coverage-json "$(swift test --show-codecov-path)" --minimum 100 --include 'Sources/SpoonjoyCore' 2>&1 | tee "$RUNNER_TEMP/out/coverage.log" || passed=false
+          "$passed"
+      - name: Reins journeys
+        if: ${{ !cancelled() }}
+        id: reins-journeys
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          swift test --skip-build --disable-xctest --filter SpoonjoyReinsTests > "$RUNNER_TEMP/out/reins.log" 2>&1
+          ran=$(grep -Eo 'Test run with [0-9]+ tests' "$RUNNER_TEMP/out/reins.log" | grep -Eo '[0-9]+' | tail -1)
+          test "${ran:-0}" -ge 23
+      - name: Journey house rules
+        if: ${{ !cancelled() }}
+        id: journey-house-rules
+        run: set -o pipefail; "$(swift build --show-bin-path)/SpoonjoyJourneyRules" Apps/Spoonjoy/Journeys .github/workflows/journeys.yml .github/workflows/self-hosted-server.yml .github/workflows/two-phones.yml scripts/journey-qa-accounts.sh scripts/self-hosted-journey-account.sh 2>&1 | tee "$RUNNER_TEMP/out/rules.log"
+      - name: Native scenario verifier
+        if: ${{ !cancelled() }}
+        id: native-scenario-verifier
+        run: set -o pipefail; SPOONJOY_SCENARIO_VERIFIER="$(swift build --show-bin-path)/SpoonjoyScenarioVerifier" scripts/verify-native-scenarios.sh --stage final 2>&1 | tee "$RUNNER_TEMP/out/scenario.log"
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## Swift tests and coverage: $RESULT"
+            echo '```'
+            echo "$STEPS" | jq -r 'to_entries[] | "\(.key): \(.value.outcome)"'
+            grep -hE "recorded an issue|Test run with|error:|warning:" "$RUNNER_TEMP/out/tests.log" "$RUNNER_TEMP/out/reins.log" "$RUNNER_TEMP/out/rules.log" "$RUNNER_TEMP/out/scenario.log" 2>/dev/null | sort -u | head -100 || true
+            tail -n 40 "$RUNNER_TEMP/out/coverage.log" 2>/dev/null || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-swift
+          path: ${{ runner.temp }}/out
+
+  app-bundle:
+    name: App bundle
+    runs-on: xcode-27
+    continue-on-error: true
+    timeout-minutes: 60
+    # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
+    # and the index store is only for editors. Nobody debugs or previews these builds, so they carry no symbols and no
+    # preview library, which took 34 seconds of the Debug builds (#522). Warnings are errors in the project's own settings.
+    env:
+      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO ENABLE_PREVIEWS=NO DEBUG_INFORMATION_FORMAT=dwarf GCC_GENERATE_DEBUGGING_SYMBOLS=NO
+    steps:
+      - name: Check out
+        if: ${{ !cancelled() }}
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - name: Check out (second attempt)
+        id: check-out-second-attempt
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
+        if: runner.environment == 'github-hosted'
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      # The local Mac has Homebrew's Ruby 3.3; setup-ruby's prebuilt Rubies only run from the hosted toolcache path.
+      # App bundle's scripts use only the standard library, so no gems are installed.
+      - name: Use the local Mac's Ruby 3.3
+        id: use-the-local-mac-s-ruby-3-3
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -euo pipefail
+          echo /opt/homebrew/opt/ruby@3.3/bin >> "$GITHUB_PATH"
+          /opt/homebrew/opt/ruby@3.3/bin/ruby -e 'abort "Ruby #{RUBY_VERSION} is not 3.3" unless RUBY_VERSION.start_with?("3.3.")'
+      - uses: ./.github/actions/select-xcode
+      # Every xcodebuild here uses $RUNNER_TEMP/DerivedData, which the runner empties after each job, so the local
+      # Mac keeps no DerivedData and never shares DerivedData with other work on it.
+      - name: Build iOS and macOS app bundles
+        if: ${{ !cancelled() }}
+        id: build-ios-and-macos-app-bundles
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          ios_build_log="$RUNNER_TEMP/out/xcode-ios-build.log"
+          macos_build_log="$RUNNER_TEMP/out/xcode-macos-build.log"
+          # The same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise build only in the
+          # Journeys job on main (#532).
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build-for-testing 2>&1 | tee "$ios_build_log"
+          ruby scripts/fail-on-warning.rb --log "$ios_build_log"
+          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_build_log"
+          ruby scripts/fail-on-warning.rb --log "$macos_build_log"
+      # Siri only offers a phrase that names the app and whose placeholders are entities; this holds what Xcode compiled
+      # to config/app-shortcuts.json, the list the device checklist reads out.
+      - name: Check the App Shortcuts Siri can reach
+        if: ${{ !cancelled() }}
+        id: check-the-app-shortcuts-siri-can-reach
+        run: ruby scripts/check-app-shortcuts.rb "$RUNNER_TEMP/DerivedData/Build/Products/BootstrapDebug-iphonesimulator/Spoonjoy.app/Metadata.appintents/extract.actionsdata"
+      # App Store review rejects an upload whose bundle has no privacy manifest (ITMS-91053).
+      - name: Say how it really went
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "## App and journey builds: $RESULT"
+            echo '```'
+            echo "$STEPS" | jq -r 'to_entries[] | "\(.key): \(.value.outcome)"'
+            grep -hE "recorded an issue|Test run with|error:|warning:" "$RUNNER_TEMP"/out/xcode-*.log 2>/dev/null | sort -u | head -100 || true
+            tail -n 40 "$RUNNER_TEMP/out/coverage.log" 2>/dev/null || true
+            echo '```'
+          } | tee "$RUNNER_TEMP/out/outcome.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: probe-logs-app
+          path: ${{ runner.temp }}/out
