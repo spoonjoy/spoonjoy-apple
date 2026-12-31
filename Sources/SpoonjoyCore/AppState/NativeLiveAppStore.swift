@@ -414,6 +414,11 @@ public struct NativeShellContentState {
         )
     }
 
+    /// The cookbooks, each with the recipes this device knows are in it.
+    public var cookbooksWithKnownRecipes: [Cookbook] {
+        cookbooks.withKnownRecipes(from: recipes, saved: savedRecipes)
+    }
+
     public var savedRecipesCatalog: RecipeCatalogPage {
         guard let currentChefID else {
             // A new sign-in has no account ID until its first sync, so what the cook saved isn't known yet.
@@ -426,18 +431,14 @@ public struct NativeShellContentState {
             return personalRecipeCatalogPage(rows: savedRecipes.recipes.map(\.summary))
         }
 
-        // Without the server's list, show what this device knows. Account sync sends a cookbook with its `recipeCount`
-        // and no recipes; the recipes it does send name their cookbooks.
-        let shelves = cookbooks.filter { $0.chef.id == currentChefID }.map { cookbook in
-            let filed = recipes.filter { recipe in recipe.cookbooks.contains { $0.id == cookbook.id } }
-            return (count: cookbook.recipeCount, recipes: cookbook.recipes + filed.map(RecipeSummary.init(recipe:)))
-        }
+        // Without the server's list, show what this device knows.
+        let shelves = cookbooksWithKnownRecipes.filter { $0.chef.id == currentChefID }
         var seenRecipeIDs = Set<String>()
         return personalRecipeCatalogPage(
             rows: shelves.flatMap(\.recipes).filter { seenRecipeIDs.insert($0.id).inserted },
             whileIncomplete: whileSavedIsIncomplete(
-                cookbooksHoldRecipes: shelves.contains { $0.count > 0 || !$0.recipes.isEmpty },
-                knowsEveryRecipeInCookbooks: shelves.allSatisfy { Set($0.recipes.map(\.id)).count >= $0.count }
+                cookbooksHoldRecipes: shelves.contains { $0.recipeCount > 0 || !$0.recipes.isEmpty },
+                knowsEveryRecipeInCookbooks: shelves.allSatisfy { $0.recipes.count >= $0.recipeCount }
             )
         )
     }
