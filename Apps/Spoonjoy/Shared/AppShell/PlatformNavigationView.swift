@@ -621,8 +621,9 @@ struct PlatformNavigationView: View {
 
     private var splitDetailPath: Binding<[AppRoute]> {
         Binding(
-            get: { splitDetail.path },
+            get: { SJ965.get("split", splitDetail.path.map(\.stateIdentifier)); return splitDetail.path },
             set: { path in
+                SJ965.log("splitPath SET \(path.map(\.stateIdentifier)) was \(splitDetail.path.map(\.stateIdentifier)) route \(navigation.route.stateIdentifier)")
                 let route = splitDetail.setPath(path)
                 if route != navigation.route {
                     navigation.navigate(to: route, restoring: true)
@@ -1275,8 +1276,9 @@ struct PlatformNavigationView: View {
     /// The user's back taps, swipes and tab re-taps change a tab's stack; the route follows.
     private func compactPath(for tab: CompactTab) -> Binding<[AppRoute]> {
         Binding(
-            get: { compactTabs.path(for: tab) },
+            get: { SJ965.get("compact.\(tab)", compactTabs.path(for: tab).map(\.stateIdentifier)); return compactTabs.path(for: tab) },
             set: { path in
+                SJ965.log("compactPath SET \(tab) \(path.map(\.stateIdentifier)) was \(compactTabs.path(for: tab).map(\.stateIdentifier)) route \(navigation.route.stateIdentifier)")
                 updateShell { $0.setPath(path, for: tab) }
             }
         )
@@ -1292,6 +1294,7 @@ struct PlatformNavigationView: View {
     private func updateShell(_ change: (inout SpoonjoyShell) -> Void) {
         var shell = currentShell
         change(&shell)
+        SJ965.log("updateShell tabs \(compactTabs.route.stateIdentifier)->\(shell.compactTabs.route.stateIdentifier) nav \(navigation.route.stateIdentifier)->\(shell.navigation.route.stateIdentifier)")
         if shell.compactTabs != compactTabs {
             compactTabs = shell.compactTabs
         }
@@ -1999,7 +2002,10 @@ struct PlatformNavigationView: View {
             cookOpenRequestedAt = .now
         }
 #endif
+        SJ965.log("openRoute \(route.stateIdentifier) before nav \(navigation.route.stateIdentifier) tabs \(compactTabs.route.stateIdentifier) compact \(usesCompactMobileShell)")
         navigation.navigate(to: route)
+        SJ965.log("openRoute after nav \(navigation.route.stateIdentifier)")
+        SJ965.dumpLater()
     }
 
     @MainActor
@@ -3572,3 +3578,32 @@ private struct CookSheetPan: UIViewRepresentable {
 }
 #endif
 
+
+@MainActor enum SJ965 {
+    static var last: [String: [String]] = [:]
+    static func log(_ text: String) { NSLog("%@", "SJ965 " + text) }
+    static func get(_ name: String, _ path: [String]) {
+        if last[name] != path { last[name] = path; log("GET \(name) \(path)") }
+    }
+    static func dumpLater() {
+#if os(iOS)
+        for wait in [0.0, 0.3, 1, 3, 8] {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+                    for window in scene.windows { if let root = window.rootViewController { walk(root, wait) } }
+                }
+            }
+        }
+#endif
+    }
+#if os(iOS)
+    static func walk(_ controller: UIViewController, _ wait: Double) {
+        if let nav = controller as? UINavigationController {
+            log("UIKIT +\(wait) nav \(ObjectIdentifier(nav).hashValue) stack \(nav.viewControllers.count) window \(nav.view.window != nil) coordinator \(nav.transitionCoordinator != nil) titles \(nav.viewControllers.map { $0.navigationItem.title ?? "-" })")
+        }
+        if let shown = controller.presentedViewController { log("UIKIT +\(wait) presents \(type(of: shown))"); }
+        controller.children.forEach { walk($0, wait) }
+    }
+#endif
+}

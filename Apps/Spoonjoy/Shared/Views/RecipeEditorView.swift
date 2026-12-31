@@ -56,6 +56,7 @@ struct RecipeEditorView: View {
     }
 
     var body: some View {
+        let _ = SJ965.log("editor BODY submitting \(isSubmitting)")
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if let blockedMessage {
@@ -817,6 +818,7 @@ struct RecipeEditorView: View {
 
             blockedMessage = nil
             offlineDisplayOverride = nil
+            SJ965.log("editor success \(submission.successRoute?.stateIdentifier ?? "nil")")
             if let successRoute = submission.successRoute {
                 close(successRoute)
             }

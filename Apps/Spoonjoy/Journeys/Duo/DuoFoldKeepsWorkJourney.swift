@@ -72,6 +72,53 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
         }
     }
 
+    /// The editor holds a new title and a rewritten step, neither saved, with the caret in the step.
+    func testProbeNoFold() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        // An account can't have two recipes with one title, and a run can take this test twice, keyboard hidden and shown.
+        let pass = Int.random(in: 1000...9999)
+        let typedTitle = "Journey \(token) Fold Kept Title \(pass)"
+        let typedStep = "Tear the basil after the fold."
+        let qa = try await JourneyQAClient.signIn(account)
+        let recipeID = try await qa.createRecipe(
+            title: "Journey \(token) Fold Editor \(pass)",
+            steps: [
+                RecipeStepDraft(
+                    stepNum: 1,
+                    stepTitle: "Tear the basil",
+                    description: "Tear the basil.",
+                    duration: nil,
+                    ingredients: [RecipeIngredientDraft(quantity: 1, unit: "cup", name: "basil")],
+                    outputStepNums: []
+                )
+            ]
+        )
+        let recipeLink = try XCTUnwrap(URL(string: "spoonjoy://recipes/\(recipeID)"))
+        let journey = try await signedInOnTheClosedDuo(account)
+
+        journey.openLink(recipeLink)
+        journey.tap(JourneyID.recipeDetailActions)
+        journey.tap(JourneyID.recipeDetailEdit)
+        journey.replaceText(in: JourneyID.editorTitle, with: typedTitle)
+        journey.replaceText(in: JourneyID.editorStepDescription(1), with: typedStep)
+        try capture("fold-editor-1-closed")
+
+        // Live: the title typed before the first fold is what Save sends.
+        journey.saveOpenRecipeEditor()
+        let saved = try await qa.recipeTitle(recipeID, waitingFor: typedTitle)
+        XCTAssertEqual(saved, typedTitle, "QA does not hold the title typed before the Duo was folded.")
+
+        verifyAfterRelaunch(journey) {
+            journey.openLink(recipeLink)
+            XCTAssertTrue(
+                journey.element(JourneyID.recipeDetailTitle, labelContaining: typedTitle)
+                    .waitForExistence(timeout: JourneyApp.networkTimeout),
+                "The recipe does not show the title typed before the Duo was folded. Screen: \(journey.screen)"
+            )
+        }
+    }
+
     /// The Cooks sheet holds a note that has not been logged, with the caret in it.
     func testFoldKeepsTheCookLogSheetJourney() async throws {
         let account = try JourneyAccounts.account(3)
