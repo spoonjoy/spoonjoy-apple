@@ -1,0 +1,18 @@
+> tap 42 110: done
+> wait 2: done
+> tap 284 860: done
+> wait 2: done
+1. Receipt actions, button
+2. Edit, button
+3. Shopping List
+4. 0 active
+5. Add an item, text field
+6. Add to list, button
+7. Add a recipe, button
+8. Your shopping list is empty
+9. Add items manually or add all ingredients from a recipe.
+10. Kitchen, button
+11. Recipes, button
+12. Plan, button
+13. Shopping, button, selected
+14. Search, button
