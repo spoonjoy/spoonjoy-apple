@@ -64,6 +64,8 @@ Cookbooks gave its tab to Plan because an iPhone's tab bar holds five: a sixth g
 
 Saved Recipes are the recipes the current chef kept in Saved or in one of their cookbooks, last saved first, read from `GET /api/v1/saved-recipes` as the website's Saved page lists them, with the cookbook changes and recipe deletions still waiting on this device. Until that list first arrives, they are the recipes this device knows are in the chef's own cookbooks, with no count; an empty page says it is loading while a sync is asking for the list, and otherwise that the list hasn't loaded, because a recipe can be kept in Saved and in no cookbook. Against a self-hosted server that lacks the route, the cookbooks are the whole list, counted once every recipe in them is known. "No saved recipes yet" appears only when nothing is saved. My Recipes means authored by the current chef, not every recipe they saved.
 
+A cookbook page opened from the saved copy lists the recipes this device knows are in it: from Saved when that list is known, otherwise those that name the cookbook. When the cookbook's count is higher, Contents says how many recipes haven't loaded, or that none have, once the live copy can't be read. "No recipes yet" appears only when the count is 0.
+
 The route matrix covers `kitchen`, `recipes`, `saved-recipes`, `cookbooks`, `plan`, `shopping-list`, `chefs`, and `search` for this navigation model.
 
 ## Plan
