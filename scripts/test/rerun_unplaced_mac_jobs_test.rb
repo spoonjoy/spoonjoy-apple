@@ -301,7 +301,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     refute_empty rerun.(others: [old]), "a run for a commit main has passed publishes nothing"
     refute RerunUnplacedMacJobs.waited_on?("workflow_dispatch", "main"), "a person's own TestFlight run"
     refute RerunUnplacedMacJobs.waited_on?("workflow_run", "release/1.2")
-    assert_empty rerun.(job: dead("Publish internal TestFlight").merge("id" => 1), messages: { 1 => TIME_LIMIT }), "it may have uploaded"
+    assert_empty rerun.(job: dead("Publish internal TestFlight").merge("id" => 1), messages: { 1 => TIME_LIMIT }), "testers may have it"
+    refute_empty rerun.(job: dead("Build for TestFlight").merge("id" => 1), messages: { 1 => TIME_LIMIT }), "a second upload reaches nobody by itself"
   end
 
   def test_retries_a_builds_feel_run_until_a_newer_build_has_one
@@ -342,7 +343,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal :none, retry_for.(unplaced.(publish), by_hand.(smoke)), "a person stopped it"
     assert_equal :none, retry_for.(unplaced.(smoke), dead(mac)), "it may have uploaded"
     assert_equal :none, retry_for.(unplaced.(smoke), red.(publish))
-    names = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/testflight.yml"))).fetch("jobs").values.map { |entry| entry["name"] }
+    names = YAML.safe_load(File.read(File.join(ROOT, ".github/workflows/testflight.yml")), aliases: true).fetch("jobs").values.map { |entry| entry["name"] }
     assert_empty RerunUnplacedMacJobs::PUBLISHERS - names, "testflight.yml renamed a job that uploads"
   end
 

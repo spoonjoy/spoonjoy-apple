@@ -203,14 +203,18 @@ then built with pinned Node `22.17.1` from its lockfile under
 `.ci/apple-distribution-kit`. The complete generated `dist/` tree must match the
 audited aggregate SHA-256
 `6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2`.
-Before the iPhone build is archived, the `Ouro Feel` job opens every screen of that
-exact commit on an iPhone Duo folded shut; if it fails, no iPhone build goes out, and
-the toolkit refuses the upload too.
-Only after the
-candidate verifier succeeds does the job prepare App Store Connect credentials,
-compute the next dynamic build number, archive the exact source, upload the IPA,
-wait for Apple to mark it `VALID`, dry-run and apply the internal publish, and
-verify membership in `Spoonjoy Internal`.
+The `Ouro Feel` job, which opens every screen of that exact commit on an iPhone Duo
+folded shut, and the `Build for TestFlight` job start together, so a release waits for a
+Mac once. The build goes to Apple with no testers on it, and the job stops before
+archiving if any TestFlight group is set to receive every build. The `Publish internal
+TestFlight` job, on Linux, gives that build to Spoonjoy Internal only once Ouro Feel has
+passed. If it fails, the build stays at Apple unused, its number is spent, and neither a
+tester nor App Review gets it.
+
+Each job runs the candidate verifier before it prepares App Store Connect credentials.
+`Build for TestFlight` then takes the next build number, archives the exact source and
+uploads the IPA. `Publish internal TestFlight` waits for Apple to mark the build `VALID`,
+dry-runs and applies the internal publish, and verifies membership in `Spoonjoy Internal`.
 
 Release-control scripts remain checked out at the trusted workflow's exact
 `main` SHA. The selected app commit is checked out separately under
@@ -268,12 +272,14 @@ The private key secret is the base64-encoded `.p8` contents. The workflow writes
 the decoded key to `$RUNNER_TEMP`, creates an Apple Distribution Kit config file,
 and never commits or prints credentials.
 
-The CI publish driver is `scripts/ci-publish-testflight.sh`. It consumes the
+The CI publish driver is `scripts/ci-publish-testflight.sh`: `build` archives and
+uploads on the Mac, and `testers` hands the build out on Linux. It consumes the
 verified source SHA and release-note artifact, materializes an ephemeral
 distribution manifest with those exact notes, and records the provenance in the
 publish summary. It fails the job if any of these validations fail:
 
 - the checkout, selected SHA, or release-note SHA does not match;
+- a TestFlight group is set to receive every build, because it would get one before Ouro Feel has passed it;
 - the App Store Connect app for `app.spoonjoy` cannot be resolved;
 - the uploaded build does not become `VALID`;
 - the `Spoonjoy Internal` beta group cannot be resolved;
@@ -329,7 +335,7 @@ Screenshots go with each build by themselves ([below](#app-store-screenshots)). 
 
 The Mac app ships as the macOS platform of the same App Store record as the iPhone app (universal purchase), so both targets use the bundle ID `app.spoonjoy`. The Mac target signs with its own entitlements, `Apps/Spoonjoy/macOS/SpoonjoyMac.entitlements`, which turn on App Sandbox (the Mac App Store rejects apps without it), and it builds with the hardened runtime.
 
-The `publish-mac-app-store` job in `.github/workflows/testflight.yml` runs beside the iPhone job for the same verified commit. A Mac failure never blocks the iPhone build:
+The `publish-mac-app-store` job in `.github/workflows/testflight.yml` runs beside the iPhone jobs for the same verified commit. A Mac failure never blocks the iPhone build:
 
 1. `signing import` imports the same Apple Distribution identity. A separate step imports the Mac Installer Distribution identity, which signs the `.pkg`, from the repository secrets `MAC_INSTALLER_CERTIFICATE_P12_BASE64` and `MAC_INSTALLER_CERTIFICATE_PASSWORD` into its own temporary keychain. That certificate (`VW477JD8WC`) expires on 2027-10-25.
 2. `signing profiles --profile-type MAC_APP_STORE` installs the `ADK CI Mac app.spoonjoy <certificate id>` profile and writes export options on top of `distribution/ExportOptions.mac-app-store.plist`, with the installer identity added.

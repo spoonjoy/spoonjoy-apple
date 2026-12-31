@@ -143,7 +143,8 @@ module RerunUnplacedMacJobs
     Array(job["steps"]).any? { |step| step["conclusion"] == "failure" }
   end
 
-  # testflight.yml's jobs that upload a build.
+  # testflight.yml's jobs that put a build out. "Build for TestFlight" isn't one: a build it uploaded before its Mac died
+  # reaches nobody, so it can run again.
   PUBLISHERS = ["Publish internal TestFlight", "Upload Mac App Store build"].freeze
   REQUEUE_MARKER = "<!-- rerun-unplaced-mac-jobs:requeued -->"
   QUEUE_BRANCH = %r{\Agh-readonly-queue/[^/]+/pr-(\d+)-}

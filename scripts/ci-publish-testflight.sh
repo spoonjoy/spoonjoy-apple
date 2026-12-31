@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The two halves of an iPhone release. `build` archives, signs and uploads, on a Mac, while Ouro Feel still runs.
+# `testers` gives that build to Spoonjoy Internal, on any machine, and is only for after Feel has passed.
+HALF="${1:-}"
+
 CONTROL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="${SPOONJOY_TESTFLIGHT_SOURCE_ROOT:-$CONTROL_ROOT}"
 MANIFEST_PATH="${SPOONJOY_TESTFLIGHT_MANIFEST:-$ROOT_DIR/distribution/apple-distribution.json}"
@@ -24,6 +28,12 @@ kit() {
   "$ROOT_DIR/scripts/apple-distribution-kit.sh" "$@"
 }
 
+# The kit's own TestFlight helper, for what its shared workflow and this one both need.
+lane() {
+  BUNDLE_ID="$BUNDLE_ID" APPLE_DISTRIBUTION_KIT_CONFIG="$ASC_CONFIG" \
+    node "${APPLE_DISTRIBUTION_KIT_BIN%/dist/cli.js}/testflight/lane.mjs" "$@"
+}
+
 asc_get() {
   kit asc get "$@" --config "$ASC_CONFIG" --json
 }
@@ -37,24 +47,12 @@ json_string() {
 }
 
 [[ -n "${KIT_WHY:-}" ]] || fail "KIT_WHY must say who asked for this release, and what they said"
+[[ "$HALF" == build || "$HALF" == testers ]] || fail "say which half to run: build or testers"
 mkdir -p "$ARTIFACT_DIR"
 
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "SPOONJOY_TESTFLIGHT_SOURCE_SHA must be an exact lowercase 40-character SHA"
 CHECKED_OUT_SHA="$(git -C "$ROOT_DIR" rev-parse HEAD)"
 [[ "$CHECKED_OUT_SHA" == "$SOURCE_SHA" ]] || fail "checked-out SHA does not match SPOONJOY_TESTFLIGHT_SOURCE_SHA"
-require_file "$RELEASE_NOTES_PATH" "SPOONJOY_TESTFLIGHT_RELEASE_NOTES_PATH"
-jq -e --arg sourceSha "$SOURCE_SHA" '
-  .schemaVersion == 1 and
-  .sourceSha == $sourceSha and
-  (.notes | type == "string" and length > 0 and length <= 4000)
-' "$RELEASE_NOTES_PATH" >/dev/null || fail "release note source SHA does not match or notes are invalid"
-RELEASE_NOTES="$(jq -r '.notes' "$RELEASE_NOTES_PATH")"
-RELEASE_MANIFEST_PATH="$ARTIFACT_DIR/apple-distribution.release.json"
-jq --arg notes "$RELEASE_NOTES" '
-  (.channels[] | select(.id == "ios-testflight") | .testflight.build.whatsNew) = $notes
-' "$MANIFEST_PATH" > "$RELEASE_MANIFEST_PATH"
-MANIFEST_PATH="$RELEASE_MANIFEST_PATH"
-
 require_file "$ASC_CONFIG" "App Store Connect config"
 ASC_API_KEY="$(json_string '.keyId' "$ASC_CONFIG")"
 ASC_API_ISSUER="$(json_string '.issuerId' "$ASC_CONFIG")"
@@ -72,45 +70,65 @@ asc_get \
 ASC_APP_ID="$(jq -r '.result.data[0].id // empty' "$ARTIFACT_DIR/asc-app.json")"
 [[ -n "$ASC_APP_ID" ]] || fail "could not resolve App Store Connect app id for $BUNDLE_ID"
 
-printf 'Resolving latest TestFlight build number for app %s\n' "$ASC_APP_ID"
-asc_get \
-  --path /v1/builds \
-  --query "filter[app]=$ASC_APP_ID" \
-  --query 'filter[preReleaseVersion.platform]=IOS' \
-  --query 'sort=-uploadedDate' \
-  --query 'limit=100' \
-  > "$ARTIFACT_DIR/asc-builds-before.json"
+if [[ "$HALF" == build ]]; then
+  [[ -n "${APPLE_DISTRIBUTION_KIT_BIN:-}" ]] || fail "APPLE_DISTRIBUTION_KIT_BIN must name the kit's built command"
+  # Apple would give this build to a group that gets every build at once, before Feel has passed.
+  lane held-back
 
-if [[ -n "${SPOONJOY_TESTFLIGHT_BUILD_NUMBER:-}" ]]; then
-  [[ "$SPOONJOY_TESTFLIGHT_BUILD_NUMBER" =~ ^[0-9]+$ ]] || fail "SPOONJOY_TESTFLIGHT_BUILD_NUMBER must be numeric"
-  BUILD_NUMBER="$SPOONJOY_TESTFLIGHT_BUILD_NUMBER"
-else
-  BUILD_NUMBER="$(jq -r '[.result.data[]?.attributes.version | select(test("^[0-9]+$")) | tonumber] | max // 0 | . + 1' "$ARTIFACT_DIR/asc-builds-before.json")"
+  if [[ -n "${SPOONJOY_TESTFLIGHT_BUILD_NUMBER:-}" ]]; then
+    [[ "$SPOONJOY_TESTFLIGHT_BUILD_NUMBER" =~ ^[0-9]+$ ]] || fail "SPOONJOY_TESTFLIGHT_BUILD_NUMBER must be numeric"
+    BUILD_NUMBER="$SPOONJOY_TESTFLIGHT_BUILD_NUMBER"
+  else
+    BUILD_NUMBER="$(lane number)"
+  fi
+  [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || fail "resolved build number is not numeric"
+  export SPOONJOY_TESTFLIGHT_BUILD_NUMBER="$BUILD_NUMBER"
+
+  # The version number comes from the kit, because Apple closes each number it approves (scripts/next-app-version.sh).
+  APP_VERSION="$("$CONTROL_ROOT/scripts/next-app-version.sh" "$ROOT_DIR" "$BUNDLE_ID" "$ASC_CONFIG" "${SPOONJOY_SIGNING_XCCONFIG:-}")" \
+    || fail "could not work out the version number for this build"
+
+  printf 'Building Spoonjoy %s, TestFlight build %s, from this source revision\n' "$APP_VERSION" "$BUILD_NUMBER"
+  "$ROOT_DIR/scripts/check-apple-distribution-kit.sh" | tee "$ARTIFACT_DIR/check-apple-distribution-kit.log"
+  "$ROOT_DIR/scripts/package-testflight-ios.sh" | tee "$ARTIFACT_DIR/package-testflight-ios.log"
+  require_file "$IPA_PATH" "exported IPA"
+
+  kit xcode run \
+    --why "$KIT_WHY" \
+    --kind altool-upload \
+    --mode apply \
+    --feel-later \
+    --no-wait \
+    --package-path "$IPA_PATH" \
+    --platform ios \
+    --api-key "$ASC_API_KEY" \
+    --api-issuer "$ASC_API_ISSUER" \
+    --p8-file-path "$ASC_P8_FILE" \
+    --provider-public-id "$ASC_PROVIDER_PUBLIC_ID" \
+    --json \
+    | tee "$ARTIFACT_DIR/altool-upload.json"
+
+  printf 'build=%s\nversion=%s\n' "$BUILD_NUMBER" "$APP_VERSION" >> "${GITHUB_OUTPUT:-/dev/stdout}"
+  printf 'Apple has Spoonjoy build %s. Testers get it once Ouro Feel has passed.\n' "$BUILD_NUMBER"
+  exit 0
 fi
-[[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || fail "resolved build number is not numeric"
-export SPOONJOY_TESTFLIGHT_BUILD_NUMBER="$BUILD_NUMBER"
 
-# The version number comes from the kit, because Apple closes each number it approves (scripts/next-app-version.sh).
-APP_VERSION="$("$CONTROL_ROOT/scripts/next-app-version.sh" "$ROOT_DIR" "$BUNDLE_ID" "$ASC_CONFIG" "${SPOONJOY_SIGNING_XCCONFIG:-}")" \
-  || fail "could not work out the version number for this build"
-
-printf 'Publishing Spoonjoy %s TestFlight build %s from this source revision\n' "$APP_VERSION" "$BUILD_NUMBER"
-"$ROOT_DIR/scripts/check-apple-distribution-kit.sh" | tee "$ARTIFACT_DIR/check-apple-distribution-kit.log"
-"$ROOT_DIR/scripts/package-testflight-ios.sh" | tee "$ARTIFACT_DIR/package-testflight-ios.log"
-require_file "$IPA_PATH" "exported IPA"
-
-kit xcode run \
-  --why "$KIT_WHY" \
-  --kind altool-upload \
-  --mode apply \
-  --package-path "$IPA_PATH" \
-  --platform ios \
-  --api-key "$ASC_API_KEY" \
-  --api-issuer "$ASC_API_ISSUER" \
-  --p8-file-path "$ASC_P8_FILE" \
-  --provider-public-id "$ASC_PROVIDER_PUBLIC_ID" \
-  --json \
-  | tee "$ARTIFACT_DIR/altool-upload.json"
+BUILD_NUMBER="${SPOONJOY_TESTFLIGHT_BUILD_NUMBER:-}"
+APP_VERSION="${SPOONJOY_TESTFLIGHT_VERSION:-}"
+[[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || fail "SPOONJOY_TESTFLIGHT_BUILD_NUMBER must be the build the first half uploaded"
+[[ -n "$APP_VERSION" ]] || fail "SPOONJOY_TESTFLIGHT_VERSION must be the version of that build"
+require_file "$RELEASE_NOTES_PATH" "SPOONJOY_TESTFLIGHT_RELEASE_NOTES_PATH"
+jq -e --arg sourceSha "$SOURCE_SHA" '
+  .schemaVersion == 1 and
+  .sourceSha == $sourceSha and
+  (.notes | type == "string" and length > 0 and length <= 4000)
+' "$RELEASE_NOTES_PATH" >/dev/null || fail "release note source SHA does not match or notes are invalid"
+RELEASE_NOTES="$(jq -r '.notes' "$RELEASE_NOTES_PATH")"
+RELEASE_MANIFEST_PATH="$ARTIFACT_DIR/apple-distribution.release.json"
+jq --arg notes "$RELEASE_NOTES" '
+  (.channels[] | select(.id == "ios-testflight") | .testflight.build.whatsNew) = $notes
+' "$MANIFEST_PATH" > "$RELEASE_MANIFEST_PATH"
+MANIFEST_PATH="$RELEASE_MANIFEST_PATH"
 
 printf 'Waiting for App Store Connect to mark build %s VALID\n' "$BUILD_NUMBER"
 BUILD_ID=""

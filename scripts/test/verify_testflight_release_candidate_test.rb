@@ -140,7 +140,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   end
 
   def test_the_workflows_own_command_accepts_green_and_refuses_red
-    assert_equal 2, verify_steps.length, "one for the iPhone build, one for the Mac build"
+    assert_equal 3, verify_steps.length, "one for the iPhone build, one before testers get it, one for the Mac build"
     verify_steps.each do |step|
       run = step["run"]
       used = run.scan(/\$\{?([A-Z_]+)/).flatten.uniq.grep_v(/\AGITHUB_/)
@@ -214,10 +214,10 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
   end
 
   def test_each_build_asks_for_its_own_platforms_notes
-    assert_equal %w[ios mac], verify_steps.map { |step| step["run"][/--platform (\w+)/, 1] }
+    assert_equal %w[ios ios mac], verify_steps.map { |step| step["run"][/--platform (\w+)/, 1] }
     workflow = YAML.safe_load(File.read(File.expand_path("../../.github/workflows/testflight.yml", __dir__)), aliases: true)
     assert_equal "read", workflow.dig("permissions", "deployments"), "the last build is a deployment"
-    workflow.fetch("jobs").slice("publish-internal", "publish-mac-app-store").each do |id, job|
+    workflow.fetch("jobs").slice("build-internal", "publish-internal", "publish-mac-app-store").each do |id, job|
       assert_equal "read", job.fetch("permissions").fetch("deployments"), id if job["permissions"]
       source = job.fetch("steps").find { |step| step.dig("with", "path") == "release-source" }
       assert_equal 0, source.dig("with", "fetch-depth"), "#{id} compares with the last build's commit"
@@ -338,6 +338,8 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     refute overtaken?("skipped", nil)
     refute overtaken?("success", number: 9)
     refute overtaken?("success", job: "publish-mac-app-store"), "only its iPhone build went out"
+    assert overtaken?("success", job: "build-internal", step: "Upload exact candidate for Spoonjoy Internal"), "its build has the higher number"
+    refute overtaken?("success", step: "Upload exact candidate for Spoonjoy Internal"), "testers don't have the newer build yet"
     assert overtaken?("success", job: "publish-mac-app-store", step: "Upload exact candidate to App Store Connect")
   end
 

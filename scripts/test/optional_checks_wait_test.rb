@@ -24,7 +24,7 @@ class OptionalChecksWaitTest < Minitest::Test
   OPTIONAL_WORKFLOWS = %w[journeys.yml launch-smoke.yml feel.yml beta-sdk.yml app-intents-xray.yml browser-sign-in-simulator.yml].freeze
 
   def workflow(name)
-    YAML.safe_load(File.read(File.join(WORKFLOWS, name)))
+    YAML.safe_load(File.read(File.join(WORKFLOWS, name)), aliases: true)
   end
 
   # YAML 1.1 reads the bare key `on` as true.
@@ -72,7 +72,7 @@ class OptionalChecksWaitTest < Minitest::Test
       name = File.basename(path)
       next if name == "native.yml"
 
-      doc = YAML.safe_load(File.read(path))
+      doc = YAML.safe_load(File.read(path), aliases: true)
       called = doc.fetch("jobs").values.filter_map { |job| job["uses"] }.grep(%r{\A\./}).map { |uses| workflow(File.basename(uses)) }
       next unless [doc, *called].any? { |candidate| runs_on_macos?(candidate) }
 

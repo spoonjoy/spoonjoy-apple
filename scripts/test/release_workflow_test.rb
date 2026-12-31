@@ -48,8 +48,8 @@ class ReleaseWorkflowTest < Minitest::Test
   # be lost (#836, run 52700947789). Nothing else may start it: a build Feel didn't pass, or one the gate stopped.
   def test_the_iphone_upload_goes_by_whether_feel_passed_in_the_end
     jobs = workflow("testflight.yml").fetch("jobs")
-    assert_equal "always() && needs.feel-passed.outputs.passed == 'true'", jobs.fetch("publish-internal").fetch("if")
-    assert_equal "internal-testflight", jobs.fetch("publish-internal")["environment"], "the upload's keys live there"
+    assert_equal "always() && needs.feel-passed.outputs.passed == 'true' && needs.build-internal.result == 'success' && needs.build-internal.outputs.build != ''", jobs.fetch("publish-internal").fetch("if")
+    assert_equal "internal-testflight", jobs.fetch("publish-internal")["environment"], "the keys to TestFlight live there"
     assert_equal "always() && needs.release-gate.result == 'success' && needs.release-gate.outputs.publish == 'true'", jobs.fetch("feel-passed").fetch("if")
 
     # A name misspelled anywhere between Feel and the upload reads as empty, and no iPhone build is ever sent.
@@ -68,6 +68,26 @@ class ReleaseWorkflowTest < Minitest::Test
     assert_empty feel_answer(jobs, sha, said: "", jobs_seen: fresh.("success", "b" * 40))
     # A first Mac whose simulator broke ends as a success that tested nothing.
     assert_empty feel_answer(jobs, sha, said: "", jobs_seen: [{ name: "Ouro Feel / Spoonjoy on iPhone Duo at #{sha}", conclusion: "success" }])
+  end
+
+  # A release waited for a Mac twice, for Feel and then for the build (ourostack/apple-distribution-kit#1097).
+  def test_a_release_builds_beside_feel_and_only_the_hand_out_waits_for_it
+    jobs = workflow("testflight.yml").fetch("jobs")
+    build = jobs.fetch("build-internal")
+    hand_out = jobs.fetch("publish-internal")
+    assert_equal "release-gate", build.fetch("needs"), "waiting for Feel here is the second wait for a Mac"
+    assert_equal "xcode-27", build.fetch("runs-on")
+    assert_equal "ubuntu-24.04", hand_out.fetch("runs-on")
+    halves = jobs.to_h { |id, job| [id, Array(job["steps"]).filter_map { |step| step["run"].to_s[/ci-publish-testflight\.sh (\w+)/, 1] }] }
+    assert_equal({ "build-internal" => ["build"], "publish-internal" => ["testers"] }, halves.reject { |_, runs| runs.empty? })
+
+    # A name misspelled here hands testers nothing.
+    upload = build.fetch("steps").find { |step| step["run"].to_s.include?("ci-publish-testflight.sh") }
+    given = hand_out.fetch("steps").find { |step| step["run"].to_s.include?("ci-publish-testflight.sh") }.fetch("env")
+    { "build" => "SPOONJOY_TESTFLIGHT_BUILD_NUMBER", "version" => "SPOONJOY_TESTFLIGHT_VERSION" }.each do |output, variable|
+      assert_equal "${{ steps.#{upload.fetch("id")}.outputs.#{output} }}", build.dig("outputs", output)
+      assert_equal "${{ needs.build-internal.outputs.#{output} }}", given.fetch(variable)
+    end
   end
 
   # Runs the step as written, with a gh that answers from the jobs given.
@@ -109,7 +129,7 @@ class ReleaseWorkflowTest < Minitest::Test
 
       assert_equal "steps.mac_target.outputs.build == 'true'", condition, "#{step['name']} must wait for the Mac target check"
     end
-    ios = workflow("testflight.yml").fetch("jobs").fetch("publish-internal").fetch("steps")
+    ios = workflow("testflight.yml").fetch("jobs").fetch("build-internal").fetch("steps")
     assert_equal "steps.candidate.outputs.superseded != 'true'", ios.find { |step| step["name"] == "Install pinned source Ruby bundle" }.fetch("if"),
                  "the iOS job never waits for the Mac target check"
     refute_match(/steps\.candidate\.outputs\.superseded/, steps[(gate_index + 1)..].map { |step| step.fetch("if", "") }.join("\n"))
