@@ -2801,7 +2801,9 @@ struct NativeSyncEngineTests {
         #expect(malformedDelete.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now) == [cookbook])
         #expect(delete.applyingOptimisticCookbookMutation(to: [cookbook, otherCookbook], fallbackChef: chef, recipes: [recipe], now: now).map(\.id) == [otherCookbook.id])
         #expect(malformedAdd.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now) == [cookbook])
-        #expect(addMissingRecipe.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now) == [cookbook])
+        let addedMissing = addMissingRecipe.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now).first
+        #expect(addedMissing?.recipes == cookbook.recipes)
+        #expect(addedMissing?.recipeCount == cookbook.recipeCount + 1)
         #expect(addOtherCookbook.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now) == [cookbook])
         #expect(NativeQueuedMutation.cookbookAddRecipe(
             cookbookID: cookbook.id,
@@ -2865,7 +2867,10 @@ struct NativeSyncEngineTests {
         )
         let addTransport = RecordingNativeSyncTransport(
             bootstrap: .success(cursor: nil, tombstones: []),
-            mutationResults: [.success(serverRevision: .updatedAt(Self.createdAt(8)))]
+            mutationResults: [.success(
+                serverRevision: .updatedAt(Self.createdAt(8)),
+                cookbook: NativeSyncAnsweredCookbook(recipeCount: 4, updatedAt: Self.createdAt(8), isRepeat: false)
+            )]
         )
         let addEngine = NativeSyncEngine(store: addStore, transport: addTransport, clock: { now })
 
@@ -2874,6 +2879,7 @@ struct NativeSyncEngineTests {
         let addedCookbook = try Self.cookbook(from: addedRecord.payload)
         #expect(addReport.drainedClientMutationIDs == ["cm_cached_add"])
         #expect(addedCookbook.recipes.map(\.id) == [recipe.id])
+        #expect(addedCookbook.recipeCount == 4)
 
         let deleteStore = InMemoryNativeSyncStore(
             accountID: "chef_ari",

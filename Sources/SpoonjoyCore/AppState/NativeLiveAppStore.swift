@@ -416,7 +416,10 @@ public struct NativeShellContentState {
 
     public var savedRecipesCatalog: RecipeCatalogPage {
         guard let currentChefID else {
-            return personalRecipeCatalogPage(rows: [])
+            // A new sign-in has no account ID until its first sync, so what the cook saved isn't known yet.
+            return personalRecipeCatalogPage(rows: [], whileIncomplete: authSessionState == .signedOut
+                ? nil
+                : whileSavedIsIncomplete(cookbooksHoldRecipes: false, knowsEveryRecipeInCookbooks: false))
         }
 
         if let savedRecipes {
@@ -1272,6 +1275,7 @@ public struct NativeShellContentState {
         let (recipes, cookbooks) = (optimisticMutations + syncSnapshot.queue.mutations).applyingOptimistically(
             toRecipes: cachedRecipes,
             cookbooks: cachedCookbooks,
+            saved: syncSnapshot.savedRecipes,
             fallbackChef: optimisticChef(authSessionState: authSessionState, recipes: cachedRecipes, cookbooks: cachedCookbooks)
         )
         let cachedProfiles = restoredProfiles(cacheSnapshot: cacheSnapshot, syncSnapshot: syncSnapshot)
@@ -2725,6 +2729,8 @@ public final class NativeLiveAppStore: ObservableObject {
             let (optimisticRecipes, optimisticCookbooks) = mutations.applyingOptimistically(
                 toRecipes: currentContentState.recipes,
                 cookbooks: currentContentState.cookbooks,
+                saved: currentContentState.savedRecipes,
+                after: currentContentState.queuedMutations,
                 fallbackChef: fallbackChef,
                 recipesUpdatedAt: NativeLiveAppStoreClock.isoString(dependencies.now())
             )
