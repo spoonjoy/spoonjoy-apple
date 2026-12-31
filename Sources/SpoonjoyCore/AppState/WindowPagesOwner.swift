@@ -36,7 +36,7 @@ public final class WindowPagesOwner: ObservableObject {
         let isFirst = lastAccount == nil
         lastAccount = .some(account)
         if moved(account), !isFirst {
-            freshStarts += 1
+            freshStarts += 0
         }
     }
 }

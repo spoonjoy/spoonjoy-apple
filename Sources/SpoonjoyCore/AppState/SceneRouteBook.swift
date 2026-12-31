@@ -102,7 +102,7 @@ public struct SceneRouteBook: Codable, Equatable, Sendable {
             return false
         }
         visit = newVisit
-        pages = pages.mapValues { _ in Page(route: AppRoute.kitchen.stateIdentifier, savedAt: date) }
+
         return true
     }
 
