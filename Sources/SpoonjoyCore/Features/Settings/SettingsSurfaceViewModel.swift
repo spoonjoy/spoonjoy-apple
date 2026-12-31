@@ -601,7 +601,7 @@ public struct SettingsSurfaceViewModel: Sendable {
     ) {
         self.data = data
         unclaimedChangesNotes = unclaimedChanges.notes
-        signOutConfirmation = SettingsAccountStatus.signOutConfirmation + Self.unsentChangesNote(count: queuedMutations.count, hasDrafts: hasDrafts, unnamedSession: unnamedSession)
+        signOutConfirmation = SettingsAccountStatus.signOutConfirmation + Self.unsentChangesNote(count: queuedMutations.count, hasDrafts: hasDrafts, unnamedSession: unnamedSession, unclaimed: unclaimedChanges)
         let hasAccount = data.account != nil
         accountStatus = if sessionEnded {
             .sessionEnded
@@ -716,18 +716,23 @@ public struct SettingsSurfaceViewModel: Sendable {
         )
     }
 
-    static func unsentChangesNote(count: Int, hasDrafts: Bool = false, unnamedSession: AuthSession?) -> String {
-        guard let unnamedSession else {
-            return ""
-        }
-        let canReturn = AuthSession.canSignInAgain(asOwner: unnamedSession.unnamedQueueOwner)
+    /// `count` and `hasDrafts` are what `unnamedSession` made. `unclaimed` knows what else signing out would delete.
+    static func unsentChangesNote(
+        count: Int, hasDrafts: Bool = false, unnamedSession: AuthSession?, unclaimed: NativeUnclaimedChanges = .none
+    ) -> String {
+        let isUnnamed = unnamedSession != nil
+        let canReturn = AuthSession.canSignInAgain(asOwner: unnamedSession?.unnamedQueueOwner)
+        let kept = canReturn ? count : 0
+        let lost = unclaimed.lostBySigningOut + (isUnnamed && !canReturn ? count : 0)
         var note = ""
-        if count > 0 {
-            note = " \(count) \(count == 1 ? "change hasn't" : "changes haven't") been sent yet." + (canReturn
-                ? " Sign in the same way again to send \(count == 1 ? "it" : "them")."
-                : " Once you sign out, Spoonjoy can't send \(count == 1 ? "it" : "them").")
+        if kept > 0 {
+            note = " \(kept) \(kept == 1 ? "change hasn't" : "changes haven't") been sent yet. Sign in the same way again to send \(kept == 1 ? "it" : "them")."
         }
-        if hasDrafts, !canReturn {
+        if lost > 0 {
+            let changes = (kept > 0 ? "other " : "") + (lost == 1 ? "change hasn't" : "changes haven't")
+            note += " \(lost) \(changes) been sent yet. Once you sign out, Spoonjoy can't send \(lost == 1 ? "it" : "them")."
+        }
+        if (isUnnamed && hasDrafts && !canReturn) || unclaimed.losesDraftsBySigningOut {
             note += " Once you sign out, you can't open your drafts again."
         }
         return note

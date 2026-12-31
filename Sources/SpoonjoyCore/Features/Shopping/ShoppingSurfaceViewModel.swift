@@ -477,12 +477,21 @@ public final class ShoppingMutationCoordinator {
     /// that it neither goes on nor puts anything back.
     @discardableResult
     public func resetScope() -> [NativeQueuedMutation] {
+        let left = leaveScope()
+        left.answer(nil)
+        return left.unsent
+    }
+
+    /// Does what `resetScope` does, and leaves it to the caller to call `answer` once it has saved the changes, as whoever
+    /// made them may still be waiting to hear. It takes the IDs of those that were saved, or nil when their maker has left.
+    func leaveScope() -> (unsent: [NativeQueuedMutation], answer: @MainActor (Set<String>?) -> Void) {
         let unsent = unsentChanges()
         scopeEpoch &+= 1
         drainTask?.cancel()
         drainTask = nil
         stopWaiting?()
-        let cancelledEntries = entries
+        let waiting = entries
+        let finished = finishing
         entries.removeAll()
         baselineShoppingList = nil
         finishing = nil
@@ -495,8 +504,15 @@ public final class ShoppingMutationCoordinator {
         refusal = nil
         isDraining = false
         recordFeedback(nil)
-        cancelledEntries.forEach { $0.answer.give(.failure(CancellationError())) }
-        return unsent
+        return (unsent, { saved in
+            for entry in waiting {
+                let isSaved = entry.plan.savedForLater.map { saved?.contains($0.clientMutationID) == true } == true
+                entry.answer.give(isSaved ? .success(.queuedForSync) : .failure(CancellationError()))
+            }
+            if let (entry, outcome) = finished {
+                entry.answer.give(saved != nil && outcome == .made ? .success(.synced) : .failure(CancellationError()))
+            }
+        })
     }
 
     /// Everything the server may not have, oldest first. A change it took comes along only when a waiting one names the
@@ -682,11 +698,9 @@ public final class ShoppingMutationCoordinator {
     }
 
     /// Whether the account changed while `entry`, already off the journal, was being finished. Nothing it found may
-    /// reach the next account's list.
+    /// reach the next account's list. `leaveScope` has it answered.
     private func endedBySignOut(_ entry: Entry) -> Bool {
-        guard entry.scopeEpoch != scopeEpoch else { return false }
-        entry.answer.give(.failure(CancellationError()))
-        return true
+        entry.scopeEpoch != scopeEpoch
     }
 
     public func retryPendingPersistence() async throws -> ShoppingSurfaceMutationOutcome {

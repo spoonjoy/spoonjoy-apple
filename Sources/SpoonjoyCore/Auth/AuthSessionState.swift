@@ -274,6 +274,11 @@ public struct SignedInCook: Equatable, Sendable {
         return signInID != nil && signInID == other.signInID
     }
 
+    /// Whether this sign-in could turn out to be `other`'s, whose account is known, once a sync names its own.
+    func couldBe(_ other: SignedInCook) -> Bool {
+        accountID == nil && other.accountID != nil
+    }
+
     /// False when nothing says whether they are the same.
     public func isSame(as other: SignedInCook) -> Bool {
         if let accountID, let otherAccountID = other.accountID {

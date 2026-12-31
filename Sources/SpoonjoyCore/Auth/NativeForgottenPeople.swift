@@ -36,6 +36,8 @@ public final class NativeForgottenPeople: Sendable {
         let hasMet: @MainActor @Sendable (AuthSession) -> Void
         /// Somebody was forgotten in any window.
         let hasForgotten: @MainActor @Sendable (SignedInCook) -> Void
+        /// Work that waits to know whether its maker is back was saved, handed over or deleted in any window.
+        let hasReturningWorkChanged: @MainActor @Sendable () -> Void
         /// Whoever this window shows.
         let shown: @MainActor @Sendable () -> AuthSession?
     }
@@ -57,6 +59,12 @@ public final class NativeForgottenPeople: Sendable {
     func forgottenOnScreen(besides number: Int?) -> [AuthSession] {
         let windows = people.withLock { $0.windows }
         return windows.enumerated().compactMap { $0.offset == number ? nil : $0.element.shown() }.filter { contains(SignedInCook($0)) }
+    }
+
+    /// Tells every window to count again what would be lost by signing out.
+    @MainActor
+    func returningWorkChanged() {
+        for window in people.withLock({ $0.windows }) { window.hasReturningWorkChanged() }
     }
 
     /// The person signed in with `session` came on screen.

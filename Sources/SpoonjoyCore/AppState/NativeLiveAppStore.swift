@@ -1966,10 +1966,15 @@ public final class NativeLiveAppStore: ObservableObject {
             // Someone whose session ran out is still on screen, so theirs wait for the same password or Apple sign-in. A
             // browser sign-in has no account until its first sync, so it counts as someone else until then.
             guard let last, !isOnScreen(last) else { return }
-            let waiting = shoppingMutationCoordinator.resetScope()
-            guard !waiting.isEmpty else { return }
+            // It can still be them, waiting to hear about those changes, so they hear that they were saved.
+            let mayBeThem = currentContentState.authSessionState.session.map { SignedInCook($0).couldBe(SignedInCook(last)) } == true
+            let left = shoppingMutationCoordinator.leaveScope()
+            guard !left.unsent.isEmpty else { return left.answer(mayBeThem ? [] : nil) }
             let environment = cacheEnvironment
-            Task { await keep(waiting, for: last, in: environment, evenIfForgotten: true) }
+            Task {
+                let saved = await keep(left.unsent, for: last, in: environment, evenIfForgotten: true)
+                left.answer(mayBeThem ? saved : nil)
+            }
         }
     }
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
@@ -2051,10 +2056,12 @@ public final class NativeLiveAppStore: ObservableObject {
         windowNumber = dependencies.forgottenPeople.addWindow(NativeForgottenPeople.Window(
             hasMet: { [weak self] in self?.takeUp($0) },
             // Nothing they made before that is sent or saved, so the shopping list has only what they make from now on.
+            // They can have signed in again here before another window finishes forgetting them, and what they made since stays.
             hasForgotten: { [weak self] cook in
-                guard let self, isStillUsingApp(cook) else { return }
+                guard let self, isStillUsingApp(cook), isForgettingWhoeverIsOnScreen else { return }
                 shoppingMutationCoordinator.resetScope()
             },
+            hasReturningWorkChanged: { [weak self] in self?.countWorkLostBySigningOut() },
             shown: { [weak self] in self?.currentContentState.authSessionState.session }
         ))
     }
@@ -2608,7 +2615,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func switchEnvironment(_ environment: NativeCacheEnvironment) async {
-        let waiting = shoppingMutationCoordinator.resetScope()
+        let left = shoppingMutationCoordinator.leaveScope()
         let environmentLeft = cacheEnvironment
         cacheEnvironment = environment
         configuration = APIClientConfiguration(
@@ -2616,7 +2623,7 @@ public final class NativeLiveAppStore: ObservableObject {
         )
         let authSessionState = currentContentState.authSessionState
         apply(.restoringCache(emptyContent(authSessionState: authSessionState, display: .stale(domain: .accountBootstrap))))
-        await save(waiting, for: authSessionState.session, in: environmentLeft, evenIfForgotten: true)
+        left.answer(await save(left.unsent, for: authSessionState.session, in: environmentLeft, evenIfForgotten: true))
 
         do {
             guard case .authenticated(let session) = authSessionState else {
@@ -2810,6 +2817,7 @@ public final class NativeLiveAppStore: ObservableObject {
             accountID: scope.accountID,
             environment: scope.environment
         )
+        noteReturningWork(savedFor: scope.accountID)
         // After a sign-out or a change of server, the saved changes don't belong on the screen that came next.
         guard generation == authGeneration, environment == cacheEnvironment else { throw CancellationError() }
         // Someone else signed in from another window: the changes are saved, and theirs isn't the screen to show them on.
@@ -2860,6 +2868,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 environment: scope.environment,
                 seedingShoppingRecords: baseShoppingCacheRecords
             )
+            noteReturningWork(savedFor: scope.accountID)
             let indicator = OfflineIndicatorState(
                 display: .queuedWork(
                     count: nextQueue.mutations.count,
@@ -3460,7 +3469,7 @@ public final class NativeLiveAppStore: ObservableObject {
         if next.isSame(as: cook) {
             return dependencies.forgottenPeople.isBack(next) ? stored.savedWorkOwner : nil
         }
-        return next.accountID == nil && cook.accountID != nil ? maker.returningWorkOwner : nil
+        return next.couldBe(cook) ? maker.returningWorkOwner : nil
     }
 
     /// Whether a shopping change is only saved for now: nobody can tell yet if its maker is signed in, or changes made
@@ -3498,6 +3507,7 @@ public final class NativeLiveAppStore: ObservableObject {
               let read = try? await [dependencies.authSessionRepository.storedSession()] else {
             return
         }
+        defer { dependencies.forgottenPeople.returningWorkChanged() }
         var gone = edited.union(drafted)
         if let stored = read[0], !isForgotten(stored) {
             guard let accountID = stored.accountID else { return }
@@ -3518,25 +3528,58 @@ public final class NativeLiveAppStore: ObservableObject {
         await wipeSavedWork(of: Array(gone), andPhotosOf: changes)
     }
 
+    /// Call it once changes are saved for `owner`.
+    private func noteReturningWork(savedFor owner: String?) {
+        if AuthSession.isReturningOwner(owner) { dependencies.forgottenPeople.returningWorkChanged() }
+    }
+
+    /// Settings says before a sign-out what it would delete, and the work can have been made in another window.
+    private func countWorkLostBySigningOut() {
+        Self.$syncPassAuthGeneration.withValue(nil) {
+            _ = Task {
+                let counted = await addingWorkLostBySigningOut(to: currentContentState.unclaimedChanges)
+                guard counted != currentContentState.unclaimedChanges else { return }
+                apply(stateMatchingCurrentSeverity(with: currentContentState.copy(unclaimedChanges: counted)))
+            }
+        }
+    }
+
+    /// Once a sync has named whoever is signed in, that work is theirs or gone, so signing out loses none of it.
+    private func addingWorkLostBySigningOut(to unclaimed: NativeUnclaimedChanges) async -> NativeUnclaimedChanges {
+        let edits = (try? await dependencies.syncStore.loadSnapshot().returningChangeCount(in: cacheEnvironment)) ?? 0
+        let hasDrafts = (try? dependencies.appStateStoreProvider()?.hasReturningDrafts(in: cacheEnvironment)) == true
+        var unclaimed = unclaimed
+        unclaimed.lostBySigningOut = 0
+        unclaimed.losesDraftsBySigningOut = false
+        if edits > 0 || hasDrafts, let stored = try? await dependencies.authSessionRepository.storedSession(), stored.accountID == nil {
+            unclaimed.lostBySigningOut = edits
+            unclaimed.losesDraftsBySigningOut = hasDrafts
+        }
+        return unclaimed
+    }
+
     /// Until the sign-in screen is up, someone whose account was deleted or signed out everywhere can still cook and write.
     /// What the server or the app itself puts on their screen isn't saved, and what they make is only if `ownerOfWork` says so.
     private var isForgettingWhoeverIsOnScreen: Bool {
         isForgotten(currentContentState.authSessionState.session)
     }
 
-    /// Saves changes for the person who made them, who is no longer signed in here, and shows whoever is.
+    /// Saves changes for the person who made them, who is no longer signed in here, and shows whoever is. Returns the IDs of
+    /// those that are saved.
+    @discardableResult
     private func keep(
         _ changes: [NativeQueuedMutation], for maker: AuthSession?, in environment: NativeCacheEnvironment? = nil, evenIfForgotten: Bool = false
-    ) async {
-        await save(changes, for: maker, in: environment ?? cacheEnvironment, evenIfForgotten: evenIfForgotten)
+    ) async -> Set<String> {
+        let saved = await save(changes, for: maker, in: environment ?? cacheEnvironment, evenIfForgotten: evenIfForgotten)
         // Signing out, even when it fails, ends with a sync of its own, and so does forgetting someone. One started here
         // would still be for the account that is leaving. Nor is one needed when nothing was saved and someone else is on
         // screen already.
         guard !isSigningOut, evenIfForgotten || !isForgotten(maker), !changes.isEmpty || isOnScreen(maker) else {
-            return
+            return saved
         }
         queueVersion += 1
         requestSync(trigger: .foreground)
+        return saved
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
@@ -3545,12 +3588,13 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Saves changes where their maker's next sync in `environment` finds them. One of them may be saved there already.
     /// Someone this device was told to forget leaves nothing, except changes made after that (`evenIfForgotten`) that
-    /// `ownerOfWork` keeps.
+    /// `ownerOfWork` keeps. Returns the IDs of those that are saved.
+    @discardableResult
     private func save(
         _ changes: [NativeQueuedMutation], for maker: AuthSession?, in environment: NativeCacheEnvironment, evenIfForgotten: Bool = false
-    ) async {
+    ) async -> Set<String> {
         guard let maker, !changes.isEmpty, evenIfForgotten || !isForgotten(maker), let owner = await ownerOfWork(by: maker) else {
-            return
+            return []
         }
         for change in changes {
             try? change.saveStagedMedia(to: dependencies.stagedMediaDirectory)
@@ -3563,14 +3607,23 @@ public final class NativeLiveAppStore: ObservableObject {
         } catch {
             // Nothing would ever send or remove them.
             await deletePhotos(of: changes)
+            return []
         }
+        noteReturningWork(savedFor: owner)
+        return Set(changes.map(\.clientMutationID))
     }
 
     /// Saves the shopping changes still waiting to be sent for the person who made them. Call it before this store goes
     /// away, as it does when the person moves to another server.
     public func keepWaitingShoppingChanges() async {
+        await keepWaitingShoppingChanges(ofSomeoneLeaving: false)
+    }
+
+    private func keepWaitingShoppingChanges(ofSomeoneLeaving isLeaving: Bool) async {
         let maker = currentContentState.authSessionState.session
-        await save(shoppingMutationCoordinator.resetScope(), for: maker, in: cacheEnvironment, evenIfForgotten: true)
+        let left = shoppingMutationCoordinator.leaveScope()
+        let saved = await save(left.unsent, for: maker, in: cacheEnvironment, evenIfForgotten: true)
+        left.answer(isLeaving ? nil : saved)
     }
 
     /// Nil when there is nothing to show. An answer that comes once someone else uses the app throws `missingSession`.
@@ -3631,7 +3684,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Removes the signed-in account's private data from the system search and entity indexes on this device.
     private func purgeLocalAccountData() async {
-        await keepWaitingShoppingChanges()
+        await keepWaitingShoppingChanges(ofSomeoneLeaving: true)
         let currentAccountID = accountID
         let shoppingItemIDs = currentContentState.shoppingList?.activeItems.map(\.id) ?? []
         let makePurgePlan = ShoppingEntityIndexPurgePlan.accountScopePurge(accountID:environment:shoppingItemIDs:)
@@ -3750,7 +3803,7 @@ public final class NativeLiveAppStore: ObservableObject {
             authGeneration += 1
             queueVersion += 1
             let contentLeaving = leaving?.content ?? currentContentState
-            await keepWaitingShoppingChanges()
+            await keepWaitingShoppingChanges(ofSomeoneLeaving: true)
             var failure: (any Error)?
             do {
                 if let leaving {
@@ -4897,8 +4950,8 @@ public final class NativeLiveAppStore: ObservableObject {
             try? await dependencies.syncStore.giveEdits(of: session.unnamedQueueOwner, to: accountID, environment: cacheEnvironment)
         }
         let syncSnapshot = try await scopedSyncSnapshot(authSessionState: authSessionState)
-        let unclaimedChanges = try await dependencies.syncStore.loadSnapshot()
-            .unclaimedChanges(besides: authSessionState.session, environment: cacheEnvironment)
+        let unclaimedChanges = try await addingWorkLostBySigningOut(to: dependencies.syncStore.loadSnapshot()
+            .unclaimedChanges(besides: authSessionState.session, environment: cacheEnvironment))
         unsentChangesMayBeMissing = await dependencies.syncStore.hasUnseenDamagedFile()
         let appSnapshot = loadAppSnapshot(
             authSessionState: authSessionState,

@@ -632,6 +632,14 @@ public struct NativeAppStateStore {
         return Set(([file.current] + file.setAside).filter { $0.environment == environment }.compactMap(\.accountID).filter(AuthSession.isReturningOwner))
     }
 
+    /// Whether any of that work is a draft someone would miss.
+    func hasReturningDrafts(in environment: NativeCacheEnvironment) throws -> Bool {
+        guard let file = try store.load()?.value else { return false }
+        return ([file.current] + file.setAside).contains {
+            $0.environment == environment && AuthSession.isReturningOwner($0.accountID) && ($0.captureDraft != nil || !$0.spoonCookLogDraftsByRecipeID.isEmpty)
+        }
+    }
+
     /// Forgets the work of `owners` in `environment` and returns it. `signedOut` takes its place if it was in use, and the place
     /// of a file that can't be read, which may be theirs. Whoever else is using the app keeps what they have in use.
     func forget(_ owners: Set<String>, in environment: NativeCacheEnvironment, leaving signedOut: NativeAppSnapshot) throws -> [NativeAppSnapshot] {

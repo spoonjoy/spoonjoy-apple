@@ -153,6 +153,10 @@ extension NativeSyncSnapshot {
         Set(parkedQueues.filter { $0.environment == environment && AuthSession.isReturningOwner($0.accountID) }.compactMap(\.accountID))
     }
 
+    func returningChangeCount(in environment: NativeCacheEnvironment) -> Int {
+        parkedQueues.filter { $0.environment == environment && AuthSession.isReturningOwner($0.accountID) }.reduce(0) { $0 + $1.queue.mutations.count }
+    }
+
     /// How many edits on this device were made before a sync named the account, by someone who isn't `session`'s person
     /// as far as the app can tell.
     func unclaimedChanges(besides session: AuthSession?, environment: NativeCacheEnvironment) -> NativeUnclaimedChanges {
@@ -175,6 +179,11 @@ public struct NativeUnclaimedChanges: Equatable, Sendable {
     public let waitingForSignIn: Int
     /// Nothing on this device tells whose these are, so they are never sent.
     public let ofUnknownPerson: Int
+    /// Made by someone who was signed out everywhere, and deleted if whoever is signed in signs out before a sync has told
+    /// whether it is them.
+    var lostBySigningOut = 0
+    /// Whether there are drafts like that too.
+    var losesDraftsBySigningOut = false
 
     public static let none = NativeUnclaimedChanges(waitingForSignIn: 0, ofUnknownPerson: 0)
 
