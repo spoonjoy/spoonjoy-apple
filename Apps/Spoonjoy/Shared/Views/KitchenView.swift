@@ -40,7 +40,6 @@ struct KitchenView: View {
             .task {
                 await cookingNow?.refresh()
             }
-            .reloadsOnPull { await cookingNow?.refresh() }
             .task {
                 await ScreenshotAccessibilityProofWriter.writeIfNeeded(
                     route: "kitchen",

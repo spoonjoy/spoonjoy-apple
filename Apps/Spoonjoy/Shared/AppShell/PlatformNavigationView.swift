@@ -1555,6 +1555,7 @@ struct PlatformNavigationView: View {
             }
 
             destinationContent(for: route)
+                .shellRefreshable(for: route) { await runForegroundSync() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(KitchenTableTheme.page.ignoresSafeArea())
@@ -1612,8 +1613,7 @@ struct PlatformNavigationView: View {
         // Type-erased on purpose. Unerased, every page's view type nests inside every tab's, and decoding that one
         // type name at launch overflowed an iPhone's 1 MB main-thread stack (1.2 to 1.3; the simulator's 8 MB hid it).
         // Erasing here keeps the shell's type shallow whatever the pages grow into.
-        // Every layout's pages, pushed ones too, come through here, so this is the one place a pull gets the shell's sync.
-        AnyView(destinationRoute(for: route, tab: tab).shellRefreshable(for: route) { await runForegroundSync() })
+        AnyView(destinationRoute(for: route, tab: tab))
             // A missing page offers the way back to the recipes.
             .environment(\.spoonjoyBackToRecipes) { openRoute(.recipes) }
             // A recipe row's long-press menu adds its ingredients to the shopping list.
