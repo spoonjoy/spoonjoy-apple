@@ -156,7 +156,7 @@ jobs:
           ref="$(ruby scripts/ouro-ui-ref.rb tested/Package.swift)"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
-  # On the very commit that goes out, on a Duo folded shut. The kit sends no iPhone build without it.
+  # On the very commit that goes out, on a Duo folded shut. No tester gets an iPhone build without it.
   # Like the publish jobs, it waits in no lane: lane c's optional runs take hours.
   feel:
     name: Ouro Feel
