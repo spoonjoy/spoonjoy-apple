@@ -593,7 +593,7 @@ final class JourneyApp {
     /// return while keys are still arriving: run 36340239763 read "c" from a field whose recording then showed
     /// "cod" and "codex-na". A late key passes. A dropped, trimmed or changed key never makes the value equal
     /// `text`, so the assertion still fails and reports the value it read. Nothing is typed again.
-    private func assertValue(of field: XCUIElement, equals text: String, _ message: @autoclosure () -> String, file: StaticString, line: UInt) {
+    func assertValue(of field: XCUIElement, equals text: String, _ message: @autoclosure () -> String, file: StaticString, line: UInt) {
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)
         _ = XCTWaiter.wait(for: [settled], timeout: Self.interactionTimeout)
         XCTAssertEqual(field.value as? String, text, message(), file: file, line: line)

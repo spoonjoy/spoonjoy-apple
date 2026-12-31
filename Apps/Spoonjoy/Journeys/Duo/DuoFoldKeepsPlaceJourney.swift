@@ -215,11 +215,11 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         _ journey: JourneyApp, in focusedField: XCUIElement, after words: String, when moment: String,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        XCTAssertEqual(text(in: focusedField), words, "\(moment), the field with the caret does not hold the words. Screen: \(journey.screen)", file: file, line: line)
+        journey.assertValue(of: focusedField, equals: words, "\(moment), the field with the caret does not hold the words. Screen: \(journey.screen)", file: file, line: line)
         focusedField.typeText("q")
-        XCTAssertEqual(text(in: focusedField), words + "q", "\(moment), typing does not go on after the words. Screen: \(journey.screen)", file: file, line: line)
+        journey.assertValue(of: focusedField, equals: words + "q", "\(moment), typing does not go on after the words. Screen: \(journey.screen)", file: file, line: line)
         focusedField.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertEqual(text(in: focusedField), words, "\(moment), the letter typed was not taken away. Screen: \(journey.screen)", file: file, line: line)
+        journey.assertValue(of: focusedField, equals: words, "\(moment), the letter typed was not taken away. Screen: \(journey.screen)", file: file, line: line)
     }
 
     /// Opens the Kitchen by its link and waits for Search's field to go.

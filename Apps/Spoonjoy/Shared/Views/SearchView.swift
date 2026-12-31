@@ -20,20 +20,21 @@ private final class SearchCaretHandover {
     private var systemFieldLeftAt: Date?
 
     func ended(_ field: Any?) {
-        systemField = field as? UISearchTextField
-        systemFieldLeftAt = systemField == nil ? nil : Date()
+        guard let field = field as? UISearchTextField else { return }
+        (systemField, systemFieldLeftAt) = (field, Date())
     }
 
-    /// `words` is what Search holds, so a field that holds anything else is left alone.
+    /// `words` is what Search holds, so a field that holds anything else, such as another window's, is left alone. What
+    /// the system's field left stays noted until a field has kept the caret, as opening a Duo can swap fields twice.
     func began(_ field: Any?, words: String) {
-        let (left, leftAt) = (systemField, systemFieldLeftAt)
-        (systemField, systemFieldLeftAt) = (nil, nil)
-        guard !words.isEmpty, let leftAt, Date().timeIntervalSince(leftAt) < Self.moment,
-              let field = field as? UITextField, field !== left else { return }
+        guard !words.isEmpty, let leftAt = systemFieldLeftAt, Date().timeIntervalSince(leftAt) < Self.moment,
+              let field = field as? UITextField, field !== systemField else { return }
         Task {
             // Ouro places the caret just after the field takes it.
             try? await Task.sleep(for: .milliseconds(100))
-            guard field.isFirstResponder, field.text == words, let caret = field.selectedTextRange, caret.isEmpty,
+            guard systemFieldLeftAt == leftAt, field.isFirstResponder, field.text == words else { return }
+            systemFieldLeftAt = nil
+            guard let caret = field.selectedTextRange, caret.isEmpty,
                   field.compare(caret.start, to: field.beginningOfDocument) == .orderedSame else { return }
             field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
         }
@@ -126,7 +127,9 @@ struct SearchView: View {
         // the caret is asked for, field or no field.
         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { notification in
             focusRequest.end()
-            SearchCaretHandover.shared.began(notification.object, words: search.text)
+            if isFoldable {
+                SearchCaretHandover.shared.began(notification.object, words: search.text)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification)) { notification in
             SearchCaretHandover.shared.ended(notification.object)
