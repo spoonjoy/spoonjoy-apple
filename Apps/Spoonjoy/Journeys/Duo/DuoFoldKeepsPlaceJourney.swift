@@ -91,6 +91,12 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         )
         assertTypingGoesOn(journey, in: tabField, after: token, when: "After shutting the Duo")
 
+        try assertTheCaretStaysInsideTheWords(journey, from: pageField, to: tabField, words: token)
+        XCTAssertTrue(
+            result.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "After shutting the Duo held upright, the search's results are gone. Screen: \(journey.screen)"
+        )
+
         // UI: with the Duo already open, Search puts the caret in its empty field, opened by its link or from the sidebar.
         try DuoHinge.set(.open)
         try openTheKitchen(journey, leaving: pageField)
@@ -209,12 +215,62 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         focusedField.waitForExistence(timeout: JourneyApp.interactionTimeout) ? focusedField.value as? String : nil
     }
 
+    /// Opens the Duo, puts the caret inside the words, and types a digit after each move: every one lands behind the last.
+    /// Turning on and shutting the Duo held upright both close a system search field, which says its caret is at the start as
+    /// it goes. Shutting it held sideways closes the page's own field, which doesn't, so that alone proves nothing.
+    /// Ends with the Duo shut and the words as they were.
+    private func assertTheCaretStaysInsideTheWords(
+        _ journey: JourneyApp, from pageField: XCUIElement, to barField: XCUIElement, words: String
+    ) throws {
+        try DuoHinge.set(.open)
+        XCTAssertTrue(
+            pageField.waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "Opened again, the Duo's search field has no caret to move. Screen: \(journey.screen)"
+        )
+        pageField.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)).tap()
+        pageField.typeText("1")
+        journey.assertValue(of: pageField, equals: "1" + words, "A tap did not put the caret in front of the words, so its place proves nothing. Screen: \(journey.screen)", file: #filePath, line: #line)
+
+        // The moves are finished before anything is checked, so a failure leaves the Duo held as the next journey expects.
+        try DuoHinge.rotateRight()
+        let upright = textAfterTyping("2", in: barField, expecting: "12" + words)
+        try DuoHinge.rotateRight()
+        let turnedOn = textAfterTyping("3", in: pageField, expecting: "123" + words)
+        try capture("fold-search-3b-caret-inside-turned-on")
+        try DuoHinge.rotateRight()
+        try DuoHinge.set(.closed)
+        try DuoHinge.rotateRight()
+        let shut = textAfterTyping("4", in: barField, expecting: "1234" + words)
+        try capture("fold-search-3c-caret-inside-shut")
+        XCTAssertEqual(upright, "12" + words, "Turning the open Duo upright moved the caret. Screen: \(journey.screen)")
+        XCTAssertEqual(turnedOn, "123" + words, "Turning the open Duo sideways moved the caret. Screen: \(journey.screen)")
+        XCTAssertEqual(shut, "1234" + words, "Shutting the Duo held upright moved the caret. Screen: \(journey.screen)")
+
+        barField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+        journey.assertValue(of: barField, equals: words, "The digits typed were not taken away. Screen: \(journey.screen)", file: #filePath, line: #line)
+    }
+
+    /// What a field with the caret holds once `text` is typed in it, or nil if none has the caret.
+    private func textAfterTyping(_ text: String, in focusedField: XCUIElement, expecting expected: String) -> String? {
+        guard focusedField.waitForExistence(timeout: JourneyApp.interactionTimeout) else {
+            return nil
+        }
+        focusedField.typeText(text)
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: focusedField)
+        _ = XCTWaiter.wait(for: [settled], timeout: JourneyApp.interactionTimeout)
+        return focusedField.value as? String
+    }
+
     /// Types one more letter and takes it away again: it lands after the words, so the caret came back where it was. It used
     /// to come back in front of them.
     private func assertTypingGoesOn(
         _ journey: JourneyApp, in focusedField: XCUIElement, after words: String, when moment: String,
         file: StaticString = #filePath, line: UInt = #line
     ) {
+        XCTAssertTrue(
+            focusedField.waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "\(moment), no search field has the caret. Screen: \(journey.screen)", file: file, line: line
+        )
         journey.assertValue(of: focusedField, equals: words, "\(moment), the field with the caret does not hold the words. Screen: \(journey.screen)", file: file, line: line)
         focusedField.typeText("q")
         journey.assertValue(of: focusedField, equals: words + "q", "\(moment), typing does not go on after the words. Screen: \(journey.screen)", file: file, line: line)

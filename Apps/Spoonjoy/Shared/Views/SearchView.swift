@@ -6,42 +6,6 @@ import SwiftUI
 import UIKit
 #endif
 
-#if os(iOS)
-/// Puts the caret after the words when another field takes over from the system's search field, as an open Duo is turned.
-/// The system's field reports its caret at the start as it goes, and Ouro, which carries the caret across, gives the new
-/// field that, so typing on would go in front of what was typed.
-@MainActor
-private final class SearchCaretHandover {
-    /// One for the app: opening or shutting the Duo builds the page again between the two fields.
-    static let shared = SearchCaretHandover()
-    /// Longer than the five seconds Ouro keeps a caret for, as it leaves out the time the app was stalled.
-    private static let moment: TimeInterval = 10
-    private weak var systemField: UITextField?
-    private var systemFieldLeftAt: Date?
-
-    func ended(_ field: Any?) {
-        guard let field = field as? UISearchTextField else { return }
-        (systemField, systemFieldLeftAt) = (field, Date())
-    }
-
-    /// `words` is what Search holds, so a field that holds anything else, such as another window's, is left alone. What
-    /// the system's field left stays noted until a field has kept the caret, as opening a Duo can swap fields twice.
-    func began(_ field: Any?, words: String) {
-        guard !words.isEmpty, let leftAt = systemFieldLeftAt, Date().timeIntervalSince(leftAt) < Self.moment,
-              let field = field as? UITextField, field !== systemField else { return }
-        Task {
-            // Ouro places the caret just after the field takes it.
-            try? await Task.sleep(for: .milliseconds(100))
-            guard systemFieldLeftAt == leftAt, field.isFirstResponder, field.text == words else { return }
-            systemFieldLeftAt = nil
-            guard let caret = field.selectedTextRange, caret.isEmpty,
-                  field.compare(caret.start, to: field.beginningOfDocument) == .orderedSame else { return }
-            field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
-        }
-    }
-}
-#endif
-
 struct SearchView: View {
     private static let screenshotAccountIDEnvironmentKey = "SPOONJOY_SCREENSHOT_ACCOUNT_ID"
     private static let screenshotDisableSearchFocusEnvironmentKey = "SPOONJOY_SCREENSHOT_DISABLE_SEARCH_FOCUS"
@@ -125,14 +89,8 @@ struct SearchView: View {
 #if os(iOS)
         // The field says itself that it has the caret, which uses the request up. A focus flag can't: it reads true from when
         // the caret is asked for, field or no field.
-        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { _ in
             focusRequest.end()
-            if isFoldable {
-                SearchCaretHandover.shared.began(notification.object, words: search.text)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification)) { notification in
-            SearchCaretHandover.shared.ended(notification.object)
         }
         // A field asked before it is in a window doesn't take the caret, and asking again changes nothing until the flag
         // has gone back, so ask anew for a few seconds.
