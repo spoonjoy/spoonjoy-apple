@@ -69,6 +69,12 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
                     .waitForExistence(timeout: JourneyApp.networkTimeout),
                 "The recipe does not show the title typed before the Duo was folded. Screen: \(journey.screen)"
             )
+            // The rewritten step is a second change in the same save.
+            XCTAssertTrue(
+                journey.element(JourneyID.recipeDetailStep(1), descendantLabelContaining: typedStep)
+                    .waitForExistence(timeout: JourneyApp.networkTimeout),
+                "The recipe does not show the step rewritten before the Duo was folded. Screen: \(journey.screen)"
+            )
         }
     }
 
