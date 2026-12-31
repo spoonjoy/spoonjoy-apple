@@ -2208,7 +2208,7 @@ struct NativeLiveStoreTests {
                 accountID: "chef_ari"
             ))
             let recipe = Self.sampleRecipe(id: "recipe_created", title: "Created Pasta")
-            let syncData = try Self.sampleSyncData(recipe: recipe, shoppingItem: Self.sampleShoppingItem(id: "item_create", name: "pepper"))
+            let syncData = try Self.sampleSyncData(recipe: recipe, shoppingItem: Self.sampleShoppingItem(id: "item_create", name: "pepper"), accountID: "chef_ari")
             let syncStore = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue())
             let syncTransport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
             let liveStore = Self.liveStore(
@@ -11407,7 +11407,8 @@ extension NativeLiveStoreTests {
     @Test("naming the account after a sync doesn't sign someone back in who signed out meanwhile")
     func namingTheAccountLeavesThemSignedOut() async throws {
         let vault = LateSavingVault()
-        try await vault.saveSession(try #require(try await Self.signedInVault(accountID: nil).loadSession()))
+        let session = try #require(try await Self.signedInVault(accountID: nil).loadSession())
+        try await vault.saveSession(session)
         let repository = NativeAuthSessionRepository(
             vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
             exchangeCode: { _, _, _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
@@ -11416,7 +11417,7 @@ extension NativeLiveStoreTests {
             revoke: { _, _ in }, now: { Self.now }
         )
         await vault.beforeNextSave { try await repository.revokeAndLogout() }
-        _ = try? await repository.bindAccountID("chef_ari")
+        _ = try? await repository.bindAccountID("chef_ari", to: session)
         #expect(try await vault.loadSession() == nil)
     }
 

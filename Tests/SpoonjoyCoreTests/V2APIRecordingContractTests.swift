@@ -114,6 +114,10 @@ struct V2APIRecordingContractTests {
 
     /// The recordings `decode(_:_:)` knows, one per endpoint response the app reads.
     static let decodedNames: Set<String> = [
+        "native-app-challenge",
+        "native-app-key",
+        "recipe-layout-read",
+        "recipe-layout-change",
         "auth-password-native",
         "auth-apple-native",
         "oauth-token-refresh",
@@ -283,6 +287,9 @@ struct V2APIRecordingContractTests {
             return true
         }
         switch name {
+        case "native-app-challenge": try envelope(AppProof.Challenge.self, data)
+        case "native-app-key": try envelope(AppProof.Kept.self, data)
+        case "recipe-layout-read", "recipe-layout-change": try envelope(RecipeLayoutData.self, data)
         case "auth-password-native": try envelopeOrBare(OAuthTokenResponse.self, data)
         case "auth-apple-native": try envelopeOrBare(OAuthTokenResponse.self, data)
         case "oauth-token-refresh": try envelopeOrBare(OAuthTokenResponse.self, data)

@@ -1896,24 +1896,33 @@ public final class NativeLiveAppStore: ObservableObject {
     private let dependencies: NativeLiveAppStoreDependencies
     private var configuration: APIClientConfiguration
     private var cacheEnvironment: NativeCacheEnvironment
-    private var currentContentState: NativeShellContentState
+    private var currentContentState: NativeShellContentState {
+        didSet { showShoppingFeedbackToItsCook() }
+    }
     /// Set when the server refuses the stored session for good, cleared once a session refreshes or signs in.
     private var sessionExpired = false
+    /// Whose changes `shoppingMutationCoordinator` holds.
+    private var shoppingCook: SignedInCook?
+    /// What it last said about them.
+    private var shoppingFeedback: ShoppingMutationFeedback?
     private lazy var shoppingMutationCoordinator = ShoppingMutationCoordinator(
         persistAlreadyAppliedBatch: { [unowned self] mutations in
             try await self.persistAlreadyAppliedShoppingBatch(mutations)
         },
         executeRemote: { [unowned self] request in
-            try await self.send(request)
+            _ = try await self.send(request, by: self.shoppingCook, decode: JSONValue.self)
         },
         fetchShoppingList: { [unowned self] in
             return try await self.fetchShoppingListForReconciliation()
         },
         recordShoppingList: { [weak self] shoppingList in
-            self?.recordShoppingList(shoppingList)
+            // A change can be answered after someone else has come to use the app, whose list this isn't.
+            guard let self, self.isStillUsingApp(self.shoppingCook) else { return }
+            self.recordShoppingList(shoppingList)
         },
         recordFeedback: { [weak self] feedback in
-            self?.shoppingMutationFeedback = feedback
+            self?.shoppingFeedback = feedback
+            self?.showShoppingFeedbackToItsCook()
         },
         requestSync: { [weak self] in
             self?.queueVersion += 1
@@ -2070,7 +2079,9 @@ public final class NativeLiveAppStore: ObservableObject {
             var versionAtStart: Int
             repeat {
                 versionAtStart = cookQueueVersion
-                await performCookSync()
+                await Self.$syncPassAuthGeneration.withValue(authGeneration) {
+                    await performCookSync()
+                }
             } while cookQueueVersion != versionAtStart
             activeCookSync = nil
         }
@@ -2080,7 +2091,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
     private func performCookSync() async {
         guard case .authenticated = currentContentState.authSessionState,
-              let session = try? await dependencies.authSessionRepository.validSession() else {
+              let session = try? await session(of: currentCook) else {
             return
         }
         await runCookExchange(session: session)
@@ -2395,7 +2406,9 @@ public final class NativeLiveAppStore: ObservableObject {
     public func switchEnvironment(_ environment: NativeCacheEnvironment) async {
         shoppingMutationCoordinator.resetScope()
         cacheEnvironment = environment
-        configuration = APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: configuration.bearerToken)
+        configuration = APIClientConfiguration(
+            baseURL: configuration.baseURL, bearerToken: configuration.bearerToken, cook: configuration.cook
+        )
         let authSessionState = currentContentState.authSessionState
         apply(.restoringCache(emptyContent(authSessionState: authSessionState, display: .stale(domain: .accountBootstrap))))
 
@@ -2476,7 +2489,7 @@ public final class NativeLiveAppStore: ObservableObject {
         )
         return LiveSearchSurfaceRepository(
             transport: dependencies.recipeEditorAPITransport(refresher),
-            configuration: configuration,
+            configuration: configuration.belonging(to: trustedAccountID(for: currentContentState.authSessionState)),
             context: context
         )
     }
@@ -2550,14 +2563,17 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     public func performShoppingMutation(_ plan: ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome {
-        try await shoppingMutationCoordinator.submit(plan)
+        try await keepShoppingToItsCook()
+        return try await shoppingMutationCoordinator.submit(plan)
     }
 
     public func retryShoppingMutationRecovery() async throws -> ShoppingSurfaceMutationOutcome {
-        try await shoppingMutationCoordinator.retryCurrentRecovery()
+        try await keepShoppingToItsCook()
+        return try await shoppingMutationCoordinator.retryCurrentRecovery()
     }
 
     private func persistAlreadyAppliedShoppingBatch(_ mutations: [NativeQueuedMutation]) async throws {
+        guard isStillUsingApp(shoppingCook) else { throw TokenRefreshError.missingSession }
         let generation = authGeneration
         let environment = cacheEnvironment
         let scope = currentQueueScope()
@@ -2598,6 +2614,8 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         do {
+            // Saved before the app has loaded its cook, the change would belong to nobody and never be sent.
+            _ = try await loadedCookIfSignedIn()
             let scope = currentQueueScope()
             let baseShoppingCacheRecords = try NativeShellContentState.shoppingCacheRecords(from: currentContentState.shoppingList)
             for mutation in mutations {
@@ -2731,7 +2749,7 @@ public final class NativeLiveAppStore: ObservableObject {
               let accountID = trustedAccountID(for: currentContentState.authSessionState) else {
             return
         }
-        let session = try await dependencies.authSessionRepository.validSession()
+        let session = try await self.session(of: currentCook)
         do {
             try await MealPlanSync(
                 store: dependencies.syncStore,
@@ -2739,7 +2757,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     authSessionRepository: dependencies.authSessionRepository,
                     baseURL: dependencies.configuration.baseURL
                 )),
-                configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken),
+                configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session),
                 accountID: accountID,
                 environment: cacheEnvironment
             ).refresh(today: MealPlanDay(dependencies.now(), in: .current), showing: shown)
@@ -2879,10 +2897,9 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         let transport = makeTransport(NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL,
-            accountID: owner
+            baseURL: dependencies.configuration.baseURL
         ))
-        let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, bearerToken: session.accessToken)
+        let configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         var hasAnswer = false
         repeat {
             let sent = recipeLayoutRecord.nextToSend
@@ -2966,23 +2983,12 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Sends a change made online. `change` is the same change as the queue would hold it.
     public func executeRecipeEditorRequest(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-        let answer = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: JSONValue.self
-        )
-        // The change is made, so a failed cache write must not report it as failed.
-        try? await recordSentCookChanges(change.map { [$0.recordingCookRevision($0.cookRevision(from: answer.data))] } ?? [])
+        let cook = try await loadedCook()
+        let answer = try await send(request, by: cook, decode: JSONValue.self)
+        // The change is made, so a failed cache write must not report it as failed. Someone who signed in meanwhile keeps
+        // nothing of it.
+        let sent = isStillUsingApp(cook) ? change : nil
+        try? await recordSentCookChanges(sent.map { [$0.recordingCookRevision($0.cookRevision(from: answer.data))] } ?? [])
         await bootstrap()
     }
 
@@ -3034,8 +3040,9 @@ public final class NativeLiveAppStore: ObservableObject {
             }
             return NativeQueueUpdate(queue: snapshot.queue, upsertingCachedRecords: records, deletingCachedRecordKeys: [])
         }
+        let isTheirs = currentQueueScope().accountID == scope.accountID
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
-            recipes: currentContentState.recipes.map { $0.id == recipeID ? $0.keepingCooks(changed) : $0 }
+            recipes: currentContentState.recipes.map { $0.id == recipeID && isTheirs ? $0.keepingCooks(changed) : $0 }
         )))
         return currentCooks(cooks, recipeID: recipeID)
     }
@@ -3053,153 +3060,160 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can
-    /// be uploaded to it.
+    /// be uploaded to it. Nil once someone else uses the app, because the upload would go out as them.
     public func executeRecipeCreateRequest(_ request: APIRequestBuilder) async throws -> String? {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-        let envelope = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: JSONValue.self
-        )
+        let cook = try await loadedCook()
+        let envelope = try await send(request, by: cook, decode: JSONValue.self)
         await bootstrap()
-        return RecipeCreateResponse.recipeID(from: envelope.data)
+        return isStillUsingApp(cook) ? RecipeCreateResponse.recipeID(from: envelope.data) : nil
     }
 
-    /// On a Mac, somebody else can sign in from another window while this one still shows the person before them.
-    /// What was made on this screen is never sent as somebody else.
-    private func sessionOfPersonOnScreen() async throws -> AuthSession {
-        let onScreen = trustedAccountID(for: currentContentState.authSessionState)
+    /// The cook using the app now.
+    private var currentCook: SignedInCook? {
+        switch currentContentState.authSessionState {
+        case .signedOut: nil
+        case .authenticated(let session), .refreshRequired(let session): SignedInCook(session)
+        }
+    }
+
+    /// The cook using the app now. A change made before the app has loaded anyone takes on whoever is signed in on this
+    /// device first, so its answer, its retries and its place in the queue all belong to the cook who made it. This never
+    /// renews their token: that can take long enough for someone else to sign in.
+    private func loadedCook() async throws -> SignedInCook {
+        guard let cook = try await loadedCookIfSignedIn() else { throw TokenRefreshError.missingSession }
+        return cook
+    }
+
+    /// Nil when nobody is signed in on this device.
+    private func loadedCookIfSignedIn() async throws -> SignedInCook? {
+        if let currentCook { return currentCook }
+        let generation = authGeneration
+        let stored = try await dependencies.authSessionRepository.storedSession()
+        let cook = stored.map { SignedInCook($0) }
+        guard generation == authGeneration, cook == nil || currentCook == nil || isStillUsingApp(cook) else {
+            throw TokenRefreshError.missingSession
+        }
+        guard let session = stored else { return currentCook }
+        if let currentCook { return currentCook }
+        currentContentState = currentContentState.copy(authSessionState: .refreshRequired(session))
+        return SignedInCook(session)
+    }
+
+    private func isStillUsingApp(_ cook: SignedInCook?) -> Bool {
+        guard let cook, let currentCook else {
+            return cook == nil && currentCook == nil
+        }
+        return cook.isSame(as: currentCook)
+    }
+
+    /// The stored session, which has to be `cook`'s.
+    private func session(of cook: SignedInCook?) async throws -> AuthSession {
         let session = try await dependencies.authSessionRepository.validSession()
-        if let onScreen, let signedIn = session.accountID, signedIn != onScreen {
+        guard let cook, cook.isSame(as: SignedInCook(session)) else {
             throw TokenRefreshError.missingSession
         }
         return session
     }
 
-    private func send(_ request: APIRequestBuilder) async throws {
-        let session = try await sessionOfPersonOnScreen()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
+    /// How to reach the server as `cook`.
+    private func transport(for cook: SignedInCook?) async throws -> (transport: any SpoonjoyAPITransport, configuration: APIClientConfiguration) {
+        let session = try await self.session(of: cook)
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
+        return (dependencies.recipeEditorAPITransport(NativeAuthSessionAPIRefresher(
             authSessionRepository: dependencies.authSessionRepository,
             baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-        _ = try await transport.send(request, configuration: configuration, decode: JSONValue.self)
+        )), configuration)
+    }
+
+    /// Sends a change to the account of the cook using the app now, whoever signs in meanwhile.
+    private func sendAsCook<Value: Decodable & Equatable & Sendable>(
+        _ request: APIRequestBuilder, decode valueType: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        try await send(request, by: loadedCook(), decode: valueType)
+    }
+
+    /// Sends a change to the account of `cook`, who made it.
+    /// A failure is an offline one only while the change can still be saved as theirs, because callers save it in the queue
+    /// of whoever uses the app by then. Before the account is known that takes the same sign-in.
+    private func send<Value: Decodable & Equatable & Sendable>(
+        _ request: APIRequestBuilder, by cook: SignedInCook?, decode valueType: Value.Type
+    ) async throws -> APIEnvelope<Value> {
+        let generation = authGeneration
+        do {
+            let (transport, configuration) = try await self.transport(for: cook)
+            return try await transport.send(request, configuration: configuration, decode: valueType)
+        } catch {
+            let canBeSaved = isStillUsingApp(cook) && (cook?.accountID != nil || generation == authGeneration)
+            throw canBeSaved ? error : TokenRefreshError.missingSession
+        }
+    }
+
+    private func send(_ request: APIRequestBuilder) async throws {
+        _ = try await sendAsCook(request, decode: JSONValue.self)
     }
 
     private func fetchShoppingListForReconciliation() async throws -> ShoppingListState {
-        let session = try await sessionOfPersonOnScreen()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
+        let (transport, configuration) = try await self.transport(for: shoppingCook)
         return try await LiveShoppingSurfaceRepository(
-            transport: dependencies.recipeEditorAPITransport(refresher),
+            transport: transport,
             configuration: configuration
         ).fetchShoppingList()
+    }
+
+    /// Drops the shopping changes another cook left being confirmed. Trying one again would make it in this cook's list.
+    private func keepShoppingToItsCook() async throws {
+        let cook = try await loadedCook()
+        if !isStillUsingApp(shoppingCook) {
+            shoppingMutationCoordinator.resetScope()
+        }
+        shoppingCook = cook
+    }
+
+    /// Someone else using the app, or someone whose account isn't known yet, sees nothing of it. It is kept, so its cook has
+    /// it back once they have signed in again.
+    private func showShoppingFeedbackToItsCook() {
+        let feedback = isStillUsingApp(shoppingCook) ? shoppingFeedback : nil
+        if shoppingMutationFeedback != feedback {
+            shoppingMutationFeedback = feedback
+        }
     }
 
     public func executeSettingsActionRequest(
         _ request: APIRequestBuilder,
         responseHandling: SettingsActionResponseHandling
     ) async throws -> SettingsActionOutcome? {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-
         switch responseHandling {
         case .refreshOnly:
-            _ = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            _ = try await sendAsCook(request, decode: JSONValue.self)
             await bootstrap()
             return nil
         case .refreshInBackground:
-            _ = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            _ = try await sendAsCook(request, decode: JSONValue.self)
             _ = requestSync(trigger: .launch)
             return nil
         case .captureCreatedAPIToken:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: SettingsCreatedAPIToken.self
-            )
+            let envelope = try await sendAsCook(request, decode: SettingsCreatedAPIToken.self)
             await bootstrap()
             return .createdAPIToken(envelope.data)
         case .captureAccountExport(let username):
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: JSONValue.self
-            )
+            let envelope = try await sendAsCook(request, decode: JSONValue.self)
             return .exportedAccountData(try AccountExportFile(
                 username: username,
                 exportedAt: dependencies.now(),
                 export: envelope.data
             ))
         case .deleteAccountThenSignOutLocally:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: AccountDeletionResult.self
-            )
+            let envelope = try await sendAsCook(request, decode: AccountDeletionResult.self)
             try await signOutLocallyAfterAccountDeletion()
             return .deletedAccount(envelope.data)
         case .captureChefBlocks:
-            let envelope = try await transport.send(
-                request,
-                configuration: configuration,
-                decode: ChefBlockListResponse.self
-            )
+            let envelope = try await sendAsCook(request, decode: ChefBlockListResponse.self)
             return .chefBlocks(envelope.data.blocks)
         }
     }
 
     public func executeCaptureImportRequest(_ request: APIRequestBuilder) async throws -> RecipeImportResponse {
-        let session = try await dependencies.authSessionRepository.validSession()
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: session.accessToken
-        )
-        let refresher = NativeAuthSessionAPIRefresher(
-            authSessionRepository: dependencies.authSessionRepository,
-            baseURL: dependencies.configuration.baseURL
-        )
-        let transport = dependencies.recipeEditorAPITransport(refresher)
-        let envelope = try await transport.send(
-            request,
-            configuration: configuration,
-            decode: RecipeImportResponse.self
-        )
+        let envelope = try await sendAsCook(request, decode: RecipeImportResponse.self)
         if let recipe = envelope.data.recipe {
             var recipes = currentContentState.recipes.filter { $0.id != recipe.id }
             recipes.insert(recipe, at: 0)
@@ -3874,7 +3888,10 @@ public final class NativeLiveAppStore: ObservableObject {
     private func syncCookSessions(session: AuthSession) async {
         // Switched off by the server (NativeFeature.cookSessionSync): progress stays on the device, as when the
         // server will not take it, and goes once the switch is back on.
-        guard dependencies.bootstrapMode == .liveFirst,
+        let cook = SignedInCook(session)
+        guard !isStaleSyncPass,
+              isStillUsingApp(cook),
+              dependencies.bootstrapMode == .liveFirst,
               dependencies.killSwitches().allows(.cookSessionSync),
               let appStateStore = dependencies.appStateStoreProvider() else {
             return
@@ -3910,6 +3927,8 @@ public final class NativeLiveAppStore: ObservableObject {
                 pull: pulls.contains(recipeID),
                 bounds: progress.syncBounds
             )
+            // The cook signed out, or another signed in, so what is stored now can be the next cook's.
+            guard !isStaleSyncPass, isStillUsingApp(cook) else { return }
 
             switch result.outcome {
             case .synced:
@@ -4967,11 +4986,13 @@ public final class NativeLiveAppStore: ObservableObject {
             return .authenticated(session)
         }
 
-        let boundSession = try await dependencies.authSessionRepository.bindAccountID(accountID)
-        configuration = APIClientConfiguration(
-            baseURL: dependencies.configuration.baseURL,
-            bearerToken: boundSession.accessToken
-        )
+        // The cook this report is for has signed out, so the stored session isn't theirs any more.
+        guard !isStaleSyncPass else {
+            return .authenticated(try session.bindingAccountID(accountID))
+        }
+
+        let boundSession = try await dependencies.authSessionRepository.bindAccountID(accountID, to: session)
+        configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: boundSession)
         return .authenticated(boundSession)
     }
 
@@ -4980,10 +5001,7 @@ public final class NativeLiveAppStore: ObservableObject {
         case .signedOut:
             configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL)
         case .authenticated(let session), .refreshRequired(let session):
-            configuration = APIClientConfiguration(
-                baseURL: dependencies.configuration.baseURL,
-                bearerToken: session.accessToken
-            )
+            configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
         }
     }
 
@@ -4997,10 +5015,7 @@ public final class NativeLiveAppStore: ObservableObject {
         case .authenticated, .refreshRequired:
             let session = try await dependencies.authSessionRepository.validSession()
             sessionExpired = false
-            configuration = APIClientConfiguration(
-                baseURL: dependencies.configuration.baseURL,
-                bearerToken: session.accessToken
-            )
+            configuration = APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session)
             return .authenticated(session)
         }
     }
@@ -5197,13 +5212,10 @@ extension URLSessionNativeSyncTransport {
 public struct NativeAuthSessionAPIRefresher: APIAuthenticationRefresher {
     let authSessionRepository: NativeAuthSessionRepository
     let baseURL: URL
-    /// The one account these requests belong to. If another has signed in meanwhile, a refused request is not sent again.
-    let accountID: String?
 
-    public init(authSessionRepository: NativeAuthSessionRepository, baseURL: URL, accountID: String? = nil) {
+    public init(authSessionRepository: NativeAuthSessionRepository, baseURL: URL) {
         self.authSessionRepository = authSessionRepository
         self.baseURL = baseURL
-        self.accountID = accountID
     }
 
     public func refreshedConfiguration(
@@ -5211,10 +5223,7 @@ public struct NativeAuthSessionAPIRefresher: APIAuthenticationRefresher {
         configuration: APIClientConfiguration
     ) async throws -> APIClientConfiguration {
         let session = try await authSessionRepository.sessionAfterRejecting(accessToken: configuration.bearerToken)
-        guard accountID == nil || session.accountID == accountID else {
-            throw TokenRefreshError.missingSession
-        }
-        return APIClientConfiguration(baseURL: baseURL, bearerToken: session.accessToken)
+        return try APIClientConfiguration(baseURL: baseURL, cook: configuration.cook).renewed(by: session)
     }
 }
 

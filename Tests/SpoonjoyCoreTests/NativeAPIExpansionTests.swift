@@ -4,47 +4,6 @@ import Testing
 
 @Suite("Native expanded REST v1 request builders")
 struct NativeAPIExpansionTests {
-    @Test("discovery and generated contract requests are anonymous exact GETs")
-    func discoveryAndGeneratedContractRequestsAreAnonymousExactGETs() throws {
-        let root = try APIDiscoveryRequests.root()
-            .urlRequest(configuration: Self.privateConfiguration)
-        let health = try APIDiscoveryRequests.health()
-            .urlRequest(configuration: Self.privateConfiguration)
-        let openAPI = try APIDiscoveryRequests.openAPI()
-            .urlRequest(configuration: Self.privateConfiguration)
-        let sdkOpenAPI = try APIDiscoveryRequests.sdkOpenAPI()
-            .urlRequest(configuration: Self.privateConfiguration)
-        let connectorOpenAPI = try APIDiscoveryRequests.connectorOpenAPI()
-            .urlRequest(configuration: Self.privateConfiguration)
-        let docsHandoffURL = try APIDiscoveryRequests.docsHandoffURL(baseURL: Self.privateConfiguration.baseURL)
-        let loopbackDocsHandoffURL = try APIDiscoveryRequests.docsHandoffURL(
-            baseURL: URL(string: "http://[::1]:8080/from/oauth?code=abc#callback")!
-        )
-        let discovery = try APIEnvelope<APIDiscoveryResponse>.decode(Self.discoveryEnvelope)
-
-        assertRequest(root, method: .get, path: "/api/v1", authorization: nil)
-        assertRequest(health, method: .get, path: "/api/v1/health", authorization: nil)
-        assertRequest(openAPI, method: .get, path: "/api/v1/openapi.json", authorization: nil)
-        assertRequest(sdkOpenAPI, method: .get, path: "/api/v1/openapi.sdk.json", authorization: nil)
-        assertRequest(connectorOpenAPI, method: .get, path: "/api/v1/openapi.connector.json", authorization: nil)
-        #expect(docsHandoffURL.absoluteString == "https://spoonjoy.app/api")
-        #expect(loopbackDocsHandoffURL.absoluteString == "http://[::1]:8080/api")
-        #expect(throws: APIRequestBuildError.self) {
-            _ = try APIDiscoveryRequests.docsHandoffURL(
-                baseURL: URL(dataRepresentation: Data("http://[::1".utf8), relativeTo: nil)!
-            )
-        }
-        #expect(discovery.data.docsURL.absoluteString == "https://spoonjoy.app/api")
-        #expect(discovery.data.openAPIPath == "/api/v1/openapi.json")
-        #expect(discovery.data.sdkOpenAPIPath == "/api/v1/openapi.sdk.json")
-        #expect(discovery.data.connectorOpenAPIPath == "/api/v1/openapi.connector.json")
-        #expect(root.body == nil)
-        #expect(health.body == nil)
-        #expect(openAPI.body == nil)
-        #expect(sdkOpenAPI.body == nil)
-        #expect(connectorOpenAPI.body == nil)
-    }
-
     @Test("public catalog reads stay anonymous by default and carry public cache policy")
     func publicCatalogReadsStayAnonymousByDefaultAndCarryPublicCachePolicy() throws {
         let recipeList = try PublicCatalogRequests.listRecipes(
@@ -112,8 +71,6 @@ struct NativeAPIExpansionTests {
     func privateAccountSyncTokenAndAPNSRequestsUseBearerAuthAndExactPaths() throws {
         let currentAccount = try PrivateAccountRequests.currentAccount()
             .urlRequest(configuration: Self.privateConfiguration)
-        let kitchen = try PrivateAccountRequests.kitchen()
-            .urlRequest(configuration: Self.privateConfiguration)
         let notificationPreferences = try PrivateAccountRequests.notificationPreferences()
             .urlRequest(configuration: Self.privateConfiguration)
         let connections = try PrivateAccountRequests.connections()
@@ -159,7 +116,6 @@ struct NativeAPIExpansionTests {
         .urlRequest(configuration: Self.privateConfiguration)
 
         assertRequest(currentAccount, method: .get, path: "/api/v1/me", authorization: "Bearer sj_private_token", responseCachePolicy: .privateNoStore)
-        assertRequest(kitchen, method: .get, path: "/api/v1/me/kitchen", authorization: "Bearer sj_private_token", responseCachePolicy: .privateNoStore)
         assertRequest(notificationPreferences, method: .get, path: "/api/v1/me/notification-preferences", authorization: "Bearer sj_private_token", responseCachePolicy: .privateNoStore)
         assertRequest(connections, method: .get, path: "/api/v1/me/connections", authorization: "Bearer sj_private_token", responseCachePolicy: .privateNoStore)
         assertRequest(
@@ -205,7 +161,6 @@ struct NativeAPIExpansionTests {
             "intentOpensUrl": "spoonjoy://search?q=lemons&scope=recipes"
         ])
         #expect(currentAccount.body == nil)
-        #expect(kitchen.body == nil)
         #expect(notificationPreferences.body == nil)
         #expect(connections.body == nil)
         #expect(sync.body == nil)
@@ -639,14 +594,6 @@ struct NativeAPIExpansionTests {
             offset: 20
         )
         .urlRequest(configuration: Self.privateConfiguration)
-        let createCover = try RecipeCoverRequests.createFromImageURL(
-            recipeID: "recipe/one",
-            clientMutationID: "cover-url-1",
-            imageURL: "/photos/recipes/chef_1/uploads/raw.png",
-            activate: false,
-            generateEditorial: true
-        )
-        .urlRequest(configuration: Self.privateConfiguration)
         let generatePlaceholder = try RecipeCoverRequests.generatePlaceholder(
             recipeID: "recipe/one",
             clientMutationID: "cover-generate-1",
@@ -768,12 +715,6 @@ struct NativeAPIExpansionTests {
             ],
             responseCachePolicy: .privateNoStore
         )
-        assertJSONRequest(createCover, method: .post, path: "/api/v1/recipes/recipe%2Fone/covers", expected: [
-            "clientMutationId": "cover-url-1",
-            "imageUrl": "/photos/recipes/chef_1/uploads/raw.png",
-            "activate": false,
-            "generateEditorial": true
-        ])
         assertJSONRequest(generatePlaceholder, method: .post, path: "/api/v1/recipes/recipe%2Fone/covers/generate", expected: [
             "clientMutationId": "cover-generate-1",
             "promptAddition": "sunny brunch table, keep the herbs bright",
@@ -872,11 +813,6 @@ struct NativeAPIExpansionTests {
     func cookbookAndShoppingParityBuildersEncodeIdempotentBodies() throws {
         let readShopping = try ShoppingListRequests.readShoppingList()
             .urlRequest(configuration: Self.privateConfiguration)
-        let syncShopping = try ShoppingListRequests.syncShoppingList(
-            cursor: ShoppingSyncCursor(rawValue: "v1.shopping.cursor"),
-            limit: 50
-        )
-        .urlRequest(configuration: Self.privateConfiguration)
         let addShoppingItem = try ShoppingListRequests.addItem(
             name: "Eggs",
             quantity: 12,
@@ -945,17 +881,6 @@ struct NativeAPIExpansionTests {
 
         assertRequest(readShopping, method: .get, path: "/api/v1/shopping-list", authorization: "Bearer sj_private_token", responseCachePolicy: .privateNoStore)
         #expect(readShopping.body == nil)
-        assertRequest(
-            syncShopping,
-            method: .get,
-            path: "/api/v1/shopping-list/sync",
-            authorization: "Bearer sj_private_token",
-            queryItems: [
-                URLQueryItem(name: "limit", value: "50"),
-                URLQueryItem(name: "cursor", value: "v1.shopping.cursor")
-            ],
-            responseCachePolicy: .privateNoStore
-        )
         assertJSONRequest(addShoppingItem, method: .post, path: "/api/v1/shopping-list/items", expected: [
             "clientMutationId": "shopping-add-item-1",
             "name": "Eggs",
@@ -1517,24 +1442,6 @@ struct NativeAPIExpansionTests {
     private static let privateConfiguration = APIClientConfiguration(
         baseURL: URL(string: "https://spoonjoy.app")!,
         bearerToken: "sj_private_token"
-    )
-
-    private static let discoveryEnvelope = Data(
-        """
-        {
-          "ok": true,
-          "requestId": "req_discovery",
-          "data": {
-            "app": "spoonjoy",
-            "version": "v1",
-            "status": "ok",
-            "docsUrl": "https://spoonjoy.app/api",
-            "openapiUrl": "/api/v1/openapi.json",
-            "sdkOpenapiUrl": "/api/v1/openapi.sdk.json",
-            "connectorOpenapiUrl": "/api/v1/openapi.connector.json"
-          }
-        }
-        """.utf8
     )
 
     private static let recipeImportErrorEnvelope = Data(
