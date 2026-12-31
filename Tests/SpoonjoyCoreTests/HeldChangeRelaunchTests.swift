@@ -65,8 +65,8 @@ struct HeldChangeRelaunchTests {
         #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
     }
 
-    @Test("an edit that clashes with one made elsewhere can still be settled, and its choice is what waits to be sent", arguments: [true, false])
-    func clashingEdit(keepsMine: Bool) async throws {
+    @Test("an edit that clashes with one made elsewhere can still be settled, and its choice is what waits to be sent", arguments: [NativeRecipeEditChoice.mine, .theirs])
+    func clashingEdit(choice: NativeRecipeEditChoice) async throws {
         let phone = try HeldChangePhone([Self.changes[0]])
         defer { phone.erase() }
         _ = try await phone.launch(HeldChangeTransport(Self.recipe, result: .conflict(
@@ -75,10 +75,10 @@ struct HeldChangeRelaunchTests {
 
         let store = try await phone.launch(HeldChangeTransport(Self.recipe, result: nil))
         #expect(store.bootstrapState.contentState.recipeEditorConflict(for: "soup")?.recipeEdit == Self.clash)
-        try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: keepsMine ? .mine : .theirs)
+        try await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: choice)
         await store.waitForSync()
         #expect(store.bootstrapState.contentState.syncConflicts.isEmpty)
-        #expect(try await phone.saved().first?.recipeEdit?.changes.map(\.field) == (keepsMine ? [.title, .servings] : [.servings]))
+        #expect(try await phone.saved().map(\.recipeEdit) == [Self.clash.resolved(keeping: choice)])
     }
 
     @Test("once the server takes it, nothing says it was turned down")
@@ -134,7 +134,8 @@ struct HeldChangeRelaunchTests {
             if let store = await app.value {
                 // Settling waits for this sync, so let it save the choice and carry on.
                 Task { try? await store.resolveRecipeEditConflict(clientMutationID: "cm_held", keeping: .theirs) }
-                for _ in 0..<2_000 where try await phone.saved().first?.recipeEdit == old {
+                for _ in 0..<2_000 {
+                    guard try await phone.saved().first?.recipeEdit == old else { break }
                     try await Task.sleep(for: .milliseconds(5))
                 }
             }
@@ -241,6 +242,8 @@ struct LostConnection: URLSessionPerforming {
 /// Syncs `recipe` and answers every change with `answer`, or with `result`. With no result there is no connection.
 struct HeldChangeTransport: NativeSyncTransport {
     let recipe: Recipe
+    /// The recipe as the server has it now, when that changes during the test.
+    var current: (@Sendable () async -> Recipe)?
     let answer: (@Sendable (NativeQueuedMutation) async throws -> NativeSyncMutationResult)?
 
     init(_ recipe: Recipe, answer: @escaping @Sendable (NativeQueuedMutation) async throws -> NativeSyncMutationResult) {
@@ -261,6 +264,7 @@ struct HeldChangeTransport: NativeSyncTransport {
 
     func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
         guard answer != nil else { throw Self.offline }
+        let recipe = await current?() ?? recipe
         return .syncData(NativeSyncData(
             freshness: NativeSyncFreshness(
                 accountID: "chef_ari", environment: .production, schemaVersion: 1, sourceEndpoint: "/api/v1/me/sync",

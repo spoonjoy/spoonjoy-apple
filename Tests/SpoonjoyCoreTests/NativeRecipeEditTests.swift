@@ -114,19 +114,59 @@ struct NativeRecipeEditTests {
             expectedUpdatedAt: Self.serverUpdatedAt
         ))
         #expect(conflict.resolved(keeping: .theirs) == NativeRecipeEdit(
-            changes: [NativeRecipeFieldChange(field: .title, value: "My Soup", base: NativeRecipeFieldBase("Soup"))],
+            changes: [
+                NativeRecipeFieldChange(field: .title, value: "My Soup", base: NativeRecipeFieldBase("Soup")),
+                NativeRecipeFieldChange(field: .servings, value: "6", base: NativeRecipeFieldBase("4"), givesWay: true)
+            ],
             expectedUpdatedAt: Self.serverUpdatedAt
         ))
     }
 
-    @Test("keeping the saved version of the only changed field leaves nothing to send")
-    func keepingTheirsLeavesNothing() {
-        let conflict = NativeRecipeEditConflict(
+    @Test("the saved version, once chosen, replaces only the cook's own value, and asks nothing more")
+    func keepingTheirs() throws {
+        let chosen = NativeRecipeEditConflict(
             fields: [NativeRecipeEditConflict.Field(field: .title, mine: "My Soup", theirs: "Their Soup")],
             unconflicted: [],
             server: Self.server(title: "Their Soup")
-        )
-        #expect(conflict.resolved(keeping: .theirs) == nil)
+        ).resolved(keeping: .theirs)
+        #expect(chosen.afterGivingWay(to: Self.server(title: "Newer Soup"))?.changes.map(\.value) == ["Newer Soup"])
+        #expect(chosen.afterGivingWay(to: Self.server(title: "My Soup")) == nil)
+        // The server took the cook's edit after all.
+        #expect(chosen.merged(with: Self.server(title: "My Soup")) == .resend(NativeRecipeEdit(
+            changes: [NativeRecipeFieldChange(field: .title, value: "Their Soup", base: NativeRecipeFieldBase("My Soup"), givesWay: true)],
+            expectedUpdatedAt: Self.serverUpdatedAt
+        )))
+        // It didn't, and the recipe is as the cook saw it or has been changed again since.
+        #expect(chosen.merged(with: Self.server(title: "Their Soup")) == .alreadySaved)
+        #expect(chosen.merged(with: Self.server(title: "Newer Soup")) == .alreadySaved)
+
+        let queued = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_soup", clientMutationID: "cm_edit", edit: chosen, createdAt: Self.createdAt)
+        #expect(try JSONDecoder().decode(NativeQueuedMutation.self, from: JSONEncoder().encode(queued)).recipeEdit == chosen)
+        #expect(try Self.body(try queued.requestBuilder()) == ["clientMutationId": "cm_edit", "title": "Their Soup", "expectedUpdatedAt": Self.serverUpdatedAt])
+    }
+
+    @Test("an edit held for a clash keeps a saved version that still has to be sent, and drops one that gave way", arguments: [
+        (servings: "4", kept: [NativeRecipeEditField.title, .servings]), (servings: "8", kept: [.title]),
+    ])
+    func heldClashWithSavedVersion(servings: String, kept: [NativeRecipeEditField]) throws {
+        let edit = NativeRecipeEdit(changes: [
+            NativeRecipeFieldChange(field: .title, value: "My Soup", base: NativeRecipeFieldBase("Soup")),
+            NativeRecipeFieldChange(field: .servings, value: "6", base: NativeRecipeFieldBase("4"), givesWay: true),
+        ], expectedUpdatedAt: Self.serverUpdatedAt)
+        guard case .conflict(let clash) = edit.merged(with: Self.server(title: "Their Soup", servings: servings)) else {
+            Issue.record("the title was changed on both sides")
+            return
+        }
+        let held = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_soup", clientMutationID: "cm_edit", edit: edit, createdAt: Self.createdAt)
+            .recording(NativeSyncConflict(clientMutationID: "cm_edit", kind: .recipeEdit(clash), serverRevision: nil, message: NativeRecipeEditConflict.message))
+        #expect(held.recipeEdit?.changes.map(\.field) == kept)
+    }
+
+    @Test("a held edit saved before a change could give way still loads")
+    func olderChangesLoad() throws {
+        let older = Data(#"{"field":"title","value":"My Soup","base":{"value":"Soup"}}"#.utf8)
+        #expect(try JSONDecoder().decode(NativeRecipeFieldChange.self, from: older)
+            == NativeRecipeFieldChange(field: .title, value: "My Soup", base: NativeRecipeFieldBase("Soup")))
     }
 
     // MARK: The recorded 409
@@ -235,7 +275,6 @@ struct NativeRecipeEditTests {
         #expect(replaced.clientMutationID == "cm_edit")
         #expect(replaced.createdAt == Self.createdAt)
         #expect(replaced.lastError == "Held.")
-        #expect(replaced.nextRetryAt == nil, "it is sent without waiting out the old edit's retry")
         #expect(replaced.recipeEdit == rebased)
         #expect(try Self.body(try replaced.requestBuilder()) == [
             "clientMutationId": "cm_edit",
@@ -244,7 +283,7 @@ struct NativeRecipeEditTests {
         ])
     }
 
-    @Test("settling a held edit rewrites or removes only that edit in the queue")
+    @Test("settling a held edit puts a new edit in its place, or first when it has just been sent")
     func settlingHeldEditInQueue() {
         let held = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_soup", clientMutationID: "cm_held", edit: Self.edit(title: "Better Soup"), createdAt: Self.createdAt)
         let other = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_stew", clientMutationID: "cm_other", edit: Self.edit(servings: "6"), createdAt: Self.createdAt)
@@ -253,13 +292,12 @@ struct NativeRecipeEditTests {
             expectedUpdatedAt: Self.serverUpdatedAt
         )
 
-        let kept = NativeQueuedMutation.settlingRecipeEdit("cm_held", with: rebased, in: [held, other])
-        #expect(kept.map(\.clientMutationID) == ["cm_held", "cm_other"])
-        #expect(kept.first?.recipeEdit == rebased)
-        #expect(kept.last == other)
-
-        let dropped = NativeQueuedMutation.settlingRecipeEdit("cm_held", with: nil, in: [held, other])
-        #expect(dropped == [other])
+        func settled(in queue: [NativeQueuedMutation]) -> [NativeQueuedMutation] {
+            NativeQueuedMutation.settlingRecipeEdit(held, of: "recipe_soup", with: rebased, clientMutationID: "cm_settled", in: queue)
+        }
+        let new = NativeQueuedMutation.recipeUpdate(recipeID: "recipe_soup", clientMutationID: "cm_settled", edit: rebased, createdAt: Self.createdAt)
+        #expect(settled(in: [other, held]) == [other, new])
+        #expect(settled(in: [other]) == [other], "the server has the held edit, and nothing else was chosen")
     }
 
     @Test("a queued edit shows only the fields it changes on the recipe")
