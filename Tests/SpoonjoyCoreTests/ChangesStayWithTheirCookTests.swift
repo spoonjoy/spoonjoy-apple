@@ -73,11 +73,11 @@ struct ChangesStayWithTheirCookTests {
             await store.waitForSyncAndMealPlan()
         }
 
-        /// Saves the cache file as Bea's, with other cooks who still get notifications on this device.
-        func saveBeasCache(notifying others: [String] = []) throws {
+        /// Saves the cache file as one cook's, with other cooks who still get notifications on this device.
+        func saveCache(for cook: String, notifying others: [String] = []) throws {
             try cacheStore.save(NativeDurableCacheSnapshot(
-                schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: "bea", environment: .production,
-                createdAt: ChangesStayWithTheirCookTests.now, records: [try ChangesStayWithTheirCookTests.notifications(for: "bea")],
+                schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: cook, environment: .production,
+                createdAt: ChangesStayWithTheirCookTests.now, records: [try ChangesStayWithTheirCookTests.notifications(for: cook)],
                 dismissedIndicators: [], otherAccountsDeviceNotifications: try others.map(ChangesStayWithTheirCookTests.notifications)
             ))
         }
@@ -688,7 +688,7 @@ struct ChangesStayWithTheirCookTests {
             if ariSignsOut { try await kitchen.store.performSettingsSessionOperation(.signOutLocally) }
             try await kitchen.open(as: "bea")
             try await kitchen.wait("cm_bea", for: "bea")
-            try kitchen.saveBeasCache()
+            try kitchen.saveCache(for: "bea")
             let before = try await kitchen.kept()
             #expect(before.recipes == ["bea_bread"])
 
@@ -786,7 +786,7 @@ struct ChangesStayWithTheirCookTests {
             try await kitchen.store.performSettingsSessionOperation(.signOutLocally)
             try await kitchen.open(as: "bea")
             // Ari and Cat both signed out without a connection, so the server still notifies this device for them.
-            try kitchen.saveBeasCache(notifying: ["ari", "cat"])
+            try kitchen.saveCache(for: "bea", notifying: ["ari", "cat"])
             await kitchen.server.answer()
             _ = await asking.value
 
@@ -794,6 +794,28 @@ struct ChangesStayWithTheirCookTests {
             #expect(cache.accountID == "bea")
             #expect(cache.records.map(\.metadata.accountID) == ["bea"])
             #expect(cache.otherAccountsDeviceNotifications.map(\.metadata.accountID) == ["cat"])
+        }
+    }
+
+    @Test("a deleted account still on screen leaves nothing in the files of the cook whose session is stored already")
+    func deletedAccountsFilesAsAnotherCookSignsIn() async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            try kitchen.saveCache(for: "ari", notifying: ["cat"])
+            kitchen.store.recordSpoonCookLogDraft(SpoonCookLogDraftState(
+                recipeID: "ari_soup", note: nil, nextTime: nil, stagedPhoto: Self.photo("ari-draft"), useAsRecipeCover: false, updatedAt: "2026-06-01T12:00:00.000Z"
+            ), forRecipeID: "ari_soup")
+            #expect(try await kitchen.kept().appState.accountID == "ari")
+            try await kitchen.vault.saveSession(try Self.session("bea"))
+            await kitchen.server.answer()
+            #expect(await asking.value == false)
+            await kitchen.store.waitForSyncAndMealPlan()
+
+            let after = try await kitchen.kept()
+            #expect(after.session?.accessToken == "sj_bea")
+            #expect(after.cache.accountID != "ari")
+            #expect((after.cache.records + after.cache.otherAccountsDeviceNotifications).map(\.metadata.accountID) == ["cat"])
+            #expect(after.appState.accountID != "ari")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path) == [])
         }
     }
 
