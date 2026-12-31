@@ -7,7 +7,8 @@ struct SearchQueryInput: ReinsInput {
 
 extension SpoonjoyReinsShell {
     /// A cookbook page (CookbookDetailRouteView, then CookbookDetailView): the saved copy, its numbered recipes, the
-    /// "Search this cookbook" field once there is more than one, and the no-match line.
+    /// "Search this cookbook" field once there is more than one, the no-match line, and what Contents says when it is empty
+    /// or some recipes aren't on this device.
     func cookbookNode(_ id: String) -> ReinsNode {
         let viewModel = cookbookSurfaceViewModel
         guard viewModel.showCachedDetail(id: id), let detail = viewModel.detail else {
@@ -35,6 +36,10 @@ extension SpoonjoyReinsShell {
             "searchField": .bool(offersSearch),
             "query": .string(query),
         ]
+        // A headless launch has no live copy to wait for, so this is what the page says once reading one has failed.
+        if let note = detail.contentsNote() {
+            state["contentsNote"] = ["title": .string(note.title), "message": .string(note.message)]
+        }
         if matching.isEmpty, !detail.recipes.isEmpty {
             state["noMatch"] = [
                 "title": .string(CookbookRecipeSearch.noMatchTitle(query: query)),

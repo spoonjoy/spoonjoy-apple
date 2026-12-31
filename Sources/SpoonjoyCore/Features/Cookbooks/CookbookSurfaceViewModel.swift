@@ -411,6 +411,33 @@ public struct CookbookDetailViewModel: Sendable {
         availableActionIDs.contains(.removeRecipe)
     }
 
+    /// How many of the cookbook's recipes this device doesn't have.
+    private var missingRecipeCount: Int {
+        max(0, cookbook.recipeCount - recipes.count)
+    }
+
+    /// What Contents says when it is empty or doesn't list every recipe. `whileReading` is while the live copy is on its
+    /// way, when missing recipes are nothing to mention yet.
+    public func contentsNote(whileReading: Bool = false) -> CookbookContentsNote? {
+        if missingRecipeCount == 0 {
+            return recipes.isEmpty ? .empty(canAddRecipes: isOwner) : nil
+        }
+        if recipes.isEmpty {
+            return whileReading ? .loading : .notLoaded
+        }
+        return whileReading ? nil : .moreNotLoaded(missingRecipeCount)
+    }
+
+    /// This copy of the page, with the recipes of the one already `open` when this is the saved copy, holds fewer and
+    /// nothing was added or removed since. A failed read of an open cookbook gives the saved copy. A live copy stands.
+    public func replacing(_ open: CookbookDetailViewModel?) -> CookbookDetailViewModel {
+        guard let open, case .cache = result.source,
+              open.id == id, open.cookbook.recipeCount == cookbook.recipeCount, open.recipes.count > recipes.count else {
+            return self
+        }
+        return applying(updatedCookbook: cookbook.holding(open.cookbook.recipes, recipeCount: cookbook.recipeCount))
+    }
+
     private let result: CookbookSurfaceDetailResult
     private let context: CookbookSurfaceContext
     private let queuedMutations: [NativeQueuedMutation]
@@ -822,6 +849,7 @@ private extension Array where Element == RecipeSummary {
 }
 
 private extension Cookbook {
+    /// Recipes this device doesn't have stay in `recipeCount`.
     func copy(title: String? = nil, recipes: [RecipeSummary]? = nil) -> Cookbook {
         let nextRecipes = recipes ?? self.recipes
         let nextTitle = title ?? self.title
@@ -829,7 +857,7 @@ private extension Cookbook {
             id: id,
             title: nextTitle,
             chef: chef,
-            recipeCount: nextRecipes.count,
+            recipeCount: max(nextRecipes.count, recipeCount + nextRecipes.count - self.recipes.count),
             cover: cover,
             href: href,
             canonicalURL: canonicalURL,
