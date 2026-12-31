@@ -3327,11 +3327,13 @@ private extension Recipe {
 }
 
 private extension Cookbook {
-    /// The server syncs a cookbook with its `recipeCount` and no recipes, so the count can't be taken from them.
+    /// The server syncs a cookbook with its `recipeCount` and no recipes, so neither the count nor the cover can be
+    /// taken from its recipes unless it holds them all.
     func copy(title: String? = nil, updatedAt: String, recipeCount: Int? = nil, recipes: [RecipeSummary]? = nil) -> Cookbook {
         let nextRecipes = recipes ?? self.recipes
         let nextTitle = title ?? self.title
-        let nextCover = recipes.map { CookbookCover(imageURLs: $0.map(\.displayCoverImageURL)) } ?? cover
+        let holdsEveryRecipe = self.recipes.count >= self.recipeCount
+        let nextCover = holdsEveryRecipe ? recipes.map { CookbookCover(imageURLs: $0.map(\.displayCoverImageURL)) } ?? cover : cover
         return Cookbook(
             id: id,
             title: nextTitle,

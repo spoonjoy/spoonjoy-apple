@@ -51,10 +51,13 @@ public struct SavedRecipes: Codable, Equatable, Sendable {
     }
 
     /// The list as it will read once the server has these changes. `known` are the recipes on this device, which say
-    /// what a recipe newly put in a cookbook looks like.
+    /// what a recipe newly put in a cookbook looks like, and what one edited since the server sent the list looks like now.
     public func applying(_ changes: [NativeQueuedMutation], known: [Recipe]) -> SavedRecipes {
         let changed = changes.reduce(recipes) { $1.applying(toSaved: $0, known: known) }
-        return changed == recipes ? self : SavedRecipes(version: nil, recipes: changed)
+        let summaries = Dictionary(known.map { ($0.id, RecipeSummary(recipe: $0)) }, uniquingKeysWith: { first, _ in first })
+        return SavedRecipes(version: changed == recipes ? version : nil, recipes: changed.map { recipe in
+            SavedRecipe(summary: summaries[recipe.summary.id] ?? recipe.summary, inSaved: recipe.inSaved, cookbookIDs: recipe.cookbookIDs)
+        })
     }
 }
 
