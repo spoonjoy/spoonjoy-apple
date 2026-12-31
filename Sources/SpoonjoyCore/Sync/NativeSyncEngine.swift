@@ -1443,13 +1443,15 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     }
 
     /// `recipes` include one this deletes, which says which cookbooks it was in. `wasInCookbook` says whether the
-    /// recipe this files or takes out was in the cookbook before; nil when the app can't tell.
+    /// recipe this files or takes out was in the cookbook before; nil when the app can't tell. `deletedFrom` are the
+    /// cookbooks a recipe this deletes was in; nil goes by the ones it names.
     public func applyingOptimisticCookbookMutation(
         to cookbooks: [Cookbook],
         fallbackChef: ChefSummary,
         recipes: [Recipe],
         now: String,
-        wasInCookbook: Bool? = nil
+        wasInCookbook: Bool? = nil,
+        deletedFrom: Set<String>? = nil
     ) -> [Cookbook] {
         switch queueableKind {
         case .cookbookCreate:
@@ -1508,10 +1510,11 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
                 )
             }
         case .recipeDelete:
-            let deleted = recipes.first { $0.id == recipeID }
+            let named = recipes.first { $0.id == recipeID }?.cookbooks.map(\.id) ?? []
+            let cookbookIDs = deletedFrom ?? Set(named)
             return cookbooks.map { cookbook in
                 let rows = cookbook.recipes.filter { $0.id != recipeID }
-                guard rows.count < cookbook.recipes.count || deleted?.cookbooks.contains(where: { $0.id == cookbook.id }) == true else {
+                guard rows.count < cookbook.recipes.count || cookbookIDs.contains(cookbook.id) else {
                     return cookbook
                 }
                 return cookbook.copy(updatedAt: cookbook.updatedAt, recipeCount: max(rows.count, cookbook.recipeCount - 1), recipes: rows)
@@ -2359,7 +2362,8 @@ extension [NativeQueuedMutation] {
                 fallbackChef: fallbackChef,
                 recipes: edited + change.1,
                 now: change.0.createdAt,
-                wasInCookbook: places.apply(change.0)
+                wasInCookbook: places.apply(change.0),
+                deletedFrom: places.delete(change.0)
             )
         })
     }
@@ -2398,6 +2402,18 @@ private struct CookbookPlaces {
             return nil
         }
         return isIn.updateValue(mutation.queueableKind == .cookbookAddRecipe, forKey: Place(cookbookID: cookbookID, recipeID: recipeID))
+    }
+
+    /// The cookbooks the recipe `mutation` deletes was in; nil when it deletes none.
+    mutating func delete(_ mutation: NativeQueuedMutation) -> Set<String>? {
+        guard mutation.queueableKind == .recipeDelete, let recipeID = mutation.recipeID else {
+            return nil
+        }
+        let places = isIn.filter { $0.key.recipeID == recipeID && $0.value }.keys
+        for place in places {
+            isIn[place] = false
+        }
+        return Set(places.map(\.cookbookID))
     }
 }
 
