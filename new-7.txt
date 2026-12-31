@@ -1,0 +1,17 @@
+> tap 377 91: done
+1. Close, button
+2. Add a recipe
+3. You don't type it in. Pick whichever is closest.
+4. Microphone, image
+5. Tell Siri
+6. Say “Save a recipe to Spoonjoy”, then give it the link or the recipe.
+7. Ask Claude
+8. Connect Claude to Spoonjoy and say “Put this in Spoonjoy”.
+9. Sparkle, image
+10. How to connect, link
+11. Share, image
+12. Share from Safari
+13. Tap Share, choose Copy, and paste the link below.
+14. Paste a link
+15. Recipe link, text field
+16. Import, button, dimmed
