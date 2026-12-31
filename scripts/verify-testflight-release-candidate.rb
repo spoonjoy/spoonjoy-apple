@@ -81,13 +81,15 @@ class LiveCandidateEvidence
     gh_json("repos/#{@repository}/compare/#{base}...#{head}")
   end
 
-  # The step of each testflight.yml job that puts its build on App Store Connect, by job ID.
+  # The step of each testflight.yml job that a newer run may already have done, by job ID: putting a build on App Store
+  # Connect, or giving the iPhone's to testers.
   UPLOAD_STEPS = {
+    "build-internal" => "Upload exact candidate for Spoonjoy Internal",
     "publish-internal" => "Publish exact candidate to Spoonjoy Internal",
     "publish-mac-app-store" => "Upload exact candidate to App Store Connect"
   }.freeze
 
-  # Whether a newer TestFlight run has already uploaded this job's kind of build, or may have, in any of its attempts.
+  # Whether a newer TestFlight run has already done this job's step, or may have, in any of its attempts.
   # A step whose Mac died stays in progress for good (#558).
   # Only a rerun can find one: runs go one at a time, and testflight.yml's release gate starts only main's newest commit.
   def overtaken?

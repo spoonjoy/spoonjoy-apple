@@ -219,25 +219,31 @@ jobs:
           echo "Feel ended '$RESULT' and said passed='$SAID'. Going by that and the fresh Mac's own job, it passed: $passed."
           if [[ "$passed" == true ]]; then echo "passed=true" >> "$GITHUB_OUTPUT"; fi
 
-  publish-internal:
-    name: Publish internal TestFlight
-    needs: [release-gate, feel-passed]
-    if: always() && needs.feel-passed.outputs.passed == 'true'
+  # Runs beside Ouro Feel, so a release waits for a Mac once (ourostack/apple-distribution-kit#1097). Apple gets the build
+  # here and nobody else does: only publish-internal gives it to testers, once Feel has passed. A build that fails Feel
+  # stays at Apple unused.
+  build-internal:
+    name: Build for TestFlight
+    needs: release-gate
+    if: needs.release-gate.outputs.publish == 'true'
     environment: internal-testflight
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 90
     outputs:
-      # The number of the build this job put on TestFlight; empty when it published nothing.
-      build: ${{ steps.summary.outputs.build }}
+      # Empty when a newer run's build made this one pointless.
+      build: ${{ steps.upload.outputs.build }}
+      version: ${{ steps.upload.outputs.version }}
     steps:
-      - name: Check out trusted release controls
+      - &controls
+        name: Check out trusted release controls
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Check out selected source revision
+      - &source
+        name: Check out selected source revision
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           ref: ${{ needs.release-gate.outputs.source_sha }}
@@ -245,14 +251,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify exact Native release evidence
+      - &evidence
+        name: Verify exact Native release evidence
         id: candidate
         working-directory: release-source
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ needs.release-gate.outputs.source_sha }}
           ALLOW_ROLLBACK: ${{ inputs.allow_rollback || false }}
-          SUPERSEDED_OK: ${{ github.event_name == 'workflow_run' }}
+          # main can move while a release started by hand is built, and that is no reason to keep its build from testers.
+          SUPERSEDED_OK: ${{ github.event_name == 'workflow_run' || github.job == 'publish-internal' }}
           ROLLBACK_REASON: ${{ inputs.rollback_reason }}
           ROLLBACK_NOTES: ${{ inputs.rollback_notes }}
           # What to Test asks App Store Connect which build is live.
@@ -271,15 +279,6 @@ jobs:
             --rollback-notes "$ROLLBACK_NOTES" \
             --output-dir artifacts/apple/ci-testflight/release-candidate
 
-      - name: Upload verified candidate note
-        if: steps.candidate.outputs.superseded != 'true'
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: testflight-release-candidate-note-${{ needs.release-gate.outputs.source_sha }}-${{ github.run_id }}
-          path: ${{ steps.candidate.outputs.release_notes_path }}
-          if-no-files-found: error
-          retention-days: 90
-
       - name: Install pinned source Ruby bundle
         if: steps.candidate.outputs.superseded != 'true'
         uses: ruby/setup-ruby@8e41b362d2589a22a44c1cfa214b3c83052c195b # v1
@@ -288,16 +287,18 @@ jobs:
           bundler-cache: true
           working-directory: release-source
 
-      - name: Check out pinned apple-distribution-kit
+      - &kit
+        name: Check out pinned apple-distribution-kit
         if: steps.candidate.outputs.superseded != 'true'
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: 8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29
+          ref: e283c5145fb82ea6a11de62f7e9be98a97958d9a
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
-      - name: Set up pinned Node runtime
+      - &node
+        name: Set up pinned Node runtime
         if: steps.candidate.outputs.superseded != 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -305,7 +306,8 @@ jobs:
           cache: npm
           cache-dependency-path: .ci/apple-distribution-kit/package-lock.json
 
-      - name: Build pinned apple-distribution-kit
+      - &kit-build
+        name: Build pinned apple-distribution-kit
         if: steps.candidate.outputs.superseded != 'true'
         working-directory: .ci/apple-distribution-kit
         env:
@@ -336,7 +338,8 @@ jobs:
           version="${first_line#Xcode }"
           awk -v version="$version" -v minimum="$minimum_xcode_version" 'BEGIN { split(version, actual, "."); split(minimum, required, "."); exit !((actual[1] + 0) > (required[1] + 0) || ((actual[1] + 0) == (required[1] + 0) && (actual[2] + 0) >= (required[2] + 0))) }'
 
-      - name: Prepare App Store Connect credentials
+      - &asc
+        name: Prepare App Store Connect credentials
         if: steps.candidate.outputs.superseded != 'true'
         id: asc_credentials
         env:
@@ -431,17 +434,16 @@ jobs:
             echo "SPOONJOY_EXPORT_OPTIONS_PLIST=$ADK_SIGNING_DIR/ExportOptions.plist"
           } >> "$GITHUB_ENV"
 
-      - name: Publish exact candidate to Spoonjoy Internal
+      - name: Upload exact candidate for Spoonjoy Internal
         if: steps.candidate.outputs.superseded != 'true'
-        id: publish
+        id: upload
         working-directory: release-source
         env:
           GH_TOKEN: ${{ github.token }}
           SPOONJOY_TESTFLIGHT_SOURCE_ROOT: ${{ github.workspace }}/release-source
           SPOONJOY_TESTFLIGHT_BUILD_NUMBER: ${{ inputs.build_number }}
           SPOONJOY_TESTFLIGHT_SOURCE_SHA: ${{ steps.candidate.outputs.source_sha }}
-          SPOONJOY_TESTFLIGHT_RELEASE_NOTES_PATH: ${{ steps.candidate.outputs.release_notes_path }}
-        run: ../scripts/ci-publish-testflight.sh
+        run: ../scripts/ci-publish-testflight.sh build
 
       # Safety net: a normal run creates no certificate, so this logs "Nothing to revoke".
       - name: Revoke API-created development certificates (safety net)
@@ -453,6 +455,57 @@ jobs:
         if: always() && steps.signing_identity.outcome != 'skipped'
         continue-on-error: true
         run: node "$APPLE_DISTRIBUTION_KIT_BIN" signing delete-keychain --keychain "$RUNNER_TEMP/adk-signing/spoonjoy-ci.keychain-db"
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: testflight-build-artifacts-${{ needs.release-gate.outputs.source_sha }}
+          path: release-source/artifacts/apple/ci-testflight
+          if-no-files-found: error
+          retention-days: 90
+
+  # Gives the build to testers once Ouro Feel has passed on its commit. It needs no Mac.
+  publish-internal:
+    name: Publish internal TestFlight
+    needs: [release-gate, feel-passed, build-internal]
+    if: always() && needs.feel-passed.outputs.passed == 'true' && needs.build-internal.result == 'success' && needs.build-internal.outputs.build != ''
+    environment: internal-testflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      # The number of the build this job put on TestFlight; empty when it published nothing.
+      build: ${{ steps.summary.outputs.build }}
+    steps:
+      - *controls
+      - *source
+      # Asked again, because a rerun of this job alone can come after a newer build went out. It also writes What to Test.
+      - *evidence
+
+      - name: Upload verified candidate note
+        if: steps.candidate.outputs.superseded != 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: testflight-release-candidate-note-${{ needs.release-gate.outputs.source_sha }}-${{ github.run_id }}
+          path: ${{ steps.candidate.outputs.release_notes_path }}
+          if-no-files-found: error
+          retention-days: 90
+
+      - *kit
+      - *node
+      - *kit-build
+      - *asc
+
+      - name: Publish exact candidate to Spoonjoy Internal
+        if: steps.candidate.outputs.superseded != 'true'
+        working-directory: release-source
+        env:
+          SPOONJOY_TESTFLIGHT_SOURCE_ROOT: ${{ github.workspace }}/release-source
+          SPOONJOY_TESTFLIGHT_BUILD_NUMBER: ${{ needs.build-internal.outputs.build }}
+          SPOONJOY_TESTFLIGHT_VERSION: ${{ needs.build-internal.outputs.version }}
+          SPOONJOY_TESTFLIGHT_SOURCE_SHA: ${{ steps.candidate.outputs.source_sha }}
+          SPOONJOY_TESTFLIGHT_RELEASE_NOTES_PATH: ${{ steps.candidate.outputs.release_notes_path }}
+        run: ../scripts/ci-publish-testflight.sh testers
 
       - name: Summarize publish
         id: summary
@@ -570,7 +623,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           repository: ourostack/apple-distribution-kit
-          ref: 8d6da2fb3b464759d5bcacf2b5ff2d883ebcaa29
+          ref: e283c5145fb82ea6a11de62f7e9be98a97958d9a
           path: .ci/apple-distribution-kit
           persist-credentials: false
 
