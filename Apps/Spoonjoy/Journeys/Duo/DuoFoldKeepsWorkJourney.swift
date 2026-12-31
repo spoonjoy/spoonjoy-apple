@@ -4,10 +4,10 @@ import XCTest
 /// Opening or shutting the iPhone Duo keeps what the cook was doing: the recipe editor with its unsaved text, the
 /// Cooks sheet with a half-written note, and cook mode on its step. Each starts on the closed Duo, opens it and shuts
 /// it again, and checks after each move. The fold swaps the app between its phone layout and its wide layout, which is
-/// what an iPad window does when its width changes. The recipe page keeps its scroll place the same way.
+/// what an iPad window does when its width changes. The recipe page keeps its scroll place the same way, and Search its words.
 ///
 /// XCTest runs the target's classes in name order, so this runs after the parity capture and before DuoJourney, which
-/// turns the Duo. All four tests share one account; each makes a recipe of its own.
+/// turns the Duo. All these tests share one account; each makes a recipe of its own.
 @MainActor
 final class DuoFoldKeepsWorkJourney: JourneyTestCase {
     override func setUpWithError() throws {
@@ -69,6 +69,106 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
                     .waitForExistence(timeout: JourneyApp.networkTimeout),
                 "The recipe does not show the title typed before the Duo was folded. Screen: \(journey.screen)"
             )
+        }
+    }
+
+    /// Words are typed in Search and the caret is still in its field. UIKit quit the app here as the tab bar went.
+    func testFoldKeepsATypedSearchJourney() async throws {
+        let account = try JourneyAccounts.account(3)
+        let token = try JourneyAccounts.runToken()
+        let title = "Journey \(token) Fold Search \(Int.random(in: 1000...9999))"
+        let qa = try await JourneyQAClient.signIn(account)
+        _ = try await qa.createRecipe(
+            title: title,
+            steps: [
+                RecipeStepDraft(
+                    stepNum: 1,
+                    stepTitle: "Toast",
+                    description: "Toast the bread.",
+                    duration: nil,
+                    ingredients: [RecipeIngredientDraft(quantity: 1, unit: "slice", name: "bread")],
+                    outputStepNums: []
+                )
+            ]
+        )
+        let journey = try await signedInOnTheClosedDuo(account)
+
+        journey.openSearch()
+        journey.search(for: token)
+        let result = journey.element(JourneyID.searchResult, labelContaining: title)
+        XCTAssertTrue(
+            result.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "Searching for \(token) does not list \(title). Screen: \(journey.screen)"
+        )
+        assertSearchHasTheCaret(journey)
+        try capture("fold-typedsearch-1-closed")
+
+        // UI: opened, the search's results are listed.
+        try DuoHinge.set(.open)
+        try capture("fold-typedsearch-2-opened")
+        assertStillRunning(journey, after: "opening the Duo")
+        XCTAssertTrue(
+            journey.app.tabBars.firstMatch.waitForNonExistence(timeout: JourneyApp.interactionTimeout),
+            "The open Duo still has the closed one's tab bar. Screen: \(journey.screen)"
+        )
+        XCTAssertTrue(
+            result.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "After opening the Duo, the search's results are gone. Screen: \(journey.screen)"
+        )
+
+        // UI: shut again, the same.
+        try DuoHinge.set(.closed)
+        try capture("fold-typedsearch-3-closed-again")
+        assertStillRunning(journey, after: "shutting the Duo")
+        XCTAssertTrue(
+            result.waitForExistence(timeout: JourneyApp.networkTimeout),
+            "After shutting the Duo, the search's results are gone. Screen: \(journey.screen)"
+        )
+
+        // The recipe is still found after a cold start.
+        verifyAfterRelaunch(journey) {
+            journey.openSearch()
+            journey.search(for: token)
+            XCTAssertTrue(
+                result.waitForExistence(timeout: JourneyApp.networkTimeout),
+                "After a relaunch, searching for \(token) does not list \(title). Screen: \(journey.screen)"
+            )
+        }
+    }
+
+    /// Search has the caret in its field and nothing typed.
+    func testFoldKeepsAnEmptySearchJourney() async throws {
+        let journey = try await signedInOnTheClosedDuo(try JourneyAccounts.account(3))
+
+        journey.openSearch()
+        journey.app.searchFields.firstMatch.tap()
+        assertSearchHasTheCaret(journey)
+        try capture("fold-emptysearch-1-closed")
+
+        // UI: opened, the app is still on Search.
+        try DuoHinge.set(.open)
+        try capture("fold-emptysearch-2-opened")
+        assertStillRunning(journey, after: "opening the Duo")
+        XCTAssertTrue(
+            journey.app.tabBars.firstMatch.waitForNonExistence(timeout: JourneyApp.interactionTimeout),
+            "The open Duo still has the closed one's tab bar. Screen: \(journey.screen)"
+        )
+        XCTAssertTrue(
+            journey.copy(JourneyCopy.searchEmptySubtitle).waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "After opening the Duo, Search is gone. Screen: \(journey.screen)"
+        )
+
+        // UI: shut again, the same.
+        try DuoHinge.set(.closed)
+        try capture("fold-emptysearch-3-closed-again")
+        assertStillRunning(journey, after: "shutting the Duo")
+        XCTAssertTrue(
+            journey.copy(JourneyCopy.searchEmptySubtitle).waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "After shutting the Duo, Search is gone. Screen: \(journey.screen)"
+        )
+
+        verifyAfterRelaunch(journey) {
+            journey.openSearch()
         }
     }
 
@@ -325,6 +425,20 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             "The installed session did not open the kitchen. Screen: \(journey.screen)"
         )
         return journey
+    }
+
+    private func assertSearchHasTheCaret(_ journey: JourneyApp, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(
+            journey.app.searchFields.matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+                .waitForExistence(timeout: JourneyApp.interactionTimeout),
+            "The closed Duo's search field has no caret. Screen: \(journey.screen)",
+            file: file,
+            line: line
+        )
+    }
+
+    private func assertStillRunning(_ journey: JourneyApp, after move: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(journey.app.wait(for: .notRunning, timeout: 5), "Spoonjoy quit after \(move).", file: file, line: line)
     }
 
     /// The Cooks sheet is still up (only the sheet has Done), its note holds the typed text and the caret is still in it.

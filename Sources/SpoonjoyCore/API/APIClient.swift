@@ -3,10 +3,34 @@ import Foundation
 public struct APIClientConfiguration: Equatable, Sendable {
     public let baseURL: URL
     public let bearerToken: String?
+    /// Who these requests belong to. A refused one is sent again only as them.
+    public let cook: SignedInCook
 
-    public init(baseURL: URL, bearerToken: String? = nil) {
+    /// The account these requests belong to, when it's known.
+    public var accountID: String? { cook.accountID }
+
+    public init(baseURL: URL, bearerToken: String? = nil, cook: SignedInCook = SignedInCook(accountID: nil)) {
         self.baseURL = baseURL
         self.bearerToken = bearerToken
+        self.cook = cook
+    }
+
+    public init(baseURL: URL, session: AuthSession) {
+        self.init(baseURL: baseURL, bearerToken: session.accessToken, cook: SignedInCook(session))
+    }
+
+    /// The same requests, belonging to `accountID`.
+    func belonging(to accountID: String?) -> APIClientConfiguration {
+        APIClientConfiguration(baseURL: baseURL, bearerToken: bearerToken, cook: SignedInCook(accountID: accountID, signInID: cook.signInID))
+    }
+
+    /// The configuration to send a refused request again with, from the session stored now. Another cook may have signed
+    /// in since it was sent, so this throws `TokenRefreshError.missingSession` unless the session is the same cook's.
+    public func renewed(by session: AuthSession) throws -> APIClientConfiguration {
+        guard cook.isSame(as: SignedInCook(session)) else {
+            throw TokenRefreshError.missingSession
+        }
+        return APIClientConfiguration(baseURL: baseURL, session: session)
     }
 
     public static let spoonjoyProduction = APIClientConfiguration(

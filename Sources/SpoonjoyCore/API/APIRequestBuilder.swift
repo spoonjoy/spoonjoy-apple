@@ -4,7 +4,7 @@ public struct APIRequestBuilder: Equatable, Sendable {
     public let method: APIRequestMethod
     public let pathComponents: [String]
     public let queryItems: [URLQueryItem]
-    public let headers: [String: String]
+    public private(set) var headers: [String: String]
     public let body: Data?
     public let defaultAuthorization: APIAuthorizationPolicy
     public let responseCachePolicy: APIResponseCachePolicy?
@@ -68,6 +68,13 @@ public struct APIRequestBuilder: Equatable, Sendable {
     public func waiting(upTo seconds: TimeInterval) -> APIRequestBuilder {
         var request = self
         request.timeoutInterval = seconds
+        return request
+    }
+
+    /// The same request with one more header.
+    func adding(header name: String, value: String) -> APIRequestBuilder {
+        var request = self
+        request.headers[name] = value
         return request
     }
 

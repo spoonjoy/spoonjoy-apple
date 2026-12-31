@@ -180,7 +180,7 @@ struct NativeAuthSessionTests {
         #expect(try await repository.restoreState() == .refreshRequired(expired))
         let refreshed = try await repository.validSession()
         #expect(refreshed.accessToken == "sj_access_rotated")
-        let bound = try await repository.bindAccountID("chef_ari")
+        let bound = try await repository.bindAccountID("chef_ari", to: refreshed)
         #expect(bound.accountID == "chef_ari")
         #expect(try await vault.loadSession()?.accountID == "chef_ari")
         try await repository.revokeAndLogout()
@@ -770,6 +770,109 @@ struct NativeAuthSessionTests {
         )
     }
 
+    @Test("a vault replaces a session only while it still holds the one it was made from", arguments: ["memory", "file", "keychain", "reporting"])
+    func vaultReplacesOnlyTheSessionItHolds(kind: String) async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("vault-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let vault: any TokenVault = switch kind {
+        case "memory": InMemoryTokenVault()
+        case "file": FileBackedTokenVault(fileURL: file)
+        case "reporting": SignOutReportingTokenVault(InMemoryTokenVault()) {}
+        default: KeychainTokenVault(keychain: FakeKeychainTokenVaultClient())
+        }
+        let first = try Self.vaultSession("first")
+        let named = try first.bindingAccountID("chef_ari")
+        let someoneElse = try Self.vaultSession("else")
+
+        try await vault.saveSession(first)
+        #expect(try await vault.replaceSession(withRefreshToken: first.refreshToken, by: named))
+        #expect(try await vault.loadSession() == named)
+
+        try await vault.clearSession()
+        #expect(try await vault.replaceSession(withRefreshToken: first.refreshToken, by: named) == false)
+        #expect(try await vault.loadSession() == nil)
+
+        try await vault.saveSession(someoneElse)
+        #expect(try await vault.replaceSession(withRefreshToken: first.refreshToken, by: named) == false)
+        #expect(try await vault.loadSession() == someoneElse)
+    }
+
+    @Test("a sign-out in another process, between the check and the save, isn't undone")
+    func keychainStaysClearedByAnotherProcess() async throws {
+        let keychain = FakeKeychainTokenVaultClient()
+        let vault = KeychainTokenVault(keychain: keychain)
+        let session = try Self.vaultSession("first")
+        try await vault.saveSession(session)
+
+        keychain.afterNextCopy = { _ = keychain.delete([kSecAttrService as String: "spoonjoy.auth.session"]) }
+        #expect(try await vault.replaceSession(withRefreshToken: session.refreshToken, by: session) == false)
+        #expect(try await vault.loadSession() == nil)
+
+        try await vault.saveSession(session)
+        keychain.nextUpdateStatus = errSecAuthFailed
+        await expectKeychainStatus(errSecAuthFailed) {
+            _ = try await vault.replaceSession(withRefreshToken: session.refreshToken, by: session)
+        }
+    }
+
+    @Test("a sign-in through another vault, between the check and the save, isn't overwritten")
+    func keychainKeepsAnotherVaultsSignIn() async throws {
+        let keychain = FakeKeychainTokenVaultClient()
+        let vault = KeychainTokenVault(keychain: keychain)
+        let otherVault = KeychainTokenVault(keychain: keychain)
+        let first = try Self.vaultSession("first")
+        let next = try Self.vaultSession("next")
+        try await vault.saveSession(first)
+
+        let signIn = AsyncStream.makeStream(of: Void.self)
+        let hasSaved = DispatchSemaphore(value: 0)
+        let other = Task {
+            for await _ in signIn.stream {
+                try await otherVault.saveSession(next)
+                hasSaved.signal()
+            }
+        }
+        // Gives the sign-in time to land in the middle, which it would if nothing held it back.
+        keychain.afterNextCopy = {
+            signIn.continuation.yield()
+            signIn.continuation.finish()
+            _ = hasSaved.wait(timeout: .now() + 0.3)
+        }
+        _ = try await vault.replaceSession(withRefreshToken: first.refreshToken, by: first)
+        try await other.value
+        #expect(try await vault.loadSession() == next)
+    }
+
+    @Test("signing out through one file vault isn't undone by another saving its client ID")
+    func fileVaultsShareTheirChanges() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("vault-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let vault = FileBackedTokenVault(fileURL: file)
+        let otherVault = FileBackedTokenVault(fileURL: file)
+        let session = try Self.vaultSession("first")
+
+        var cameBack = 0
+        for _ in 0..<100 {
+            try await vault.saveSession(session)
+            async let signOut: Void = vault.clearSession()
+            async let naming: Void = otherVault.saveClientID("client_vault")
+            _ = try await (signOut, naming)
+            if try await vault.loadSession() != nil { cameBack += 1 }
+        }
+        #expect(cameBack == 0)
+    }
+
+    private static func vaultSession(_ name: String) throws -> AuthSession {
+        try AuthSession(
+            clientID: "client_vault",
+            accessToken: "sj_access_\(name)",
+            refreshToken: "sj_refresh_\(name)",
+            tokenType: "Bearer",
+            expiresAt: Date(timeIntervalSince1970: 1_781_612_800),
+            scope: NativeAuthSession.defaultScope
+        )
+    }
+
     @Test("Keychain token vault persists values and surfaces security statuses")
     func keychainTokenVaultPersistsValuesAndSurfacesSecurityStatuses() async throws {
         let keychain = FakeKeychainTokenVaultClient()
@@ -848,6 +951,75 @@ struct NativeAuthSessionTests {
         #expect(systemClient.delete([:]) != errSecSuccess)
         _ = KeychainTokenVault()
         _ = KeychainTokenVault(allowsUnsignedLocalFallback: true)
+    }
+
+    private static func session(named name: String) throws -> AuthSession {
+        try AuthSession(
+            clientID: "client_vault",
+            accessToken: "sj_access_\(name)",
+            refreshToken: "sj_refresh_\(name)",
+            tokenType: "Bearer",
+            expiresAt: Date(timeIntervalSince1970: 1_781_612_800),
+            scope: NativeAuthSession.defaultScope
+        )
+    }
+
+    @Test("a vault clears a session only while it still holds the one named", arguments: ["memory", "file", "keychain", "reporting"])
+    func vaultClearsOnlyTheSessionNamed(kind: String) async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("vault-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let reports = SignOutReports()
+        let vault: any TokenVault = switch kind {
+        case "memory": InMemoryTokenVault()
+        case "file": FileBackedTokenVault(fileURL: file)
+        case "reporting": SignOutReportingTokenVault(InMemoryTokenVault()) { await reports.add(sessionLeft: false) }
+        default: KeychainTokenVault(keychain: FakeKeychainTokenVaultClient())
+        }
+        let refused = try Self.session(named: "refused")
+        let next = try Self.session(named: "next")
+
+        try await vault.saveClientID("client_vault")
+        try await vault.saveSession(next)
+        #expect(try await vault.clearSession(withRefreshToken: refused.refreshToken) == false)
+        #expect(try await vault.loadSession() == next)
+        #expect(await reports.sessionLeft.isEmpty)
+
+        try await vault.saveSession(refused)
+        #expect(try await vault.clearSession(withRefreshToken: refused.refreshToken))
+        #expect(try await vault.loadSession() == nil)
+        #expect(try await vault.loadClientID() == "client_vault")
+        #expect(await reports.sessionLeft.count == (kind == "reporting" ? 1 : 0))
+
+        #expect(try await vault.clearSession(withRefreshToken: refused.refreshToken) == false)
+        #expect(await reports.sessionLeft.count == (kind == "reporting" ? 1 : 0))
+    }
+
+    @Test("a sign-in through another vault, between the check and the clear, isn't cleared")
+    func clearingKeepsAnotherVaultsSignIn() async throws {
+        let keychain = FakeKeychainTokenVaultClient()
+        let vault = KeychainTokenVault(keychain: keychain)
+        let otherVault = KeychainTokenVault(keychain: keychain)
+        let refused = try Self.session(named: "refused")
+        let next = try Self.session(named: "next")
+        try await vault.saveSession(refused)
+
+        let signIn = AsyncStream.makeStream(of: Void.self)
+        let hasSaved = DispatchSemaphore(value: 0)
+        let other = Task {
+            for await _ in signIn.stream {
+                try await otherVault.saveSession(next)
+                hasSaved.signal()
+            }
+        }
+        // Gives the sign-in time to land in the middle, which it would if nothing held it back.
+        keychain.afterNextCopy = {
+            signIn.continuation.yield()
+            signIn.continuation.finish()
+            _ = hasSaved.wait(timeout: .now() + 0.3)
+        }
+        _ = try await vault.clearSession(withRefreshToken: refused.refreshToken)
+        try await other.value
+        #expect(try await vault.loadSession() == next)
     }
 
     @Test("refresh rotation revoke logout and restoration persist through native repository")
@@ -1881,6 +2053,7 @@ private final class FakeKeychainTokenVaultClient: KeychainTokenVaultClient, @unc
     var nextUpdateStatus: OSStatus?
     var nextAddStatus: OSStatus?
     var nextDeleteStatus: OSStatus?
+    var afterNextCopy: (() -> Void)?
 
     private var storage: [String: Data] = [:]
     private var accessGroups = Set<String>()
@@ -1899,6 +2072,9 @@ private final class FakeKeychainTokenVaultClient: KeychainTokenVaultClient, @unc
             return errSecItemNotFound
         }
         result?.pointee = data as CFTypeRef
+        let now = afterNextCopy
+        afterNextCopy = nil
+        now?()
         return errSecSuccess
     }
 
@@ -2502,5 +2678,7 @@ private struct StuckTokenVault: TokenVault {
     func clearClientID() async throws {}
     func loadSession() async throws -> AuthSession? { nil }
     func saveSession(_: AuthSession) async throws {}
+    func replaceSession(withRefreshToken _: String, by _: AuthSession) async throws -> Bool { false }
     func clearSession() async throws { throw AuthSessionError.invalidClientID }
+    func clearSession(withRefreshToken _: String) async throws -> Bool { throw AuthSessionError.invalidClientID }
 }

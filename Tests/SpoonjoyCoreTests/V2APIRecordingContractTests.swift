@@ -78,6 +78,15 @@ struct V2APIRecordingContractTests {
         }
     }
 
+    /// The server check reads only `ok` and `version` from this public health response.
+    static func health(_ data: Data, status: Int) throws {
+        let url = SpoonjoyServerAddress.spoonjoyApp.baseURL.appending(path: "api/v1/health")
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil),
+              SpoonjoyServerCheck.isSpoonjoyHealth(data, response: response) else {
+            throw RecordingError(description: "The health answer does not identify a Spoonjoy server")
+        }
+    }
+
     /// A `temporarily_unavailable` error envelope, which the app retries as the same request.
     static func temporarilyUnavailable(_ data: Data) throws -> APIError {
         guard case .failure(let error) = try APIEnvelope<JSONValue>.decodeResult(data),
@@ -105,6 +114,10 @@ struct V2APIRecordingContractTests {
 
     /// The recordings `decode(_:_:)` knows, one per endpoint response the app reads.
     static let decodedNames: Set<String> = [
+        "native-app-challenge",
+        "native-app-key",
+        "recipe-layout-read",
+        "recipe-layout-change",
         "auth-password-native",
         "auth-apple-native",
         "oauth-token-refresh",
@@ -127,6 +140,8 @@ struct V2APIRecordingContractTests {
         "recipe-cover-from-spoon",
         "recipe-cover-set-no-cover",
         "recipe-cover-archive",
+        "recipe-cover-generate",
+        "recipe-cover-regenerate",
         "recipe-spoon-create",
         "recipe-spoon-create-photo",
         "recipe-spoon-update",
@@ -171,11 +186,13 @@ struct V2APIRecordingContractTests {
         "token-create",
         "token-revoke",
         "native-telemetry",
+        "native-diagnostics",
         "me-export",
         "connections-list",
         "connection-disconnect",
         "account-delete",
         "native-config",
+        "health",
         "report-create",
         "report-create-again",
         "blocks-list",
@@ -270,6 +287,9 @@ struct V2APIRecordingContractTests {
             return true
         }
         switch name {
+        case "native-app-challenge": try envelope(AppProof.Challenge.self, data)
+        case "native-app-key": try envelope(AppProof.Kept.self, data)
+        case "recipe-layout-read", "recipe-layout-change": try envelope(RecipeLayoutData.self, data)
         case "auth-password-native": try envelopeOrBare(OAuthTokenResponse.self, data)
         case "auth-apple-native": try envelopeOrBare(OAuthTokenResponse.self, data)
         case "oauth-token-refresh": try envelopeOrBare(OAuthTokenResponse.self, data)
@@ -292,6 +312,8 @@ struct V2APIRecordingContractTests {
         case "recipe-cover-from-spoon": try envelope(JSONValue.self, data)
         case "recipe-cover-set-no-cover": try envelope(JSONValue.self, data)
         case "recipe-cover-archive": try envelope(JSONValue.self, data)
+        case "recipe-cover-generate": try envelope(JSONValue.self, data)
+        case "recipe-cover-regenerate": try envelope(JSONValue.self, data)
         case "recipe-spoon-create": try envelope(JSONValue.self, data)
         case "recipe-spoon-create-photo": try envelope(JSONValue.self, data)
         case "recipe-spoon-update": try envelope(JSONValue.self, data)
@@ -336,11 +358,13 @@ struct V2APIRecordingContractTests {
         case "token-create": try envelope(SettingsCreatedAPIToken.self, data)
         case "token-revoke": try envelope(JSONValue.self, data)
         case "native-telemetry": try envelope(NativeTelemetryResponse.self, data)
+        case "native-diagnostics": try envelope(NativeDiagnosticsResponse.self, data)
         case "me-export": try envelope(JSONValue.self, data)
         case "connections-list": try envelope(SettingsOAuthConnectionListResponse.self, data)
         case "connection-disconnect": try envelope(JSONValue.self, data)
         case "account-delete": try envelope(AccountDeletionResult.self, data)
         case "native-config": try envelope(NativeConfigResponse.self, data)
+        case "health": try health(data, status: status)
         case "report-create", "report-create-again": try envelope(ContentReportResponse.self, data)
         case "blocks-list": try envelope(ChefBlockListResponse.self, data)
         case "block-create": try envelope(ChefBlockResponse.self, data)

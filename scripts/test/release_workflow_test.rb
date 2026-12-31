@@ -2,10 +2,12 @@
 
 # Run: ruby scripts/test/release_workflow_test.rb
 #
-# main is the only thing that ships. These tests hold the workflows that publish a build and stage the listing to
+# main is the only thing that ships. These tests hold the workflows that publish to
 # that, and the project's files to one version number.
 require "json"
 require "minitest/autorun"
+require "open3"
+require "tmpdir"
 require "yaml"
 
 class ReleaseWorkflowTest < Minitest::Test
@@ -16,11 +18,6 @@ class ReleaseWorkflowTest < Minitest::Test
     YAML.safe_load(File.read(File.join(ROOT, ".github/workflows", name)), aliases: true)
   end
 
-  def dispatch_inputs(name)
-    # YAML 1.1 reads the bare key `on` as true.
-    workflow(name).fetch(true).fetch("workflow_dispatch").fetch("inputs")
-  end
-
   def source(name)
     File.read(File.join(ROOT, ".github/workflows", name))
   end
@@ -29,7 +26,7 @@ class ReleaseWorkflowTest < Minitest::Test
   # (docs/apple-distribution.md#app-review). No workflow builds, publishes or stages from another branch.
   def test_main_is_the_only_branch_that_ships
     assert_equal ["main"], workflow("native.yml").fetch(true).fetch("push").fetch("branches")
-    %w[testflight.yml stage-app-store-listing.yml store-scenes.yml].each do |name|
+    %w[testflight.yml app-store.yml store-scenes.yml].each do |name|
       refute_match(%r{release_branch|RELEASE_BRANCH|release/}, source(name), name)
     end
     refute File.exist?(File.join(ROOT, ".github/workflows/release-train-drift.yml")),
@@ -44,6 +41,48 @@ class ReleaseWorkflowTest < Minitest::Test
     ["testflight.yml", "app-store.yml", *called.map { |uses| File.basename(uses) }].each do |name|
       env = workflow(name).fetch("env", {})
       assert_equal [1000, 30], env.values_at("GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME"), name
+    end
+  end
+
+  # A phone GitHub never gave a Mac passes on a fresh one, and the iPhone upload must follow though Feel's own answer may
+  # be lost (#836, run 52700947789). Nothing else may start it: a build Feel didn't pass, or one the gate stopped.
+  def test_the_iphone_upload_goes_by_whether_feel_passed_in_the_end
+    jobs = workflow("testflight.yml").fetch("jobs")
+    assert_equal "always() && needs.feel-passed.outputs.passed == 'true'", jobs.fetch("publish-internal").fetch("if")
+    assert_equal "internal-testflight", jobs.fetch("publish-internal")["environment"], "the upload's keys live there"
+    assert_equal "always() && needs.release-gate.result == 'success' && needs.release-gate.outputs.publish == 'true'", jobs.fetch("feel-passed").fetch("if")
+
+    # A name misspelled anywhere between Feel and the upload reads as empty, and no iPhone build is ever sent.
+    assert_includes jobs.fetch("publish-internal").fetch("needs"), "feel-passed"
+    assert_equal %w[feel release-gate], jobs.fetch("feel-passed").fetch("needs").sort
+    ask = jobs.fetch("feel-passed").fetch("steps").fetch(0)
+    assert_equal "${{ steps.#{ask.fetch("id")}.outputs.passed }}", jobs.fetch("feel-passed").dig("outputs", "passed")
+    assert_equal "${{ needs.feel.outputs.passed }}", ask.dig("env", "SAID")
+
+    sha = "a" * 40
+    fresh = ->(conclusion, at = sha) { [{ name: "Ouro Feel / Spoonjoy on iPhone Duo at #{sha}", conclusion: "cancelled" }, { name: "Ouro Feel / Spoonjoy on iPhone Duo, on a fresh runner at #{at}", conclusion: }] }
+    assert_equal "passed=true\n", feel_answer(jobs, sha, said: "", jobs_seen: fresh.("success"))
+    assert_equal "passed=true\n", feel_answer(jobs, sha, said: "true", jobs_seen: nil), "GitHub isn't asked when Feel said so"
+    assert_empty feel_answer(jobs, sha, said: "false", jobs_seen: fresh.("failure"))
+    assert_empty feel_answer(jobs, sha, said: "", jobs_seen: fresh.("cancelled"))
+    assert_empty feel_answer(jobs, sha, said: "", jobs_seen: fresh.("success", "b" * 40))
+    # A first Mac whose simulator broke ends as a success that tested nothing.
+    assert_empty feel_answer(jobs, sha, said: "", jobs_seen: [{ name: "Ouro Feel / Spoonjoy on iPhone Duo at #{sha}", conclusion: "success" }])
+  end
+
+  # Runs the step as written, with a gh that answers from the jobs given.
+  def feel_answer(jobs, sha, said:, jobs_seen:)
+    step = jobs.fetch("feel-passed").fetch("steps").fetch(0)
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/jobs.json", JSON.generate(jobs: jobs_seen)) if jobs_seen
+      File.write("#{dir}/gh", "#!/bin/sh\nexec jq -r \"$4\" '#{dir}/jobs.json'\n")
+      File.chmod(0o755, "#{dir}/gh")
+      fresh = step.fetch("env").fetch("FRESH").sub("${{ needs.release-gate.outputs.source_sha }}", sha)
+      env = { "PATH" => "#{dir}:#{ENV.fetch("PATH")}", "GITHUB_OUTPUT" => "#{dir}/out", "SAID" => said, "RESULT" => "failure", "JOBS" => "jobs", "FRESH" => fresh }
+      File.write("#{dir}/out", "")
+      _, err, status = Open3.capture3(env, "bash", "-c", step.fetch("run"))
+      assert status.success?, err
+      File.read("#{dir}/out")
     end
   end
 
@@ -74,35 +113,6 @@ class ReleaseWorkflowTest < Minitest::Test
     assert_equal "steps.candidate.outputs.superseded != 'true'", ios.find { |step| step["name"] == "Install pinned source Ruby bundle" }.fetch("if"),
                  "the iOS job never waits for the Mac target check"
     refute_match(/steps\.candidate\.outputs\.superseded/, steps[(gate_index + 1)..].map { |step| step.fetch("if", "") }.join("\n"))
-  end
-
-  def test_staging_reads_the_listing_from_the_commit_proven_green
-    text = source("stage-app-store-listing.yml")
-    assert_includes text, 'ruby scripts/require-green-commit.rb --repository "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"'
-    assert_match(%r{ref: \$\{\{ steps\.green\.outputs\.sha \}\}}, text, "it must check out the commit proven green")
-    assert_match(%r{--listing release-source/distribution/app-store/listing\.json}, text)
-    assert_match(%r{checked_in=release-source/distribution/app-store/screenshots}, source("stage-app-store-listing.yml"))
-    assert_includes source("stage-app-store-listing.yml"), 'node release-source/scripts/store-frames/render.mjs'
-    assert_includes source("stage-app-store-listing.yml"), '--screenshots "${{ steps.frames.outputs.dir }}"'
-  end
-
-  # The release train: BOTH stages iOS, then the Mac, with the builds TestFlight published from the one
-  # commit proven green, found before any App Store Connect secret is in the job.
-  def test_listing_workflows_offer_both_platforms_from_one_commit
-    %w[stage-app-store-listing.yml].each do |name|
-      assert_includes dispatch_inputs(name).fetch("platform").fetch("options"), "BOTH", name
-      steps = workflow(name).fetch("jobs").values.first.fetch("steps")
-      train = steps.index { |step| step["id"] == "train" }
-      refute_nil train, "#{name} must find both builds"
-      assert_equal "inputs.platform == 'BOTH'", steps[train]["if"]
-      assert_match(/scripts\/release-train-builds\.rb .*--sha "\$SOURCE_SHA"/, steps[train]["run"])
-      assert_equal "${{ steps.green.outputs.sha }}", steps[train].dig("env", "SOURCE_SHA")
-      first_secret = steps.index { |step| step.fetch("env", {}).values.any? { |value| value.to_s.include?("secrets.") } }
-      assert_operator train, :<, first_secret, "#{name} must find the builds before any secret is in the job"
-    end
-    stage = source("stage-app-store-listing.yml")
-    assert_match(/passes=\(--dry-run --apply\)/, stage, "BOTH must plan both platforms before it writes either")
-    assert_match(/--build-id "\$BUILD_ID"/, stage)
   end
 
   def test_main_is_1_2

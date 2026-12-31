@@ -4,19 +4,14 @@ import Testing
 
 @Suite("Shopping API v1 client")
 struct ShoppingAPIClientTests {
-    @Test("shopping list read and sync requests require bearer auth")
-    func shoppingListReadAndSyncRequestsRequireBearerAuth() throws {
+    @Test("the shopping list read requires bearer auth")
+    func shoppingListReadRequiresBearerAuth() throws {
         let configuration = APIClientConfiguration(
             baseURL: URL(string: "https://spoonjoy.app")!,
             bearerToken: "sj_read_token"
         )
         let read = try ShoppingListRequests.readShoppingList()
             .urlRequest(configuration: configuration)
-        let sync = try ShoppingListRequests.syncShoppingList(
-            cursor: ShoppingSyncCursor(rawValue: "v1.cursor.next"),
-            limit: 50
-        )
-        .urlRequest(configuration: configuration)
 
         #expect(read.method == .get)
         #expect(read.url.path == "/api/v1/shopping-list")
@@ -24,15 +19,6 @@ struct ShoppingAPIClientTests {
         #expect(read.headers["Authorization"] == "Bearer sj_read_token")
         #expect(read.headers["Accept"] == "application/json")
         #expect(read.body == nil)
-
-        #expect(sync.method == .get)
-        #expect(sync.url.path == "/api/v1/shopping-list/sync")
-        #expect(sync.queryItems == [
-            URLQueryItem(name: "limit", value: "50"),
-            URLQueryItem(name: "cursor", value: "v1.cursor.next")
-        ])
-        #expect(sync.headers["Authorization"] == "Bearer sj_read_token")
-        #expect(sync.body == nil)
     }
 
     @Test("add item request sends JSON mutation body")

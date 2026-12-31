@@ -48,6 +48,7 @@ extension SpoonjoyReinsShell {
             local: CookingNowBoard.localEntries(progress: content.cookProgressByRecipeID, recipes: content.recipes, timedCooks: timedCooks),
             ended: CookingNowBoard.endedCooks(progress: content.cookProgressByRecipeID),
             timerOnly: CookingNowBoard.timerOnlyCooks(timedCooks, progress: content.cookProgressByRecipeID),
+            lastRings: CookingNowBoard.lastRings(clock: cook.clock, owner: cook.owner, progress: content.cookProgressByRecipeID, now: fixtures.now()),
             recipes: content.recipes,
             now: fixtures.now()
         )
