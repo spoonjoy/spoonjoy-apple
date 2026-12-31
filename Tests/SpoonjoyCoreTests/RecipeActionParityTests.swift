@@ -11,6 +11,25 @@ struct RecipeActionParityTests {
         bearerToken: "sj_private_token"
     )
 
+    @Test("a save that fails is said under the row it was made from, whichever kind of save it was")
+    func saveFailures() throws {
+        let kept = try #require(RecipeSaveFailure(.setInSaved(true, clientMutationID: "a")))
+        #expect(kept.row == .saved)
+        #expect(kept.title == "Couldn't save the recipe")
+        #expect(RecipeSaveFailure(.setInSaved(false, clientMutationID: "a"))?.title == "Couldn't remove the recipe")
+        let added = try #require(RecipeSaveFailure(.saveToCookbook(cookbookID: "winter", clientMutationID: "b"), reason: "This cookbook is gone."))
+        #expect(added.row == .cookbook(id: "winter"))
+        #expect(added.message == "This cookbook is gone.")
+        let removed = try #require(RecipeSaveFailure(.removeFromCookbook(cookbookID: "winter", clientMutationID: "c")))
+        #expect(removed.title == "Couldn't remove the recipe")
+        #expect(RecipeSaveFailure(.fork(clientMutationID: "d", titleOverride: "Mine")) == nil)
+
+        #expect(kept.message == "Try again in a moment.")
+        let gone = APITransportError(kind: .apiError, requestID: nil, statusCode: 404, apiError: nil, retryDecision: .doNotRetry)
+        #expect(RecipeSaveFailure(.setInSaved(true, clientMutationID: "e"), error: gone)?.message == "The recipe was deleted or is no longer shared with you.")
+        #expect(RecipeSaveFailure(.saveToCookbook(cookbookID: "winter", clientMutationID: "f"), error: gone)?.message == "The recipe or the cookbook is no longer there.")
+    }
+
     @Test("recipe detail exposes native action metadata without inventing new social surfaces")
     func recipeDetailExposesNativeActionMetadata() throws {
         let recipe = try Self.recipeDetail()
@@ -166,6 +185,16 @@ struct RecipeActionParityTests {
             "clientMutationId": "cm_remove"
         ])
 
+        for (keep, method, kind) in [(true, APIRequestMethod.put, NativeQueuedMutationKind.savedRecipeKeep), (false, .delete, .savedRecipeRemove)] {
+            let plan = try viewModel.plan(.setInSaved(keep, clientMutationID: "cm_saved"))
+            let path = "/api/v1/saved-recipes/recipe_lemon_pantry_pasta"
+            try assertJSONRequest(try remoteRequest(from: plan), method: method, path: path, expected: ["clientMutationId": "cm_saved"])
+            #expect(plan.queuedMutation == nil)
+            let fallback = try requireMutation(plan.offlineFallbackMutation, "Saved offline fallback")
+            #expect(fallback.queueableKind == kind)
+            try assertJSONRequest(try queuedRequest(from: fallback), method: method, path: path, expected: ["clientMutationId": "cm_saved"])
+        }
+
         let delete = try viewModel.plan(.deleteRecipe(
             clientMutationID: "cm_delete_online",
             confirmation: .confirmed
@@ -273,6 +302,8 @@ struct RecipeActionParityTests {
         let queuedSaveMutation = try requireMutation(queuedSave.queuedMutation, "offline save queued mutation")
         #expect(queuedSaveMutation.queueableKind == NativeQueuedMutationKind.cookbookAddRecipe)
         #expect(queuedSaveMutation.createdAt == Self.createdAt)
+        let saved = SavedRecipes(version: "v1", recipes: []).applying([queuedSaveMutation], known: [])
+        #expect(saved.recipes == [SavedRecipe(summary: RecipeSummary(recipe: recipe), inSaved: false, cookbookIDs: ["cookbook_pantry"])], "Saved shows it before it is sent")
         try assertJSONRequest(try queuedRequest(from: queuedSaveMutation), method: .post, path: "/api/v1/cookbooks/cookbook_pantry/recipes/recipe_lemon_pantry_pasta", expected: [
             "clientMutationId": "cm_offline_save"
         ])

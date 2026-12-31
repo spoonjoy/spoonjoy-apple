@@ -9,8 +9,8 @@ import SpoonjoyCore
 /// ingredient, the sync feed (empty, for the signed-in kitchen), tags, categories and tools, and recipe edits, which it applies only to the version
 /// they were based on and otherwise answers `409 edit_conflict` with its own version, as the real server does.
 /// It also keeps each account's recipe layout.
-/// It also lists the cook's Saved, as `GET /api/v1/saved-recipes` does, unless `hasSaved` is false: then it answers that
-/// 404, as a self-hosted server from before Saved had an API.
+/// It also keeps the cook's Saved, as `GET`, `PUT` and `DELETE /api/v1/saved-recipes` do, unless `hasSaved` is false:
+/// then it answers those 404, as a self-hosted server from before Saved had an API.
 /// Any other request is answered 404 and recorded under `unexpected`.
 public actor SpoonjoyFakeAPI: URLSessionPerforming {
     public struct Request: Sendable, Equatable {
@@ -43,6 +43,7 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
     /// Other cooks' accounts, by their access token. Any other token is `accountID`'s.
     private let otherAccounts: [String: String]
     private var savedIDs: [String]
+    private var deletedIDs: Set<String> = []
     private let cookbooksOfRecipe: [String: [String]]
     private var hasSaved: Bool
     private var revision = 0
@@ -185,6 +186,17 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         return try ok(url, ["organizers": [Any]()])
     }
 
+    /// A recipe's cook deletes it.
+    public func delete(_ recipeID: String) {
+        deletedIDs.insert(recipeID)
+        savedIDs.removeAll { $0 == recipeID }
+    }
+
+    /// The recipes kept in Saved, last saved first.
+    public var saved: [String] {
+        savedIDs
+    }
+
     public func requests(_ method: String, _ path: String) -> [Request] {
         requests.filter { $0.method == method && $0.path == path }
     }
@@ -216,6 +228,9 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         if request.method == "PUT", parts.count == 5, parts[0...2] == ["api", "v1", "recipes"], parts[4] == "organizers", versions[parts[3]] != nil {
             return try organize(url, recipeID: parts[3], body: request.json ?? [:])
         }
+        if hasSaved, parts.starts(with: ["api", "v1", "saved-recipes"]) {
+            return try answerSaved(url, request: request, recipeID: parts.count == 4 ? parts[3] : nil)
+        }
         switch (request.method, parts) {
         case ("GET", ["api", "v1", "me", "sync"]) where isSyncFailing:
             return try respond(url, 503, ["ok": false, "requestId": "req_fake_503", "error": ["code": "unavailable", "message": "Try later", "status": 503]])
@@ -242,8 +257,6 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
                 "nextCursor": NSNull(),
                 "hasMore": false,
             ])
-        case ("GET", ["api", "v1", "saved-recipes"]) where hasSaved:
-            return try answerSaved(url, knownVersion: query["version"])
         case ("GET", ["api", "v1", "me", "recipe-layout"]):
             return try ok(url, ["layout": layouts[request.accountID ?? accountID, default: Layout()].choices])
         case ("PATCH", ["api", "v1", "me", "recipe-layout"]):
@@ -284,10 +297,20 @@ public actor SpoonjoyFakeAPI: URLSessionPerforming {
         return try ok(url, ["layout": layout.choices])
     }
 
-    private func answerSaved(_ url: URL, knownVersion: String?) throws -> (Data, URLResponse) {
+    private func answerSaved(_ url: URL, request: Request, recipeID: String?) throws -> (Data, URLResponse) {
+        if let recipeID {
+            if request.method == "PUT", deletedIDs.contains(recipeID) {
+                return try respond(url, 404, ["ok": false, "requestId": "req_fake_404", "error": ["code": "not_found", "message": "Recipe not found", "status": 404, "details": ["resource": "recipe", "recipeId": recipeID]]])
+            }
+            savedIDs.removeAll { $0 == recipeID }
+            if request.method == "PUT" {
+                savedIDs.insert(recipeID, at: 0)
+            }
+            return try ok(url, ["recipeId": recipeID, "inSaved": request.method == "PUT"])
+        }
         let ids = savedIDs + cookbooksOfRecipe.keys.sorted().filter { !savedIDs.contains($0) }
         let version = "saved:" + ids.map { savedIDs.contains($0) ? $0 : "(\($0))" }.joined(separator: ",")
-        guard knownVersion != version else {
+        guard request.query["version"] != version else {
             return try ok(url, ["changed": false, "version": version])
         }
         let rows = try ids.compactMap { id in recipes.first { $0.id == id } }.map { recipe -> [String: Any] in
