@@ -111,9 +111,11 @@ public enum SpotlightIndexPlan {
         .chefProfile
     ]
 
+    /// A cookbook is found by the recipes this device knows are in it, which `recipes` and `savedRecipes` tell.
     public static func documents(
         recipes: [Recipe],
         cookbooks: [Cookbook],
+        savedRecipes: SavedRecipes?,
         shoppingList: ShoppingListState,
         spoons: [SpoonEntityDescriptor] = [],
         captureDrafts: [CaptureDraftEntityDescriptor] = [],
@@ -121,7 +123,7 @@ public enum SpotlightIndexPlan {
         scope: SpotlightIndexScope
     ) -> [SpotlightIndexDocument] {
         recipes.map { document(recipe: $0, scope: scope) } +
-            cookbooks.map { document(cookbook: $0, scope: scope) } +
+            cookbooks.withKnownRecipes(from: recipes, saved: savedRecipes).map { document(cookbook: $0, scope: scope) } +
             shoppingList.activeItems.map { document(shoppingListItem: $0, scope: scope) } +
             spoons.map { document(spoon: $0, scope: scope) } +
             captureDrafts.map { document(captureDraft: $0, scope: scope) } +
