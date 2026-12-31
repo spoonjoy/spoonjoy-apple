@@ -73,6 +73,14 @@ class LiveCandidateEvidence
     gh_json("repos/#{@repository}/actions/runs/#{run_id}/jobs", "-f", "per_page=100")
   end
 
+  def commit(sha)
+    gh_json("repos/#{@repository}/commits/#{sha}")
+  end
+
+  def comparison(base, head)
+    gh_json("repos/#{@repository}/compare/#{base}...#{head}")
+  end
+
   # The step of each testflight.yml job that puts its build on App Store Connect, by job ID.
   UPLOAD_STEPS = {
     "publish-internal" => "Publish exact candidate to Spoonjoy Internal",
@@ -185,6 +193,14 @@ class LiveCandidateEvidence
   end
 end
 
+# What GreenCommit asks GitHub, from either kind of evidence.
+QueueEvidence = Struct.new(:evidence) do
+  def runs(sha) = evidence.workflow_runs(sha)["workflow_runs"]
+  def jobs(run_id) = evidence.jobs(run_id)["jobs"]
+  def parent(sha) = evidence.commit(sha).fetch("parents").dig(0, "sha")
+  def comparison(base, head) = evidence.comparison(base, head)
+end
+
 class FixtureCandidateEvidence
   def initialize(fixture_dir:)
     @fixture_dir = fixture_dir
@@ -208,6 +224,16 @@ class FixtureCandidateEvidence
 
   def jobs(run_id)
     read_json(File.exist?(File.join(@fixture_dir, "jobs-#{run_id}.json")) ? "jobs-#{run_id}.json" : "jobs.json")
+  end
+
+  # Without the file, the commit has no parent to look back to.
+  def commit(sha)
+    name = "commit-#{sha}.json"
+    File.file?(File.join(@fixture_dir, name)) ? read_json(name) : { "parents" => [] }
+  end
+
+  def comparison(_base, head)
+    read_json("comparison-#{head}.json")
   end
 
   def overtaken?
@@ -379,8 +405,7 @@ class TestFlightReleaseCandidateVerifier
   end
 
   def validate_required_jobs(run_id)
-    jobs = GreenCommit.with_queue_checks(@evidence.jobs(run_id)["jobs"], @evidence.workflow_runs(@source_sha)["workflow_runs"],
-                                         sha: @source_sha) { |id| @evidence.jobs(id)["jobs"] }
+    jobs = GreenCommit.with_queue_checks(@evidence.jobs(run_id)["jobs"], @source_sha, QueueEvidence.new(@evidence))
     GreenCommit::REQUIRED_CHECKS.each do |required_name|
       matching = jobs.select { |job| job["name"] == required_name }
       fail_with("missing required Native job #{required_name}") if matching.empty?

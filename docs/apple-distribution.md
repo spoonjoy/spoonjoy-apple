@@ -174,8 +174,9 @@ this lane.
 For an ordinary release, `source_sha` must equal the current `main` head. The
 verifier checks out that exact SHA and requires a successful `Native` push run
 whose head is that exact SHA. All protected jobs must be present and successful, there or, for the Mac jobs that run
-skips, in the merge queue's run of the same SHA: `Swift tests`, `App bundle` and `Contracts`
-(`scripts/lib/green_commit.rb` holds the list).
+skips, in the merge queue's run of the same SHA, or of the nearest commit before it when only files those jobs
+can't read changed since: `Swift tests`, `App bundle` and `Contracts`
+(`scripts/lib/green_commit.rb` holds both lists).
 
 What to Test is worked out at publish time, for each platform on its own: the changelog lines added or
 changed since that platform's last recorded build, then, under "Not on the App Store yet", the others

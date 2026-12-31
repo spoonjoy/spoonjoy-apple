@@ -71,7 +71,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     steps.select { |step| step["run"].to_s.include?("verify-testflight-release-candidate.rb") }
   end
 
-  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, queue: nil)
+  def run_step(dir, run, conclusion: "success", main: SOURCE, env: {}, attempt: 1, queue: nil, passed_before: nil)
     time = "2026-12-24T00:00:00Z"
     { "checked-out-sha.txt" => SOURCE, "is-main-ancestor.txt" => "true",
       "main-ref.json" => { "object" => { "sha" => main } },
@@ -85,6 +85,7 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
       "changelog-notes.txt" => "A tale." }
       .each { |name, content| File.write(File.join(dir, name), content.is_a?(String) ? content : JSON.generate(content)) }
     skip_mac_checks(dir, queue) if queue
+    pass_before(dir, passed_before) if passed_before
     script = File.expand_path("../verify-testflight-release-candidate.rb", __dir__)
     command = run.sub("../scripts/verify-testflight-release-candidate.rb", '"$RUBY" "$SCRIPT" --fixture-dir "$FIXTURES"')
     Open3.capture2e({ "RUBY" => RbConfig.ruby, "SCRIPT" => script, "FIXTURES" => dir, "SOURCE_SHA" => SOURCE,
@@ -105,6 +106,15 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
     end
   end
 
+  # The queue passed every check on an earlier commit.
+  def pass_before(dir, sha)
+    runs = JSON.parse(File.read(File.join(dir, "runs.json")))
+    runs["workflow_runs"] << runs["workflow_runs"].last.merge("id" => 4, "head_sha" => sha)
+    File.write(File.join(dir, "runs.json"), JSON.generate(runs))
+    jobs = JSON.parse(File.read(File.join(dir, "jobs.json")))["jobs"].map { |job| job.merge("conclusion" => "success") }
+    File.write(File.join(dir, "jobs-4.json"), JSON.generate("jobs" => jobs))
+  end
+
   def test_the_queues_run_stands_in_for_mac_checks_main_skipped_only_when_it_passed
     run = verify_steps.first["run"]
     { "success" => true, "cancelled" => false }.each do |queue, accepted|
@@ -112,6 +122,19 @@ class VerifyTestFlightReleaseCandidateTest < Minitest::Test
         out, status = run_step(dir, run, queue: queue)
         assert_equal accepted, status.success?, out
         assert_match(/Swift tests was not successful/, out) unless accepted
+      end
+    end
+  end
+
+  def test_a_commit_the_queue_skipped_ships_on_the_nearest_pass_when_only_unread_files_changed
+    run = verify_steps.first["run"]
+    before = "e" * 40
+    { "changes/a-tale.md" => true, "Sources/SpoonjoyCore/A.swift" => false }.each do |file, accepted|
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "commit-#{SOURCE}.json"), JSON.generate("parents" => [{ "sha" => before }]))
+        File.write(File.join(dir, "comparison-#{SOURCE}.json"), JSON.generate("files" => [{ "filename" => file }]))
+        out, status = run_step(dir, run, queue: "skipped", passed_before: before)
+        assert_equal accepted, status.success?, out
       end
     end
   end

@@ -20,6 +20,9 @@
 # for all 74 pushes from 24 to 27 December 2026. Then it answers "tested" and the Mac jobs skip: repeating them took 15 hours of
 # hosted Macs a day and held each TestFlight build back 53 minutes at the median. Any doubt runs them.
 #
+# Every run also answers "tested" when all that changed since a commit the queue passed is files the Mac jobs can't read,
+# such as a workflow or a changelog line (GreenCommit.checks_for).
+#
 # The Mac publishes its state to the repository variable SPOONJOY_LOCAL_MAC ("v1 <unix time> <state> <free GiB>
 # <5-minute load>", written by the runner's heartbeat launch agent), because a workflow's token can't read self-hosted
 # runners. The job also counts this repository's other unfinished runs with a job on the local label. Anything
@@ -125,13 +128,25 @@ module PickMacRunner
     end
   end
 
-  # Whether the merge queue passed every required check on this commit; false when GitHub can't say.
+  # What GreenCommit asks GitHub.
+  Queue = Struct.new(:repo) do
+    def runs(sha)
+      pages = PickMacRunner.gh_json("repos/#{repo}/actions/workflows/native.yml/runs?event=merge_group&head_sha=#{sha}&per_page=100")
+      pages.flat_map { |page| page.fetch("workflow_runs") }
+    end
+
+    def jobs(run_id)
+      PickMacRunner.gh_json("repos/#{repo}/actions/runs/#{run_id}/jobs?per_page=100").flat_map { |page| page.fetch("jobs") }
+    end
+
+    def parent(sha) = PickMacRunner.gh_json("repos/#{repo}/commits/#{sha}").first.fetch("parents").dig(0, "sha")
+    def comparison(base, head) = PickMacRunner.gh_json("repos/#{repo}/compare/#{base}...#{head}").first
+  end
+
+  # Whether the merge queue's passes cover what the Mac jobs would test here; false when GitHub can't say. A queue run
+  # never counts an earlier run of its own commit.
   def queue_tested?(env, out)
-    repo, sha = env.values_at("GITHUB_REPOSITORY", "GITHUB_SHA")
-    runs = gh_json("repos/#{repo}/actions/workflows/native.yml/runs?event=merge_group&head_sha=#{sha}&per_page=100")
-    !GreenCommit.queue_checks(runs.flat_map { |page| page.fetch("workflow_runs") }, sha: sha) do |id|
-      gh_json("repos/#{repo}/actions/runs/#{id}/jobs?per_page=100").flat_map { |page| page.fetch("jobs") }
-    end.nil?
+    !GreenCommit.checks_for(env.fetch("GITHUB_SHA"), Queue.new(env.fetch("GITHUB_REPOSITORY")), own: env["GITHUB_EVENT_NAME"] == "push").nil?
   rescue StandardError => e
     out.puts "Couldn't read the merge queue's result (#{e.message}); testing this commit again."
     false
@@ -151,8 +166,8 @@ module PickMacRunner
     event = env.fetch("GITHUB_EVENT_NAME", "")
     ref = env.fetch("GITHUB_REF", "")
     job = swift ? "Swift tests" : "App bundle"
-    if event == "push" && queue_tested?(env, out)
-      return answer("tested", "#{job}: skipped, because the merge queue already passed every required check on this commit.", env, out)
+    if %w[push merge_group pull_request].include?(event) && queue_tested?(env, out)
+      return answer("tested", "#{job}: skipped, because the merge queue already passed it on this commit, or on one that differs only in files it doesn't read.", env, out)
     end
 
     active = nil
