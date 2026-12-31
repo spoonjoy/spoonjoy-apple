@@ -346,8 +346,6 @@ public final class ShoppingMutationCoordinator {
         let generation: UInt64
         var requiresReplay: Bool
         var feedback: ShoppingMutationFeedback
-        /// The list was read after the server took this, and doesn't show the item a waiting change needs.
-        var itemIsMissing = false
     }
 
     /// A change as the queue would hold it, and when it was made.
@@ -643,8 +641,8 @@ public final class ShoppingMutationCoordinator {
                 continue
             }
             if depends(entries[0].plan, on: pendingRecoveries) {
-                // No read will give the item its real id, but sending its add again does, and makes it only once.
-                if depends(entries[0].plan, on: pendingRecoveries.filter(\.itemIsMissing)), canBeSaved(entries[0]) {
+                // Sending its add again gives the item its real id, and makes it only once.
+                if canBeSaved(entries[0]) {
                     await saveForLater()
                     continue
                 }
@@ -1059,16 +1057,11 @@ public final class ShoppingMutationCoordinator {
     }
 
     /// Ends the wait of changes the server had before `reconciled` was read. They are in it, whatever it shows: a later
-    /// change, here or on another device, may have altered or removed what they made. One whose item a waiting change
-    /// still needs is saved with that change instead.
+    /// change, here or on another device, may have altered or removed what they made.
     private func settleConfirmedRecoveries(_ confirmed: Set<UInt64>, in reconciled: ShoppingListState) {
         guard !confirmed.isEmpty else { return }
-        for recovery in pendingRecoveries where confirmed.contains(recovery.generation) {
-            if rebindDependentEntries(createdBy: recovery.plan, in: reconciled) {
-                pendingRecoveries.removeAll { $0.generation == recovery.generation }
-            } else if let index = recoveryIndex(of: recovery) {
-                pendingRecoveries[index].itemIsMissing = recovery.plan.savedForLater != nil
-            }
+        pendingRecoveries.removeAll { recovery in
+            confirmed.contains(recovery.generation) && rebindDependentEntries(createdBy: recovery.plan, in: reconciled)
         }
         signalRecoveryChange()
         publishCurrentFeedback()
