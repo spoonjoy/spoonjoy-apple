@@ -27,7 +27,7 @@ let app = NSWorkspace.shared.runningApplications.first { $0.executableURL?.lastP
 let pid = app?.processIdentifier ?? -1
 let ax = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(ax, 5)
-if !["spotlight", "shot", "away", "allow", "key"].contains(args[1]) { app?.activate(options: [.activateAllWindows]); pause(0.5) }
+if !["spotlight", "shot", "away", "allow", "key", "hide"].contains(args[1]) { app?.activate(options: [.activateAllWindows]); pause(0.5) }
 
 let windows = (attr(ax, "AXWindows") as? [AXUIElement]) ?? []
 let main = attr(ax, "AXMainWindow").map { $0 as! AXUIElement } ?? windows.first
@@ -104,6 +104,11 @@ case "confirm":
     let hits = tree(ax).filter { $0.role == "AXButton" && $0.label == args[2] && !$0.id.hasPrefix("settings.") }
     guard let b = hits.last else { print("  NOTHING TO CONFIRM: \(args[2])"); exit(0) }
     print("  confirmed \(args[2]) (1 of \(hits.count)): \(AXUIElementPerformAction(b.el, "AXPress" as CFString).rawValue)")
+case "axpress": // by identifier, for a button too squeezed to click
+    let hits = tree(ax).filter { $0.role == "AXButton" && $0.id == args[2] }
+    guard let b = hits.first else { print("  not open: \(args[2])"); exit(0) }
+    print("  pressed \(args[2]) \"\(b.label)\" (1 of \(hits.count)): \(AXUIElementPerformAction(b.el, "AXPress" as CFString).rawValue)")
+case "hide": print("  hid Spoonjoy: \(app?.hide() ?? false)")
 case "allow":
     for (name, el) in others(["UserNotificationCenter", "universalAccessAuthWarn", "CoreServicesUIAgent", "tccd"]) {
         for b in tree(el) where b.role == "AXButton" && ["Allow Full Access", "Allow", "OK"].contains(b.label) {

@@ -30,7 +30,11 @@ allow() { # database, service, client, client type
   sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version) VALUES ('$2','$3',$4,2,4,1);"
 }
 read_index() { echo "-- the app's search index"; : > "$t/r.txt"; open -W -n -a "$t/IndexReader.app" --stdout "$t/r.txt" --args spotlight; tee -a "$out/index-$1.txt" < "$t/r.txt"; }
-read_reminders() { echo "-- Reminders $1"; : > "$t/r.txt"; open -W -n -a "$t/ListReader.app" --stdout "$t/r.txt" --args reminders; tee "$out/reminders-$1.txt" < "$t/r.txt"; }
+read_reminders() { # name; presses Allow for the reader's own question meanwhile
+  echo "-- Reminders $1"; : > "$t/r.txt"; open -W -n -a "$t/ListReader.app" --stdout "$t/r.txt" --args reminders & local asked=$!
+  while kill -0 "$asked" 2> /dev/null; do "$see" allow; sleep 1; done
+  tee "$out/reminders-$1.txt" < "$t/r.txt"
+}
 spotlight() { "$see" spotlight "$out" "$1" "$2"; }
 look() { "$see" look "$out" "$1"; }
 quit() { pkill -x Spoonjoy; for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Spoonjoy > /dev/null || return 0; sleep 1; done; pkill -9 -x Spoonjoy; sleep 1; }
@@ -51,7 +55,6 @@ sign_in() {
   "$see" type "native sign-in password" "$t/private/p"
   "$see" press "native password sign-in"; sleep 15
 }
-front_again() { "$see" away; sleep 2; open -a "$app"; }
 
 build() {
   { git -C "$root/app" rev-parse HEAD; sw_vers; } | tee "$out/version.txt"
@@ -72,17 +75,18 @@ build() {
 
 send() { # recipe id, name of the reading
   link "spoonjoy://recipes/$1"
-  "$see" menu recipeDetail.actions "Send to Reminders"; sleep 4
-  "$see" allow; sleep 4
+  "$see" menu recipeDetail.actions "Send to Reminders"
+  for _ in 1 2 3; do sleep 2; "$see" allow; done
+  # These releases' list picker opens too small to click in on a Mac (#949), so its one list is pressed by name.
+  "$see" axpress reminders.list; sleep 5
   look "$2"; read_reminders "$2"
 }
 
 reminders() {
   part "Reminders: whole, brackets, large, each; sent three times"
-  open -a Reminders; sleep 8; "$see" shot "$out" reminders-app-first; pkill -x Reminders
-  # The app uses a list with this name by itself. These releases' own list picker opens with nothing to press on a Mac.
-  : > "$t/r.txt"; open -W -n -a "$t/ListReader.app" --stdout "$t/r.txt" --args make-list; tee "$out/reminders-list.txt" < "$t/r.txt"
+  read_reminders before
   for n in 1 2 3; do send "$counts" "counts-send-$n"; done
+  grep -q "\[Reminders\]" "$out/reminders-counts-send-3.txt" || { echo "::error::nothing reached Reminders, so its readings don't count"; failed=1; }
   part "Reminders: two recipes with a toe and a tablespoon of garlic; three rounds"
   for n in 1 2 3; do send "$toes1" "toes-bread-$n"; send "$toes2" "toes-soup-$n"; done
   part "Reminders: to taste"
@@ -90,35 +94,40 @@ reminders() {
   open -a Reminders; sleep 6; "$see" shot "$out" reminders-app-last; pkill -x Reminders
 }
 
-words() {
-  part "to taste: the recipe"; link "spoonjoy://recipes/$words"; look words-recipe
-  part "to taste: the recipe at a bigger scale"; "$see" press recipe.serves; sleep 2; "$see" step recipe.serves.stepper; sleep 2; look words-recipe-scaled; "$see" key escape; sleep 1
-  part "to taste: cook mode"; link "spoonjoy://recipes/$words/cook"; look words-cook
-  part "to taste: the shopping list"; link "spoonjoy://shopping-list"; look words-shopping
-}
-
-round() { # number, kind: plain | sync-first | sync-during
+ask_to_sign_out() { "$see" key settings; sleep 4; "$see" press settings.signout; sleep 2; look "out-$1-asking"; }
+round() { # number, kind: plain | launch (its sync is under way) | unhide (a sync starts when the app is shown again)
   part "Sign Out $1 ($2): before"
   link "spoonjoy://shopping-list"; sleep 5; look "out-$1-signed-in"; read_index "$1-before"
-  spotlight "out-$1-before-item" "quokkashop"; spotlight "out-$1-before-cook" "quokkacook"
-  "$see" key settings; sleep 4; "$see" press settings.signout; sleep 2; look "out-$1-asking"
   python3 "$qa" add "$accounts" "quokkashop round $1"
-  part "Sign Out $1 ($2): now"
-  if [[ "$2" != plain ]]; then touch "$HOLD_DIR/revoke" "$HOLD_DIR/sync"; fi
-  if [[ "$2" == sync-first ]]; then front_again; wait_log "held GET .*sync" 20; fi
+  case "$2" in
+    plain) ask_to_sign_out "$1"; part "Sign Out $1 ($2): now" ;;
+    launch) quit; touch "$HOLD_DIR/revoke" "$HOLD_DIR/sync"; part "Sign Out $1 ($2): now"; start ;;
+    unhide) touch "$HOLD_DIR/revoke" "$HOLD_DIR/sync"; part "Sign Out $1 ($2): now"; "$see" hide; sleep 4; open -a "$app"; sleep 2 ;;
+  esac
+  if [[ "$2" != plain ]]; then
+    if ! wait_log "held GET .*sync" 10; then rm -f "$HOLD_DIR/sync"; echo "::warning::round $1 ($2) had no sync, so it is a plain Sign Out"; fi
+    ask_to_sign_out "$1"
+  fi
   "$see" confirm "Sign Out"
   if [[ "$2" != plain ]]; then
     wait_log "held POST /oauth/revoke" 15
-    if [[ "$2" == sync-during ]]; then front_again; wait_log "held GET .*sync" 15; fi
     rm -f "$HOLD_DIR/sync"; wait_log "answered GET .*sync" 15; sleep 9
     read_index "$1-waiting"
-    rm -f "$HOLD_DIR/revoke"; wait_log "answered POST /oauth/revoke" 15
+    rm -f "$HOLD_DIR/revoke"
   fi
-  sleep 12; pkill -x Safari; look "out-$1-signed-out"; read_index "$1-after"
-  spotlight "out-$1-after-item" "quokkashop"; spotlight "out-$1-after-cook" "quokkacook"
+  wait_log "answered POST /oauth/revoke" 20
+  local from=$SECONDS s
+  for s in 8 20 40 70 120; do
+    while (( SECONDS - from < s )); do sleep 0.5; done
+    pkill -x Safari; echo "  $s seconds after the server answered Sign Out"; read_index "$1-after-$s"
+    if [[ "$s" == 20 ]]; then look "out-$1-signed-out"; fi
+    if (( s >= 20 )) && grep -q "entries, error: nil" "$out/index-$1-after-$s.txt" && ! grep -qiE "quokka|codex" "$out/index-$1-after-$s.txt"; then break; fi
+  done
+  spotlight "out-$1-after-item" "quokka"
 }
 
 walk() {
+  local failed=0 n kind
   : > "$log"
   python3 "$qa" prepare "$accounts" "$t/ids" | tee "$out/recipes.txt" || exit 1
   # shellcheck disable=SC1091
@@ -126,14 +135,17 @@ walk() {
   python3 "$qa" proxy >> "$log" 2>&1 & local proxy=$!
   part "sign in"; start; ps -axo pid,command | grep '[S]poonjoy.app/Contents/MacOS/Spoonjoy' | tee -a "$out/version.txt"
   look 00-first-start; sign_in; look 01-signed-in
-  words
+  link "spoonjoy://recipes/$words"; look words-recipe
   grep -q "sea salt" "$out/words-recipe.txt" || { echo "::error::the kitchen is still empty, so nothing below would count"; tail -40 "$log"; kill "$proxy"; exit 1; }
-  reminders
+  if [[ "$BUILD" != 190 ]]; then reminders; fi
   if [[ "$BUILD" != 189 ]]; then
-    round 1 plain
-    for n in 2 3; do sign_in_again; look "in-$n"; round "$n" sync-first; done
-    for n in 4 5; do sign_in_again; look "in-$n"; round "$n" sync-during; done
+    n=0
+    for kind in plain launch unhide plain launch; do
+      n=$((n + 1)); if (( n > 1 )); then sign_in_again; look "in-$n"; fi
+      round "$n" "$kind"
+    done
   fi
   quit; kill "$proxy"; echo; cat "$out/version.txt"
+  return "$failed"
 }
 "$1"
