@@ -2801,7 +2801,9 @@ struct NativeSyncEngineTests {
         #expect(malformedDelete.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now) == [cookbook])
         #expect(delete.applyingOptimisticCookbookMutation(to: [cookbook, otherCookbook], fallbackChef: chef, recipes: [recipe], now: now).map(\.id) == [otherCookbook.id])
         #expect(malformedAdd.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now) == [cookbook])
-        #expect(addMissingRecipe.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now) == [cookbook])
+        let addedMissing = addMissingRecipe.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now).first
+        #expect(addedMissing?.recipes == cookbook.recipes)
+        #expect(addedMissing?.recipeCount == cookbook.recipeCount + 1)
         #expect(addOtherCookbook.applyingOptimisticCookbookMutation(to: [cookbook], fallbackChef: chef, recipes: [recipe], now: now) == [cookbook])
         #expect(NativeQueuedMutation.cookbookAddRecipe(
             cookbookID: cookbook.id,
@@ -2826,6 +2828,18 @@ struct NativeSyncEngineTests {
         #expect(create.idRemaps(from: .object(["cookbookId": .string("cookbook_flat")])) == [
             NativeSyncIDRemap(localID: "cookbook_local_cm_existing_create", serverID: "cookbook_flat")
         ])
+    }
+
+    @Test("a cookbook account sync sent without its recipes keeps count of them when it changes here")
+    func cookbookSentWithoutRecipesKeepsItsCount() {
+        let recipe = Self.optimisticRecipe(id: "recipe_new", title: "New Pasta")
+        let synced = Self.optimisticCookbook(id: "cookbook_synced", recipeCount: 3)
+        func count(after change: NativeQueuedMutation) -> Int? {
+            change.applyingOptimisticCookbookMutation(to: [synced], fallbackChef: synced.chef, recipes: [recipe], now: Self.createdAt(2)).first?.recipeCount
+        }
+        #expect(count(after: .cookbookUpdate(cookbookID: synced.id, title: "Renamed", clientMutationID: "cm_rename", createdAt: Self.createdAt(1))) == 3)
+        #expect(count(after: .cookbookAddRecipe(cookbookID: synced.id, recipeID: recipe.id, clientMutationID: "cm_add", createdAt: Self.createdAt(1))) == 4)
+        #expect(count(after: .cookbookRemoveRecipe(cookbookID: synced.id, recipeID: "recipe_old", clientMutationID: "cm_remove", createdAt: Self.createdAt(1))) == 2)
     }
 
     @Test("drained cookbook mutations patch cached cookbook records")
@@ -2853,7 +2867,10 @@ struct NativeSyncEngineTests {
         )
         let addTransport = RecordingNativeSyncTransport(
             bootstrap: .success(cursor: nil, tombstones: []),
-            mutationResults: [.success(serverRevision: .updatedAt(Self.createdAt(8)))]
+            mutationResults: [.success(
+                serverRevision: .updatedAt(Self.createdAt(8)),
+                cookbook: NativeSyncAnsweredCookbook(recipeCount: 4, updatedAt: Self.createdAt(8), isRepeat: false)
+            )]
         )
         let addEngine = NativeSyncEngine(store: addStore, transport: addTransport, clock: { now })
 
@@ -2862,6 +2879,7 @@ struct NativeSyncEngineTests {
         let addedCookbook = try Self.cookbook(from: addedRecord.payload)
         #expect(addReport.drainedClientMutationIDs == ["cm_cached_add"])
         #expect(addedCookbook.recipes.map(\.id) == [recipe.id])
+        #expect(addedCookbook.recipeCount == 4)
 
         let deleteStore = InMemoryNativeSyncStore(
             accountID: "chef_ari",
@@ -5411,6 +5429,7 @@ struct NativeSyncEngineTests {
     private static func optimisticCookbook(
         id: String = "cookbook_weeknight",
         title: String = "Weeknight",
+        recipeCount: Int? = nil,
         recipes: [RecipeSummary] = []
     ) -> Cookbook {
         let canonicalURL = URL(string: "https://spoonjoy.app/cookbooks/\(id)")!
@@ -5418,7 +5437,7 @@ struct NativeSyncEngineTests {
             id: id,
             title: title,
             chef: ChefSummary(id: "chef_ari", username: "ari"),
-            recipeCount: recipes.count,
+            recipeCount: recipeCount ?? recipes.count,
             cover: CookbookCover(imageURLs: []),
             href: "/cookbooks/\(id)",
             canonicalURL: canonicalURL,

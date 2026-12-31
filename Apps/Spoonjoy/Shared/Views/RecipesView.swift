@@ -21,6 +21,8 @@ struct RecipesView: View {
     private let emptyAction: RecipesEmptyAction?
     /// Replaces the result count under the title when the list is not the whole set, like Everyone's most recent.
     private let subtitleOverride: String?
+    /// Loads the list again when it changes while it is open, as Saved does when the server answers after the page opened.
+    private let followsChanges: Bool
     @OuroKeptState private var state: RecipeCatalogState
     @OuroKeptState private var query: String
     @State private var isLoading = false
@@ -41,7 +43,8 @@ struct RecipesView: View {
         proofSource: String = "RecipesView",
         emptyStateOverride: RecipeCatalogEmptyState? = nil,
         emptyAction: RecipesEmptyAction? = nil,
-        subtitleOverride: String? = nil
+        subtitleOverride: String? = nil,
+        followsChanges: Bool = false
     ) {
         self.viewModel = viewModel
         self.openRoute = openRoute
@@ -55,6 +58,7 @@ struct RecipesView: View {
         self.emptyStateOverride = emptyStateOverride
         self.emptyAction = emptyAction
         self.subtitleOverride = subtitleOverride
+        self.followsChanges = followsChanges
         _state = OuroKeptState(wrappedValue: viewModel.state)
         _query = OuroKeptState(wrappedValue: viewModel.state.query)
     }
@@ -72,7 +76,7 @@ struct RecipesView: View {
                 hidesTitleInCompactNavigation: true
             )
 
-            if isLoading, state.rows.isEmpty {
+            if isLoading && state.rows.isEmpty || state.emptyState == .loadingSaved {
                 KitchenTableLoadingStateView(title: loadingTitle, subtitle: loadingSubtitle, systemImage: "book")
             } else if let emptyState = state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride) {
                 recipesEmptyState(emptyState)
@@ -90,6 +94,9 @@ struct RecipesView: View {
                 await loadCatalog(query: query)
             }
         }
+        .onChange(of: viewModel.state.rows) { followChanges() }
+        .onChange(of: viewModel.state.isComplete) { followChanges() }
+        .onChange(of: viewModel.state.emptyState) { followChanges() }
         .task {
             await loadCatalog(query: query)
             await RecipeCoverPrefetcher.prefetch(state.rows.compactMap(\.coverImageURL))
@@ -107,7 +114,7 @@ struct RecipesView: View {
     private func recipesEmptyState(_ emptyState: RecipeCatalogEmptyState) -> some View {
         OuroEmptyState(
             emptyState.title,
-            description: emptyState.message,
+            description: emptyState.message.isEmpty ? nil : emptyState.message,
             alignment: .leading,
             variant: .outline
         ) {
@@ -241,14 +248,15 @@ struct SavedRecipesView: View {
             openRoute: openRoute,
             title: "Saved Recipes",
             searchPrompt: "Search saved recipes",
-            loadingTitle: "Loading saved recipes",
-            loadingSubtitle: "Opening the recipes saved in your cookbooks.",
+            loadingTitle: RecipeCatalogEmptyState.loadingSaved.title,
+            loadingSubtitle: RecipeCatalogEmptyState.loadingSaved.message,
             proofRoute: "saved-recipes",
             proofSource: "SavedRecipesView",
             emptyStateOverride: RecipeCatalogEmptyState.noSavedRecipes,
             emptyAction: RecipesEmptyAction(title: "Open cookbooks", systemImage: "books.vertical") {
                 openRoute(.cookbooks)
-            }
+            },
+            followsChanges: true
         )
     }
 }
@@ -397,11 +405,20 @@ struct ChefAvatar: View {
 }
 
 extension RecipesView {
+    /// Shows the list as it now is, searched as before, and leaves what the person is typing alone.
+    @MainActor private func followChanges() {
+        guard followsChanges else { return }
+        Task {
+            try? await viewModel.load(query: state.query)
+            state = viewModel.state
+        }
+    }
+
     @MainActor private func loadCatalog(query: String) async {
         isLoading = true
         defer { isLoading = false }
         do {
-            try await viewModel.load(query: query, limit: state.limit)
+            try await viewModel.load(query: query)
             state = viewModel.state
             self.query = viewModel.state.query
         } catch {

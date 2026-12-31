@@ -29,8 +29,30 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
 
     public static let noSavedRecipes = RecipeCatalogEmptyState(
         title: "No saved recipes yet",
-        message: "Recipes you save to your cookbooks will appear here.",
+        message: "Recipes you save will appear here.",
         systemImage: "bookmark"
+    )
+
+    /// The cook's cookbooks hold recipes this device doesn't know of: the server's list can't be reached, or an older
+    /// self-hosted server has none to send.
+    public static let savedNotLoaded = RecipeCatalogEmptyState(
+        title: "Your saved list hasn't loaded",
+        message: "The recipes you saved to your cookbooks are still there.",
+        systemImage: "bookmark"
+    )
+
+    /// The server's list can't be reached and no cookbook holds a recipe, so whether anything is saved isn't known.
+    public static let savedNotLoadedAndCookbooksEmpty = RecipeCatalogEmptyState(
+        title: savedNotLoaded.title,
+        message: "",
+        systemImage: "bookmark"
+    )
+
+    /// A sync is on its way to the server's list.
+    public static let loadingSaved = RecipeCatalogEmptyState(
+        title: "Loading saved recipes",
+        message: "Opening the recipes you saved.",
+        systemImage: "book"
     )
 
     private static func state(forTitle title: String) -> RecipeCatalogEmptyState {
@@ -41,6 +63,8 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
             noMatches
         case noSavedRecipes.title:
             noSavedRecipes
+        case savedNotLoaded.title:
+            savedNotLoaded
         default:
             RecipeCatalogEmptyState(title: title, message: "", systemImage: "book")
         }
@@ -92,6 +116,8 @@ public struct RecipeCatalogState: Equatable, Sendable {
     public let cursor: PaginationCursor?
     public let nextCursor: PaginationCursor?
     public let hasMore: Bool
+    /// False when this device may not know every recipe in the list (`RecipeCatalogPage.whileIncomplete`).
+    public let isComplete: Bool
     public let rows: [RecipeCatalogRowViewModel]
     public let source: RecipeCatalogDataSource?
     public let offlineIndicator: OfflineIndicatorState
@@ -105,8 +131,12 @@ public struct RecipeCatalogState: Equatable, Sendable {
         Array(rows.dropFirst())
     }
 
-    public var resultCountLabel: String {
-        "\(rows.count) \(rows.count == 1 ? "recipe" : "recipes")"
+    /// Nil when this device may not know every recipe in the list.
+    public var resultCountLabel: String? {
+        guard isComplete else {
+            return nil
+        }
+        return "\(rows.count) \(rows.count == 1 ? "recipe" : "recipes")"
     }
 
     public func resolvedEmptyState(overridingDefaultWith override: RecipeCatalogEmptyState?) -> RecipeCatalogEmptyState? {
@@ -122,6 +152,7 @@ public struct RecipeCatalogState: Equatable, Sendable {
         cursor: PaginationCursor?,
         nextCursor: PaginationCursor?,
         hasMore: Bool,
+        isComplete: Bool = true,
         rows: [RecipeCatalogRowViewModel],
         source: RecipeCatalogDataSource?,
         offlineIndicator: OfflineIndicatorState,
@@ -132,6 +163,7 @@ public struct RecipeCatalogState: Equatable, Sendable {
         self.cursor = cursor
         self.nextCursor = nextCursor
         self.hasMore = hasMore
+        self.isComplete = isComplete
         self.rows = rows
         self.source = source
         self.offlineIndicator = offlineIndicator
@@ -174,8 +206,9 @@ public struct RecipeCatalogState: Equatable, Sendable {
         self.init(repository: repository, initialState: Self.state(from: page, now: now()), now: now)
     }
 
-    public func load(query: String?, limit: Int = 48, cursor: PaginationCursor? = nil) async throws {
-        let request = RecipeCatalogListRequest(query: query, limit: limit, cursor: cursor)
+    /// Loads as many recipes as the list now has room for, unless told otherwise.
+    public func load(query: String?, limit: Int? = nil, cursor: PaginationCursor? = nil) async throws {
+        let request = RecipeCatalogListRequest(query: query, limit: limit ?? state.limit, cursor: cursor)
         let page = try await repository.listRecipes(request: request)
         state = Self.state(from: page, now: now())
     }
@@ -197,10 +230,11 @@ public struct RecipeCatalogState: Equatable, Sendable {
             cursor: page.cursor,
             nextCursor: page.nextCursor,
             hasMore: page.hasMore,
+            isComplete: page.whileIncomplete == nil,
             rows: rows,
             source: page.source,
             offlineIndicator: page.offlineIndicator(now: now),
-            emptyState: rows.isEmpty ? emptyState(for: query) : nil
+            emptyState: rows.isEmpty ? (page.whileIncomplete ?? emptyState(for: query)) : nil
         )
     }
 
