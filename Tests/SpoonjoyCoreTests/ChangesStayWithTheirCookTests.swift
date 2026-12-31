@@ -29,10 +29,11 @@ struct ChangesStayWithTheirCookTests {
     )
 
     /// Each cook's token names them: "ari" holds "sj_ari". A cook who has just signed in has no account on the session yet.
-    nonisolated private static func session(_ cook: String, account: String? = nil, hasAccount: Bool = true, hasEnded: Bool = false) throws -> AuthSession {
+    nonisolated private static func session(_ cook: String, account: String? = nil, hasAccount: Bool = true, hasEnded: Bool = false, savedWorkID: String? = nil) throws -> AuthSession {
         try AuthSession(
             clientID: "client_live", accessToken: "sj_\(cook)", refreshToken: "refresh_\(cook)", tokenType: "Bearer",
-            expiresAt: now.addingTimeInterval(hasEnded ? -1 : 600), scope: NativeAuthSession.defaultScope, accountID: hasAccount ? account ?? cook : nil
+            expiresAt: now.addingTimeInterval(hasEnded ? -1 : 600), scope: NativeAuthSession.defaultScope, accountID: hasAccount ? account ?? cook : nil,
+            savedWorkID: savedWorkID ?? "sign-in-\(cook)"
         )
     }
 
@@ -101,6 +102,26 @@ struct ChangesStayWithTheirCookTests {
             try await syncStore.updateQueue(accountID: cook, environment: .production) {
                 NativeQueueUpdate(queue: try NativeMutationQueue(mutations: $0.queue.mutations + [waiting]))
             }
+        }
+
+        /// Saves a cook's unfinished cook log, as when they are the one using the app.
+        @discardableResult
+        func saveDraft(of cook: String, photo: NativeStagedMediaUpload? = nil) throws -> NativeAppSnapshot {
+            if let photo { try photos.save(photo) }
+            let savedAt = "2026-06-01T12:00:00.000Z"
+            let snapshot = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: cook, environment: .production, savedAt: savedAt)
+                .updatingSpoonCookLogDraft(SpoonCookLogDraftState(
+                    recipeID: "\(cook)_bread", note: "Needs salt", nextTime: nil, stagedPhoto: photo, useAsRecipeCover: false, updatedAt: savedAt
+                ), forRecipeID: "\(cook)_bread", savedAt: savedAt)
+            try appStateStore.save(snapshot)
+            return snapshot
+        }
+
+        /// What the app state file holds for a cook, in use or set aside.
+        func savedWork(of cook: String) throws -> NativeAppSnapshot? {
+            let nothing = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: cook, environment: .production, savedAt: "x")
+            let saved = try appStateStore.loadOwn(fallback: nothing)
+            return saved == nothing ? nil : saved
         }
 
         /// What the app shows and keeps for the cook using it.
@@ -745,6 +766,13 @@ struct ChangesStayWithTheirCookTests {
     func deletedAsAnotherCookSignsIn(ariHasAccount: Bool, beaHasAccount: Bool) async throws {
         try await Self.whileAriWaits(for: .deletingTheAccount, knowsAccount: ariHasAccount) { kitchen, asking in
             let bea = try Self.session("bea", hasAccount: beaHasAccount)
+            let ariSavesAs = ariHasAccount ? "ari" : "unbound:sign-in-ari"
+            let photos = kitchen.directory.appendingPathComponent("photos").path
+            kitchen.store.recordSpoonCookLogDraft(SpoonCookLogDraftState(
+                recipeID: "ari_soup", note: nil, nextTime: nil, stagedPhoto: Self.photo("ari-draft"), useAsRecipeCover: false, updatedAt: "2026-06-01T12:00:00.000Z"
+            ), forRecipeID: "ari_soup")
+            #expect(try kitchen.savedWork(of: ariSavesAs) != nil)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: photos).count == 1)
             try await kitchen.vault.saveSession(bea)
             await kitchen.server.answer()
 
@@ -753,6 +781,25 @@ struct ChangesStayWithTheirCookTests {
             #expect(try await kitchen.vault.loadSession()?.accessToken == "sj_bea")
             #expect(try await kitchen.kept().recipes == ["bea_bread"])
             if ariHasAccount { #expect(await kitchen.search.accounts.contains("ari"), "Ari's kitchen is gone from search") }
+            #expect(try kitchen.savedWork(of: ariSavesAs) == nil, "Ari's draft is gone")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: photos) == [])
+        }
+    }
+
+    @Test("a cook who signs in the same way again before their deletion is answered keeps the drafts of the new account")
+    func deletedAfterSigningInTheSameWay() async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount, knowsAccount: false) { kitchen, asking in
+            try await kitchen.vault.saveSession(try Self.session("ari2", hasAccount: false, savedWorkID: "sign-in-ari"))
+            try kitchen.saveDraft(of: "unbound:sign-in-ari", photo: Self.photo("new-draft"))
+            await kitchen.server.answer()
+
+            #expect(await asking.value == false)
+            await kitchen.store.waitForSyncAndMealPlan()
+            #expect(try await kitchen.vault.loadSession()?.accessToken == "sj_ari2")
+            let named = try kitchen.savedWork(of: "ari2")
+            let unnamed = try kitchen.savedWork(of: "unbound:sign-in-ari")
+            #expect([named, unnamed].compactMap(\.self).contains { !$0.spoonCookLogDraftsByRecipeID.isEmpty }, "the new account's draft stays")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path).count == 1)
         }
     }
 
@@ -804,6 +851,7 @@ struct ChangesStayWithTheirCookTests {
     func deletedAccountsFilesAsAnotherCookSignsIn() async throws {
         try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
             try kitchen.saveCache(for: "ari", notifying: ["cat"])
+            let cats = try kitchen.saveDraft(of: "cat")
             kitchen.store.recordSpoonCookLogDraft(SpoonCookLogDraftState(
                 recipeID: "ari_soup", note: nil, nextTime: nil, stagedPhoto: Self.photo("ari-draft"), useAsRecipeCover: false, updatedAt: "2026-06-01T12:00:00.000Z"
             ), forRecipeID: "ari_soup")
@@ -818,6 +866,8 @@ struct ChangesStayWithTheirCookTests {
             #expect(after.cache.accountID != "ari")
             #expect((after.cache.records + after.cache.otherAccountsDeviceNotifications).map(\.metadata.accountID) == ["cat"])
             #expect(after.appState.accountID != "ari")
+            #expect(try kitchen.savedWork(of: "ari") == nil)
+            #expect(try kitchen.savedWork(of: "cat") == cats, "Cat's draft waits for Cat")
             #expect(try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path) == [])
         }
     }
@@ -832,12 +882,9 @@ struct ChangesStayWithTheirCookTests {
                 expiresAt: Self.now.addingTimeInterval(600), scope: NativeAuthSession.defaultScope, accountID: "bea", serverOrigin: "https://other.example"
             ))
             try kitchen.saveCache(for: "bea", notifying: ["ari", "cat"])
-            try kitchen.photos.save(Self.photo("bea-draft"))
-            let beas = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "bea", environment: .production, savedAt: "2026-06-01T12:00:00.000Z")
-                .updatingSpoonCookLogDraft(SpoonCookLogDraftState(
-                    recipeID: "bea_bread", note: "Needs salt", nextTime: nil, stagedPhoto: Self.photo("bea-draft"), useAsRecipeCover: false, updatedAt: "2026-06-01T12:00:00.000Z"
-                ), forRecipeID: "bea_bread", savedAt: "2026-06-01T12:00:00.000Z")
-            try kitchen.appStateStore.save(beas)
+            // Ari's draft is set aside when Bea's is saved.
+            try kitchen.saveDraft(of: "ari", photo: Self.photo("ari-draft"))
+            try kitchen.saveDraft(of: "bea", photo: Self.photo("bea-draft"))
             let saved = try await kitchen.kept().appState
             #expect(saved.accountID == "bea")
             await kitchen.server.answer()
@@ -849,7 +896,23 @@ struct ChangesStayWithTheirCookTests {
             #expect(after.cache.records.map(\.metadata.accountID) == ["bea"])
             #expect(after.cache.otherAccountsDeviceNotifications.map(\.metadata.accountID) == ["cat"])
             #expect(after.appState == saved)
+            #expect(try kitchen.savedWork(of: "ari") == nil)
             #expect(try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path).count == 1)
+        }
+    }
+
+    @Test("a deleted account leaves no saved drafts in a file that can't be read")
+    func deletedWithADamagedFile() async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            try await kitchen.vault.saveSession(try Self.session("bea"))
+            try kitchen.saveDraft(of: "ari")
+            let file = kitchen.directory.appendingPathComponent("state/native-app-state.json")
+            try (Data(contentsOf: file) + Data("damaged".utf8)).write(to: file)
+            await kitchen.server.answer()
+            #expect(await asking.value == false)
+            await kitchen.store.waitForSyncAndMealPlan()
+            #expect(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("ari_bread") == false)
+            #expect(try await kitchen.kept().session?.accessToken == "sj_bea")
         }
     }
 

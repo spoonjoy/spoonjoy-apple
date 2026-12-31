@@ -355,7 +355,7 @@ public struct CaptureDraftEntityCatalog: Sendable {
                 savedAt: savedAt
             )
             .completingFirstRun(savedAt: savedAt)
-        let appSnapshot = try appStateStore.loadOrCreate(fallback: appFallback).value
+        let appSnapshot = try appStateStore.loadOwn(fallback: appFallback)
         let cacheFallback = try NativeDurableCacheSnapshot(
             schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
             accountID: currentAccountID ?? "signed-out",

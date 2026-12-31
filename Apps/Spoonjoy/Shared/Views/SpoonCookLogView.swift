@@ -14,8 +14,11 @@ private let supportedSpoonPhotoContentTypes = [
 struct SpoonCookLogView: View {
     let viewModel: SpoonCookLogViewModel
     let showsHeader: Bool
+    let draft: SpoonCookLogDraftState?
     let actionDidPlan: @MainActor (SpoonCookLogMutationPlan) async throws -> Void
     let draftDidChange: @MainActor (SpoonCookLogDraftState?) -> Void
+    /// Takes what was logged out of the saved draft, and returns what is left to show.
+    let logDidFinish: @MainActor (SpoonCookLogDraftState?) -> SpoonCookLogDraftState?
     let conflictDidRequestReview: @MainActor (String) async throws -> Void
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
@@ -30,6 +33,7 @@ struct SpoonCookLogView: View {
     @OuroKeptState private var actionErrorMessage: String? = nil
     @OuroKeptState private var actionInFlight = false
     @OuroKeptState private var isLogging: Bool
+    @State private var formDraft: SpoonCookLogFormDraft
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.guestSignIn) private var guestSignIn
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -40,13 +44,17 @@ struct SpoonCookLogView: View {
         draft: SpoonCookLogDraftState? = nil,
         actionDidPlan: @escaping @MainActor (SpoonCookLogMutationPlan) async throws -> Void,
         draftDidChange: @escaping @MainActor (SpoonCookLogDraftState?) -> Void = { _ in },
+        logDidFinish: @escaping @MainActor (SpoonCookLogDraftState?) -> SpoonCookLogDraftState? = { _ in nil },
         conflictDidRequestReview: @escaping @MainActor (String) async throws -> Void = { _ in },
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.viewModel = viewModel
         self.showsHeader = showsHeader
+        self.draft = draft
         self.actionDidPlan = actionDidPlan
         self.draftDidChange = draftDidChange
+        self.logDidFinish = logDidFinish
+        _formDraft = State(initialValue: SpoonCookLogFormDraft(saved: draft))
         self.conflictDidRequestReview = conflictDidRequestReview
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
         _note = OuroKeptState(wrappedValue: draft?.note ?? "")
@@ -54,15 +62,7 @@ struct SpoonCookLogView: View {
         _useAsRecipeCover = OuroKeptState(wrappedValue: draft?.useAsRecipeCover ?? false)
         // A half-written cook stays open; otherwise logging starts from one button.
         _isLogging = OuroKeptState(wrappedValue: draft != nil)
-        _stagedPhoto = OuroKeptState(wrappedValue: draft?.stagedPhoto.map {
-            SpoonCookLogPhotoAttachment(
-                localStageID: $0.localStageID,
-                fileName: $0.fileName,
-                contentType: $0.contentType,
-                data: $0.data,
-                byteCount: $0.byteCount
-            )
-        })
+        _stagedPhoto = OuroKeptState(wrappedValue: draft?.stagedPhoto.map(Self.attachment))
     }
 
     var body: some View {
@@ -99,6 +99,11 @@ struct SpoonCookLogView: View {
                     editingRow = nil
                 }
             )
+        }
+        .onChange(of: draft) { _, saved in
+            if formDraft.shouldShow(saved) {
+                show(saved)
+            }
         }
         .task(id: viewModel.recipeID) {
             await ScreenshotAccessibilityProofWriter.writeIfNeeded(
@@ -231,6 +236,7 @@ struct SpoonCookLogView: View {
     private func cookLogField(_ prompt: String, text: Binding<String>, lines: ClosedRange<Int>) -> some View {
         TextField(prompt, text: text, prompt: Text(prompt).foregroundStyle(KitchenTableTheme.ink2), axis: .vertical)
             .ouroKeepsFocus(prompt)
+            .disabled(actionInFlight)
             .textFieldStyle(.plain)
             .font(KitchenTableTheme.instructionBody)
             .foregroundStyle(KitchenTableTheme.ink)
@@ -462,7 +468,12 @@ struct SpoonCookLogView: View {
                 rejectSelectedPhoto("Unsupported photo format. Choose a JPEG, PNG, or WebP image.")
                 return
             }
-            guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else {
+            let loaded = try await item.loadTransferable(type: Data.self)
+            // While it loaded, a saved log with its own photo may have come on screen.
+            guard selectedPhoto == item else {
+                return
+            }
+            guard let data = loaded, !data.isEmpty else {
                 actionErrorMessage = "Photo could not be loaded."
                 return
             }
@@ -521,15 +532,41 @@ struct SpoonCookLogView: View {
         }
     }
 
-    @MainActor private func persistDraft() {
-        draftDidChange(SpoonCookLogDraftState(
+    private static func attachment(_ upload: NativeStagedMediaUpload) -> SpoonCookLogPhotoAttachment {
+        SpoonCookLogPhotoAttachment(
+            localStageID: upload.localStageID,
+            fileName: upload.fileName,
+            contentType: upload.contentType,
+            data: upload.data,
+            byteCount: upload.byteCount
+        )
+    }
+
+    @MainActor private func show(_ saved: SpoonCookLogDraftState?) {
+        note = saved?.note ?? ""
+        nextTime = saved?.nextTime ?? ""
+        selectedPhoto = nil
+        stagedPhoto = saved?.stagedPhoto.map(Self.attachment)
+        useAsRecipeCover = saved?.useAsRecipeCover ?? false
+        isLogging = saved != nil
+    }
+
+    private var currentDraft: SpoonCookLogDraftState? {
+        SpoonCookLogDraftState(
             recipeID: viewModel.recipeID,
             note: note,
             nextTime: nextTime,
             stagedPhoto: stagedPhoto?.stagedMedia,
             useAsRecipeCover: useAsRecipeCover,
             updatedAt: ISO8601DateFormatter().string(from: Date())
-        ).persistable)
+        ).persistable
+    }
+
+    @MainActor private func persistDraft() {
+        let draft = currentDraft
+        if formDraft.isNew(draft) {
+            draftDidChange(draft)
+        }
     }
 
     @MainActor private func run(_ action: SpoonCookLogAction, onSuccess: (@MainActor () -> Void)? = nil) {
@@ -548,6 +585,7 @@ struct SpoonCookLogView: View {
             return
         }
 
+        let logged = currentDraft
         actionInFlight = true
         Task { @MainActor in
             defer {
@@ -559,13 +597,9 @@ struct SpoonCookLogView: View {
                 actionErrorMessage = nil
                 onSuccess?()
                 if case .create = action {
-                    isLogging = false
-                    note = ""
-                    nextTime = ""
-                    selectedPhoto = nil
-                    stagedPhoto = nil
-                    useAsRecipeCover = false
-                    draftDidChange(nil)
+                    let rest = logDidFinish(logged)
+                    formDraft = SpoonCookLogFormDraft(saved: rest)
+                    show(rest)
                 }
             } catch {
                 actionErrorMessage = "Cook log change could not be saved."

@@ -361,6 +361,8 @@ public struct NativeShellContentState {
     /// The meal plan with the changes still queued made to it. Nil until it was read or something was planned here.
     public let mealPlan: MealPlan?
     public let captureDraft: CaptureDraft?
+    /// How many captures wait behind `captureDraft`.
+    public let waitingCaptureCount: Int
     public let cookProgressByRecipeID: [String: CookModeProgress]
     public let spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]
     public let queuedMutations: [NativeQueuedMutation]
@@ -752,7 +754,7 @@ public struct NativeShellContentState {
         case .signedOut:
             return "signed-out"
         case .authenticated(let session), .refreshRequired(let session):
-            return session.accountID ?? "unbound:\(session.clientID)"
+            return session.savedWorkOwner
         }
     }
 
@@ -1114,6 +1116,7 @@ public struct NativeShellContentState {
         shoppingList: ShoppingListState? = nil,
         mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?? = nil,
+        waitingCaptureCount: Int? = nil,
         cookProgressByRecipeID: [String: CookModeProgress]? = nil,
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]? = nil,
         queuedMutations: [NativeQueuedMutation]? = nil,
@@ -1136,6 +1139,7 @@ public struct NativeShellContentState {
             shoppingList: shoppingList ?? self.shoppingList,
             mealPlan: mealPlan ?? self.mealPlan,
             captureDraft: captureDraft ?? self.captureDraft,
+            waitingCaptureCount: waitingCaptureCount ?? self.waitingCaptureCount,
             cookProgressByRecipeID: cookProgressByRecipeID ?? self.cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID ?? self.spoonCookLogDraftsByRecipeID,
             queuedMutations: queuedMutations ?? self.queuedMutations,
@@ -1265,6 +1269,7 @@ public struct NativeShellContentState {
             shoppingList: shoppingList,
             mealPlan: MealPlanSync.shownPlan(in: syncSnapshot),
             captureDraft: captureDraft,
+            waitingCaptureCount: appSnapshot?.waitingCaptures.count ?? 0,
             cookProgressByRecipeID: cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID,
             queuedMutations: syncSnapshot.queue.mutations,
@@ -1762,6 +1767,7 @@ public struct NativeShellContentState {
         shoppingList: ShoppingListState?,
         mealPlan: MealPlan? = nil,
         captureDraft: CaptureDraft?,
+        waitingCaptureCount: Int = 0,
         cookProgressByRecipeID: [String: CookModeProgress],
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState],
         queuedMutations: [NativeQueuedMutation],
@@ -1785,6 +1791,7 @@ public struct NativeShellContentState {
         self.shoppingList = shoppingList
         self.mealPlan = mealPlan
         self.captureDraft = captureDraft
+        self.waitingCaptureCount = waitingCaptureCount
         self.cookProgressByRecipeID = cookProgressByRecipeID
         self.spoonCookLogDraftsByRecipeID = spoonCookLogDraftsByRecipeID
         self.queuedMutations = queuedMutations
@@ -2190,6 +2197,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 route: restoredRoute,
                 contentState: currentContentState
             )
+            restoredForRecovery = accountNamed(since: authStateAtStart) ?? restoredForRecovery
             let offlineContent = (try? await restoreFromCache(authSessionState: restoredForRecovery))
                 ?? currentContentState.copy(authSessionState: restoredForRecovery)
             apply(.offlineStale(offlineContent.copy(offlineIndicatorState: OfflineIndicatorState(display: .offline, dismissal: nil))))
@@ -2219,10 +2227,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 contentState: currentContentState
             )
             if !hasKitchenContent(currentContentState) {
-                // An account this sync has named keeps its name, so the next person to sign in is seen as someone else.
-                if currentContentState.trustedAccountID != nil, currentContentState.authSessionState != authStateAtStart {
-                    restoredForRecovery = currentContentState.authSessionState
-                }
+                restoredForRecovery = accountNamed(since: authStateAtStart) ?? restoredForRecovery
                 // With an unreadable cache the account is still signed in, and Settings must offer to sign it out.
                 currentContentState = (try? await restoreFromCache(authSessionState: restoredForRecovery))
                     ?? currentContentState.copy(authSessionState: restoredForRecovery)
@@ -2234,19 +2239,26 @@ public final class NativeLiveAppStore: ObservableObject {
         }
     }
 
+    /// The session on screen, when a sync that then failed had named its account. It keeps that name, so its joined
+    /// drafts stay on screen and the next person to sign in is seen as someone else.
+    private func accountNamed(since authStateAtStart: NativeAuthSessionState) -> NativeAuthSessionState? {
+        let shown = currentContentState
+        return shown.trustedAccountID != nil && shown.authSessionState != authStateAtStart ? shown.authSessionState : nil
+    }
+
     /// Empties every store that holds the account's data on disk: the sync queue, checkpoint and cached
     /// records, staged uploads, the durable cache file, and the app-state snapshot (drafts, routes, progress).
     /// Without this a revoked session would leave the chef's recipes and unsynced edits readable, and queued
     /// edits would drain to the server if the same chef signed back in.
     ///
     /// The files can be another cook's: someone who signed in since, on another server too, or who used the app before this
-    /// one's first sync. Given who `cook` is, what is another cook's is kept for them.
-    private func wipeLocalAccountStores(of cook: SignedInCook? = nil) async {
-        let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
+    /// one's first sync. What is known to be another cook's is kept for them.
+    private func wipeLocalAccountStores(of authSessionState: NativeAuthSessionState) async {
+        let session = authSessionState.session
         let signedOutScope = accountID(for: .signedOut)
         // Read once, because the store can move to someone who signs in meanwhile.
         let saved = try? await dependencies.syncStore.loadSnapshot()
-        let isSomeoneElses = saved?.accountID != nil && cook?.accountID != nil && saved?.accountID != cook?.accountID
+        let isSomeoneElses = saved?.accountID != nil && session?.accountID != nil && saved?.accountID != session?.accountID
         let waiting = isSomeoneElses ? nil : saved?.queue
         // Empty the queue inside the account's own scope first. Leaving a scope parks its edits for a later sign-in
         // (see `NativeMutationQueueParking`), so saving straight into the signed-out scope would keep them.
@@ -2258,7 +2270,7 @@ public final class NativeLiveAppStore: ObservableObject {
         // Someone else who signed out offline keeps their notifications setting; this account's goes with the rest.
         // A file that can't be read is replaced with an empty one all the same.
         let emptyCache = try? NativeDurableCacheSnapshot(schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: signedOutScope, environment: cacheEnvironment, createdAt: dependencies.now(), records: [], dismissedIndicators: [])
-        if let emptyCache, let accountID = cook?.accountID, let theirs = try? dependencies.cacheStore.loadOrRecover(fallback: emptyCache).value, isAnotherCook(theirs.accountID, than: accountID) {
+        if let emptyCache, let accountID = session?.accountID, let theirs = try? dependencies.cacheStore.loadOrRecover(fallback: emptyCache).value, isAnotherCook(theirs.accountID, than: accountID) {
             if let kept = try? theirs.forgettingDeviceNotifications(of: accountID) {
                 try? dependencies.cacheStore.save(kept)
             }
@@ -2269,14 +2281,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 try? dependencies.cacheStore.save(nextCache)
             }
         }
-        let emptyAppState = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: signedOutScope, environment: cacheEnvironment, savedAt: savedAt)
-        var appState = try? dependencies.appStateStoreProvider()?.loadOrCreate(fallback: emptyAppState).value
-        if let accountID = cook?.accountID, isAnotherCook(appState?.accountID, than: accountID) {
-            appState = nil
-        } else {
-            try? dependencies.appStateStoreProvider()?.save(emptyAppState)
-        }
-        await deletePhotos(of: waiting?.mutations, andDraftsIn: appState)
+        await wipeSavedWork(of: [session?.savedWorkOwner, session?.unnamedWorkOwner, signedOutScope].compactMap(\.self), andPhotosOf: waiting?.mutations)
     }
 
     /// True when a file saved for `owner` is known to be someone else's than `accountID`'s. One saved before its cook's
@@ -2290,10 +2295,10 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Deletes the photo files of changes and drafts that are gone from the stores. Every cook's profile photo has the same
     /// file name, so a file that a change still waiting needs stays.
-    private func deletePhotos(of mutations: [NativeQueuedMutation]?, andDraftsIn appState: NativeAppSnapshot? = nil) async {
+    private func deletePhotos(of mutations: [NativeQueuedMutation]?, andDraftsIn saved: [NativeAppSnapshot] = []) async {
         guard let left = try? await dependencies.syncStore.loadSnapshot() else { return }
         let needed = (left.queue.mutations + left.parkedQueues.flatMap(\.queue.mutations)).flatMap(\.stagedMediaUploadStageIDs)
-        let drafts = (appState?.spoonCookLogDraftsByRecipeID.values).map(Array.init) ?? []
+        let drafts = saved.flatMap { $0.waitingCookLogs + $0.spoonCookLogDraftsByRecipeID.values }
         let gone = Set((mutations ?? []).flatMap(\.stagedMediaUploadStageIDs) + drafts.compactMap { $0.stagedPhoto?.localStageID })
         for stageID in gone.subtracting(needed) {
             try? dependencies.stagedMediaDirectory?.delete(localStageID: stageID)
@@ -2313,13 +2318,18 @@ public final class NativeLiveAppStore: ObservableObject {
            withoutThem != cache {
             try? dependencies.cacheStore.save(withoutThem)
         }
-        let emptyAppState = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: signedOutScope, environment: cacheEnvironment, savedAt: NativeLiveAppStoreClock.isoString(now))
-        var theirs: NativeAppSnapshot?
-        if let store = dependencies.appStateStoreProvider(), let saved = try? store.loadOrCreate(fallback: emptyAppState).value, saved.accountID == accountID {
-            theirs = saved
-            try? store.save(emptyAppState)
-        }
-        await deletePhotos(of: waiting?.mutations, andDraftsIn: theirs)
+        await wipeSavedWork(of: [accountID], andPhotosOf: waiting?.mutations)
+    }
+
+    /// Forgets the drafts and cooks saved for `owners`, with their photos and those of `mutations`. Everyone else's stay.
+    private func wipeSavedWork(of owners: [String], andPhotosOf mutations: [NativeQueuedMutation]?) async {
+        let gone = try? dependencies.appStateStoreProvider()?.forget(Set(owners), in: cacheEnvironment, leaving: NativeAppSnapshot.bootstrap(
+            shoppingList: nil,
+            accountID: accountID(for: .signedOut),
+            environment: cacheEnvironment,
+            savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())
+        ))
+        await deletePhotos(of: mutations, andDraftsIn: gone ?? [])
     }
 
     /// The server refused the stored refresh token for good. Syncing stops and a sign-in is offered, but the
@@ -2357,7 +2367,7 @@ public final class NativeLiveAppStore: ObservableObject {
             currentContentState = cached
         }
         let contentLeaving = currentContentState
-        await wipeLocalAccountStores(of: Self.cook(in: restoredAuthState))
+        await wipeLocalAccountStores(of: scope)
         try? await dependencies.authSessionRepository.clearLocalSession(withRefreshToken: revokedRefreshToken)
         // After the session is gone, when nothing can index this account again. A new sign-in can be on screen by now,
         // and only the account that left is purged.
@@ -3663,6 +3673,12 @@ public final class NativeLiveAppStore: ObservableObject {
         if let accountID = cook.accountID {
             await wipeLocalStores(of: accountID)
         }
+        // Someone who signs in the same way again saves under the same name, so what is there by now can be the new account's.
+        let stored = (try? await dependencies.authSessionRepository.storedSession()).map { SignedInCook($0) }
+        let isSharedWithNextCook = stored.map { $0.unnamedWorkOwner == cook.unnamedWorkOwner && !cook.isSame(as: $0) } ?? false
+        if let unnamedWorkOwner = cook.unnamedWorkOwner, !isSharedWithNextCook {
+            await wipeSavedWork(of: [unnamedWorkOwner], andPhotosOf: nil)
+        }
         if isOnScreen {
             // Show the cook whose session this is now.
             await bootstrap()
@@ -3686,7 +3702,7 @@ public final class NativeLiveAppStore: ObservableObject {
         authGeneration += 1
         queueVersion += 1
         let content = currentContentState
-        await wipeLocalAccountStores(of: cook)
+        await wipeLocalAccountStores(of: content.authSessionState)
         if let accountID = cook.accountID {
             let waiting = try? await dependencies.syncStore.forgetAccount(accountID, environment: cacheEnvironment)
             await deletePhotos(of: waiting?.mutations)
@@ -3888,7 +3904,7 @@ public final class NativeLiveAppStore: ObservableObject {
             guard isScoped || trustedAccountID(for: currentContentState.authSessionState) != nil else {
                 return
             }
-            let baseSnapshot = isScoped ? record.value : fallback
+            let baseSnapshot = try appStateStore.loadOwn(fallback: fallback)
             try appStateStore.save(
                 baseSnapshot
                     .completingFirstRun(savedAt: savedAt)
@@ -3919,7 +3935,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 persistPendingLaunchRecords(appStateStore) { $0.cookProgress.append(progress) }
                 return
             }
-            let baseSnapshot = isScoped ? record.value : fallback
+            let baseSnapshot = try appStateStore.loadOwn(fallback: fallback)
             try appStateStore.save(
                 baseSnapshot
                     .completingFirstRun(savedAt: savedAt)
@@ -4097,8 +4113,7 @@ public final class NativeLiveAppStore: ObservableObject {
             environment: cacheEnvironment,
             savedAt: savedAt
         )
-        let record = try appStateStore.loadOrCreate(fallback: fallback)
-        return record.value.isScoped(accountID: accountID, environment: cacheEnvironment) ? record.value : fallback
+        return try appStateStore.loadOwn(fallback: fallback)
     }
 
     public func recordShoppingList(_ shoppingList: ShoppingListState) {
@@ -4111,10 +4126,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     environment: cacheEnvironment,
                     savedAt: savedAt
                 )
-                let record = try appStateStore.loadOrCreate(fallback: fallback)
-                let baseSnapshot = record.value.isScoped(accountID: accountID, environment: cacheEnvironment)
-                    ? record.value
-                    : fallback
+                let baseSnapshot = try appStateStore.loadOwn(fallback: fallback)
                 try appStateStore.save(
                     try baseSnapshot
                         .completingFirstRun(savedAt: savedAt)
@@ -4138,10 +4150,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     environment: cacheEnvironment,
                     savedAt: savedAt
                 )
-                let record = try appStateStore.loadOrCreate(fallback: fallback)
-                let baseSnapshot = record.value.isScoped(accountID: accountID, environment: cacheEnvironment)
-                    ? record.value
-                    : fallback
+                let baseSnapshot = try appStateStore.loadOwn(fallback: fallback)
                 try appStateStore.save(
                     baseSnapshot
                         .completingFirstRun(savedAt: savedAt)
@@ -4177,23 +4186,14 @@ public final class NativeLiveAppStore: ObservableObject {
         }
 
         let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
+        var saved: NativeAppSnapshot?
         if let appStateStore = dependencies.appStateStoreProvider() {
             do {
-                let fallback = NativeAppSnapshot.bootstrap(
-                    shoppingList: currentContentState.shoppingList,
-                    accountID: accountID,
-                    environment: cacheEnvironment,
-                    savedAt: savedAt
-                )
-                let record = try appStateStore.loadOrCreate(fallback: fallback)
-                let baseSnapshot = record.value.isScoped(accountID: accountID, environment: cacheEnvironment)
-                    ? record.value
-                    : fallback
-                try appStateStore.save(
-                    baseSnapshot
-                        .completingFirstRun(savedAt: savedAt)
-                        .discardingCaptureDraft(id: draftID, savedAt: savedAt)
-                )
+                let next = try scopedAppSnapshot(appStateStore)
+                    .completingFirstRun(savedAt: savedAt)
+                    .discardingCaptureDraft(id: draftID, savedAt: savedAt)
+                try appStateStore.save(next)
+                saved = next
             } catch {
                 return
             }
@@ -4211,7 +4211,10 @@ public final class NativeLiveAppStore: ObservableObject {
                 plan: discardPlan
             ))
         }
-        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(captureDraft: .some(nil))))
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
+            captureDraft: .some(saved?.captureDraft),
+            waitingCaptureCount: saved?.waitingCaptures.count
+        )))
     }
 
     public func recordCaptureImportRetry(_ mutation: NativeQueuedMutation) {
@@ -4228,10 +4231,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 environment: cacheEnvironment,
                 savedAt: savedAt
             )
-            let record = try appStateStore.loadOrCreate(fallback: fallback)
-            let baseSnapshot = record.value.isScoped(accountID: accountID, environment: cacheEnvironment)
-                ? record.value
-                : fallback
+            let baseSnapshot = try appStateStore.loadOwn(fallback: fallback)
             try appStateStore.save(
                 baseSnapshot
                     .completingFirstRun(savedAt: savedAt)
@@ -4295,15 +4295,21 @@ public final class NativeLiveAppStore: ObservableObject {
             environment: cacheEnvironment,
             savedAt: savedAt
         )
-        let record = try store.loadOrCreate(fallback: fallback)
-        let baseSnapshot = record.value.isScoped(accountID: scopedAccountID, environment: cacheEnvironment)
-            ? record.value
-            : fallback
+        let baseSnapshot = try store.loadOwn(fallback: fallback)
         try store.save(
             baseSnapshot
                 .completingFirstRun(savedAt: savedAt)
                 .recordingCaptureImportProviderBlocker(resourceID: resourceID, savedAt: savedAt)
         )
+    }
+
+    /// Takes a logged cook out of the saved draft, and returns what is left for the form to show.
+    @discardableResult
+    public func finishSpoonCookLogDraft(_ logged: SpoonCookLogDraftState?, forRecipeID recipeID: String) -> SpoonCookLogDraftState? {
+        let saved = currentContentState.spoonCookLogDraft(recipeID: recipeID)
+        let rest = logged.map { saved?.removing($0) } ?? saved
+        recordSpoonCookLogDraft(rest, forRecipeID: recipeID)
+        return rest
     }
 
     public func recordSpoonCookLogDraft(_ draft: SpoonCookLogDraftState?, forRecipeID recipeID: String) {
@@ -4331,10 +4337,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     environment: cacheEnvironment,
                     savedAt: savedAt
                 )
-                let record = try appStateStore.loadOrCreate(fallback: fallback)
-                let baseSnapshot = record.value.isScoped(accountID: accountID, environment: cacheEnvironment)
-                    ? record.value
-                    : fallback
+                let baseSnapshot = try appStateStore.loadOwn(fallback: fallback)
                 previousStoredDraft = baseSnapshot.spoonCookLogDraft(for: trimmedRecipeID) ?? previousDraft
                 try appStateStore.save(
                     baseSnapshot
@@ -4613,11 +4616,43 @@ public final class NativeLiveAppStore: ObservableObject {
             environment: cacheEnvironment,
             savedAt: savedAt
         )
-        guard let snapshot = try? appStateStore.loadOrCreate(fallback: fallback).value,
-              snapshot.isScoped(accountID: scopedAccountID, environment: cacheEnvironment) else {
+        giveUnnamedWorkToItsAccount(authSessionState)
+        guard let own = try? appStateStore.loadOwn(fallback: fallback) else {
             return nil
         }
-        return snapshot
+        let next = own.showingWaitingCookLogs()
+        guard next != own else {
+            return own
+        }
+        return (try? appStateStore.save(next)) == nil ? own : next
+    }
+
+    /// Once a sync has named the account, what was saved since signing in is this account's. The session remembers its
+    /// sign-in, so if the app is closed before this, the next launch does it.
+    private func giveUnnamedWorkToItsAccount(_ authSessionState: NativeAuthSessionState) {
+        guard let session = authSessionState.session, session.accountID != nil, let unnamedWorkOwner = session.unnamedWorkOwner else {
+            return
+        }
+        try? dependencies.appStateStoreProvider()?.giveWork(of: unnamedWorkOwner, to: NativeAppSnapshot.bootstrap(
+            shoppingList: nil,
+            accountID: session.accountID,
+            environment: cacheEnvironment,
+            savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())
+        ))
+    }
+
+    /// Whose session it is stays known even when their saved kitchen can't be read. Their name and their joined work are
+    /// shown together: a change saved under their name from a screen without that work would replace it.
+    private func showWhoseSessionThisIs(_ authSessionState: NativeAuthSessionState) {
+        currentContentState = currentContentState.copy(authSessionState: authSessionState)
+        if let saved = loadAppSnapshot(authSessionState: authSessionState, savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())) {
+            currentContentState = currentContentState.copy(
+                captureDraft: .some(saved.captureDraft),
+                waitingCaptureCount: saved.waitingCaptures.count,
+                cookProgressByRecipeID: saved.cookProgressByRecipeID,
+                spoonCookLogDraftsByRecipeID: saved.spoonCookLogDraftsByRecipeID
+            )
+        }
     }
 
     private func bootstrapFromLiveAPI(
@@ -4674,21 +4709,29 @@ public final class NativeLiveAppStore: ObservableObject {
             planShopAnswers[id] = answer
         }
         let boundAuthState = try await authSessionStateByBindingReport(report, session: session)
-        if !isStaleSyncPass, currentContentState.authSessionState == .authenticated(session) {
-            // Whose session it is stays known even if their saved kitchen can't be read below.
-            currentContentState = currentContentState.copy(authSessionState: boundAuthState)
+        // The work this sign-in saved before the sync named it is still under its own name: `loadAppSnapshot` gives it
+        // to the account just before the screen shows that account, so nothing written in between is added twice.
+        for owner in Self.uniquePreservingOrder([session.savedWorkOwner, accountID(for: boundAuthState)]) {
+            clearDrainedCaptureImports(
+                Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
+                savedFor: owner
+            )
         }
-        clearDrainedCaptureImports(
-            Set(report.drainedMutations.filter { $0.queueableKind == .recipeImportSubmit }.map(\.clientMutationID)),
-            authSessionState: boundAuthState
-        )
         let drainedOverlayMutations = report.drainedMutations.filter {
             !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesMealPlan
         }
-        let restoredContent = try await restoreFromCache(
-            authSessionState: boundAuthState,
-            optimisticMutations: drainedOverlayMutations
-        )
+        let restoredContent: NativeShellContentState
+        do {
+            restoredContent = try await restoreFromCache(
+                authSessionState: boundAuthState,
+                optimisticMutations: drainedOverlayMutations
+            )
+        } catch {
+            if !isStaleSyncPass, currentContentState.authSessionState == .authenticated(session) {
+                showWhoseSessionThisIs(boundAuthState)
+            }
+            throw error
+        }
         NativeSyncReadDiagnostics.shared.recordKitchenShown(restoredContent)
         let shouldPreserveRestoredBlocker: Bool
         if case .blocker = restoredContent.offlineIndicatorState.display {
@@ -4929,7 +4972,7 @@ public final class NativeLiveAppStore: ObservableObject {
         ), configuration)
     }
 
-    private func clearDrainedCaptureImports(_ clientMutationIDs: Set<String>, authSessionState: NativeAuthSessionState) {
+    private func clearDrainedCaptureImports(_ clientMutationIDs: Set<String>, savedFor owner: String) {
         guard !clientMutationIDs.isEmpty,
               let appStateStore = dependencies.appStateStoreProvider() else {
             return
@@ -4937,17 +4980,13 @@ public final class NativeLiveAppStore: ObservableObject {
 
         do {
             let savedAt = NativeLiveAppStoreClock.isoString(dependencies.now())
-            let scopedAccountID = accountID(for: authSessionState)
             let fallback = NativeAppSnapshot.bootstrap(
                 shoppingList: currentContentState.shoppingList,
-                accountID: scopedAccountID,
+                accountID: owner,
                 environment: cacheEnvironment,
                 savedAt: savedAt
             )
-            let record = try appStateStore.loadOrCreate(fallback: fallback)
-            let baseSnapshot = record.value.isScoped(accountID: scopedAccountID, environment: cacheEnvironment)
-                ? record.value
-                : fallback
+            let baseSnapshot = try appStateStore.loadOwn(fallback: fallback)
             try appStateStore.save(
                 baseSnapshot
                     .completingFirstRun(savedAt: savedAt)
@@ -5014,7 +5053,7 @@ public final class NativeLiveAppStore: ObservableObject {
         case .signedOut:
             "signed-out"
         case .authenticated(let session), .refreshRequired(let session):
-            session.accountID ?? "unbound:\(session.clientID)"
+            session.savedWorkOwner
         }
     }
 

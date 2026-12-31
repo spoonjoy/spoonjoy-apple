@@ -174,6 +174,43 @@ public struct SpoonCookLogStagedMediaUsage: Equatable, Sendable {
     }
 }
 
+/// Tells an open cook log form its own saves from a log saved elsewhere: by the recipe's other form, or by the first
+/// sync after signing in, which can bring back an older one. Showing those keeps the next letter typed from replacing them.
+public struct SpoonCookLogFormDraft {
+    /// What the form last showed, then each draft it has saved since that hasn't come back to it yet.
+    private var held: [SpoonCookLogDraftState?]
+
+    public init(saved: SpoonCookLogDraftState?) {
+        held = [saved]
+    }
+
+    /// Whether the form holds something it hasn't saved.
+    public mutating func isNew(_ draft: SpoonCookLogDraftState?) -> Bool {
+        if let last = held.last, Self.isSame(last, draft) {
+            return false
+        }
+        held.append(draft)
+        return true
+    }
+
+    /// Whether the saved draft is one the form should show, because the form didn't save it.
+    public mutating func shouldShow(_ draft: SpoonCookLogDraftState?) -> Bool {
+        if let own = held.lastIndex(where: { Self.isSame($0, draft) }) {
+            held.removeFirst(own)
+            return false
+        }
+        held = [draft]
+        return true
+    }
+
+    private static func isSame(_ first: SpoonCookLogDraftState?, _ second: SpoonCookLogDraftState?) -> Bool {
+        guard let first, let second else {
+            return first == nil && second == nil
+        }
+        return first.holdsTheSame(as: second)
+    }
+}
+
 public struct SpoonCookLogDraftState: Codable, Equatable, Sendable {
     public let recipeID: String
     public let note: String?
@@ -204,6 +241,44 @@ public struct SpoonCookLogDraftState: Codable, Equatable, Sendable {
 
     public var persistable: SpoonCookLogDraftState? {
         hasContent ? self : nil
+    }
+
+    /// This draft with a later one for the same recipe added below it. At most one of the two has a photo.
+    func adding(_ later: SpoonCookLogDraftState) -> SpoonCookLogDraftState {
+        let joined = { (first: String?, second: String?) in
+            [first, second].compactMap(\.self).joined(separator: "\n")
+        }
+        return SpoonCookLogDraftState(
+            recipeID: recipeID,
+            note: joined(note, later.note),
+            nextTime: joined(nextTime, later.nextTime),
+            stagedPhoto: later.stagedPhoto ?? stagedPhoto,
+            useAsRecipeCover: later.stagedPhoto == nil ? useAsRecipeCover : later.useAsRecipeCover,
+            updatedAt: later.updatedAt
+        )
+    }
+
+    /// What is left of this draft once `logged` has been sent: a sync may have joined an older one to it meanwhile.
+    func removing(_ logged: SpoonCookLogDraftState) -> SpoonCookLogDraftState? {
+        let left = { (text: String?, sent: String?) -> String? in
+            guard let text, let sent, text != sent else {
+                return sent == nil ? text : nil
+            }
+            return text.hasSuffix("\n\(sent)") ? String(text.dropLast(sent.count + 1)) : text
+        }
+        return SpoonCookLogDraftState(
+            recipeID: recipeID,
+            note: left(note, logged.note),
+            nextTime: left(nextTime, logged.nextTime),
+            stagedPhoto: stagedPhoto?.localStageID == logged.stagedPhoto?.localStageID ? nil : stagedPhoto,
+            useAsRecipeCover: useAsRecipeCover,
+            updatedAt: updatedAt
+        ).persistable
+    }
+
+    fileprivate func holdsTheSame(as other: SpoonCookLogDraftState) -> Bool {
+        note == other.note && nextTime == other.nextTime && useAsRecipeCover == other.useAsRecipeCover
+            && stagedPhoto?.localStageID == other.stagedPhoto?.localStageID
     }
 
     private static func clean(_ value: String?) -> String? {
