@@ -37,6 +37,24 @@ struct SavedRecipesTests {
         saved.recipes.map { "\($0.summary.id) \($0.inSaved) \($0.cookbookIDs.joined(separator: "+"))" }
     }
 
+    @Test("the last recipe saved goes first, and one kept nowhere leaves")
+    func order() throws {
+        let start = try Self.saved([("soup", true, []), ("stew", false, ["winter"]), ("tart", true, ["winter", "party"])])
+
+        let kept = start.applying([
+            .savedRecipeKeep(recipe: try Self.summary("cake"), clientMutationID: "a", createdAt: Self.at),
+            .savedRecipeKeep(recipe: try Self.summary("stew"), clientMutationID: "b", createdAt: Self.at),
+        ], known: [])
+        #expect(Self.list(kept) == ["stew true winter", "cake true ", "soup true ", "tart true winter+party"])
+        #expect(kept.version == nil, "a changed list asks the server for its own again")
+
+        let taken = start.applying([
+            .savedRecipeRemove(recipeID: "soup", clientMutationID: "c", createdAt: Self.at),
+            .savedRecipeRemove(recipeID: "tart", clientMutationID: "d", createdAt: Self.at),
+        ], known: [])
+        #expect(Self.list(taken) == ["stew false winter", "tart false winter+party"], "the tart is still in cookbooks and keeps its place")
+    }
+
     @Test("adding to a cookbook, taking out of one and deleting one change Saved too")
     func cookbooks() throws {
         let start = try Self.saved([("soup", true, []), ("stew", false, ["winter"]), ("tart", true, ["winter"])])
@@ -62,6 +80,8 @@ struct SavedRecipesTests {
     func unchanged() throws {
         let start = try Self.saved([("soup", true, []), ("stew", false, ["winter"])])
         let same = start.applying([
+            .savedRecipeKeep(recipe: try Self.summary("soup"), clientMutationID: "f", createdAt: Self.at),
+            .savedRecipeRemove(recipeID: "gone", clientMutationID: "g", createdAt: Self.at),
             .cookbookRemoveRecipe(cookbookID: "winter", recipeID: "soup", clientMutationID: "a", createdAt: Self.at),
             .cookbookRemoveRecipe(cookbookID: "winter", recipeID: "gone", clientMutationID: "b", createdAt: Self.at),
             .cookbookAddRecipe(cookbookID: "winter", recipeID: "stew", clientMutationID: "c", createdAt: Self.at),
@@ -71,7 +91,7 @@ struct SavedRecipesTests {
         #expect(same == start)
     }
 
-    @Test("a sent cookbook change is in the cached list, and only when the server has sent one")
+    @Test("a sent save or cookbook change is in the cached list, and only when the server has sent one")
     func drainedPatch() throws {
         let add = NativeQueuedMutation.cookbookAddRecipe(cookbookID: "winter", recipeID: "cake", clientMutationID: "a", createdAt: Self.at)
         func cached(_ records: [NativeSyncCachedRecord], after change: NativeQueuedMutation) throws -> SavedRecipes? {
@@ -87,10 +107,37 @@ struct SavedRecipesTests {
         #expect(try cached([soup], after: add).map(Self.list) == ["cake false winter", "soup true "])
         #expect(try cached([soup], after: .cookbookDelete(cookbookID: "party", clientMutationID: "b", createdAt: Self.at)) == nil, "nothing changed, so nothing is written")
         #expect(try cached([], after: add) == nil)
+        let keep = NativeQueuedMutation.savedRecipeKeep(recipe: try Self.summary("cake"), clientMutationID: "d", createdAt: Self.at)
+        #expect(try cached([soup], after: keep).map(Self.list) == ["cake true ", "soup true "])
+        #expect(try cached([], after: keep) == nil)
 
         let cake = try NativeSyncCachedRecord.savedRecipes(try Self.saved([("cake", true, [])]))
         let rename = NativeQueuedMutation.recipeUpdate(recipeID: "cake", clientMutationID: "c", title: "Plum cake", description: nil, servings: nil, createdAt: Self.at)
         #expect(try cached([cake], after: rename)?.recipes.map(\.summary.title) == ["Plum cake"])
+    }
+
+    @Test("the waiting save keeps the recipe through a restart")
+    func queuedSummary() throws {
+        let queue = try NativeMutationQueue(mutations: [
+            .savedRecipeKeep(recipe: try Self.summary("cake"), clientMutationID: "a", createdAt: Self.at),
+        ])
+        let restored = try JSONDecoder().decode(NativeMutationQueue.self, from: JSONEncoder().encode(queue))
+        #expect(Self.list(try Self.saved([]).applying(restored.mutations, known: [])) == ["cake true "])
+    }
+
+    @Test("someone else's recipe put in a cookbook offline is in Saved at once, and still there after a restart")
+    func queuedCookbookAdd() throws {
+        func shown(_ add: NativeQueuedMutation, known: [Recipe] = []) throws -> [String] {
+            let restored = try JSONDecoder().decode(NativeMutationQueue.self, from: JSONEncoder().encode(NativeMutationQueue(mutations: [add])))
+            return Self.list(try Self.saved([]).applying(restored.mutations, known: known))
+        }
+        let add = NativeQueuedMutation.cookbookAddRecipe(cookbookID: "party", recipeID: "cake", recipe: try Self.summary("cake"), clientMutationID: "a", createdAt: Self.at)
+        #expect(try shown(add) == ["cake false party"])
+        #expect(try shown(.cookbookAddRecipe(cookbookID: "party", recipeID: "cake", clientMutationID: "a", createdAt: Self.at)) == [], "queued by a build that didn't keep the recipe")
+        // The server has since named a recipe made on this device, so only the device's own copy has the new id.
+        let named = add.replacingResourceIDs(["cake": "cake_1"])
+        #expect(try shown(named) == [])
+        #expect(try shown(named, known: [try Self.recipe("cake_1")]) == ["cake_1 false party"])
     }
 
     @Test("deleting a recipe takes it out of a cookbook that lists its recipes, and out of its count")
@@ -179,6 +226,19 @@ struct SavedRecipesTests {
         let fetch = SavedRecipesRequests.fetch(over: URLSessionAPITransport(session: server))
         let error = await #expect(throws: APITransportError.self) { try await fetch(Self.configuration, "v2") }
         #expect(error?.kind == .malformedJSONResponse)
+    }
+
+    @Test("a waiting save of a recipe that is gone finishes, and one an older server can't take is held")
+    func waitingSaveTurnedDown() async throws {
+        let server = SavedRecipesServer([
+            (404, #"{"ok":false,"requestId":"r1","error":{"code":"not_found","message":"Recipe not found","status":404,"details":{"resource":"recipe"}}}"#),
+            (404, #"{"ok":false,"requestId":"r2","error":{"code":"not_found","message":"No such route","status":404}}"#),
+        ])
+        let transport = URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(session: server))
+        let keep = NativeQueuedMutation.savedRecipeKeep(recipe: try Self.summary("cake"), clientMutationID: "a", createdAt: Self.at)
+
+        #expect(try await transport.send(keep, configuration: Self.configuration) == .success(serverRevision: nil))
+        #expect(try await transport.send(keep, configuration: Self.configuration) == .conflict(kind: .validation, serverRevision: nil, message: "No such route"))
     }
 
     // MARK: What Saved lists

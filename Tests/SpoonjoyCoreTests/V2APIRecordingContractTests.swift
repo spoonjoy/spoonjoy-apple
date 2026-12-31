@@ -415,8 +415,7 @@ struct V2APIRecordingContractTests {
             try failure(code: "validation_error", data)
         case "organizers-read-empty", "organizers-read", "organizers-read-unchanged":
             try envelope(KitchenOrganizersAnswer.self, data)
-        // The app has no Saved (#672) models yet, so these check only what every answer has in common
-        // and the errors the app will act on. It reads nothing in the answer to a change of organizers.
+        // The app reads nothing in the answer to a change of organizers or of Saved. `savedRecipeRecordings` reads the lists.
         case "recipe-organizers-change", "recipe-organizers-clear",
              "saved-recipes-read-empty", "saved-recipes-read", "saved-recipes-read-unchanged",
              "saved-recipe-keep", "saved-recipe-remove":
@@ -762,6 +761,29 @@ struct V2APIRecordingContractTests {
         #expect(try await server("organizers-read").send(change, configuration: Self.planAPI) == .success(serverRevision: nil))
         guard case .retry = try await server("organizers-read", "recipe-organizers-change-edit-conflict").send(change, configuration: Self.planAPI) else {
             throw RecordingError(description: "The app doesn't try again when the recipe's list changed meanwhile")
+        }
+    }
+
+    @Test("the recorded Saved reads as the app shows it, and a save is done with even when its recipe is gone")
+    func savedRecipeRecordings() async throws {
+        func server(_ read: String, _ keep: String = "saved-recipe-keep") -> URLSessionAPITransport {
+            URLSessionAPITransport(session: RecordedServer(answers: [
+                "GET /api/v1/saved-recipes": read, "PUT /api/v1/saved-recipes/id_036": keep, "DELETE /api/v1/saved-recipes/id_036": "saved-recipe-remove",
+            ]))
+        }
+        guard case .list(let saved) = try await SavedRecipesRequests.fetch(over: server("saved-recipes-read"))(Self.planAPI, nil) else {
+            throw RecordingError(description: "saved-recipes-read has no list")
+        }
+        #expect(saved.recipes.map(\.summary.title) == ["Contract Saved Soup", "Contract Filed Bread"])
+        #expect(saved.recipes.map(\.inSaved) == [true, false])
+        #expect(saved.recipes.map(\.cookbookIDs) == [[], ["id_040"]])
+        #expect(try await SavedRecipesRequests.fetch(over: server("saved-recipes-read-unchanged"))(Self.planAPI, saved.version) == .unchanged)
+
+        let keep = NativeQueuedMutation.savedRecipeKeep(recipe: saved.recipes[0].summary, clientMutationID: "cm_keep", createdAt: Self.createdAt)
+        let remove = NativeQueuedMutation.savedRecipeRemove(recipeID: "id_036", clientMutationID: "cm_remove", createdAt: Self.createdAt)
+        for (change, answer) in [(keep, "saved-recipe-keep"), (keep, "saved-recipe-keep-recipe-gone"), (remove, "saved-recipe-keep")] {
+            let transport = URLSessionNativeSyncTransport(apiTransport: server("saved-recipes-read", answer))
+            #expect(try await transport.send(change, configuration: Self.planAPI) == .success(serverRevision: nil))
         }
     }
 

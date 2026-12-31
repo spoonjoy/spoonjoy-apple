@@ -3182,15 +3182,15 @@ public final class NativeLiveAppStore: ObservableObject {
     public func executeRecipeEditorRequest(_ request: APIRequestBuilder, making change: NativeQueuedMutation? = nil) async throws {
         _ = try await send(request, decode: JSONValue.self, making: change.map { [$0] } ?? [])
         // The change is made, so a failed cache write must not report it as failed.
-        try? await recordSentCookChanges(change.map { [$0] } ?? [])
+        try? await recordSentChanges(change.map { [$0] } ?? [])
         await bootstrap()
     }
 
-    /// Makes edits and deletions of cooks the server already has in the saved recipes too. Account sync never brings a
-    /// changed cook, so without this a deleted one comes back from the saved copy. A new cook is left out: only the
-    /// server knows its ID.
-    public func recordSentCookChanges(_ changes: [NativeQueuedMutation]) async throws {
-        let changes = changes.filter { [.spoonUpdate, .spoonDelete].contains($0.queueableKind) }
+    /// Makes changes the server already has in this device's copies too. Account sync never brings a changed cook, so
+    /// without this a deleted one comes back from the recipe's copy; a new cook is left out, as only the server knows its
+    /// ID. A recipe saved or taken out of Saved shows at once, and stays if the list can't be read again yet.
+    public func recordSentChanges(_ changes: [NativeQueuedMutation]) async throws {
+        let changes = changes.filter { [.spoonUpdate, .spoonDelete, .savedRecipeKeep, .savedRecipeRemove].contains($0.queueableKind) }
         guard !changes.isEmpty else {
             return
         }
@@ -3203,11 +3203,16 @@ public final class NativeLiveAppStore: ObservableObject {
                 deletingCachedRecordKeys: cachePatch.deletingCacheKeys
             )
         }
+        // Someone else may have signed in meanwhile, and these aren't theirs to see.
+        guard currentQueueScope() == scope else { return }
         let fallbackChef = optimisticRecipeChef
         let recipes = changes.reduce(currentContentState.recipes) { recipes, change in
             change.applyingOptimisticRecipeMutation(to: recipes, fallbackChef: fallbackChef, now: change.createdAt)
         }
-        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(recipes: recipes)))
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
+            recipes: recipes,
+            savedRecipes: currentContentState.savedRecipes?.applying(changes, known: recipes)
+        )))
     }
 
     /// Sends a create-recipe request and returns the new recipe's ID, so a photo chosen in the editor can
@@ -4963,6 +4968,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         let drainedOverlayMutations = report.drainedMutations.filter {
             !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesMealPlan && !$0.mutatesOrganizersCache
+                && !$0.mutatesSavedRecipesCache
         }
         let restoredContent: NativeShellContentState
         do {
