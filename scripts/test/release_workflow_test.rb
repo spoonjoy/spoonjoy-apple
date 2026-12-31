@@ -6,6 +6,8 @@
 # that, and the project's files to one version number.
 require "json"
 require "minitest/autorun"
+require "open3"
+require "tmpdir"
 require "yaml"
 
 class ReleaseWorkflowTest < Minitest::Test
@@ -42,13 +44,46 @@ class ReleaseWorkflowTest < Minitest::Test
     end
   end
 
-  # A phone GitHub never gave a Mac leaves the called workflow cancelled after it passed on a fresh one, and a condition
-  # with no status check of its own then skips the iPhone upload (#836, run 52469347123).
+  # A phone GitHub never gave a Mac passes on a fresh one, and the iPhone upload must follow though Feel's own answer may
+  # be lost (#836, run 52700947789). Nothing else may start it: a build Feel didn't pass, or one the gate stopped.
   def test_the_iphone_upload_goes_by_whether_feel_passed_in_the_end
-    condition = workflow("testflight.yml").fetch("jobs").fetch("publish-internal").fetch("if")
-    assert_match(/\A!cancelled\(\) && /, condition)
-    assert_includes condition, "needs.release-gate.outputs.publish == 'true'"
-    assert_includes condition, "needs.feel.outputs.passed == 'true'"
+    jobs = workflow("testflight.yml").fetch("jobs")
+    assert_equal "always() && needs.feel-passed.outputs.passed == 'true'", jobs.fetch("publish-internal").fetch("if")
+    assert_equal "internal-testflight", jobs.fetch("publish-internal")["environment"], "the upload's keys live there"
+    assert_equal "always() && needs.release-gate.result == 'success' && needs.release-gate.outputs.publish == 'true'", jobs.fetch("feel-passed").fetch("if")
+
+    # A name misspelled anywhere between Feel and the upload reads as empty, and no iPhone build is ever sent.
+    assert_includes jobs.fetch("publish-internal").fetch("needs"), "feel-passed"
+    assert_equal %w[feel release-gate], jobs.fetch("feel-passed").fetch("needs").sort
+    ask = jobs.fetch("feel-passed").fetch("steps").fetch(0)
+    assert_equal "${{ steps.#{ask.fetch("id")}.outputs.passed }}", jobs.fetch("feel-passed").dig("outputs", "passed")
+    assert_equal "${{ needs.feel.outputs.passed }}", ask.dig("env", "SAID")
+
+    sha = "a" * 40
+    fresh = ->(conclusion, at = sha) { [{ name: "Ouro Feel / Spoonjoy on iPhone Duo at #{sha}", conclusion: "cancelled" }, { name: "Ouro Feel / Spoonjoy on iPhone Duo, on a fresh runner at #{at}", conclusion: }] }
+    assert_equal "passed=true\n", feel_answer(jobs, sha, said: "", jobs_seen: fresh.("success"))
+    assert_equal "passed=true\n", feel_answer(jobs, sha, said: "true", jobs_seen: nil), "GitHub isn't asked when Feel said so"
+    assert_empty feel_answer(jobs, sha, said: "false", jobs_seen: fresh.("failure"))
+    assert_empty feel_answer(jobs, sha, said: "", jobs_seen: fresh.("cancelled"))
+    assert_empty feel_answer(jobs, sha, said: "", jobs_seen: fresh.("success", "b" * 40))
+    # A first Mac whose simulator broke ends as a success that tested nothing.
+    assert_empty feel_answer(jobs, sha, said: "", jobs_seen: [{ name: "Ouro Feel / Spoonjoy on iPhone Duo at #{sha}", conclusion: "success" }])
+  end
+
+  # Runs the step as written, with a gh that answers from the jobs given.
+  def feel_answer(jobs, sha, said:, jobs_seen:)
+    step = jobs.fetch("feel-passed").fetch("steps").fetch(0)
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/jobs.json", JSON.generate(jobs: jobs_seen)) if jobs_seen
+      File.write("#{dir}/gh", "#!/bin/sh\nexec jq -r \"$4\" '#{dir}/jobs.json'\n")
+      File.chmod(0o755, "#{dir}/gh")
+      fresh = step.fetch("env").fetch("FRESH").sub("${{ needs.release-gate.outputs.source_sha }}", sha)
+      env = { "PATH" => "#{dir}:#{ENV.fetch("PATH")}", "GITHUB_OUTPUT" => "#{dir}/out", "SAID" => said, "RESULT" => "failure", "JOBS" => "jobs", "FRESH" => fresh }
+      File.write("#{dir}/out", "")
+      _, err, status = Open3.capture3(env, "bash", "-c", step.fetch("run"))
+      assert status.success?, err
+      File.read("#{dir}/out")
+    end
   end
 
   # A rollback to a main commit from before the Mac App Store target (#154) has no Mac export options. Its dispatch

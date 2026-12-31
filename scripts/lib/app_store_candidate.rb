@@ -13,7 +13,8 @@ require_relative "changelog"
 #    TestFlight crash gate: iOS 1.2 crashed on launch in App Review and on real phones while every simulator check was
 #    green (#355), and TestFlight had counted those crashes. The gate's 12-hour wait is gone, because it held every fix
 #    back half a day to cover a crash that Launch smoke now catches before the build is recorded. A build nobody has
-#    opened yet passes, as it did before.
+#    opened yet passes, as it did before. An iPhone build that failed "Feel of each build" on a phone is left out too
+#    (feel_each_build.rb).
 # 2. What's New for that build: the tales in changes/ that were added or changed between the commit of the build
 #    live now and the commit of the build being sent, so an old tale never repeats, even before the workflow has
 #    retired it (changelog.rb retire). A whatsNew written in the listing since the live build wins, as it always has.
@@ -24,7 +25,7 @@ require_relative "changelog"
 #    release. Nor is any build before it: main has since taken back whatever that one changed.
 module AppStoreCandidate
   PLAIN = "Small fixes and polish."
-  # How many of the newest builds are looked at. Each costs three App Store Connect reads.
+  # How many of the newest builds are looked at. Each costs three App Store Connect reads, and a few of GitHub's.
   CHECKED = 5
   LISTING = "distribution/app-store/listing.json"
 
