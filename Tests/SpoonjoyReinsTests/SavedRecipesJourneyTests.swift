@@ -44,13 +44,17 @@ struct SavedRecipesJourney {
     private func openSaved(_ app: HeadlessApp, expecting titles: [String], count: String?, empty: String? = nil) async throws {
         app.shell.navigate(to: .recipes)
         try await app.journey.expect("recipes")
-        try await app.journey.do("chooseScope", ["scope": "saved"], until: { $0.state["scope"] == "saved" && $0.state.savedTitles == titles })
-        expectSaved(app, count: count, empty: empty)
+        try await app.journey.do("chooseScope", ["scope": "saved"], until: { Self.isSaved($0.state, titles, count: count, empty: empty) })
     }
 
-    private func expectSaved(_ app: HeadlessApp, count: String?, empty: String?) {
-        #expect(app.screen.state["count"] == count.map(ReinsValue.string) ?? .null)
-        #expect(app.screen.state["empty"] == empty.map(ReinsValue.string) ?? .null)
+    /// Saved once the sync has its answer: before that it can say it is loading, or list what the device knows.
+    private static func isSaved(_ state: ReinsValue, _ titles: [String], count: String?, empty: String?) -> Bool {
+        let count: ReinsValue = count.map { .string($0) } ?? .null
+        let empty: ReinsValue = empty.map { .string($0) } ?? .null
+        guard state["scope"] == "saved", state["loading"] == false, state.savedTitles == titles else {
+            return false
+        }
+        return state["count"] == count && state["empty"] == empty
     }
 
     @Test("Saved lists what is kept in Saved or in a cookbook, once each, follows a save made elsewhere, and stays offline")
@@ -80,8 +84,19 @@ struct SavedRecipesJourney {
 
             await api.setOffline(false)
             await app.shell.store.bootstrap()
-            try await app.journey.expect("recipes", describing: "Saved with the server's recipes") { $0.state["scope"] == "saved" && $0.state.savedTitles == ["Jules Stew", "Jules Tart"] }
-            expectSaved(app, count: "2 recipes", empty: nil)
+            try await app.journey.expect("recipes", describing: "Saved with the server's recipes") {
+                Self.isSaved($0.state, ["Jules Stew", "Jules Tart"], count: "2 recipes", empty: nil)
+            }
+        }
+    }
+
+    @Test("offline with empty cookbooks, Saved says its list hasn't loaded, since a recipe can be kept only in Saved")
+    func testSavedUnknownWithEmptyCookbooks() async throws {
+        try await headless {
+            let api = try Self.api(saved: [Self.soup])
+            await api.setOffline(true)
+            let app = try await HeadlessApp.launch(Self.kitchen(shelved: false), fixtures: .online(api))
+            try await openSaved(app, expecting: [], count: nil, empty: Self.notLoaded)
         }
     }
 

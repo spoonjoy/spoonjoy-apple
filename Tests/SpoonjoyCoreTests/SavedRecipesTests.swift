@@ -144,7 +144,7 @@ struct SavedRecipesTests {
     // MARK: What Saved lists
 
     /// Two cookbooks as account sync sends them: how many recipes each holds, and none of the recipes.
-    private static func kitchen(counts: [Int], recipes: [Recipe] = [], saved: SavedRecipes? = nil) throws -> NativeShellContentState {
+    private static func kitchen(counts: [Int], recipes: [Recipe] = [], saved: SavedRecipes? = nil, serverHasNoSaved: Bool = false, isReading: Bool = false) throws -> NativeShellContentState {
         let shelves = zip(["winter", "party"], counts).map { id, count in
             Cookbook(
                 id: id, title: id, chef: ChefSummary(id: "chef_ari", username: "ari"), recipeCount: count, cover: CookbookCover(imageURLs: []),
@@ -166,7 +166,7 @@ struct SavedRecipesTests {
             environment: .production,
             configuration: .spoonjoyProduction,
             offlineIndicatorState: OfflineIndicatorState(display: .synced, dismissal: nil)
-        ).copy(recipes: recipes, cookbooks: shelves, savedRecipes: .some(saved))
+        ).copy(recipes: recipes, cookbooks: shelves, savedRecipes: .some(saved), serverHasNoSavedRecipes: serverHasNoSaved, isReadingSavedRecipes: isReading)
     }
 
     /// What the page says: its recipes, the count under its title, and its message when it is empty.
@@ -204,28 +204,111 @@ struct SavedRecipesTests {
     }
 
     @MainActor
-    @Test("without the server's list, Saved lists the recipes that name a cookbook, and counts them only when they are all known")
+    @Test("without the server's list, Saved lists the recipes that name a cookbook, and never counts them")
     func partlyKnownList() async throws {
         let recipes = [try Self.recipe("toast"), try Self.recipe("tart", in: "winter", "party"), try Self.recipe("pie", in: "someone_elses")]
-        let part = try await Self.page(try Self.kitchen(counts: [2, 1], recipes: recipes))
-        #expect(part.rows == ["tart"])
-        #expect(part.count == nil)
-        #expect(part.empty == nil)
-
-        let whole = try await Self.page(try Self.kitchen(counts: [1, 1], recipes: recipes))
-        #expect(whole.rows == ["tart"])
-        #expect(whole.count == "1 recipe")
-        #expect(try await Self.page(try Self.kitchen(counts: [1, 1], recipes: recipes), searching: "stew").empty == .noMatches)
+        for counts in [[2, 1], [1, 1]] {
+            let page = try await Self.page(try Self.kitchen(counts: counts, recipes: recipes))
+            #expect(page.rows == ["tart"])
+            #expect(page.count == nil, "more can be kept in Saved and in no cookbook")
+            #expect(page.empty == nil)
+        }
     }
 
     @MainActor
-    @Test("Saved with nothing in it says so, whether or not the server has answered")
+    @Test("on a server without Saved, the cookbooks are the whole list, counted once every recipe in them is known")
+    func serverWithoutSaved() async throws {
+        let tart = try Self.recipe("tart", in: "winter", "party")
+        let whole = try Self.kitchen(counts: [1, 1], recipes: [tart], serverHasNoSaved: true)
+        #expect(try await Self.page(whole).count == "1 recipe")
+        #expect(try await Self.page(whole, searching: "stew").empty == .noMatches)
+
+        let part = try await Self.page(try Self.kitchen(counts: [2, 1], recipes: [tart], serverHasNoSaved: true))
+        #expect(part.rows == ["tart"])
+        #expect(part.count == nil)
+        #expect(try await Self.page(try Self.kitchen(counts: [2, 0], serverHasNoSaved: true)).empty == .savedNotLoaded)
+    }
+
+    @MainActor
+    @Test("Saved says it is empty only when the server's list is, or on a server without Saved when the cookbooks are")
     func trulyEmpty() async throws {
-        for content in [try Self.kitchen(counts: []), try Self.kitchen(counts: [0, 0]), try Self.kitchen(counts: [0], saved: SavedRecipes(version: "v1", recipes: []))] {
+        for content in [
+            try Self.kitchen(counts: [], serverHasNoSaved: true),
+            try Self.kitchen(counts: [0, 0], serverHasNoSaved: true),
+            try Self.kitchen(counts: [0], saved: SavedRecipes(version: "v1", recipes: [])),
+        ] {
             let page = try await Self.page(content)
             #expect(page.count == "0 recipes")
             #expect(page.empty == .noSavedRecipes)
         }
+    }
+
+    @MainActor
+    @Test("with empty cookbooks and no list from the server, Saved doesn't say nothing is saved, or that cookbooks hold it")
+    func unknownListWithEmptyCookbooks() async throws {
+        for counts in [[], [0, 0]] {
+            let page = try await Self.page(try Self.kitchen(counts: counts))
+            #expect(page.count == nil)
+            #expect(page.empty == RecipeCatalogEmptyState(title: "Your saved list hasn't loaded", message: "", systemImage: "bookmark"))
+        }
+    }
+
+    @MainActor
+    @Test("while the first list is on its way, Saved says it is loading")
+    func firstListOnItsWay() async throws {
+        for counts in [[], [2, 0]] {
+            let page = try await Self.page(try Self.kitchen(counts: counts, isReading: true))
+            #expect(page.count == nil)
+            #expect(page.empty == RecipeCatalogEmptyState(title: "Loading saved recipes", message: "Opening the recipes you saved.", systemImage: "book"))
+        }
+    }
+
+    // MARK: Which cookbooks a recipe is in
+
+    /// The recipes and cookbooks after `changes`, each recipe with its cookbooks and each cookbook with its count and rows.
+    private static func after(_ changes: [NativeQueuedMutation], counts: [Int], recipes: [Recipe]) throws -> (recipes: [String], cookbooks: [String]) {
+        let after = changes.applyingOptimistically(
+            toRecipes: recipes, cookbooks: try kitchen(counts: counts).cookbooks, fallbackChef: ChefSummary(id: "chef_ari", username: "ari")
+        )
+        return (
+            after.recipes.map { "\($0.id) \($0.cookbooks.map(\.title).joined(separator: "+"))" },
+            after.cookbooks.map { "\($0.title) \($0.recipeCount) \($0.recipes.map(\.title).joined(separator: "+"))" }
+        )
+    }
+
+    @Test("filing a recipe, taking it out and deleting a cookbook change the cookbooks the recipe names")
+    func recipeNamesItsCookbooks() throws {
+        let add = NativeQueuedMutation.cookbookAddRecipe(cookbookID: "party", recipeID: "tart", clientMutationID: "a", createdAt: Self.at)
+        let kitchen = [try Self.recipe("tart", in: "winter"), try Self.recipe("stew", in: "winter")]
+        let filed = try Self.after([add, add], counts: [2, 0], recipes: kitchen)
+        #expect(filed.recipes == ["tart winter+party", "stew winter"])
+        #expect(filed.cookbooks == ["winter 2 ", "party 1 tart"])
+
+        let takenOut = try Self.after([
+            .cookbookRemoveRecipe(cookbookID: "winter", recipeID: "tart", clientMutationID: "b", createdAt: Self.at),
+        ], counts: [2, 0], recipes: kitchen)
+        #expect(takenOut.recipes == ["tart ", "stew winter"])
+        #expect(takenOut.cookbooks == ["winter 1 ", "party 0 "])
+
+        let deleted = try Self.after([.cookbookDelete(cookbookID: "winter", clientMutationID: "c", createdAt: Self.at)], counts: [2, 0], recipes: kitchen)
+        #expect(deleted.recipes == ["tart ", "stew "])
+        #expect(deleted.cookbooks == ["party 0 "])
+    }
+
+    @Test("changes made one after another each start from the one before")
+    func changesTogether() throws {
+        let kitchen = [try Self.recipe("tart", in: "winter"), try Self.recipe("stew", in: "winter")]
+        let takenOutThenDeleted = try Self.after([
+            .cookbookRemoveRecipe(cookbookID: "winter", recipeID: "tart", clientMutationID: "a", createdAt: Self.at),
+            .recipeDelete(recipeID: "tart", clientMutationID: "b", createdAt: Self.at),
+        ], counts: [2, 0], recipes: kitchen)
+        #expect(takenOutThenDeleted.cookbooks == ["winter 1 ", "party 0 "], "the tart was already out, so deleting it takes nothing more")
+
+        let filedThenRenamed = try Self.after([
+            .cookbookAddRecipe(cookbookID: "party", recipeID: "tart", clientMutationID: "c", createdAt: Self.at),
+            .recipeUpdate(recipeID: "tart", clientMutationID: "d", title: "Pear tart", description: nil, servings: nil, createdAt: Self.at),
+        ], counts: [2, 0], recipes: kitchen)
+        #expect(filedThenRenamed.cookbooks == ["winter 2 ", "party 1 Pear tart"])
     }
 
     private static let configuration = APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_access")

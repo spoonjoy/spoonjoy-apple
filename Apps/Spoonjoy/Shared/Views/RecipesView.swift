@@ -76,7 +76,7 @@ struct RecipesView: View {
                 hidesTitleInCompactNavigation: true
             )
 
-            if isLoading, state.rows.isEmpty {
+            if isLoading && state.rows.isEmpty || state.emptyState == .loadingSaved {
                 KitchenTableLoadingStateView(title: loadingTitle, subtitle: loadingSubtitle, systemImage: "book")
             } else if let emptyState = state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride) {
                 recipesEmptyState(emptyState)
@@ -96,6 +96,7 @@ struct RecipesView: View {
         }
         .onChange(of: viewModel.state.rows) { followChanges() }
         .onChange(of: viewModel.state.isComplete) { followChanges() }
+        .onChange(of: viewModel.state.emptyState) { followChanges() }
         .task {
             await loadCatalog(query: query)
             await RecipeCoverPrefetcher.prefetch(state.rows.compactMap(\.coverImageURL))
@@ -113,7 +114,7 @@ struct RecipesView: View {
     private func recipesEmptyState(_ emptyState: RecipeCatalogEmptyState) -> some View {
         OuroEmptyState(
             emptyState.title,
-            description: emptyState.message,
+            description: emptyState.message.isEmpty ? nil : emptyState.message,
             alignment: .leading,
             variant: .outline
         ) {
@@ -247,8 +248,8 @@ struct SavedRecipesView: View {
             openRoute: openRoute,
             title: "Saved Recipes",
             searchPrompt: "Search saved recipes",
-            loadingTitle: "Loading saved recipes",
-            loadingSubtitle: "Opening the recipes you saved.",
+            loadingTitle: RecipeCatalogEmptyState.loadingSaved.title,
+            loadingSubtitle: RecipeCatalogEmptyState.loadingSaved.message,
             proofRoute: "saved-recipes",
             proofSource: "SavedRecipesView",
             emptyStateOverride: RecipeCatalogEmptyState.noSavedRecipes,

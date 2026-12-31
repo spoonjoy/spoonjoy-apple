@@ -1530,12 +1530,33 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         }
     }
 
+    /// `cookbooks` say what a cookbook a recipe is put in is called.
     public func applyingOptimisticRecipeMutation(
         to recipes: [Recipe],
+        cookbooks: [Cookbook] = [],
         fallbackChef: ChefSummary,
         now: String
     ) -> [Recipe] {
         switch queueableKind {
+        case .cookbookAddRecipe:
+            guard let cookbook = cookbooks.first(where: { $0.id == cookbookID }) else {
+                return recipes
+            }
+            let link = CookbookLink(id: cookbook.id, title: cookbook.title, href: cookbook.href, canonicalURL: cookbook.canonicalURL)
+            return recipes.map { recipe in
+                guard recipe.id == recipeID, !recipe.cookbooks.contains(where: { $0.id == link.id }) else {
+                    return recipe
+                }
+                return recipe.copy(updatedAt: recipe.updatedAt, cookbooks: recipe.cookbooks + [link])
+            }
+        case .cookbookRemoveRecipe, .cookbookDelete:
+            return recipes.map { recipe in
+                guard queueableKind == .cookbookDelete || recipe.id == recipeID,
+                      recipe.cookbooks.contains(where: { $0.id == cookbookID }) else {
+                    return recipe
+                }
+                return recipe.copy(updatedAt: recipe.updatedAt, cookbooks: recipe.cookbooks.filter { $0.id != cookbookID })
+            }
         case .recipeCreate:
             return upsertingRecipe(optimisticCreatedRecipe(fallbackChef: fallbackChef, now: now), into: recipes)
         case .recipeUpdate:
@@ -2279,6 +2300,48 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         "deviceId",
         "draftId"
     ]
+}
+
+extension [NativeQueuedMutation] {
+    /// The recipes and cookbooks as they will read once the server has these changes, which say in both places which
+    /// recipes a cookbook holds. A changed recipe reads as changed at `recipesUpdatedAt`, or when its change was made.
+    func applyingOptimistically(
+        toRecipes recipes: [Recipe],
+        cookbooks: [Cookbook],
+        fallbackChef: ChefSummary,
+        recipesUpdatedAt: String? = nil
+    ) -> (recipes: [Recipe], cookbooks: [Cookbook]) {
+        var recipesBefore: [[Recipe]] = []
+        var current = (recipes: recipes, cookbooks: cookbooks)
+        for mutation in self {
+            recipesBefore.append(current.recipes)
+            current = (
+                mutation.applyingOptimisticRecipeMutation(
+                    to: current.recipes,
+                    cookbooks: current.cookbooks,
+                    fallbackChef: fallbackChef,
+                    now: recipesUpdatedAt ?? mutation.createdAt
+                ),
+                mutation.applyingOptimisticCookbookMutation(
+                    to: current.cookbooks,
+                    fallbackChef: fallbackChef,
+                    recipes: current.recipes,
+                    now: mutation.createdAt
+                )
+            )
+        }
+        // A recipe filed and then edited reads in its cookbook as it does after the edit. A deleted one is only in the
+        // recipes from before its deletion, which say which cookbooks it was in.
+        let edited = current.recipes
+        return (edited, zip(self, recipesBefore).reduce(cookbooks) { cookbooks, change in
+            change.0.applyingOptimisticCookbookMutation(
+                to: cookbooks,
+                fallbackChef: fallbackChef,
+                recipes: edited + change.1,
+                now: change.0.createdAt
+            )
+        })
+    }
 }
 
 extension NativeQueuedMutation {
@@ -3172,6 +3235,7 @@ private extension Recipe {
         coverVariant: RecipeCoverVariant?? = nil,
         updatedAt: String,
         steps: [RecipeStep]? = nil,
+        cookbooks: [CookbookLink]? = nil,
         recentSpoons: [RecipeDetailRecentSpoon]? = nil
     ) -> Recipe {
         Recipe(
@@ -3190,7 +3254,7 @@ private extension Recipe {
             createdAt: createdAt,
             updatedAt: updatedAt,
             steps: steps ?? self.steps,
-            cookbooks: cookbooks,
+            cookbooks: cookbooks ?? self.cookbooks,
             recentSpoons: recentSpoons ?? self.recentSpoons
         )
     }
@@ -5708,23 +5772,17 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             NativeSyncTelemetry.drainCachePatchSkipped(reason: "no_account", mutations: drainedMutations.count)
             return cachePatch
         }
-        let recipeMutations = drainedMutations.filter(\.mutatesRecipeCache)
-        if !recipeMutations.isEmpty {
-            let recipePatch = try drainedRecipeCachePatch(drainedMutations: recipeMutations, snapshot: snapshot, accountID: accountID)
-            cachePatch.upserting.append(contentsOf: recipePatch.upserting)
-            cachePatch.deletingCacheKeys.formUnion(recipePatch.deletingCacheKeys)
+        let kitchenMutations = drainedMutations.filter { $0.mutatesRecipeCache || $0.mutatesCookbookCache }
+        if !kitchenMutations.isEmpty {
+            let kitchenPatch = try drainedKitchenCachePatch(drainedMutations: kitchenMutations, snapshot: snapshot, accountID: accountID)
+            cachePatch.upserting.append(contentsOf: kitchenPatch.upserting)
+            cachePatch.deletingCacheKeys.formUnion(kitchenPatch.deletingCacheKeys)
         }
         let shoppingMutations = drainedMutations.filter(\.mutatesShoppingCache)
         if !shoppingMutations.isEmpty {
             let shoppingPatch = try drainedShoppingCachePatch(drainedMutations: shoppingMutations, snapshot: snapshot, accountID: accountID)
             cachePatch.upserting.append(contentsOf: shoppingPatch.upserting)
             cachePatch.deletingCacheKeys.formUnion(shoppingPatch.deletingCacheKeys)
-        }
-        let cookbookMutations = drainedMutations.filter(\.mutatesCookbookCache)
-        if !cookbookMutations.isEmpty {
-            let cookbookPatch = try drainedCookbookCachePatch(drainedMutations: cookbookMutations, snapshot: snapshot, accountID: accountID)
-            cachePatch.upserting.append(contentsOf: cookbookPatch.upserting)
-            cachePatch.deletingCacheKeys.formUnion(cookbookPatch.deletingCacheKeys)
         }
         if let mealPlan = try MealPlanSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
             cachePatch.upserting.append(mealPlan)
@@ -5739,7 +5797,8 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         return cachePatch
     }
 
-    private static func drainedRecipeCachePatch(
+    /// Recipes and cookbooks change together: filing a recipe changes the cookbook's list and the recipe's own.
+    private static func drainedKitchenCachePatch(
         drainedMutations: [NativeQueuedMutation],
         snapshot: NativeSyncSnapshot,
         accountID: String
@@ -5747,28 +5806,31 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         let cachedRecipes = snapshot.cachedRecords
             .filter { $0.kind == .recipe }
             .compactMap { try? $0.payload.decoded(Recipe.self) }
-        let fallbackChef = cachedRecipes.first?.chef ?? ChefSummary(id: accountID, username: "Spoonjoy")
-        let updatedRecipes = drainedMutations.reduce(cachedRecipes) { recipes, mutation in
-            mutation.applyingOptimisticRecipeMutation(to: recipes, fallbackChef: fallbackChef, now: mutation.createdAt)
-        }
-        var deletedCacheKeys = Set(Set(cachedRecipes.map(\.id)).subtracting(updatedRecipes.map(\.id)).map { "\(NativeSyncEntryKind.recipe.rawValue):\($0)" })
-        let deletedSpoonCacheKeys = drainedMutations.compactMap { mutation -> String? in
+        let cachedCookbooks = snapshot.cachedRecords
+            .filter { $0.kind == .cookbook }
+            .compactMap { try? $0.payload.decoded(Cookbook.self) }
+        let updated = drainedMutations.applyingOptimistically(
+            toRecipes: cachedRecipes,
+            cookbooks: cachedCookbooks,
+            fallbackChef: cachedRecipes.first?.chef ?? cachedCookbooks.first?.chef ?? ChefSummary(id: accountID, username: "Spoonjoy")
+        )
+        let deletedRecipeKeys = Set(cachedRecipes.map(\.id)).subtracting(updated.recipes.map(\.id)).map { "\(NativeSyncEntryKind.recipe.rawValue):\($0)" }
+        let deletedCookbookKeys = Set(cachedCookbooks.map(\.id)).subtracting(updated.cookbooks.map(\.id)).map { "\(NativeSyncEntryKind.cookbook.rawValue):\($0)" }
+        let deletedSpoonKeys = drainedMutations.compactMap { mutation -> String? in
             guard mutation.queueableKind == .spoonDelete,
                   let spoonID = mutation.optimisticSpoonID else {
                 return nil
             }
             return "\(NativeSyncEntryKind.spoon.rawValue):\(spoonID)"
         }
-        deletedCacheKeys.formUnion(deletedSpoonCacheKeys)
-        let upserts = try updatedRecipes.map { recipe in
-            NativeSyncCachedRecord(
-                kind: .recipe,
-                resourceID: recipe.id,
-                payload: try JSONValue.encoded(recipe),
-                serverRevision: optimisticRevision(for: drainedMutations)
-            )
+        let revision = optimisticRevision(for: drainedMutations)
+        let recipeRecords = try updated.recipes.filter { !cachedRecipes.contains($0) }.map { recipe in
+            NativeSyncCachedRecord(kind: .recipe, resourceID: recipe.id, payload: try JSONValue.encoded(recipe), serverRevision: revision)
         }
-        return (upserts, deletedCacheKeys)
+        let cookbookRecords = try updated.cookbooks.filter { !cachedCookbooks.contains($0) }.map { cookbook in
+            NativeSyncCachedRecord(kind: .cookbook, resourceID: cookbook.id, payload: try JSONValue.encoded(cookbook), serverRevision: revision)
+        }
+        return (recipeRecords + cookbookRecords, Set(deletedRecipeKeys + deletedCookbookKeys + deletedSpoonKeys))
     }
 
     static func drainedShoppingCachePatch(
@@ -5816,38 +5878,6 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                 kind: .shoppingItem,
                 resourceID: item.id,
                 payload: try JSONValue.encoded(item),
-                serverRevision: optimisticRevision(for: drainedMutations)
-            )
-        }
-        return (upserts, deletedCacheKeys)
-    }
-
-    private static func drainedCookbookCachePatch(
-        drainedMutations: [NativeQueuedMutation],
-        snapshot: NativeSyncSnapshot,
-        accountID: String
-    ) throws -> (upserting: [NativeSyncCachedRecord], deletingCacheKeys: Set<String>) {
-        let cachedCookbooks = snapshot.cachedRecords
-            .filter { $0.kind == .cookbook }
-            .compactMap { try? $0.payload.decoded(Cookbook.self) }
-        let cachedRecipes = snapshot.cachedRecords
-            .filter { $0.kind == .recipe }
-            .compactMap { try? $0.payload.decoded(Recipe.self) }
-        let fallbackChef = cachedRecipes.first?.chef ?? cachedCookbooks.first?.chef ?? ChefSummary(id: accountID, username: "Spoonjoy")
-        let updatedCookbooks = drainedMutations.reduce(cachedCookbooks) { cookbooks, mutation in
-            mutation.applyingOptimisticCookbookMutation(
-                to: cookbooks,
-                fallbackChef: fallbackChef,
-                recipes: cachedRecipes,
-                now: mutation.createdAt
-            )
-        }
-        let deletedCacheKeys = Set(Set(cachedCookbooks.map(\.id)).subtracting(updatedCookbooks.map(\.id)).map { "\(NativeSyncEntryKind.cookbook.rawValue):\($0)" })
-        let upserts = try updatedCookbooks.map { cookbook in
-            NativeSyncCachedRecord(
-                kind: .cookbook,
-                resourceID: cookbook.id,
-                payload: try JSONValue.encoded(cookbook),
                 serverRevision: optimisticRevision(for: drainedMutations)
             )
         }
@@ -6042,17 +6072,29 @@ extension NativeQueuedMutation {
 
 extension NativeSyncCachedRecord {
     private static let savedRecipesID = "me"
-    static let savedRecipesKey = "\(NativeSyncEntryKind.savedRecipes.rawValue):\(savedRecipesID)"
 
     static func savedRecipes(_ saved: SavedRecipes) throws -> NativeSyncCachedRecord {
         NativeSyncCachedRecord(kind: .savedRecipes, resourceID: savedRecipesID, payload: try JSONValue.encoded(saved), serverRevision: nil)
     }
+
+    /// Kept in the list's place when the server answers that it has no Saved, until one sends a list.
+    static let noSavedRecipesOnServer = NativeSyncCachedRecord(
+        kind: .savedRecipes,
+        resourceID: savedRecipesID,
+        payload: .object(["unavailable": .bool(true)]),
+        serverRevision: nil
+    )
 }
 
 extension NativeSyncSnapshot {
     /// The cook's Saved as this device last had it, or nil when the server has never sent it.
     var savedRecipes: SavedRecipes? {
         try? cachedRecords.first { $0.kind == .savedRecipes }?.payload.decoded(SavedRecipes.self)
+    }
+
+    /// The server answered that it has no Saved, so the cook's cookbooks are all there is.
+    var serverHasNoSavedRecipes: Bool {
+        cachedRecords.first { $0.kind == .savedRecipes }?.payload == NativeSyncCachedRecord.noSavedRecipesOnServer.payload
     }
 }
 

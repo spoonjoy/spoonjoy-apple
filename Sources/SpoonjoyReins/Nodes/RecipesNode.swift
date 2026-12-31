@@ -44,7 +44,9 @@ extension SpoonjoyReinsShell {
                 return .object(fields)
             }),
             "count": state.resultCountLabel.map(ReinsValue.string) ?? .null,
-            "empty": state.resolvedEmptyState(overridingDefaultWith: route == .savedRecipes ? .noSavedRecipes : nil).map { .string($0.title) } ?? .null,
+            "loading": .bool(state.emptyState == .loadingSaved),
+            "empty": state.resolvedEmptyState(overridingDefaultWith: route == .savedRecipes ? .noSavedRecipes : nil)
+                .flatMap { $0 == .loadingSaved ? nil : .string($0.title) } ?? .null,
         ], actions: actions)
     }
 
