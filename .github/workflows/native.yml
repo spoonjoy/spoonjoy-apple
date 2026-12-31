@@ -435,11 +435,12 @@ jobs:
           set -euo pipefail
           ios_build_log="$RUNNER_TEMP/xcode-ios-build.log"
           macos_build_log="$RUNNER_TEMP/xcode-macos-build.log"
+          # A stalled xcodebuild held the only Mac for over an hour on 2026-12-31, so each build is sampled and stopped.
           # The same iOS build also compiles the live journeys (SpoonjoyJourneys), which otherwise build only in the
           # Journeys job on main (#532).
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys 2>&1 | tee "$ios_build_log"
+          ruby scripts/run-tests-and-sample-a-hang.rb "$ios_build_log" xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build-for-testing -only-testing:SpoonjoyJourneys
           ruby scripts/fail-on-warning.rb --log "$ios_build_log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_build_log"
+          ruby scripts/run-tests-and-sample-a-hang.rb "$macos_build_log" xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration BootstrapDebug -destination 'generic/platform=macOS' $BUILD_FLAGS build
           ruby scripts/fail-on-warning.rb --log "$macos_build_log"
       # Siri only offers a phrase that names the app and whose placeholders are entities; this holds what Xcode compiled
       # to config/app-shortcuts.json, the list the device checklist reads out.
@@ -486,7 +487,7 @@ jobs:
           set -euo pipefail
           ios_release_log="$RUNNER_TEMP/xcode-ios-release-build.log"
           macos_release_log="$RUNNER_TEMP/xcode-macos-release-build.log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration Release -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build 2>&1 | tee "$ios_release_log"
+          ruby scripts/run-tests-and-sample-a-hang.rb "$ios_release_log" xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy iOS" -configuration Release -destination 'generic/platform=iOS Simulator' $BUILD_FLAGS build
           ruby scripts/fail-on-warning.rb --log "$ios_release_log"
-          xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration Release -destination 'generic/platform=macOS' $BUILD_FLAGS build 2>&1 | tee "$macos_release_log"
+          ruby scripts/run-tests-and-sample-a-hang.rb "$macos_release_log" xcodebuild -project Spoonjoy.xcodeproj -derivedDataPath "$RUNNER_TEMP/DerivedData" -scheme "Spoonjoy macOS" -configuration Release -destination 'generic/platform=macOS' $BUILD_FLAGS build
           ruby scripts/fail-on-warning.rb --log "$macos_release_log"
