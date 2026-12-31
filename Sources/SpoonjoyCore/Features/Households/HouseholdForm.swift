@@ -16,12 +16,13 @@ public struct HouseholdForm: Equatable, Sendable {
     }
 
     /// A change whose answer never came or was no. Made again, it goes out as the same one, so the server never does it twice.
-    private struct Unfinished: Equatable, Sendable {
+    /// Public, like `TypedName`, because the form stores it: app code that holds a form needs both types to link in Release.
+    public struct Unfinished: Equatable, Sendable {
         let change: HouseholdChange
         let clientMutationID: String
     }
 
-    private struct TypedName: Equatable, Sendable {
+    public struct TypedName: Equatable, Sendable {
         var text: String
         /// The household as it was when they began. Nil once they were told someone else renamed it.
         var baseVersion: String?
