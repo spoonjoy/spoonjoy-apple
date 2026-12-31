@@ -1,0 +1,27 @@
+name: Run red pull requests again once main is fixed
+
+# A pull request that failed on something main has since fixed stays red until somebody merges main into it. Every ten minutes
+# this does that for every spoonjoy repository, for a pull request with auto-merge on. When it does and when it waits:
+# https://github.com/ourostack/.github/blob/main/agents/prs-merge-within-30-minutes.md#failed-on-something-main-has-since-fixed
+on:
+  schedule:
+    - cron: "9-59/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only say what it would do.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    uses: ourostack/.github/.github/workflows/fixed-on-main.yml@main
+    with:
+      org: spoonjoy
+      client-id: ${{ vars.OURO_CURRENT_CLIENT_ID }}
+      dry-run: ${{ inputs.dry-run || false }}
+    secrets:
+      MERGE_KEEPER_PRIVATE_KEY: ${{ secrets.OURO_CURRENT_PRIVATE_KEY }}
