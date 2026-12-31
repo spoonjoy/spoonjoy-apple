@@ -1,0 +1,18 @@
+import { chromium } from "playwright";
+import fs from "node:fs";
+const base = "https://spoonjoy-v2-qa.mendelow-studio.workers.dev", out = process.env.OUT;
+const who = JSON.parse(fs.readFileSync(process.env.ACCOUNTS)).accounts[0];
+const browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
+await page.goto(base + "/login");
+await page.fill('input[name="identifier"]', who.username);
+await page.fill('input[name="password"]', who.password);
+await page.locator('form:has(input[name="password"]) button[type="submit"]').click();
+await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30000 });
+await page.goto(base + "/account/settings");
+const first = page.getByText(/cooks my recipe|^Spoons$/).first();
+await first.waitFor({ timeout: 30000 });
+await first.scrollIntoViewIfNeeded();
+await page.screenshot({ path: `${out}/website.png` });
+const names = await page.getByRole("switch").or(page.getByRole("checkbox")).evaluateAll((all) => all.map((e) => [...(e.labels ?? [])].map((l) => l.innerText).join(" ") || e.getAttribute("aria-label") || document.getElementById(e.getAttribute("aria-labelledby") ?? "")?.innerText));
+fs.writeFileSync(`${out}/results.txt`, "website switches: " + JSON.stringify(names) + "\n\n" + (await page.locator("main").innerText()));
+await browser.close();

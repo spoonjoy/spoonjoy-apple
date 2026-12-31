@@ -1,0 +1,25 @@
+name: See921
+settings: { SWIFT_VERSION: "5.0", CODE_SIGN_IDENTITY: "-", CODE_SIGN_STYLE: Manual, GENERATE_INFOPLIST_FILE: "YES", MARKETING_VERSION: "1.0", CURRENT_PROJECT_VERSION: "1" }
+targets:
+  See921Runner:
+    type: application
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources: [Runner]
+    settings: { PRODUCT_BUNDLE_IDENTIFIER: app.probe.see921.runner, INFOPLIST_KEY_UILaunchScreen_Generation: "YES" }
+  See921Phone:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources: [See921.swift]
+    dependencies: [{ target: See921Runner }]
+    settings: { PRODUCT_BUNDLE_IDENTIFIER: app.probe.see921.phone }
+  See921Mac:
+    type: bundle.ui-testing
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources: [See921.swift]
+    settings: { PRODUCT_BUNDLE_IDENTIFIER: app.probe.see921.mac }
+schemes:
+  Phone: { build: { targets: { See921Phone: [test] } }, test: { targets: [See921Phone] } }
+  Mac: { build: { targets: { See921Mac: [test] } }, test: { targets: [See921Mac] } }

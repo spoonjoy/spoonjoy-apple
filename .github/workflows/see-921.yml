@@ -1,0 +1,59 @@
+name: See the notification names in the releases (throwaway probe)
+# spoonjoy-apple#921, for #823. Each release is built from its exact commit on a clean Mac of its own. A person reads the results.
+on:
+  push:
+    branches: ['probe/see-921']
+permissions:
+  contents: read
+env:
+  QA: https://spoonjoy-v2-qa.mendelow-studio.workers.dev
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { persist-credentials: false }
+      - run: |
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/private"; export OUT="$RUNNER_TEMP/out" ACCOUNTS="$RUNNER_TEMP/private/accounts.json"
+          bash scripts/journey-qa-accounts.sh create --base-url "$QA" --count 1 --out "$ACCOUNTS"
+          cd probe/921 && npm init -y > /dev/null && npm i --silent playwright && npx playwright install --with-deps chromium > /dev/null
+          node web.mjs; head -c 6000 "$OUT/results.txt"
+      - if: always()
+        run: |
+          a="$RUNNER_TEMP/private/accounts.json"; test ! -f "$a" || { bash scripts/journey-qa-accounts.sh rotate --base-url "$QA" --accounts "$a"; bash scripts/journey-qa-accounts.sh scan --accounts "$a" "$RUNNER_TEMP/out"; }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with: { name: see-921-website, path: '${{ runner.temp }}/out', retention-days: 14 }
+  release:
+    name: ${{ matrix.kind }} ${{ matrix.build }}
+    runs-on: xcode-27
+    concurrency: { group: 'spoonjoy-macos-lane-by-hand-${{ matrix.lane }}', queue: max }
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: Mac, build: 210, commit: 250e7870f8a7a8fed132c4ce7a6e4e1b862f93cd, lane: 1 }
+          - { kind: Mac, build: 200, commit: 04e60f5e5790b5de72c6677b990bc52b1a885bae, lane: 2 }
+          - { kind: Phone, build: 292, commit: 0384c95553a25b6ca2d79e02bf88bb7f1f2b9011, lane: 3 }
+          - { kind: Phone, build: 286, commit: 04e60f5e5790b5de72c6677b990bc52b1a885bae, lane: 2 }
+    env:
+      KIND: ${{ matrix.kind }}
+      BUILD: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        # Read when the Mac is given, so the scripts can still be mended while this waits.
+        with: { ref: probe/see-921, path: trial, persist-credentials: false }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with: { ref: '${{ matrix.commit }}', path: release, persist-credentials: false }
+      - uses: ./trial/.github/actions/select-xcode
+      - run: bash trial/probe/921/see.sh build
+      - run: mkdir -p "$RUNNER_TEMP/private" && bash trial/scripts/journey-qa-accounts.sh create --base-url "$QA" --count 1 --out "$RUNNER_TEMP/private/accounts.json"
+      - run: bash trial/probe/921/see.sh try
+        timeout-minutes: 45
+      - if: always()
+        run: |
+          a="$RUNNER_TEMP/private/accounts.json"; test ! -f "$a" || { bash trial/scripts/journey-qa-accounts.sh rotate --base-url "$QA" --accounts "$a"; bash trial/scripts/journey-qa-accounts.sh scan --accounts "$a" "$RUNNER_TEMP/out"; }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: success()
+        with: { name: 'see-921-${{ matrix.kind }}-${{ matrix.build }}', path: '${{ runner.temp }}/out', retention-days: 14 }
