@@ -12,7 +12,7 @@ public enum HouseholdChangeError: Error, Equatable {
 /// lists changes through the queue; this reads the households back, and sends the changes that need a connection.
 ///
 /// The copy is saved under the signed-in account, so another account never sees it.
-struct HouseholdSync {
+public struct HouseholdSync: Sendable {
     static let recordID = "mine"
 
     let store: any NativeSyncStore
@@ -109,9 +109,14 @@ struct HouseholdSync {
     }
 
     /// Takes the households off this device when their cook signs out. What they hadn't sent stays in the queue.
-    static func forget(on store: any NativeSyncStore) async throws {
+    ///
+    /// `isSignedOut` is asked once no read is saving, so someone who has signed in by then keeps theirs.
+    public static func forget(on store: any NativeSyncStore, if isSignedOut: @Sendable () async throws -> Bool = { true }) async throws {
         try await NativeSyncDrainTurns.run(on: store) {
             let snapshot = try await store.loadSnapshot()
+            guard snapshot.cachedRecords.contains(where: { $0.kind == .households }), try await isSignedOut() else {
+                return
+            }
             try await store.updateQueue(accountID: snapshot.accountID, environment: snapshot.environment) { snapshot in
                 NativeQueueUpdate(queue: snapshot.queue, deletingCachedRecordKeys: ["\(NativeSyncEntryKind.households.rawValue):\(recordID)"])
             }

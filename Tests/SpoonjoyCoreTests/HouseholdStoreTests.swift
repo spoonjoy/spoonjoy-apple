@@ -252,6 +252,42 @@ struct HouseholdStoreTests {
         }
     }
 
+    @Test("signed out by a shortcut or another window, the next sync takes the households off the device and keeps what is unsent")
+    func signedOutElsewhere() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSyncAndHouseholds()
+            await app.server.setOnline(false)
+            try await app.store.queueMutation(Self.add("cm_milk"))
+            try await app.vault.clearSession()
+            await app.store.bootstrap()
+            #expect(app.households == nil)
+            #expect(HouseholdSync.saved(in: await app.syncStore.loadSnapshot()) == nil)
+
+            await app.server.setOnline(true)
+            try await app.signIn("chef_ari")
+            await app.store.bootstrap()
+            await app.store.waitForSyncAndHouseholds()
+            #expect(await app.server.items(in: "home") == ["eggs", "milk"])
+        }
+    }
+
+    @Test("the households leave as soon as nobody is signed in, and stay for whoever is")
+    func forgetting() async throws {
+        try await Self.withApp { app in
+            await app.store.bootstrap()
+            await app.store.waitForSyncAndHouseholds()
+            await app.store.forgetHouseholds()
+            await app.store.forgetHouseholds(afterRevoking: "sj_before")
+            #expect(HouseholdSync.saved(in: await app.syncStore.loadSnapshot())?.household(id: "home") != nil)
+
+            // Disconnect on the sign-in screen does these two, with no sync after them.
+            try await app.store.authSessionRepository.revokeAndLogout()
+            await app.store.forgetHouseholds()
+            #expect(HouseholdSync.saved(in: await app.syncStore.loadSnapshot()) == nil)
+        }
+    }
+
     /// How the maker of a change can leave the screen while the device is still saving it.
     enum Departure: CaseIterable, Sendable {
         case changeOfServer, signedOut, anotherCook
