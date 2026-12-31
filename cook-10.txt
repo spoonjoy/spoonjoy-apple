@@ -1,0 +1,15 @@
+> drag 380 780 380 180: done
+1. Recipes, button
+2. Share, button
+3. More, button
+4. 20 min timer
+5. 20 min timer, image
+6. INGREDIENTS
+7. red lentils, 2 ¼ cups, Pantry, not used, button
+8. ground cumin, 3 tsp, Spices, not used, button
+9. vegetable stock, 9 cups, Pantry, not used, button
+10. Add the lentils, cumin and stock. Simmer until the lentils fall apart.
+11. Finish with lemon
+12. STEP 3
+13. Recipes, Collapsed, button, selected
+14. Search, button
