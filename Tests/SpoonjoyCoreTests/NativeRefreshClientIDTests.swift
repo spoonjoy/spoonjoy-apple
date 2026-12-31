@@ -631,6 +631,41 @@ struct NativeRefreshClientIDTests {
         #expect(try await vault.loadSession()?.refreshToken == "sj_refresh_rotated")
     }
 
+    @Test("a caller that stops waiting leaves the refresh to finish, and the next caller uses what it stored", arguments: [true, false])
+    func cancelledCallerLeavesTheRefreshRunning(sharesALock: Bool) async throws {
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(clientID: "cm_old"))
+        let server = HeldRefreshServer()
+        let (kept, keep) = AsyncStream.makeStream(of: Task<Void, Never>.self)
+        let coordinator = RefreshCoordinator(
+            vault: vault,
+            refresh: { _, _ in await server.refresh() },
+            refreshLock: sharesALock ? RefreshLock() : nil,
+            keepRunning: { keep.yield($0) }
+        )
+        let left = PassLog()
+
+        let caller = Task {
+            do {
+                _ = try await coordinator.validSession(at: Self.now)
+                await left.record("got a session")
+            } catch is CancellationError {
+                await left.record("cancelled")
+            }
+        }
+        #expect(await NativeSyncDrainTurnsTests.eventually { await server.refreshCount == 1 })
+        caller.cancel()
+        #expect(await NativeSyncDrainTurnsTests.eventually { await left.entries == ["cancelled"] })
+
+        await server.answer()
+        // The app is kept running until the new session is stored.
+        var keptWork = kept.makeAsyncIterator()
+        await keptWork.next()?.value
+        #expect(try await vault.loadSession()?.refreshToken == "sj_refresh_new")
+        #expect(try await coordinator.validSession(at: Self.now).refreshToken == "sj_refresh_new")
+        #expect(await server.refreshCount == 1)
+    }
+
     private static func session(issuedBy server: URL, refresh: String) throws -> AuthSession {
         try AuthSession(
             clientID: "cm_old",
@@ -873,7 +908,12 @@ private actor SaveCountingVault: TokenVault {
         saves += 1
         try await inner.saveSession(session)
     }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        saves += 1
+        return try await inner.replaceSession(withRefreshToken: refreshToken, by: session)
+    }
     func clearSession() async throws { try await inner.clearSession() }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool { try await inner.clearSession(withRefreshToken: refreshToken) }
 }
 
 private actor CallCounter {
@@ -917,5 +957,15 @@ private actor OneSwapVault: TokenVault {
         return reads >= 2 ? then : first
     }
     func saveSession(_ session: AuthSession) async throws { saved = session }
+    func replaceSession(withRefreshToken refreshToken: String, by session: AuthSession) async throws -> Bool {
+        guard try await loadSession()?.refreshToken == refreshToken else { return false }
+        saved = session
+        return true
+    }
     func clearSession() async throws { saved = nil }
+    func clearSession(withRefreshToken refreshToken: String) async throws -> Bool {
+        guard saved?.refreshToken == refreshToken else { return false }
+        saved = nil
+        return true
+    }
 }

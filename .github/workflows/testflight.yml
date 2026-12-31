@@ -185,10 +185,44 @@ jobs:
         scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/dd" --seed-only
         for v in SPOONJOY_FEEL_CHECK=1 SPOONJOY_SCREENSHOT_AUTH=1 SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture; do echo "TEST_RUNNER_$v" >> "$GITHUB_ENV"; done
 
+  # GitHub ends the job of a phone it never gave a Mac as "abandoned". Feel then passes that phone on a fresh Mac, but
+  # the iPhone upload was still skipped (#836, runs 52700947789 and 52726909034). The logs don't say whether the run's
+  # state stopped it or Feel's answer got lost. So this starts with always(), and asks for the fresh Mac's own result too.
+  feel-passed:
+    name: Did Ouro Feel pass in the end?
+    needs: [release-gate, feel]
+    if: always() && needs.release-gate.result == 'success' && needs.release-gate.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { actions: read }
+    outputs:
+      passed: ${{ steps.ask.outputs.passed }}
+    steps:
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAID: ${{ needs.feel.outputs.passed }}
+          RESULT: ${{ needs.feel.result }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100
+          FRESH: " on iPhone Duo, on a fresh runner at ${{ needs.release-gate.outputs.source_sha }}"
+        run: |
+          set -euo pipefail
+          passed="$SAID"
+          if [[ "$passed" != true ]]; then
+            for wait in 5 15 30 0; do
+              if fresh="$(gh api "$JOBS" --jq '[.jobs[] | select(.conclusion == "success" and (.name | endswith(env.FRESH)))] | length > 0')"; then break; fi
+              if [[ "$wait" == 0 ]]; then exit 1; fi
+              sleep "$wait"
+            done
+            passed="$fresh"
+          fi
+          echo "Feel ended '$RESULT' and said passed='$SAID'. Going by that and the fresh Mac's own job, it passed: $passed."
+          if [[ "$passed" == true ]]; then echo "passed=true" >> "$GITHUB_OUTPUT"; fi
+
   publish-internal:
     name: Publish internal TestFlight
-    needs: [release-gate, feel]
-    if: needs.release-gate.outputs.publish == 'true'
+    needs: [release-gate, feel-passed]
+    if: always() && needs.feel-passed.outputs.passed == 'true'
     environment: internal-testflight
     runs-on: xcode-27
     timeout-minutes: 120

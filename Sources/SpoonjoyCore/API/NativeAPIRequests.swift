@@ -1,65 +1,5 @@
 import Foundation
 
-public struct APIDiscoveryResponse: Decodable, Equatable {
-    public let app: String
-    public let version: String
-    public let status: String
-    public let docsURL: URL
-    public let openAPIPath: String
-    public let sdkOpenAPIPath: String
-    public let connectorOpenAPIPath: String
-
-    private enum CodingKeys: String, CodingKey {
-        case app
-        case version
-        case status
-        case docsURL = "docsUrl"
-        case openAPIPath = "openapiUrl"
-        case sdkOpenAPIPath = "sdkOpenapiUrl"
-        case connectorOpenAPIPath = "connectorOpenapiUrl"
-    }
-}
-
-public enum APIDiscoveryRequests {
-    public static func root() -> APIRequestBuilder {
-        anonymousGET(["api", "v1"])
-    }
-
-    public static func health() -> APIRequestBuilder {
-        anonymousGET(["api", "v1", "health"])
-    }
-
-    public static func openAPI() -> APIRequestBuilder {
-        anonymousGET(["api", "v1", "openapi.json"])
-    }
-
-    public static func sdkOpenAPI() -> APIRequestBuilder {
-        anonymousGET(["api", "v1", "openapi.sdk.json"])
-    }
-
-    public static func connectorOpenAPI() -> APIRequestBuilder {
-        anonymousGET(["api", "v1", "openapi.connector.json"])
-    }
-
-    public static func docsHandoffURL(baseURL: URL) throws -> URL {
-        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
-            throw APIRequestBuildError.invalidBaseURL
-        }
-        components.path = "/api"
-        components.query = nil
-        components.fragment = nil
-        return components.url!
-    }
-
-    private static func anonymousGET(_ pathComponents: [String]) -> APIRequestBuilder {
-        APIRequestBuilder(
-            method: .get,
-            pathComponents: pathComponents,
-            queryItems: []
-        )
-    }
-}
-
 public enum APIRequestBuildError: Error, Equatable {
     case invalidBaseURL
     case invalidMultipartHeaderValue(String)
@@ -69,10 +9,6 @@ public enum APIRequestBuildError: Error, Equatable {
 public enum PrivateAccountRequests {
     public static func currentAccount() -> APIRequestBuilder {
         APIRequestSupport.privateRead(pathComponents: ["api", "v1", "me"])
-    }
-
-    public static func kitchen() -> APIRequestBuilder {
-        APIRequestSupport.privateRead(pathComponents: ["api", "v1", "me", "kitchen"])
     }
 
     public static func notificationPreferences() -> APIRequestBuilder {
@@ -707,8 +643,11 @@ public enum RecipeWriteRequests {
 
     private static func validateCreateRecipeSteps(_ steps: [RecipeStepDraft]) throws {
         for (stepIndex, step) in steps.enumerated() {
-            for (ingredientIndex, ingredient) in step.ingredients.enumerated() where ingredient.unit == nil {
-                throw APIRequestBuildError.missingRequiredField("steps.\(stepIndex).ingredients.\(ingredientIndex).unit")
+            // An `if`, because with `where` the coverage count for the end of this function can come out as zero.
+            for (ingredientIndex, ingredient) in step.ingredients.enumerated() {
+                if ingredient.unit == nil {
+                    throw APIRequestBuildError.missingRequiredField("steps.\(stepIndex).ingredients.\(ingredientIndex).unit")
+                }
             }
         }
     }
@@ -1035,25 +974,6 @@ public enum RecipeCoverRequests {
         )
     }
 
-    public static func createFromImageURL(
-        recipeID: String,
-        clientMutationID: String,
-        imageURL: String,
-        activate: Bool,
-        generateEditorial: Bool
-    ) throws -> APIRequestBuilder {
-        try APIRequestSupport.privateJSON(
-            method: .post,
-            pathComponents: ["api", "v1", "recipes", recipeID, "covers"],
-            body: [
-                "clientMutationId": clientMutationID,
-                "imageUrl": imageURL,
-                "activate": activate,
-                "generateEditorial": generateEditorial
-            ]
-        )
-    }
-
     public static func generatePlaceholder(
         recipeID: String,
         clientMutationID: String,
@@ -1344,7 +1264,7 @@ public enum CookbookWriteRequests {
     }
 }
 
-public struct RecipeImportResponse: Decodable, Equatable {
+public struct RecipeImportResponse: Decodable, Equatable, Sendable {
     public let recipe: Recipe?
     public let importCode: String?
     public let blockers: [JSONValue]?

@@ -32,7 +32,7 @@ jobs:
     runs-on: xcode-27
     # A TestFlight run's copy waits in no lane, because the build it judges is already on its way to people.
     concurrency:
-      group: ${{ inputs.ref && format('launch-smoke-{0}-{1}', github.run_id, github.run_attempt) || 'spoonjoy-macos-lane-by-hand' }}
+      group: ${{ inputs.ref && format('launch-smoke-{0}-{1}', github.run_id, github.run_attempt) || format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) }}
       queue: max
     timeout-minutes: 100
     steps:

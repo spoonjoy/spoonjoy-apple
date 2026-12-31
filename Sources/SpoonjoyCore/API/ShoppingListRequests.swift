@@ -8,22 +8,6 @@ public enum ShoppingListRequests {
         )
     }
 
-    public static func syncShoppingList(
-        cursor: ShoppingSyncCursor?,
-        limit: Int
-    ) -> APIRequestBuilder {
-        var queryItems = [URLQueryItem(name: "limit", value: String(limit))]
-
-        if let cursor {
-            queryItems.append(URLQueryItem(name: "cursor", value: cursor.rawValue))
-        }
-
-        return APIRequestSupport.privateRead(
-            pathComponents: ["api", "v1", "shopping-list", "sync"],
-            queryItems: queryItems
-        )
-    }
-
     public static func addItem(
         name: String,
         quantity: Double?,
@@ -32,22 +16,15 @@ public enum ShoppingListRequests {
         iconKey: String?,
         clientMutationID: String
     ) throws -> APIRequestBuilder {
-        var body: [String: Any] = [
+        // Names every field, like the queued copy of this add: the server refuses a repeated id whose body differs.
+        let body: [String: Any] = [
             "clientMutationId": clientMutationID,
-            "name": name
+            "name": name,
+            "quantity": quantity as Any? ?? NSNull(),
+            "unit": unit as Any? ?? NSNull(),
+            "categoryKey": categoryKey as Any? ?? NSNull(),
+            "iconKey": iconKey as Any? ?? NSNull()
         ]
-        if let quantity {
-            body["quantity"] = quantity
-        }
-        if let unit {
-            body["unit"] = unit
-        }
-        if let categoryKey {
-            body["categoryKey"] = categoryKey
-        }
-        if let iconKey {
-            body["iconKey"] = iconKey
-        }
 
         return try APIRequestSupport.privateJSON(
             method: .post,

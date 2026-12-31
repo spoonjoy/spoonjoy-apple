@@ -30,9 +30,9 @@ jobs:
   duo-tour:
     name: Duo tour
     runs-on: xcode-27
-    # The lane for runs started by hand: see the note at the top of native.yml.
+    # A lane for runs started by hand: see the note at the top of native.yml.
     concurrency:
-      group: spoonjoy-macos-lane-by-hand
+      group: ${{ format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) }}
       queue: max
     # The whole tour took 55 minutes on 2026-11-11 with a 14-minute build; the build alone now nears 15.
     timeout-minutes: 90

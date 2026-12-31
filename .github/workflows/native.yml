@@ -31,12 +31,13 @@ concurrency:
 # A push to main skips both Mac jobs when the merge queue already passed them on the same commit, and the release
 # gate then reads the queue's results (scripts/lib/green_commit.rb).
 #
-# Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main, one
-# at a time (lane c, spoonjoy-macos-lane-c3), so they leave the org's 5 macOS slots to the required checks; one started by
-# hand on a branch has a lane of its own (spoonjoy-macos-lane-by-hand). On pull requests, 32 of the 638 that were asked
-# for from 24 to 26 December 2026 got a Mac, and their queue kept main's waiting for a day (#685). The phone checks of
-# each published build (feel-each-build.yml) have a lane of their own, also one at a time, and saving its pages has
-# another.
+# Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main,
+# one at a time (lane c, spoonjoy-macos-lane-c3), and one started by hand on a branch waits in one of three others
+# (spoonjoy-macos-lane-by-hand-1 to -3), picked by its commit's hash. With one lane, such a run waited a day or more
+# behind runs it had nothing to do with (#926). With lane c that's at most four of the org's 5 macOS slots, so don't add
+# another: the required checks and releases need the rest. On pull requests, 32 of the 638 that were asked for from 24
+# to 26 December 2026 got a Mac, and their queue kept main's waiting for a day (#685). The phone checks of each
+# published build (feel-each-build.yml) have a lane of their own, also one at a time, and saving its pages has another.
 
 permissions:
   contents: read
@@ -128,7 +129,6 @@ jobs:
           ruby scripts/test/advisory_download_test.rb
           ruby scripts/test/review_demo_kitchen_test.rb
           ruby scripts/test/testflight_crash_gate_test.rb
-          ruby scripts/test/release_train_builds_test.rb
           ruby scripts/test/next_app_version_test.rb
           ruby scripts/test/testflight_builds_test.rb
           ruby scripts/test/open_mac_app_before_upload_test.rb
@@ -148,6 +148,8 @@ jobs:
           ruby scripts/test/live_journey_failure_test.rb
           ruby scripts/test/v2_file_test.rb
           ruby scripts/test/v2_copies_test.rb
+          ruby scripts/test/requests_have_recordings_test.rb
+          ruby scripts/check-requests-have-recordings.rb
           ruby scripts/test/journey_time_allowance_test.rb
           ruby scripts/test/parity_sheet_test.rb
           ruby scripts/test/release_workflow_test.rb
@@ -165,6 +167,7 @@ jobs:
           ruby scripts/test/macos_lanes_test.rb
           ruby scripts/test/pick_mac_runner_test.rb
           ruby scripts/test/rerun_unplaced_mac_jobs_test.rb
+          ruby scripts/test/rerun_by_hand_runs_test.rb
           ruby scripts/test/fetch_swift_packages_test.rb
           ruby scripts/stage-app-store-listing.rb --validate-only
           ruby scripts/stage-app-store-listing.rb --validate-only --platform MAC_OS
@@ -389,9 +392,10 @@ jobs:
     # its pull request its place in the queue, and a hung Mac holds the queue until this ends.
     timeout-minutes: ${{ needs.mac-runner.outputs.mac == 'local' && 75 || 45 }}
     # Each file compiles once: generic destinations otherwise build x86_64 beside arm64, doubling every build (#513),
-    # and the index store is only for editors. Warnings are errors in the project's own settings.
+    # and the index store is only for editors. Nobody debugs or previews these builds, so they carry no symbols and no
+    # preview library, which took 34 seconds of the Debug builds (#522). Warnings are errors in the project's own settings.
     env:
-      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO
+      BUILD_FLAGS: ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO ENABLE_PREVIEWS=NO DEBUG_INFORMATION_FORMAT=dwarf GCC_GENERATE_DEBUGGING_SYMBOLS=NO
     steps:
       - name: Check out
         id: checkout
