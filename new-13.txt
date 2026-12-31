@@ -1,0 +1,4 @@
+tap 364 806
+wait 2
+tap 211 860
+wait 2
