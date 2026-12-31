@@ -114,6 +114,7 @@ extension SeeFixes {
             journey.element(JourneyID.cookPage).swipeLeft()
             settles(for: 15) { self.pageNow(journey).step > from }
         }
+        // A checked ingredient moves below the unchecked ones, so the first row stays unchecked until both are.
         for _ in 1...3 where pageNow(journey).checked != true {
             let ingredient = journey.element(JourneyID.cookIngredient)
             if ingredient.waitForExistence(timeout: 30) {
@@ -122,13 +123,17 @@ extension SeeFixes {
             }
             // A second tap on a slow Mac would take the check off again.
             settles(for: 30) { self.pageNow(journey).checked == true }
+            See.pause(2)
         }
         See.note("the phone shows \(pageNow(journey).text)")
-        let sent = await waits("the server has the phone's step \(step) and its check", seconds: 120) {
+        let sent = await waits("the server has the phone's step \(step) and both checks", seconds: 120) {
             guard let now = await self.session(server, id) else { return false }
-            return now.step == step && now.checks == 1
+            return now.step == step && now.checks == 2
         }
-        guard sent else { return false }
+        guard sent else {
+            See.note("the server has: \(await session(server, id)?.text ?? "no cook, or unreadable"), \(words(await listed(server, id), server))")
+            return false
+        }
         return await waits("the server lists it", seconds: 30) { await self.listed(server, id) == true }
     }
 

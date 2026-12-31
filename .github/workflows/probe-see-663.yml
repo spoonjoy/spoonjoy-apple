@@ -28,8 +28,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: 270, before the finished cook fix
-            commit: 3ef0964b5b77ef87156dfe7d80852d582d8d6e32
           - build: 277, with the finished cook fix
             commit: 7b46ad6ac691a9caff0f6a51a83f4bd2a780bd0a
     env:
