@@ -26,9 +26,44 @@ public struct RecipeActionConfirmationPrompt: Equatable, Sendable {
 
 public enum RecipeAction: Equatable, Sendable {
     case fork(clientMutationID: String, titleOverride: String)
+    /// Keeps the recipe in Saved, or takes it out.
+    case setInSaved(Bool, clientMutationID: String)
     case saveToCookbook(cookbookID: String, clientMutationID: String)
     case removeFromCookbook(cookbookID: String, clientMutationID: String)
     case deleteRecipe(clientMutationID: String, confirmation: RecipeActionConfirmation)
+}
+
+/// A change the Save sheet couldn't make, said under the row it was made from.
+public struct RecipeSaveFailure: Equatable, Sendable {
+    public enum Row: Equatable, Sendable {
+        case saved
+        case cookbook(id: String)
+    }
+
+    public let row: Row
+    public let title: String
+    public let message: String
+
+    /// Nil for an action the Save sheet doesn't offer. `reason` is why it can't be done, when that is
+    /// known; otherwise `error` says whether trying again can help.
+    public init?(_ action: RecipeAction, reason: String? = nil, error: (any Error)? = nil) {
+        switch action {
+        case .setInSaved(let keep, _):
+            row = .saved
+            title = keep ? "Couldn't save the recipe" : "Couldn't remove the recipe"
+        case .saveToCookbook(let cookbookID, _):
+            row = .cookbook(id: cookbookID)
+            title = "Couldn't save the recipe"
+        case .removeFromCookbook(let cookbookID, _):
+            row = .cookbook(id: cookbookID)
+            title = "Couldn't remove the recipe"
+        case .fork, .deleteRecipe:
+            return nil
+        }
+        let isGone = (error as? APITransportError)?.statusCode == 404
+        let gone = row == .saved ? "The recipe was deleted or is no longer shared with you." : "The recipe or the cookbook is no longer there."
+        message = reason ?? (isGone ? gone : "Try again in a moment.")
+    }
 }
 
 public struct RecipeActionPlan: Equatable {
@@ -92,6 +127,26 @@ public struct RecipeActionsViewModel {
                 ),
                 successRoute: .recipes
             )
+        case .setInSaved(true, let clientMutationID):
+            return try mutationPlan(
+                online: SavedRecipesRequests.keep(recipeID: recipe.id, clientMutationID: clientMutationID),
+                offline: NativeQueuedMutation.savedRecipeKeep(
+                    recipe: RecipeSummary(recipe: recipe),
+                    clientMutationID: clientMutationID,
+                    createdAt: now()
+                ),
+                successRoute: recipeRoute
+            )
+        case .setInSaved(false, let clientMutationID):
+            return try mutationPlan(
+                online: SavedRecipesRequests.remove(recipeID: recipe.id, clientMutationID: clientMutationID),
+                offline: NativeQueuedMutation.savedRecipeRemove(
+                    recipeID: recipe.id,
+                    clientMutationID: clientMutationID,
+                    createdAt: now()
+                ),
+                successRoute: recipeRoute
+            )
         case .saveToCookbook(let cookbookID, let clientMutationID):
             guard cookbookOption(cookbookID) != nil else {
                 return blocked("Choose one of your cookbooks before saving this recipe.")
@@ -108,6 +163,7 @@ public struct RecipeActionsViewModel {
                 offline: NativeQueuedMutation.cookbookAddRecipe(
                     cookbookID: cookbookID,
                     recipeID: recipe.id,
+                    recipe: RecipeSummary(recipe: recipe),
                     clientMutationID: clientMutationID,
                     createdAt: now()
                 ),

@@ -50,6 +50,10 @@ public struct SavedRecipes: Codable, Equatable, Sendable {
         self.recipes = recipes
     }
 
+    public func recipe(id: String) -> SavedRecipe? {
+        recipes.first { $0.summary.id == id }
+    }
+
     /// The list as it will read once the server has these changes. `known` are the recipes on this device, which say
     /// what a recipe newly put in a cookbook looks like, and what one edited since the server sent the list looks like now.
     public func applying(_ changes: [NativeQueuedMutation], known: [Recipe]) -> SavedRecipes {
@@ -80,6 +84,22 @@ public enum SavedRecipesRequests {
         APIRequestSupport.privateRead(
             pathComponents: ["api", "v1", "saved-recipes"],
             queryItems: knownVersion.map { [URLQueryItem(name: "version", value: $0)] } ?? []
+        )
+    }
+
+    public static func keep(recipeID: String, clientMutationID: String) throws -> APIRequestBuilder {
+        try APIRequestSupport.privateJSON(
+            method: .put,
+            pathComponents: ["api", "v1", "saved-recipes", recipeID],
+            body: ["clientMutationId": clientMutationID]
+        )
+    }
+
+    public static func remove(recipeID: String, clientMutationID: String) throws -> APIRequestBuilder {
+        try APIRequestSupport.privateJSONDelete(
+            pathComponents: ["api", "v1", "saved-recipes", recipeID],
+            clientMutationID: clientMutationID,
+            idempotency: .body
         )
     }
 
@@ -120,6 +140,10 @@ public enum SavedRecipesRequests {
 private extension NativeQueuedMutation {
     func applying(toSaved saved: [SavedRecipe], known: [Recipe]) -> [SavedRecipe] {
         switch queueableKind {
+        case .savedRecipeKeep:
+            changing(saved, known) { SavedRecipe(summary: $0.summary, inSaved: true, cookbookIDs: $0.cookbookIDs) }
+        case .savedRecipeRemove:
+            changing(saved, known) { SavedRecipe(summary: $0.summary, inSaved: false, cookbookIDs: $0.cookbookIDs) }
         case .cookbookAddRecipe:
             changing(saved, known) { recipe in
                 guard let cookbookID, !recipe.cookbookIDs.contains(cookbookID) else {
@@ -141,7 +165,8 @@ private extension NativeQueuedMutation {
     /// Changes this mutation's recipe. One newly kept somewhere goes first, as the last saved; one kept nowhere goes.
     func changing(_ saved: [SavedRecipe], _ known: [Recipe], _ change: (SavedRecipe) -> SavedRecipe) -> [SavedRecipe] {
         let index = saved.firstIndex { $0.summary.id == recipeID }
-        let summary = known.first { $0.id == recipeID }.map(RecipeSummary.init(recipe:))
+        // This device's own copy comes first: it has the changes made since this one was queued.
+        let summary = known.first { $0.id == recipeID }.map(RecipeSummary.init(recipe:)) ?? savedRecipeSummary
         guard let before = index.map({ saved[$0] }) ?? summary.map({ SavedRecipe(summary: $0, inSaved: false) }) else {
             return saved
         }
@@ -156,7 +181,7 @@ private extension NativeQueuedMutation {
         if !after.isKeptSomewhere {
             return others
         }
-        let isNewlyKept = after.cookbookIDs.count > before.cookbookIDs.count
+        let isNewlyKept = (after.inSaved && !before.inSaved) || after.cookbookIDs.count > before.cookbookIDs.count
         if let index, !isNewlyKept {
             others.insert(after, at: index)
         } else {
@@ -173,5 +198,16 @@ private extension NativeQueuedMutation {
 private extension SavedRecipe {
     var isKeptSomewhere: Bool {
         inSaved || !cookbookIDs.isEmpty
+    }
+}
+
+public extension NativeShellContentState {
+    /// Whether this recipe is kept in Saved itself, or nil when it can't be: the cook's own recipes are already in their
+    /// kitchen, and an older self-hosted server has no Saved.
+    func inSaved(_ recipe: Recipe) -> Bool? {
+        guard let savedRecipes, let sessionAccountID, recipe.chef.id != sessionAccountID else {
+            return nil
+        }
+        return savedRecipes.recipe(id: recipe.id)?.inSaved ?? false
     }
 }

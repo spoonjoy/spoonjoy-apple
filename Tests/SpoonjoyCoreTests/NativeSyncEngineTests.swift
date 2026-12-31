@@ -1205,6 +1205,8 @@ struct NativeSyncEngineTests {
             "cookbook.delete": ["cookbookId"],
             "cookbook.addRecipe": ["cookbookId", "recipeId"],
             "cookbook.removeRecipe": ["cookbookId", "recipeId"],
+            "savedRecipe.keep": ["recipeId"],
+            "savedRecipe.remove": ["recipeId"],
             "shopping.addItem": ["name", "quantity", "unit", "categoryKey", "iconKey"],
             "shopping.checkItem": ["itemId", "checked"],
             "shopping.deleteItem": ["itemId"],
@@ -1956,11 +1958,12 @@ struct NativeSyncEngineTests {
 
         let fallbackDependencies = try [
             JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "cookbook.update", fields: ["title": "Missing cookbook"])).dependencyKey,
+            JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "savedRecipe.remove", fields: [:])).dependencyKey,
             JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "apns.device.register", fields: ["token": "apns-token"])).dependencyKey,
             JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "apns.device.revoke", fields: [:])).dependencyKey,
             JSONDecoder().decode(NativeQueuedMutation.self, from: Self.queuedMutationJSON(schemaVersion: 1, type: "capture.draft.discard", fields: [:])).dependencyKey
         ]
-        #expect(fallbackDependencies == ["cookbook:", "apns:apns-token", "apns:cm_decode", "capture:cm_decode"])
+        #expect(fallbackDependencies == ["cookbook:", "saved:", "apns:apns-token", "apns:cm_decode", "capture:cm_decode"])
         let intKey = try #require(DynamicCodingKey(intValue: 7))
         #expect(intKey.stringValue == "7")
         #expect(intKey.intValue == 7)
@@ -2121,6 +2124,9 @@ struct NativeSyncEngineTests {
             .noBody(.cookbookDelete(cookbookID: "cookbook/week", clientMutationID: "cm_cookbook_delete", createdAt: Self.createdAt(13)), .delete, "/api/v1/cookbooks/cookbook%2Fweek", queryItems: [URLQueryItem(name: "clientMutationId", value: "cm_cookbook_delete")]),
             .json(.cookbookAddRecipe(cookbookID: "cookbook/week", recipeID: "recipe/lemon", clientMutationID: "cm_cookbook_add", createdAt: Self.createdAt(14)), .post, "/api/v1/cookbooks/cookbook%2Fweek/recipes/recipe%2Flemon", ["clientMutationId": "cm_cookbook_add"]),
             .json(.cookbookRemoveRecipe(cookbookID: "cookbook/week", recipeID: "recipe/lemon", clientMutationID: "cm_cookbook_remove", createdAt: Self.createdAt(15)), .delete, "/api/v1/cookbooks/cookbook%2Fweek/recipes/recipe%2Flemon", ["clientMutationId": "cm_cookbook_remove"]),
+            .json(.cookbookAddRecipe(cookbookID: "cookbook/week", recipeID: "recipe/lemon", recipe: try SavedRecipesTests.summary("recipe/lemon"), clientMutationID: "cm_cookbook_add_summary", createdAt: Self.createdAt(14)), .post, "/api/v1/cookbooks/cookbook%2Fweek/recipes/recipe%2Flemon", ["clientMutationId": "cm_cookbook_add_summary"]),
+            .json(.savedRecipeKeep(recipe: try SavedRecipesTests.summary("recipe/lemon"), clientMutationID: "cm_saved_keep", createdAt: Self.createdAt(15)), .put, "/api/v1/saved-recipes/recipe%2Flemon", ["clientMutationId": "cm_saved_keep"]),
+            .json(.savedRecipeRemove(recipeID: "recipe/lemon", clientMutationID: "cm_saved_remove", createdAt: Self.createdAt(15)), .delete, "/api/v1/saved-recipes/recipe%2Flemon", ["clientMutationId": "cm_saved_remove"]),
             .json(.shoppingAddItem(name: "lemons", quantity: 4, unit: "each", categoryKey: "produce", iconKey: "lemon", clientMutationID: "cm_shopping_add", createdAt: Self.createdAt(16)), .post, "/api/v1/shopping-list/items", [
                 "clientMutationId": "cm_shopping_add",
                 "name": "lemons",
@@ -5273,7 +5279,9 @@ struct NativeSyncEngineTests {
             .cookbookUpdate(cookbookID: "cookbook_weeknight", title: "Dinner Parties", clientMutationID: "cm_cookbook_update", createdAt: createdAt(12)),
             .cookbookDelete(cookbookID: "cookbook_weeknight", clientMutationID: "cm_cookbook_delete", createdAt: createdAt(13)),
             .cookbookAddRecipe(cookbookID: "cookbook_weeknight", recipeID: "recipe_lemon", clientMutationID: "cm_cookbook_add", createdAt: createdAt(14)),
-            .cookbookRemoveRecipe(cookbookID: "cookbook_weeknight", recipeID: "recipe_lemon", clientMutationID: "cm_cookbook_remove", createdAt: createdAt(15))
+            .cookbookRemoveRecipe(cookbookID: "cookbook_weeknight", recipeID: "recipe_lemon", clientMutationID: "cm_cookbook_remove", createdAt: createdAt(15)),
+            .savedRecipeKeep(recipe: try SavedRecipesTests.summary("recipe_lemon"), clientMutationID: "cm_saved_keep", createdAt: createdAt(15)),
+            .savedRecipeRemove(recipeID: "recipe_lemon", clientMutationID: "cm_saved_remove", createdAt: createdAt(15))
         ]
         let shopping: [NativeQueuedMutation] = [
             .shoppingAddItem(name: "lemons", quantity: 4, unit: "each", categoryKey: "produce", iconKey: "lemon", clientMutationID: "cm_shopping_add", createdAt: createdAt(16)),
