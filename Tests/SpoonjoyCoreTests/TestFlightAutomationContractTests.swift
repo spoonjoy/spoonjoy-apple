@@ -112,18 +112,17 @@ struct TestFlightAutomationContractTests {
             sourceRubyBundleMatches.count == 2,
             "The iPhone and Mac jobs must each install the selected source Gemfile.lock through pinned ruby/setup-ruby before publish"
         )
-        let candidateVerification = testFlightWorkflow.range(of: "- name: Verify exact Native release evidence")
-        let sourceRubyBundle = testFlightWorkflow.range(of: "- name: Install pinned source Ruby bundle")
-        let candidatePublish = testFlightWorkflow.range(of: "- name: Publish exact candidate to Spoonjoy Internal")
-        let sourceBundleIsContained = if let candidateVerification, let sourceRubyBundle, let candidatePublish {
-            candidateVerification.lowerBound < sourceRubyBundle.lowerBound &&
-                sourceRubyBundle.lowerBound < candidatePublish.lowerBound
-        } else {
-            false
-        }
+        // In order: the build job checks its source, installs from it and uploads; then the testers' job checks it again.
+        let iPhoneReleaseOrder = [
+            "- &evidence\n        name: Verify exact Native release evidence",
+            "- name: Install pinned source Ruby bundle",
+            "- name: Upload exact candidate for Spoonjoy Internal",
+            "- *evidence",
+            "- name: Publish exact candidate to Spoonjoy Internal"
+        ].map { testFlightWorkflow.range(of: $0)?.lowerBound }
         #expect(
-            sourceBundleIsContained,
-            "TestFlight must verify the selected source before installing its locked bundle and publishing it"
+            !iPhoneReleaseOrder.contains(nil) && iPhoneReleaseOrder.compactMap { $0 } == iPhoneReleaseOrder.compactMap { $0 }.sorted(),
+            "TestFlight must verify the selected source before installing its locked bundle and uploading it, and again before testers get it"
         )
     }
 
