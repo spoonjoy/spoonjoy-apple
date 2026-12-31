@@ -40,6 +40,8 @@ public struct APITransportError: Error, Equatable, Sendable {
     public let retryDecision: APIRetryDecision
     /// The URLError code behind an `.offline` or `.networkFailure` error, for the log. Nil for other kinds.
     public let urlErrorCode: Int?
+    /// True when the request failed with no answer after it may have reached the server, so what it asked for may be done.
+    public let mayHaveBeenDone: Bool
 
     public var isNonJSONResponse: Bool {
         kind == .nonJSONResponse
@@ -63,7 +65,8 @@ public struct APITransportError: Error, Equatable, Sendable {
         statusCode: Int?,
         apiError: APIError?,
         retryDecision: APIRetryDecision,
-        urlErrorCode: Int? = nil
+        urlErrorCode: Int? = nil,
+        mayHaveBeenDone: Bool = false
     ) {
         self.kind = kind
         self.requestID = requestID
@@ -71,6 +74,7 @@ public struct APITransportError: Error, Equatable, Sendable {
         self.apiError = apiError
         self.retryDecision = retryDecision
         self.urlErrorCode = urlErrorCode
+        self.mayHaveBeenDone = mayHaveBeenDone
     }
 
     static func invalidRequestURL() -> APITransportError {
@@ -406,7 +410,8 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
                     statusCode: nil,
                     apiError: nil,
                     retryDecision: .retrySameRequest(afterSeconds: nil),
-                    urlErrorCode: urlError.code.rawValue
+                    urlErrorCode: urlError.code.rawValue,
+                    mayHaveBeenDone: !failsBeforeSending(urlError.code)
                 )
             }
         }
@@ -417,7 +422,8 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
             statusCode: nil,
             apiError: nil,
             retryDecision: .retrySameRequest(afterSeconds: nil),
-            urlErrorCode: (error as? URLError)?.code.rawValue
+            urlErrorCode: (error as? URLError)?.code.rawValue,
+            mayHaveBeenDone: (error as? URLError).map { !failsBeforeSending($0.code) } ?? true
         )
     }
 
@@ -507,6 +513,32 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
         }
 
         return nil
+    }
+
+    /// Whether `code` means no connection to the server was made. A timeout can come before or after sending, so it doesn't.
+    private static func failsBeforeSending(_ code: URLError.Code) -> Bool {
+        switch code {
+        case .notConnectedToInternet,
+             .cannotFindHost,
+             .dnsLookupFailed,
+             .cannotConnectToHost,
+             .internationalRoamingOff,
+             .callIsActive,
+             .dataNotAllowed,
+             .badURL,
+             .unsupportedURL,
+             .appTransportSecurityRequiresSecureConnection,
+             .secureConnectionFailed,
+             .serverCertificateHasBadDate,
+             .serverCertificateUntrusted,
+             .serverCertificateHasUnknownRoot,
+             .serverCertificateNotYetValid,
+             .clientCertificateRejected,
+             .clientCertificateRequired:
+            return true
+        default:
+            return false
+        }
     }
 
     static func isOffline(_ code: URLError.Code) -> Bool {
