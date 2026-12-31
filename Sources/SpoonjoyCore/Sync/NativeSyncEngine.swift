@@ -3277,17 +3277,18 @@ private extension Recipe {
 
 private extension Cookbook {
     /// The server syncs a cookbook with its `recipeCount` and no recipes, so neither the count nor the cover can be
-    /// taken from its recipes unless it holds them all.
+    /// taken from its recipes unless it holds them all. One left with no recipes has no cover.
     func copy(title: String? = nil, updatedAt: String, recipeCount: Int? = nil, recipes: [RecipeSummary]? = nil) -> Cookbook {
         let nextRecipes = recipes ?? self.recipes
         let nextTitle = title ?? self.title
         let holdsEveryRecipe = self.recipes.count >= self.recipeCount
-        let nextCover = holdsEveryRecipe ? recipes.map { CookbookCover(imageURLs: $0.map(\.displayCoverImageURL)) } ?? cover : cover
+        let nextCount = recipeCount ?? self.recipeCount
+        let nextCover = holdsEveryRecipe || nextCount == 0 ? recipes.map { CookbookCover(imageURLs: $0.map(\.displayCoverImageURL)) } ?? cover : cover
         return Cookbook(
             id: id,
             title: nextTitle,
             chef: chef,
-            recipeCount: recipeCount ?? self.recipeCount,
+            recipeCount: nextCount,
             cover: nextCover,
             href: href,
             canonicalURL: canonicalURL,
@@ -5790,7 +5791,8 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             cachePatch.upserting.append(mealPlan)
         }
         if let saved = snapshot.savedRecipes {
-            let known = snapshot.cachedRecords.filter { $0.kind == .recipe }.compactMap { try? $0.payload.decoded(Recipe.self) }
+            // A recipe created or renamed in this same drain is only right in the patch, so the patch's copies come first.
+            let known = (cachePatch.upserting + snapshot.cachedRecords).filter { $0.kind == .recipe }.compactMap { try? $0.payload.decoded(Recipe.self) }
             let changed = saved.applying(drainedMutations, known: known)
             if changed != saved {
                 cachePatch.upserting.append(try .savedRecipes(changed))

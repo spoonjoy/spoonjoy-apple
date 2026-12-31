@@ -89,6 +89,29 @@ struct SavedRecipesTests {
         #expect(try cached([], after: add) == nil)
     }
 
+    @Test("a recipe created, put in a cookbook and renamed before anything was sent is in the cached list by its new name")
+    func drainedPatchKnowsTheNewRecipe() throws {
+        let create = try NativeQueuedMutation.recipeCreate(
+            clientMutationID: "a", title: "Cake", description: nil, servings: nil,
+            steps: [RecipeStepDraft(stepNum: 1, stepTitle: nil, description: "Bake it.", duration: nil, ingredients: [], outputStepNums: [])],
+            createdAt: Self.at
+        ).recordingIDRemaps([NativeSyncIDRemap(localID: "recipe_local_a", serverID: "cake")])
+        let patch = try NativeSyncEngine.drainedCachePatch(
+            drainedMutations: [
+                create,
+                .cookbookAddRecipe(cookbookID: "winter", recipeID: "cake", clientMutationID: "b", createdAt: Self.at),
+                .recipeUpdate(recipeID: "cake", clientMutationID: "c", title: "Plum cake", description: nil, servings: nil, createdAt: Self.at),
+            ],
+            snapshot: NativeSyncSnapshot(
+                checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: [try .savedRecipes(try Self.saved([("soup", true, [])]))]
+            ),
+            accountID: "chef_ari"
+        )
+        let saved = try #require(NativeSyncSnapshot(checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: patch.upserting).savedRecipes)
+        #expect(saved.recipes.map(\.summary.title) == ["Plum cake", "soup"])
+        #expect(saved.recipes.first?.cookbookIDs == ["winter"])
+    }
+
     @MainActor
     @Test("a list that has grown past its first page reloads whole")
     func reloadsEveryRecipe() async throws {
@@ -328,6 +351,20 @@ struct SavedRecipesTests {
             let after = [change].applyingOptimistically(toRecipes: kitchen, cookbooks: [winter], fallbackChef: sent.chef)
             #expect(after.cookbooks.map(\.cover) == [winter.cover])
         }
+    }
+
+    @Test("a synced cookbook emptied on this device has no cover left")
+    func emptiedCookbookHasNoCover() throws {
+        let sent = try #require(try Self.kitchen(counts: [1]).cookbooks.first)
+        let photo = try #require(URL(string: "https://spoonjoy.app/photos/tart.jpg"))
+        let winter = Cookbook(
+            id: sent.id, title: sent.title, chef: sent.chef, recipeCount: 1, cover: CookbookCover(imageURLs: [photo]), href: sent.href,
+            canonicalURL: sent.canonicalURL, attribution: sent.attribution, createdAt: Self.at, updatedAt: Self.at, recipes: []
+        )
+        let after = [NativeQueuedMutation.cookbookRemoveRecipe(cookbookID: "winter", recipeID: "tart", clientMutationID: "a", createdAt: Self.at)]
+            .applyingOptimistically(toRecipes: [try Self.recipe("tart", in: "winter")], cookbooks: [winter], fallbackChef: sent.chef)
+        #expect(after.cookbooks.map(\.recipeCount) == [0])
+        #expect(after.cookbooks.map(\.cover.primaryImageURL) == [nil])
     }
 
     @Test("a recipe renamed on this device has its new name in Saved, and Saved needs no new list for it")
