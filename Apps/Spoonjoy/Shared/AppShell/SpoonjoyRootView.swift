@@ -449,7 +449,8 @@ struct SpoonjoyRootView: View {
                 await liveStore.bootstrap()
                 applyRestoredRouteIfNeeded()
             },
-            beforeServerChange: { await liveStore.keepWaitingShoppingChanges() }
+            beforeServerChange: { await liveStore.keepWaitingShoppingChanges() },
+            onDisconnect: { await liveStore.forgetHouseholds() }
         )
     }
 
@@ -473,6 +474,7 @@ struct SpoonjoyRootView: View {
             appleSignInTelemetry: Self.defaultAppleSignInTelemetryClient(),
             onSignedIn: { await signedIn() },
             beforeServerChange: { await liveStore.keepWaitingShoppingChanges() },
+            onDisconnect: { await liveStore.forgetHouseholds() },
             continueCooking: continueCooking
         )
     }
