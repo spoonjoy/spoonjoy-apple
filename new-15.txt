@@ -1,0 +1,13 @@
+> tap 304 172: done
+> wait 2: done
+1. Close, button
+2. Plan a meal
+3. Plan it, button, dimmed
+4. Recipe, button
+5. Note, button, selected
+6. Title, text field
+7. Note (optional), text field
+8. Day
+9. Date Picker, Jan 1, 2027, button
+10. Meal, Dinner, button
+11. Meal
