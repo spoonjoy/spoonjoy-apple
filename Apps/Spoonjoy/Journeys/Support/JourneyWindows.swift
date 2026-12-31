@@ -11,6 +11,12 @@ extension JourneyApp {
             .compactMap { $0.value as? String }
     }
 
+    /// What each window's search field holds, in brackets, so an empty one reads "[]".
+    var windowSearches: [String] {
+        app.descendants(matching: .any).matching(identifier: "journey.windowSearch").allElementsBoundByIndex
+            .compactMap { $0.value as? String }
+    }
+
     /// Waits until `count` windows of the app are connected and their probes satisfy `settled`, and returns the probes.
     /// A new window connects before the system names it and before it opens the page it was opened for, so a check
     /// on what it shows passes `settled` instead of reading the probes the moment the window appears.

@@ -32,6 +32,8 @@ struct SpoonjoyRootView: View {
     @State private var pageAfterSignIn = PageAfterSignIn()
     /// Holds the page this window opened until the system names the window, as for the link that launched the app.
     @State private var pageRecorder = OpenedPageRecorder()
+    /// Whose pages this window has shown since its last sign-out.
+    @State private var pagesOwner: String?
 #if os(macOS)
     /// This window's own last page worth reopening on, which New Window opens when this window is in front. Nil until the
     /// window has opened on its first page.
@@ -39,8 +41,6 @@ struct SpoonjoyRootView: View {
     /// The page New Window opened this window for, until the kitchen it waits for is there.
     @State private var newWindowPage: AppRoute?
     @State private var hasTakenNewWindowPage = false
-    /// Whose pages this window has shown since its last sign-out.
-    @State private var pagesOwner: String?
     @State private var ownWindowID = UUID()
     @Environment(\.spoonjoyMacWindowID) private var appKitWindowID
     private var macWindowID: UUID { appKitWindowID ?? ownWindowID }
@@ -178,9 +178,7 @@ struct SpoonjoyRootView: View {
             .environment(\.ouroAction, KitchenTableTheme.ouroAction)
             .onChange(of: liveStore.bootstrapState.whoIsHere, initial: true) { _, here in
                 moderation.useAccount(liveStore.bootstrapState.contentState.trustedAccountID)
-#if os(macOS)
                 leavePagesOfAccountSignedOut()
-#endif
                 // Step timers are the signed-in account's, or a guest's: another account on this device neither sees nor
                 // stops them.
                 CookModeSessionCenter.shared.setOwner(here.timerOwner)
@@ -323,6 +321,13 @@ struct SpoonjoyRootView: View {
                 .accessibilityElement()
                 .accessibilityIdentifier("journey.window")
                 .accessibilityValue("\(sceneID ?? "unnamed") \(navigation.route.stateIdentifier)")
+                .allowsHitTesting(false)
+            // What each window's search field holds, on whichever page the window is.
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("journey.windowSearch")
+                .accessibilityValue("[\(search.text)]")
                 .allowsHitTesting(false)
 #endif
         }
@@ -1094,6 +1099,7 @@ struct SpoonjoyRootView: View {
             newWindowPage = SpoonjoyMacWindow.pagesForNewWindows.removeFirst()
         }
     }
+#endif
 
     /// Signing out in one window signs out every window, and nobody who signs in next, in any of them, gets a page from
     /// before. Settings stays, because it is the same page for everyone.
@@ -1103,18 +1109,25 @@ struct SpoonjoyRootView: View {
             return
         }
         defer { pagesOwner = account }
+#if os(iOS)
+        // The windows that aren't loaded now too, which reopen on their page in the book.
+        SceneRouteBookLocation.store.update { book in
+            book.belong(to: account, at: Date())
+        }
+#endif
         guard pagesOwner != nil else {
             return
         }
+#if os(macOS)
         SpoonjoyMacWindow.pagesForNewWindows = []
         newWindowPage = nil
         lastPage = .kitchen
+#endif
         search = SearchState()
         if navigation.route != .settings {
             navigation.navigate(to: .kitchen)
         }
     }
-#endif
 
     /// Saves each page worth reopening on as the chef moves: as the app's last page, and as this window's own.
     private func rememberWindowPage(_ route: AppRoute) {

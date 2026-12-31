@@ -30,6 +30,39 @@ struct SceneRouteBookTests {
         #expect(book.pages.keys.sorted() == ["right"])
     }
 
+    @Test("when an account signs out every window's page turns to the kitchen, once")
+    func signOut() {
+        var book = SceneRouteBook()
+        // A page saved before the book knew whose it was stays: the account signed in now is the one that opened it.
+        book.record(.recipeDetail(id: "recipe_pasta", presentation: .cook), scene: "left", at: Self.start)
+        book.record(.shoppingList, scene: "right", at: Self.start)
+        book.belong(to: "ari", at: Self.start)
+        #expect(book.route(forScene: "left") == .recipeDetail(id: "recipe_pasta", presentation: .cook))
+
+        book.belong(to: nil, at: Self.start)
+        #expect(book.route(forScene: "left") == .kitchen)
+        #expect(book.route(forScene: "right") == .kitchen)
+
+        book.belong(to: "sam", at: Self.start)
+        book.record(.recipes, scene: "left", at: Self.start)
+        // The other window hears of Sam only now.
+        book.belong(to: "sam", at: Self.start)
+        #expect(book.route(forScene: "left") == .recipes)
+
+        // Nobody saw the sign-out between these two.
+        book.belong(to: "ari", at: Self.start)
+        #expect(book.route(forScene: "left") == .kitchen)
+        #expect(book.route(forScene: "missing") == nil)
+    }
+
+    @Test("a book saved before it named an account still opens")
+    func olderBook() throws {
+        let saved = Data(#"{"pages":{"left":{"route":"recipes","savedAt":0}}}"#.utf8)
+        let book = try JSONDecoder().decode(SceneRouteBook.self, from: saved)
+        #expect(book.route(forScene: "left") == .recipes)
+        #expect(book.account == nil)
+    }
+
     @Test("past capacity the oldest page goes first, oldest by time then by name")
     func capacity() {
         var book = SceneRouteBook()

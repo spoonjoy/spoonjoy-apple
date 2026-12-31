@@ -526,8 +526,9 @@ jobs:
           set -euo pipefail
           destination="${{ steps.sim.outputs.destination }}"
           xcrun simctl ui "${destination##*,id=}" content_size accessibility-extra-extra-extra-large
-      - name: Create a disposable QA account
-        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count 1 --out "$RUNNER_TEMP/parity-secrets/accounts.json"
+      - name: Create disposable QA accounts
+        # The iPad's sign-out test signs in as a second person.
+        run: scripts/journey-qa-accounts.sh create --base-url "$SPOONJOY_QA_BASE_URL" --count "${{ matrix.device == 'ipad' && 2 || 1 }}" --out "$RUNNER_TEMP/parity-secrets/accounts.json"
       - name: Run the parity capture
         id: attempt1
         timeout-minutes: 25
@@ -587,10 +588,10 @@ jobs:
             -default-test-execution-time-allowance 1200 -maximum-test-execution-time-allowance 1320 \
             -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/parity/ParityJourneys-attempt2.xcresult"
-      - name: Resize the app's window on the iPad
+      - name: Resize the app's window and sign out of two on the iPad
         # After the capture, whose shots need the whole screen.
         if: ${{ matrix.device == 'ipad' && !inputs.ax5 }}
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           export TEST_RUNNER_SPOONJOY_JOURNEY_ACCOUNTS_FILE="$RUNNER_TEMP/parity-secrets/accounts.json"

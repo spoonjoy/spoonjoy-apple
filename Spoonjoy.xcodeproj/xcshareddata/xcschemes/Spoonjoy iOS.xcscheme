@@ -121,7 +121,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "C1CB66A8B1DAEE2E7CA7882B0D618AE7"
+               BlueprintIdentifier = "D22D8C0780F064317DD52C0570EB4150"
                BuildableName = "SpoonjoyWindowJourneys.xctest"
                BlueprintName = "SpoonjoyWindowJourneys"
                ReferencedContainer = "container:Spoonjoy.xcodeproj">

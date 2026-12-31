@@ -33,6 +33,8 @@ public struct SceneRouteBook: Codable, Equatable, Sendable {
     public static let capacity = 12
 
     public private(set) var pages: [String: Page]
+    /// Whose pages these are; nil until an account is known, and once it has signed out.
+    public private(set) var account: String?
 
     public init(pages: [String: Page] = [:]) {
         self.pages = pages
@@ -54,6 +56,21 @@ public struct SceneRouteBook: Codable, Equatable, Sendable {
         for (key, _) in oldest.prefix(overflow) {
             pages[key] = nil
         }
+    }
+
+    /// Turns every window's page to the kitchen when the account they belong to signs out or gives way to another. A
+    /// page is replaced, not dropped, so a window that isn't loaded can't fall back on the page it was opened for. A
+    /// window that hears of the change late starts nothing over again: the book already belongs to the new account.
+    public mutating func belong(to newAccount: String?, at date: Date) {
+        guard newAccount != account else {
+            return
+        }
+        if account != nil {
+            for scene in pages.keys {
+                pages[scene] = Page(route: AppRoute.kitchen.stateIdentifier, savedAt: date)
+            }
+        }
+        account = newAccount
     }
 
     public mutating func forget<Scenes: Sequence>(scenes: Scenes) where Scenes.Element == String {
