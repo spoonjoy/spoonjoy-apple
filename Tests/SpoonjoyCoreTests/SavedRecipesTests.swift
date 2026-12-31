@@ -153,7 +153,7 @@ struct SavedRecipesTests {
                 createdAt: at, updatedAt: at, recipes: []
             )
         }
-        return try NativeShellContentState.empty(
+        return NativeShellContentState.empty(
             authSessionState: .authenticated(try AuthSession(
                 clientID: NativeAuthSession.nativeAppClientID,
                 accessToken: "sj_access",
