@@ -148,4 +148,24 @@ struct KnownCookbookRecipesTests {
         #expect(page.contentsNote() == .notLoaded)
         #expect(page.recipeCountLabel == "1 recipe")
     }
+
+    @Test("a cookbook with a recipe the app knows of lists it and isn't called empty, however low its count is")
+    func countTooLow() throws {
+        let before = try SavedRecipesTests.kitchen(counts: [1], saved: try SavedRecipesTests.saved([("tart", false, ["winter"]), ("stew", false, ["winter"])]))
+        // The server took the tart out and its answer was lost. The sync since brought the count without it, and the
+        // change still waits to be sent again.
+        let remove = [NativeQueuedMutation.cookbookRemoveRecipe(cookbookID: "winter", recipeID: "tart", clientMutationID: "a", createdAt: SavedRecipesTests.at)]
+        let changed = remove.applyingOptimistically(
+            toRecipes: [], cookbooks: before.cookbooks, saved: before.savedRecipes, fallbackChef: ChefSummary(id: "chef_ari", username: "ari")
+        )
+        let page = try Self.page(before.copy(cookbooks: changed.cookbooks, savedRecipes: .some(before.savedRecipes?.applying(remove, known: []))))
+        #expect(page.recipes.map(\.id) == ["stew"])
+        #expect(page.recipeCountLabel == "1 recipe")
+        #expect(page.contentsNote() == nil)
+
+        #expect(try Self.page(try SavedRecipesTests.kitchen(counts: [0], recipes: Self.recipes)).recipes.map(\.id) == ["tart", "stew"])
+        let emptied = try Self.page(try SavedRecipesTests.kitchen(counts: [0], recipes: Self.recipes, saved: try SavedRecipesTests.saved([("tart", true, [])])))
+        #expect(emptied.contentsNote() == .empty(canAddRecipes: true), "Saved knows the recipes that still name it were taken out")
+        #expect(emptied.recipeCountLabel == "0 recipes")
+    }
 }

@@ -4,7 +4,9 @@ extension [Cookbook] {
     /// These cookbooks, each with the recipes this device knows are in it. Account sync sends a cookbook with its
     /// `recipeCount` and none of its recipes, so they come from the cook's Saved, whose recipes name their cookbooks.
     /// Until Saved is known they come from the synced recipes, which name theirs too but can be out of date: filing a
-    /// recipe sends only the cookbook again. `recipeCount` stays the server's, so it can be higher than what is known.
+    /// recipe sends only the cookbook again. `recipeCount` can be higher than what is known. It can be too low while a
+    /// change waits to be sent again, so it doesn't decide what is listed, and a cookbook with a known recipe never
+    /// counts none.
     func withKnownRecipes(from recipes: [Recipe], saved: SavedRecipes?) -> [Cookbook] {
         var known: [String: [RecipeSummary]] = [:]
         if let saved {
@@ -21,12 +23,10 @@ extension [Cookbook] {
             }
         }
         return map { cookbook in
-            guard cookbook.recipes.count < cookbook.recipeCount else {
-                return cookbook
-            }
             let ownIDs = Set(cookbook.recipes.map(\.id))
             let others = known[cookbook.id, default: []].filter { !ownIDs.contains($0.id) }
-            return cookbook.holding(others + cookbook.recipes, recipeCount: cookbook.recipeCount)
+            let recipes = others + cookbook.recipes
+            return cookbook.holding(recipes, recipeCount: Swift.max(cookbook.recipeCount, recipes.isEmpty ? 0 : 1))
         }
     }
 }
