@@ -13,7 +13,7 @@ class FetchSwiftPackagesTest < Minitest::Test
   SCRIPT = File.join(ROOT, "scripts/fetch-swift-packages.sh")
   ACTION = File.join(ROOT, ".github/actions/select-swift-toolchain/action.yml")
 
-  def fetch(failures:, runner: "github-hosted")
+  def fetch(failures:, runner: "github-hosted", cache_path_error: false)
     Dir.mktmpdir do |dir|
       bin = File.join(dir, "bin")
       cache = File.join(dir, "Library/Caches/org.swift.swiftpm/repositories/partial")
@@ -22,7 +22,15 @@ class FetchSwiftPackagesTest < Minitest::Test
       File.write(File.join(bin, "swift"), <<~SH)
         #!/bin/bash
         echo "$*" >> "#{calls}"
-        [[ "$(wc -l < "#{calls}")" -gt #{failures} ]]
+        if [[ #{cache_path_error} == true ]]; then
+          if [[ "$*" == "package resolve" ]]; then
+            echo "error: Git command config --get remote.origin.url failed: fatal: cannot change to missing repository: No such file or directory" >&2
+            exit 1
+          fi
+          [[ "$*" == "package --disable-dependency-cache resolve" ]]
+        else
+          [[ "$(wc -l < "#{calls}")" -gt #{failures} ]]
+        fi
       SH
       FileUtils.chmod(0o755, File.join(bin, "swift"))
       env = { "HOME" => dir, "PATH" => "#{bin}:#{ENV.fetch('PATH')}", "FETCH_RETRY_SECONDS" => "0",
@@ -39,12 +47,22 @@ class FetchSwiftPackagesTest < Minitest::Test
     assert result[:cache]
   end
 
-  def test_a_dropped_clone_is_cleared_and_fetched_again
+  def test_a_failed_cached_fetch_retries_without_the_shared_cache
     result = fetch(failures: 2)
     assert result[:ok], result[:output]
     assert_equal 3, result[:calls].length
-    refute result[:cache]
+    assert_equal ["package resolve", "package --disable-dependency-cache resolve",
+                  "package --disable-dependency-cache resolve"], result[:calls]
+    assert result[:cache]
     assert_includes result[:output], "::warning::"
+  end
+
+  def test_a_missing_cache_path_is_retried_without_masking_the_fetch_error
+    result = fetch(failures: 0, cache_path_error: true)
+    assert result[:ok], result[:output]
+    assert_equal ["package resolve", "package --disable-dependency-cache resolve"], result[:calls]
+    assert_includes result[:output], "config --get remote.origin.url"
+    assert result[:cache]
   end
 
   def test_aris_mac_keeps_the_cache_it_shares_with_his_other_work
