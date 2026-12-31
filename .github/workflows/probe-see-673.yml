@@ -1,7 +1,7 @@
 name: See the released fixes working (throwaway probe)
 
 # spoonjoy-apple#673. Each release is built from its exact commit on a Mac of its own, and only test files are laid over
-# it. The jobs take turns in the lane for runs started by hand, so the merge queue's Macs stay free. Results are read by a
+# it. The jobs take turns in one of the lanes for runs started by hand, so the merge queue's Macs stay free. Results are read by a
 # person: nothing here gates anything.
 on:
   push:
@@ -39,9 +39,9 @@ jobs:
     runs-on: xcode-27
     # A red probe run emails Ari and says nothing: the verdict is in the summary and the artifact.
     continue-on-error: true
-    # The lane for runs started by hand: see the note at the top of native.yml.
+    # One of the three lanes for runs started by hand: see the note at the top of native.yml.
     concurrency:
-      group: spoonjoy-macos-lane-by-hand
+      group: ${{ format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) }}
       queue: max
     timeout-minutes: 355
     strategy:
