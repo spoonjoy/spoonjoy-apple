@@ -1,3 +1,4 @@
+import os
 import SpoonjoyCore
 import Foundation
 import OuroHX
@@ -3661,7 +3662,8 @@ struct PushedPage<Page: View>: View {
 
 @MainActor enum SJ965 {
     static var last: [String: [String]] = [:]
-    static func log(_ text: String) { NSLog("%@", "SJ965 " + text) }
+    static let logger = os.Logger(subsystem: "sj965", category: "probe")
+    static func log(_ text: String) { logger.notice("SJ965 \(text, privacy: .public)") }
     static func get(_ name: String, _ path: [String]) {
         if last[name] != path { last[name] = path; log("GET \(name) \(path)") }
     }

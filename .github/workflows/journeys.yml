@@ -273,7 +273,7 @@ jobs:
           export TEST_RUNNER_SPOONJOY_JOURNEY_SUMMARY_FILE="$GITHUB_STEP_SUMMARY"
           export TEST_RUNNER_SPOONJOY_DUO_POSTURE_DIR="$RUNNER_TEMP/duo/posture"
           export TEST_RUNNER_SPOONJOY_DUO_SCREENS_DIR="$RUNNER_TEMP/duo/screens"
-          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log stream --style compact --predicate 'eventMessage CONTAINS "SJ965"' > "$RUNNER_TEMP/duo/trace.log" 2>&1 &
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log stream --style compact --predicate 'subsystem == "sj965"' > "$RUNNER_TEMP/duo/trace.log" 2>&1 &
           xcodebuild test-without-building -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
             -destination "${{ steps.sim.outputs.destination }}" -only-testing:SpoonjoyDuoJourneys/DuoFoldKeepsWorkJourney/${{ matrix.test }} -test-iterations ${{ matrix.n }} \
             -derivedDataPath "$RUNNER_TEMP/duo/DerivedData" \
