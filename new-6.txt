@@ -1,0 +1,16 @@
+> tap 138 860: done
+1. Add a recipe, button
+2. Recipes
+3. Mine, button, selected
+4. Saved, button
+5. Everyone, button
+6. Cookbooks, button
+7. 0 recipes
+8. No recipes yet
+9. Start your recipe box with the dishes you actually cook.
+10. Add a recipe, button
+11. Kitchen, button
+12. Recipes, button, selected
+13. Plan, button
+14. Shopping, button
+15. Search, button
