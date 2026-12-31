@@ -1434,6 +1434,9 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     /// Whether the server may have made this change without its answer arriving. Saved before a change to the meal plan
     /// is sent, so it holds even if the app quits meanwhile. False for every other change, and in queues saved before.
     public private(set) var mayBeOnServer: Bool
+    /// Why the server turned this change down, saved with it so the app can say so however it is opened. It stays while
+    /// the change can't be sent again, and is nil once the change is settled.
+    public private(set) var conflict: NativeSyncConflict?
     public let queueableKind: NativeQueuedMutationKind
     private let values: [String: JSONValue]
     private let media: [String: NativeStagedMediaUpload]
@@ -1990,6 +1993,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         lastError: String?,
         refusal: String?,
         mayBeOnServer: Bool,
+        conflict: NativeSyncConflict? = nil,
         queueableKind: NativeQueuedMutationKind,
         values: [String: JSONValue],
         media: [String: NativeStagedMediaUpload]
@@ -2003,6 +2007,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         self.lastError = lastError
         self.refusal = refusal
         self.mayBeOnServer = mayBeOnServer
+        self.conflict = conflict
         self.queueableKind = queueableKind
         self.values = values
         self.media = media
@@ -2019,6 +2024,15 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
     public func recordingError(_ message: String) -> NativeQueuedMutation {
         var copy = self
         copy.lastError = message
+        copy.conflict = nil
+        return copy
+    }
+
+    /// This change, held because the server turned it down. One this build can't read says so itself, so that isn't saved: a
+    /// build that can read it has nothing to hold it for.
+    func recording(_ conflict: NativeSyncConflict) -> NativeQueuedMutation {
+        var copy = recordingError(conflict.message)
+        copy.conflict = unreadableConflict == nil ? conflict : nil
         return copy
     }
 
@@ -2059,6 +2073,7 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             lastError: lastError,
             refusal: refusal,
             mayBeOnServer: mayBeOnServer,
+            conflict: conflict,
             queueableKind: queueableKind,
             values: nextValues,
             media: media
@@ -4125,6 +4140,7 @@ extension NativeQueuedMutation {
         case lastError
         case refusal
         case mayBeOnServer
+        case conflict
         case kind
     }
 
@@ -4178,6 +4194,8 @@ extension NativeQueuedMutation {
             lastError: try container.decodeIfPresent(String.self, forKey: .lastError),
             refusal: try container.decodeIfPresent(String.self, forKey: .refusal),
             mayBeOnServer: try container.decodeIfPresent(Bool.self, forKey: .mayBeOnServer) ?? false,
+            // One a newer build saved may not decode here. The change still loads; the next sync asks the server again.
+            conflict: try? container.decodeIfPresent(NativeSyncConflict.self, forKey: .conflict),
             queueableKind: queueableKind,
             values: values,
             media: media
@@ -4195,6 +4213,7 @@ extension NativeQueuedMutation {
         try container.encodeIfPresent(lastError, forKey: .lastError)
         try container.encodeIfPresent(refusal, forKey: .refusal)
         try container.encodeIfPresent(mayBeOnServer ? true : nil, forKey: .mayBeOnServer)
+        try container.encodeIfPresent(conflict, forKey: .conflict)
 
         var kindContainer = container.nestedContainer(keyedBy: DynamicCodingKey.self, forKey: .kind)
         try kindContainer.encode(queueableKind.rawValue, forKey: DynamicCodingKey("type"))
@@ -4232,6 +4251,7 @@ extension NativeQueuedMutation {
             lastError: lastError,
             refusal: refusal,
             mayBeOnServer: mayBeOnServer,
+            conflict: conflict,
             queueableKind: queueableKind,
             values: values,
             media: resolvedMedia
@@ -4299,6 +4319,16 @@ public struct NativeMutationQueue: Codable, Equatable, Sendable {
 
     public init(mutations: [NativeQueuedMutation]) throws {
         self.mutations = try Self.validatedMutations(mutations)
+    }
+
+    /// What holds each change that is held: the server turned it down, or this build can't read it.
+    var heldConflicts: [NativeSyncConflict] {
+        mutations.enumerated().compactMap { index, mutation in
+            guard let refused = mutation.refusedConflict else {
+                return mutation.conflict ?? mutation.unreadableConflict
+            }
+            return mutation.isRefusalSettled(by: Array(mutations.dropFirst(index + 1))) ? nil : refused
+        }
     }
 
     public func appending(_ mutation: NativeQueuedMutation) throws -> NativeMutationQueue {
@@ -4543,14 +4573,14 @@ public enum NativeServerRevision: Codable, Equatable, Sendable {
     case optimistic(String)
 }
 
-public enum NativeSyncConflictKind: Equatable, Sendable {
+public enum NativeSyncConflictKind: Codable, Equatable, Sendable {
     case validation
     /// A recipe edit the server turned down because the recipe was changed elsewhere in a field the edit
     /// changes too. The cook chooses which version to keep.
     case recipeEdit(NativeRecipeEditConflict)
 }
 
-public struct NativeSyncConflict: Equatable, Sendable {
+public struct NativeSyncConflict: Codable, Equatable, Sendable {
     public let clientMutationID: String
     public let kind: NativeSyncConflictKind
     public let serverRevision: NativeServerRevision?
@@ -5429,7 +5459,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     index += 1
                     continue
                 }
-                if let refusal = mutation.refusal {
+                if let refusal = mutation.refusedConflict {
                     let later = originalQueue.mutations.dropFirst(index + 1).map { $0.replacingResourceIDs(idReplacements) }
                     if mutation.isRefusalSettled(by: later) {
                         index += 1
@@ -5437,12 +5467,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     }
                     // Its page still shows why, and nothing waits for it but changes to a meal it never planned.
                     remaining.append(mutation)
-                    conflicts.append(NativeSyncConflict(
-                        clientMutationID: mutation.clientMutationID,
-                        kind: .validation,
-                        serverRevision: nil,
-                        message: refusal
-                    ))
+                    conflicts.append(refusal)
                     index += 1
                     continue
                 }
@@ -5539,13 +5564,21 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                         try await store.appendTombstone(mutation.tombstone(token: token, at: clock()))
                     }
                 case .conflict(let kind, let revision, let message):
-                    remaining.append(mutation.recordingError(message))
-                    conflicts.append(NativeSyncConflict(
+                    let conflict = NativeSyncConflict(
                         clientMutationID: mutation.clientMutationID,
                         kind: kind,
                         serverRevision: revision,
                         message: message
-                    ))
+                    )
+                    remaining.append(mutation.recording(conflict))
+                    conflicts.append(conflict)
+                    // Saved now, so losing the connection or closing the app before this sync ends doesn't lose the answer.
+                    try await store.updateQueue(accountID: queueAccountID, environment: queueEnvironment) { snapshot in
+                        NativeQueueUpdate(queue: try NativeMutationQueue(mutations: snapshot.queue.mutations.map { queued in
+                            queued.clientMutationID == conflict.clientMutationID && queued.recipeEdit == mutation.recipeEdit
+                                ? queued.recording(conflict) : queued
+                        }))
+                    }
                     blockedDependencyKeys.insert(mutation.dependencyKey)
                     blockedDependencyKeys.formUnion(mutation.dependentDependencyKeysBlockedWithThisMutation)
                 case .refused(let message):
@@ -5605,7 +5638,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         }
 
         let drained = drainedMutations
-        let loadedClientMutationIDs = Set(originalQueue.mutations.map(\.clientMutationID))
+        let loaded = originalQueue.mutations
         let unsent = remaining
         let replacements = idReplacements
         // Write the drain's outcome into the queue as it is now, in one store step: edits this drain loaded are
@@ -5616,7 +5649,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             return NativeQueueUpdate(
                 queue: try Self.queueAfterDrain(
                     current: snapshot.queue,
-                    loadedClientMutationIDs: loadedClientMutationIDs,
+                    loaded: loaded,
                     unsent: unsent,
                     idReplacements: replacements
                 ),
@@ -6212,17 +6245,18 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
     }
 
     /// The queue after a drain, built from the queue as it is when the drain finishes. An edit the drain loaded is
-    /// replaced by its unsent form, or dropped if it was sent or was discarded meanwhile. An edit queued while the drain
-    /// ran is kept in place, with local ids the drain resolved replaced by server ids.
+    /// replaced by its unsent form, or dropped if it was sent or was discarded meanwhile. An edit queued or settled while
+    /// the drain ran is kept in place, with local ids the drain resolved replaced by server ids.
     static func queueAfterDrain(
         current: NativeMutationQueue,
-        loadedClientMutationIDs: Set<String>,
+        loaded: [NativeQueuedMutation],
         unsent: [NativeQueuedMutation],
         idReplacements: [String: String]
     ) throws -> NativeMutationQueue {
+        let loadedByID = Dictionary(uniqueKeysWithValues: loaded.map { ($0.clientMutationID, $0) })
         let unsentByID = Dictionary(uniqueKeysWithValues: unsent.map { ($0.clientMutationID, $0) })
         return try NativeMutationQueue(mutations: current.mutations.compactMap { mutation in
-            guard loadedClientMutationIDs.contains(mutation.clientMutationID) else {
+            guard let loaded = loadedByID[mutation.clientMutationID], loaded.recipeEdit == mutation.recipeEdit else {
                 return mutation.replacingResourceIDs(idReplacements)
             }
             return unsentByID[mutation.clientMutationID]
@@ -6496,7 +6530,7 @@ extension NativeQueuedMutation {
     }
 
     /// This recipe update with `edit` in place of the edit it sends, keeping its identity and its place in
-    /// the queue.
+    /// the queue. It is a new edit to the server, so it doesn't wait out the old one's retry.
     public func replacingRecipeEdit(_ edit: NativeRecipeEdit) -> NativeQueuedMutation {
         var kept = values
         for key in NativeRecipeEditField.allCases.map(\.rawValue) + ["expectedUpdatedAt", Self.recipeEditBaseKey] {
@@ -6508,7 +6542,7 @@ extension NativeQueuedMutation {
             createdAt: createdAt,
             payloadSchemaVersion: payloadSchemaVersion,
             retryCount: retryCount,
-            nextRetryAt: nextRetryAt,
+            nextRetryAt: nil,
             lastError: lastError,
             refusal: refusal,
             mayBeOnServer: mayBeOnServer,
@@ -6637,6 +6671,11 @@ extension NativeQueuedMutation {
     /// Whether this moves or removes a meal the server hasn't named: one planned on this device.
     var changesMealPlannedHere: Bool {
         queueableKind != .planAddEntry && plannedEntryID?.hasPrefix(Self.localPlanEntryPrefix) == true
+    }
+
+    /// Why the server refused this change to the plan, as its page shows it.
+    var refusedConflict: NativeSyncConflict? {
+        refusal.map { NativeSyncConflict(clientMutationID: clientMutationID, kind: .validation, serverRevision: nil, message: $0) }
     }
 
     /// Whether one of the `later` changes leaves nothing to say about the server refusing this one: a refused meal
