@@ -6697,11 +6697,13 @@ struct NativeLiveStoreTests {
                 queue: NativeMutationQueue()
             )
             let transport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
+            let clock = LiveStoreShoppingMutationClock()
             let liveStore = Self.liveStore(
                 directory: directory,
                 vault: vault,
                 syncStore: syncStore,
                 transport: transport,
+                shoppingMutationSleep: clock.sleep,
                 recipeEditorAPITransport: { _ in StalledAPITransport() }
             )
             await liveStore.bootstrap()
@@ -6719,6 +6721,7 @@ struct NativeLiveStoreTests {
             ))
 
             #expect(try await liveStore.performShoppingMutation(plan) == .queuedForSync)
+            #expect(clock.requestedDurations == [.seconds(5)])
             await liveStore.waitForSync()
 
             #expect(await transport.sentClientMutationIDs() == ["cm_stalled_add"])
@@ -8342,6 +8345,20 @@ private func withTemporaryLiveStoreDirectory<T>(_ body: @MainActor (URL) async t
     return try await body(directory)
 }
 
+@MainActor
+private func liveStoreNeverRunsOut(_: Duration) async {
+    try? await Task.sleep(for: .seconds(86_400))
+}
+
+@MainActor
+private final class LiveStoreShoppingMutationClock {
+    private(set) var requestedDurations: [Duration] = []
+
+    func sleep(_ duration: Duration) async {
+        requestedDurations.append(duration)
+    }
+}
+
 private extension NativeLiveStoreTests {
     @MainActor
     static func liveStore(
@@ -8360,6 +8377,7 @@ private extension NativeLiveStoreTests {
         settingsSurfaceFetch: NativeSettingsSurfaceFetchOperation? = nil,
         stagedMediaDirectory: NativeStagedMediaDirectory? = nil,
         shoppingEntityIndexPurge: @escaping NativeShoppingEntityIndexPurgeOperation = { _ in },
+        shoppingMutationSleep: @escaping ShoppingMutationCoordinator.Sleep = liveStoreNeverRunsOut,
         spoonEntityIndexPurge: @escaping NativeSpoonEntityIndexPurgeOperation = { _ in },
         captureDraftEntityIndexPurge: @escaping NativeCaptureDraftEntityIndexPurgeOperation = { _ in },
         chefProfileEntityIndexPurge: @escaping NativeChefProfileEntityIndexPurgeOperation = { _ in },
@@ -8400,6 +8418,7 @@ private extension NativeLiveStoreTests {
             bootstrapMode: bootstrapMode,
             cookSessionClient: cookSessionClient,
             cookSessionPushDelay: cookSessionPushDelay,
+            shoppingMutationSleep: shoppingMutationSleep,
             killSwitches: { killSwitches },
             deviceNotifications: deviceNotifications,
             now: { Self.now }
