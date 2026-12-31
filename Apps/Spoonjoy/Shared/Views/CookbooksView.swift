@@ -18,7 +18,7 @@ struct CookbooksView: View {
     @OuroKeptState private var errorMessage: String? = nil
     @OuroKeptState private var isPresentingCreate = false
     @OuroKeptState private var newCookbookTitle = ""
-    @OuroKeptState private var createErrorMessage: String? = nil
+    @OuroKeptState private var createFailure: CookbookChangeFailure? = nil
 
     init(
         viewModel: CookbookSurfaceViewModel,
@@ -64,7 +64,7 @@ struct CookbooksView: View {
         .ouroFoldSheet(isPresented: $isPresentingCreate, closeLabel: nil) {
             CookbookCreateSheet(
                 title: $newCookbookTitle,
-                errorMessage: createErrorMessage,
+                failure: createFailure,
                 submit: submitCreateCookbook,
                 cancel: cancelCreateCookbook
             )
@@ -87,7 +87,7 @@ struct CookbooksView: View {
     private var newCookbookButton: some View {
         Button {
             newCookbookTitle = ""
-            createErrorMessage = nil
+            createFailure = nil
             isPresentingCreate = true
         } label: {
             Label("New Cookbook", systemImage: "plus")
@@ -218,13 +218,16 @@ struct CookbooksView: View {
             return
         }
 
+        createFailure = nil
+        // The field stays open to typing while this is sent.
+        let title = newCookbookTitle
         do {
             let plan = try viewModel.planCreate(
-                title: newCookbookTitle,
+                title: title,
                 clientMutationID: clientMutationID(prefix: "cookbook-create")
             )
             if let blockedReason = plan.blockedReason {
-                createErrorMessage = blockedReason
+                createFailure = CookbookChangeFailure(creating: title, reason: blockedReason)
                 return
             }
             let queuedMutation = try await performCookbookAction(plan)
@@ -239,16 +242,16 @@ struct CookbooksView: View {
             }
             isPresentingCreate = false
             newCookbookTitle = ""
-            createErrorMessage = nil
+            createFailure = nil
         } catch {
-            createErrorMessage = "Cookbook action failed."
+            createFailure = CookbookChangeFailure(creating: title, error: error)
         }
     }
 
     private func cancelCreateCookbook() {
         isPresentingCreate = false
         newCookbookTitle = ""
-        createErrorMessage = nil
+        createFailure = nil
     }
 
     private func clientMutationID(prefix: String) -> String {
@@ -258,7 +261,7 @@ struct CookbooksView: View {
 
 private struct CookbookCreateSheet: View {
     @Binding var title: String
-    let errorMessage: String?
+    let failure: CookbookChangeFailure?
     let submit: () -> Void
     let cancel: () -> Void
 
@@ -267,9 +270,11 @@ private struct CookbookCreateSheet: View {
             Form {
                 TextField("Title", text: $title)
                     .ouroKeepsFocus()
-                if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(KitchenTableTheme.tomato)
+                if let failure {
+                    OuroBanner(failure.title, description: failure.message, tone: .destructive)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("cookbook.failure")
                 }
             }
             .navigationTitle("New Cookbook")
@@ -662,7 +667,7 @@ private struct CookbookDetailView: View {
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
     @OuroKeptState private var actionStatusMessage: String? = nil
-    @OuroKeptState private var actionErrorMessage: String? = nil
+    @OuroKeptState private var failure: CookbookChangeFailure? = nil
     @OuroKeptState private var renameTitle: String
     @OuroKeptState private var selectedRecipeID: String? = nil
     @OuroKeptState private var activeConfirmationDialog: CookbookConfirmationDialog? = nil
@@ -700,10 +705,27 @@ private struct CookbookDetailView: View {
                         }
                     }
                 }
+                // The banner opens under what was pressed, which can be the last thing on screen.
+                .onChange(of: failure) { _, failure in
+                    guard failure != nil else { return }
+                    Task { @MainActor in
+                        withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) { proxy.scrollTo(Self.failureID) }
+                    }
+                }
         }
     }
 
     private static let recipeSearchAnchor = "cookbook.search.anchor"
+    private static let failureID = "cookbook.failure"
+
+    /// Says a change failed where it was asked for; the same button tries it again.
+    @ViewBuilder private func failureBanner(at place: CookbookChangeFailure.Place) -> some View {
+        if let failure, failure.place == place {
+            OuroBanner(failure.title, description: failure.message, tone: .destructive)
+                .id(Self.failureID)
+                .accessibilityIdentifier("cookbook.failure")
+        }
+    }
 
     private var cookbookPage: some View {
         KitchenTablePage(maxContentWidth: 860) {
@@ -733,6 +755,7 @@ private struct CookbookDetailView: View {
                     runAction(dialog.confirmedAction)
                     activeConfirmationDialog = nil
                 }
+                .accessibilityIdentifier("cookbook.confirm")
                 Button("Cancel", role: .cancel) {
                     activeConfirmationDialog = nil
                 }
@@ -855,10 +878,6 @@ private struct CookbookDetailView: View {
                 Label(actionStatusMessage, systemImage: "checkmark.circle")
                     .font(KitchenTableTheme.uiLabel)
                     .foregroundStyle(KitchenTableTheme.herb)
-            } else if let actionErrorMessage {
-                Label(actionErrorMessage, systemImage: "exclamationmark.triangle")
-                    .font(KitchenTableTheme.uiLabel)
-                    .foregroundStyle(KitchenTableTheme.tomato)
             }
         }
     }
@@ -921,6 +940,8 @@ private struct CookbookDetailView: View {
                                     confirmation: .required
                                 ))
                             }
+                            failureBanner(at: .recipe(id: recipe.id))
+                                .padding(.vertical, 6)
                         }
                     }
                 }
@@ -986,6 +1007,7 @@ private struct CookbookDetailView: View {
                             .foregroundStyle(KitchenTableTheme.ink)
                         TextField("Title", text: $renameTitle)
                             .ouroKeepsFocus()
+                            .accessibilityIdentifier("cookbook.title")
                             .textFieldStyle(.plain)
                             .font(KitchenTableTheme.bodyNote)
                             .padding(.vertical, 10)
@@ -1004,6 +1026,8 @@ private struct CookbookDetailView: View {
                         }
                         .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
                         .frame(maxWidth: 220)
+                        .accessibilityIdentifier("cookbook.rename")
+                        failureBanner(at: .rename)
                     }
 
                     if !viewModel.ownerTools.availableRecipes.isEmpty {
@@ -1028,6 +1052,8 @@ private struct CookbookDetailView: View {
                             }
                             .buttonStyle(.ouro(.solid, fullWidth: true))
                             .frame(maxWidth: 220)
+                            .accessibilityIdentifier("cookbook.add")
+                            failureBanner(at: .addRecipe)
                         }
                     }
 
@@ -1041,12 +1067,16 @@ private struct CookbookDetailView: View {
                     }
                     .buttonStyle(.ouro(.solid, tone: .destructive, fullWidth: true))
                     .frame(maxWidth: 220)
+                    .accessibilityIdentifier("cookbook.delete")
+                    failureBanner(at: .delete)
                 }
                 .padding(.top, 10)
             } label: {
                 Label("Owner tools", systemImage: "wrench.and.screwdriver")
                     .font(KitchenTableTheme.uiLabel)
                     .foregroundStyle(KitchenTableTheme.ink)
+                    // On the group it would replace the identifiers of the tools inside.
+                    .accessibilityIdentifier("CookbookOwnerToolsDisclosure")
             }
             .padding(.vertical, 12)
             .overlay(alignment: .top) {
@@ -1054,7 +1084,6 @@ private struct CookbookDetailView: View {
                     .fill(KitchenTableTheme.hairline.opacity(0.55))
                     .frame(height: 1)
             }
-            .accessibilityIdentifier("CookbookOwnerToolsDisclosure")
         }
     }
 
@@ -1077,6 +1106,7 @@ private struct CookbookDetailView: View {
 
     private func runAction(_ action: CookbookSurfaceAction) {
         Task { @MainActor in
+            show(nil)
             do {
                 let plan = try viewModel.plan(action)
                 if let prompt = plan.confirmationPrompt {
@@ -1087,8 +1117,7 @@ private struct CookbookDetailView: View {
                     return
                 }
                 if let blockedReason = plan.blockedReason {
-                    actionErrorMessage = blockedReason
-                    actionStatusMessage = nil
+                    show(viewModel.failure(of: action, reason: blockedReason))
                     return
                 }
                 _ = try await performCookbookAction(plan)
@@ -1096,10 +1125,17 @@ private struct CookbookDetailView: View {
                     openRoute(successRoute)
                 }
                 actionStatusMessage = statusMessage(for: action)
-                actionErrorMessage = nil
             } catch {
+                show(viewModel.failure(of: action, error: error))
+            }
+        }
+    }
+
+    private func show(_ failure: CookbookChangeFailure?) {
+        withOuroAnimation(.layout, reduceMotion: accessibilityReduceMotion) {
+            self.failure = failure
+            if failure != nil {
                 actionStatusMessage = nil
-                actionErrorMessage = "Cookbook action failed."
             }
         }
     }

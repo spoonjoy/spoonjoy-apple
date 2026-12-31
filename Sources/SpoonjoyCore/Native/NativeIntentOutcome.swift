@@ -177,6 +177,9 @@ public enum NativeIntentDialog {
         if let error = error as? NativeIntentActionError {
             return error == .authRequired ? signInRequired : error.description
         }
+        if error as? ShoppingMutationCoordinatorError == .unsaved {
+            return ShoppingChangeFailure.unsavedAwayFromList
+        }
         if let error = error as? TokenRefreshError {
             return error == .refreshInconclusive ? genericFailure : signInRequired
         }
