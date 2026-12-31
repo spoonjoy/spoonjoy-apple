@@ -1613,7 +1613,9 @@ struct PlatformNavigationView: View {
         // Type-erased on purpose. Unerased, every page's view type nests inside every tab's, and decoding that one
         // type name at launch overflowed an iPhone's 1 MB main-thread stack (1.2 to 1.3; the simulator's 8 MB hid it).
         // Erasing here keeps the shell's type shallow whatever the pages grow into.
-        AnyView(destinationRoute(for: route, tab: tab))
+        // PushedPage makes the page after the shell's body has returned. Made inside it, below five tabs, the page switch
+        // still had to fit in what the shell left of that 1 MB.
+        PushedPage { AnyView(destinationRoute(for: route, tab: tab)) }
             // A missing page offers the way back to the recipes.
             .environment(\.spoonjoyBackToRecipes) { openRoute(.recipes) }
             // A recipe row's long-press menu adds its ingredients to the shopping list.
@@ -3641,6 +3643,7 @@ private struct CookSheetPan: UIViewRepresentable {
 
 /// Makes a page that's pushed, and reads nothing itself: a pushed page that has an `@Environment` or an `@OuroKeptState` of
 /// its own can freeze the app as it opens (ourostack/ouro-ui-apple#682). Ouro UI's `OuroPushedPage`, new in 1.26.0, does the same.
+/// The shells make their first pages with it too, for the stack it saves (`destinationContent`).
 struct PushedPage<Page: View>: View {
     @ViewBuilder var page: () -> Page
 
