@@ -6704,7 +6704,7 @@ struct NativeLiveStoreTests {
                 syncStore: syncStore,
                 transport: transport,
                 shoppingMutationSleep: clock.sleep,
-                recipeEditorAPITransport: { _ in StalledAPITransport() }
+                recipeEditorAPITransport: { _ in StalledAPITransport(onStart: { await clock.pass() }) }
             )
             await liveStore.bootstrap()
             guard case .liveSynced(let content) = liveStore.bootstrapState, let shoppingList = content.shoppingList else {
@@ -6720,7 +6720,8 @@ struct NativeLiveStoreTests {
                 clientMutationID: "cm_stalled_add"
             ))
 
-            #expect(try await liveStore.performShoppingMutation(plan) == .queuedForSync)
+            let adding = Task { try await liveStore.performShoppingMutation(plan) }
+            #expect(try await adding.value == .queuedForSync)
             #expect(clock.requestedDurations == [.seconds(5)])
             await liveStore.waitForSync()
 
@@ -7920,11 +7921,18 @@ private struct LostConnectionAPITransport: SpoonjoyAPITransport {
 }
 
 private struct StalledAPITransport: SpoonjoyAPITransport {
+    let onStart: @Sendable () async -> Void
+
+    init(onStart: @escaping @Sendable () async -> Void = {}) {
+        self.onStart = onStart
+    }
+
     func send<Value: Decodable & Equatable>(
         _: APIRequestBuilder,
         configuration _: APIClientConfiguration,
         decode _: Value.Type
     ) async throws -> APIEnvelope<Value> {
+        await onStart()
         try await Task.sleep(for: .seconds(3_600))
         throw NativeLiveStoreTestError.unexpectedRequest
     }
@@ -8353,9 +8361,19 @@ private func liveStoreNeverRunsOut(_: Duration) async {
 @MainActor
 private final class LiveStoreShoppingMutationClock {
     private(set) var requestedDurations: [Duration] = []
+    private var hasPassed = false
+    private var waiter: CheckedContinuation<Void, Never>?
 
     func sleep(_ duration: Duration) async {
         requestedDurations.append(duration)
+        guard !hasPassed else { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func pass() {
+        hasPassed = true
+        waiter?.resume()
+        waiter = nil
     }
 }
 
