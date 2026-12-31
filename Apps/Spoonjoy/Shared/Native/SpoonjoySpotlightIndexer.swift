@@ -20,6 +20,7 @@ struct SpoonjoySpotlightIndexer {
     func documents(
         recipes: [Recipe],
         cookbooks: [Cookbook],
+        savedRecipes: SavedRecipes?,
         shoppingList: ShoppingListState,
         spoons: [SpoonEntityDescriptor] = [],
         captureDrafts: [CaptureDraftEntityDescriptor] = [],
@@ -29,6 +30,7 @@ struct SpoonjoySpotlightIndexer {
         SpotlightIndexPlan.documents(
             recipes: recipes,
             cookbooks: cookbooks,
+            savedRecipes: savedRecipes,
             shoppingList: shoppingList,
             spoons: spoons,
             captureDrafts: captureDrafts,
@@ -201,12 +203,14 @@ struct SpoonjoySpotlightIndexer {
     func index(
         recipes: [Recipe],
         cookbooks: [Cookbook],
+        savedRecipes: SavedRecipes?,
         shoppingList: ShoppingListState,
         scope: SpotlightIndexScope
     ) async throws {
         try await index(documents: documents(
             recipes: recipes,
             cookbooks: cookbooks,
+            savedRecipes: savedRecipes,
             shoppingList: shoppingList,
             scope: scope
         ))

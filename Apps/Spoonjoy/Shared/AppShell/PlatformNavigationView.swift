@@ -2844,6 +2844,7 @@ struct PlatformNavigationView: View {
         let documents = SpotlightIndexPlan.documents(
             recipes: contentState.recipes,
             cookbooks: contentState.cookbooks,
+            savedRecipes: contentState.savedRecipes,
             shoppingList: shoppingList,
             spoons: recentSpoons,
             captureDrafts: captureDrafts,
