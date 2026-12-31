@@ -246,6 +246,18 @@ struct V2APIRecordingContractTests {
         "household-leave",
         "household-invite-preview-expired",
         "household-invite-preview-unknown",
+        "organizers-read-empty",
+        "recipe-organizers-change",
+        "organizers-read",
+        "organizers-read-unchanged",
+        "recipe-organizers-change-edit-conflict",
+        "recipe-organizers-clear",
+        "saved-recipes-read-empty",
+        "saved-recipe-keep",
+        "saved-recipe-keep-recipe-gone",
+        "saved-recipes-read",
+        "saved-recipes-read-unchanged",
+        "saved-recipe-remove",
         "cook-session-read-empty",
         "cook-session-start",
         "cook-session-start-resume",
@@ -401,6 +413,17 @@ struct V2APIRecordingContractTests {
             try failure(code: "not_found", data)
         case "household-invite-preview-unknown":
             try failure(code: "validation_error", data)
+        // The app has no organizer (#591) or Saved (#672) models yet, so these check only what every answer has in common
+        // and the errors the app will act on.
+        case "organizers-read-empty", "organizers-read", "organizers-read-unchanged",
+             "recipe-organizers-change", "recipe-organizers-clear",
+             "saved-recipes-read-empty", "saved-recipes-read", "saved-recipes-read-unchanged",
+             "saved-recipe-keep", "saved-recipe-remove":
+            try envelope(JSONValue.self, data)
+        case "recipe-organizers-change-edit-conflict":
+            try failure(code: "edit_conflict", data)
+        case "saved-recipe-keep-recipe-gone":
+            try failure(code: "not_found", data)
         default: return false
         }
         return true
