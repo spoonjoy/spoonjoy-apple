@@ -19,7 +19,7 @@ struct SavedRecipesTests {
     }
 
     /// A recipe on this device, naming the cookbooks it is in as account sync does.
-    private static func recipe(_ id: String, in cookbooks: String...) throws -> Recipe {
+    static func recipe(_ id: String, in cookbooks: String...) throws -> Recipe {
         Recipe(
             id: id, title: id, description: nil, servings: nil,
             chef: ChefSummary(id: "chef_ari", username: "ari"), coverImageURL: nil, coverProvenanceLabel: nil, coverSourceType: nil, coverVariant: nil,
@@ -29,7 +29,7 @@ struct SavedRecipesTests {
         )
     }
 
-    private static func saved(_ recipes: [(id: String, inSaved: Bool, cookbooks: [String])]) throws -> SavedRecipes {
+    static func saved(_ recipes: [(id: String, inSaved: Bool, cookbooks: [String])]) throws -> SavedRecipes {
         SavedRecipes(version: "v1", recipes: try recipes.map { SavedRecipe(summary: try summary($0.id), inSaved: $0.inSaved, cookbookIDs: $0.cookbooks) })
     }
 
@@ -184,7 +184,7 @@ struct SavedRecipesTests {
     // MARK: What Saved lists
 
     /// Two cookbooks as account sync sends them: how many recipes each holds, and none of the recipes.
-    private static func kitchen(counts: [Int], recipes: [Recipe] = [], saved: SavedRecipes? = nil, serverHasNoSaved: Bool = false, isReading: Bool = false, accountID: String? = "chef_ari") throws -> NativeShellContentState {
+    static func kitchen(counts: [Int], recipes: [Recipe] = [], saved: SavedRecipes? = nil, serverHasNoSaved: Bool = false, isReading: Bool = false, accountID: String? = "chef_ari") throws -> NativeShellContentState {
         let shelves = zip(["winter", "party"], counts).map { id, count in
             Cookbook(
                 id: id, title: id, chef: ChefSummary(id: "chef_ari", username: "ari"), recipeCount: count, cover: CookbookCover(imageURLs: []),

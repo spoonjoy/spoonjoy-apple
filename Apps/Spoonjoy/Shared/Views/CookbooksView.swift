@@ -575,6 +575,8 @@ struct CookbookDetailRouteView: View {
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
 
     @OuroKeptState private var detail: CookbookDetailViewModel? = nil
+    /// Until the first read of the live copy ends. Later reads leave the page as it is.
+    @OuroKeptState private var isReadingLiveCopy = true
     @OuroKeptState private var errorMessage: String? = nil
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -602,6 +604,7 @@ struct CookbookDetailRouteView: View {
             if let detail {
                 CookbookDetailView(
                     viewModel: detail,
+                    isReadingLiveCopy: isReadingLiveCopy,
                     openRoute: openRoute,
                     performCookbookAction: performAndApplyCookbookAction,
                     onDismissOfflineIndicator: onDismissOfflineIndicator
@@ -621,7 +624,7 @@ struct CookbookDetailRouteView: View {
         do {
             try await viewModel.loadDetail(id: cookbookID)
             arriveFromLoading(detail == nil && errorMessage == nil, reduceMotion: accessibilityReduceMotion) {
-                detail = viewModel.detail
+                detail = viewModel.detail?.replacing(detail)
                 errorMessage = nil
             }
         } catch {
@@ -630,6 +633,9 @@ struct CookbookDetailRouteView: View {
                     errorMessage = "We couldn't load this cookbook."
                 }
             }
+        }
+        if !Task.isCancelled {
+            isReadingLiveCopy = false
         }
     }
 
@@ -650,6 +656,7 @@ private struct CookbookDetailView: View {
 #endif
 
     let viewModel: CookbookDetailViewModel
+    let isReadingLiveCopy: Bool
     let openRoute: (AppRoute) -> Void
     let performCookbookAction: @MainActor @Sendable (CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
@@ -668,11 +675,13 @@ private struct CookbookDetailView: View {
 
     init(
         viewModel: CookbookDetailViewModel,
+        isReadingLiveCopy: Bool,
         openRoute: @escaping (AppRoute) -> Void,
         performCookbookAction: @escaping @MainActor @Sendable (CookbookSurfaceActionPlan) async throws -> NativeQueuedMutation?,
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.viewModel = viewModel
+        self.isReadingLiveCopy = isReadingLiveCopy
         self.openRoute = openRoute
         self.performCookbookAction = performCookbookAction
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
@@ -856,15 +865,13 @@ private struct CookbookDetailView: View {
 
     private var recipes: some View {
         // The header already says how many recipes the book holds, so Contents does not repeat the count.
-        KitchenTableSection(title: "Contents") {
-            if viewModel.recipes.isEmpty {
-                OuroEmptyState(
-                    "No recipes yet",
-                    description: viewModel.ownerTools.isVisible ? "Add the first recipe from your kitchen." : "This cookbook is empty.",
-                    alignment: .leading,
-                    variant: .outline
-                ) {
-                    if viewModel.ownerTools.isVisible, !viewModel.ownerTools.availableRecipes.isEmpty {
+        let note = viewModel.contentsNote(whileReading: isReadingLiveCopy)
+        return KitchenTableSection(title: "Contents") {
+            if let note, note == .loading {
+                KitchenTableLoadingStateView(title: note.title, subtitle: note.message, systemImage: "books.vertical")
+            } else if let note, viewModel.recipes.isEmpty {
+                OuroEmptyState(note.title, description: note.message, alignment: .leading, variant: .outline) {
+                    if note == .empty(canAddRecipes: true), !viewModel.ownerTools.availableRecipes.isEmpty {
                         Button {
                             isOwnerToolsExpanded = true
                         } label: {
@@ -918,6 +925,18 @@ private struct CookbookDetailView: View {
                     }
                 }
                 .accessibilityIdentifier("cookbookContentsIndex")
+                if let note {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(note.title)
+                            .foregroundStyle(KitchenTableTheme.ink)
+                        Text(note.message)
+                            .foregroundStyle(KitchenTableTheme.ink2)
+                    }
+                    .font(KitchenTableTheme.bodyNote)
+                    .padding(.vertical, 12)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("cookbook.contents.notLoaded")
+                }
             }
         }
     }
