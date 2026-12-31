@@ -1,0 +1,37 @@
+> tap 150 233: done
+> type 4 eggs: done
+> tap 320 233: done
+> wait 2: done
+> tap 150 233: done
+> type dish soap: done
+> tap 320 233: done
+> wait 2: done
+1. Receipt actions, button
+2. Edit, button
+3. Shopping List
+4. 2 active
+5. Add an item, text field
+6. Add to list, button
+7. Add a recipe, button
+8. Need 2, button
+9. Basket 0, button
+10. All 2, button, selected
+11. Shopping list updated
+12. Protein
+13. 1
+14. 4 eggs, 0, switch
+15. Other
+16. 1
+17. dish soap, 0, switch
+18. Kitchen, button
+19. Recipes, button
+20. Plan, button
+21. Shopping, button, selected
+22. Search, button
+23. I, button
+24. The, button
+25. I’m, button
+(The keyboard is up.)
+26. Emoji, button
+27. Dictate, button
+28. Dictate, button
