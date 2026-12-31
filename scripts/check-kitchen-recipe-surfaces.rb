@@ -199,8 +199,7 @@ REQUIRED_TOKENS = {
     "dependencyKey"
   ],
   "Sources/SpoonjoyCore/AppState/NativeLiveAppStore.swift" => [
-    "cookbooksByApplyingQueuedCookbookMutations",
-    "applyingOptimisticCookbookMutation",
+    "applyingOptimistically",
     "optimisticCookbooks",
     "cookbooks: optimisticCookbooks"
   ],
@@ -208,7 +207,7 @@ REQUIRED_TOKENS = {
     "optimisticCookbookID",
     "applyingOptimisticCookbookMutation",
     "mutatesCookbookCache",
-    "drainedCookbookCachePatch",
+    "drainedKitchenCachePatch",
     "cookbookCreate(clientMutationID"
   ],
   "Sources/SpoonjoyCore/Native/ScenarioVerifier.swift" => [

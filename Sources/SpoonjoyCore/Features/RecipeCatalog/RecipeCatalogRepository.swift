@@ -24,6 +24,8 @@ public struct RecipeCatalogPage: Equatable, Sendable {
     public let cursor: PaginationCursor?
     public let nextCursor: PaginationCursor?
     public let hasMore: Bool
+    /// What an empty list says while this device may not know every recipe in it. Nil when it does.
+    public let whileIncomplete: RecipeCatalogEmptyState?
     public let rows: [RecipeSummary]
     public let source: RecipeCatalogDataSource
 
@@ -33,6 +35,7 @@ public struct RecipeCatalogPage: Equatable, Sendable {
         cursor: PaginationCursor?,
         nextCursor: PaginationCursor?,
         hasMore: Bool,
+        whileIncomplete: RecipeCatalogEmptyState? = nil,
         rows: [RecipeSummary],
         source: RecipeCatalogDataSource
     ) {
@@ -42,6 +45,7 @@ public struct RecipeCatalogPage: Equatable, Sendable {
         self.cursor = cursor
         self.nextCursor = nextCursor
         self.hasMore = hasMore
+        self.whileIncomplete = whileIncomplete
         self.rows = rows
         self.source = source
     }
@@ -199,6 +203,7 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
             cursor: request.cursor,
             nextCursor: nil,
             hasMore: filteredRows.count > request.limit,
+            whileIncomplete: page.whileIncomplete,
             rows: Array(filteredRows.prefix(request.limit)),
             source: page.source
         )
