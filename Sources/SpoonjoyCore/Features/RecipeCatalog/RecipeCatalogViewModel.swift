@@ -36,7 +36,7 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
     /// The cook's cookbooks hold recipes this device doesn't know of: the server's list hasn't come yet, can't be
     /// reached, or an older self-hosted server has none to send.
     public static let savedNotLoaded = RecipeCatalogEmptyState(
-        title: "Your saved list hasn't loaded yet",
+        title: "Your saved list hasn't loaded",
         message: "The recipes you saved to your cookbooks are still there.",
         systemImage: "bookmark"
     )
