@@ -87,24 +87,38 @@ public struct SearchFieldSync: Equatable, Sendable {
 public struct SearchFocusRequest: Equatable, Sendable {
     /// Whether the caret is still wanted, so a field drawn now asks for it.
     public private(set) var isPending = false
+    /// The caret is left for `ouroKeepsFocus` to give back where it was: SwiftUI puts one the page asks for after the words.
+    private var isLeftToOuro = false
 
     public init() {}
+
+    /// Whether the page asks for the caret itself now.
+    public var asksNow: Bool {
+        isPending && !isLeftToOuro
+    }
 
     /// A page built again during a visit, by a fold or a turn, asks for nothing new.
     public mutating func pageAppeared(isNewVisit: Bool, wantsCaret: Bool) {
         if isNewVisit {
-            isPending = wantsCaret
+            (isPending, isLeftToOuro) = (wantsCaret, false)
         }
     }
 
-    /// The field that had the caret went with its layout, so the one that takes its place asks for it.
+    /// The field that had the caret went with its layout, so the one that takes its place gets it. A request no field has
+    /// answered yet has no place to keep, and stays as it is.
     public mutating func handOver() {
-        isPending = true
+        guard !isPending else { return }
+        (isPending, isLeftToOuro) = (true, true)
+    }
+
+    /// No field has the caret yet, so the page asks after all.
+    public mutating func stopWaiting() {
+        isLeftToOuro = false
     }
 
     /// A field took the caret, or the cook went on to something else.
     public mutating func end() {
-        isPending = false
+        (isPending, isLeftToOuro) = (false, false)
     }
 }
 

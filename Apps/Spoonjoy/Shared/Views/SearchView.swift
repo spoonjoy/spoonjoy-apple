@@ -93,11 +93,13 @@ struct SearchView: View {
             focusRequest.end()
         }
         // A field asked before it is in a window doesn't take the caret, and asking again changes nothing until the flag
-        // has gone back, so ask anew for a few seconds.
+        // has gone back, so ask anew for a few seconds. A caret handed over is asked for here first, if Ouro hasn't given it
+        // back by then.
         .task(id: focusRequest.isPending) {
             for _ in 0..<10 where focusRequest.isPending {
                 try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled, focusRequest.isPending else { return }
+                focusRequest.stopWaiting()
                 (isSearchFieldFocused, isPageFieldFocused) = (false, false)
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled else { return }
@@ -291,7 +293,7 @@ struct SearchView: View {
         }
         // This runs again on every keystroke and whenever the field is drawn anew, and asks only for the caret that opening
         // Search asked for and no field has had yet.
-        guard focusRequest.isPending else { return }
+        guard focusRequest.asksNow else { return }
         if drawsField {
             isPageFieldFocused = true
         } else {

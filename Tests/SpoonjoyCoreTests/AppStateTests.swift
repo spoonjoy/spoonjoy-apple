@@ -121,6 +121,28 @@ struct AppStateTests {
         #expect(!request.isPending)
     }
 
+    @Test("a caret handed to the next layout is left to Ouro first, and one no field has had is asked for at once")
+    func handedOverCaretIsLeftToOuroFirst() {
+        var request = SearchFocusRequest()
+        request.handOver()
+        #expect(request.isPending)
+        #expect(!request.asksNow)
+        request.stopWaiting()
+        #expect(request.asksNow, "no field took it, so the page asks")
+        request.end()
+        #expect(!request.asksNow)
+
+        // Opening Search on the open Duo: the one page drawn first never got the caret, so the next page doesn't wait.
+        request.pageAppeared(isNewVisit: true, wantsCaret: true)
+        request.handOver()
+        #expect(request.asksNow)
+
+        request.end()
+        request.handOver()
+        request.pageAppeared(isNewVisit: true, wantsCaret: true)
+        #expect(request.asksNow, "a new visit doesn't wait for the last one's caret")
+    }
+
     @Test("a caret taken as the Duo opens counts as there, and one put away earlier doesn't")
     func searchTabCaretOutlastsTheOpening() {
         let start = Date(timeIntervalSince1970: 0)

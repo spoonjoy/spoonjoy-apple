@@ -281,7 +281,7 @@ struct PlatformNavigationView: View {
                 // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back.
                 isSearchTabFieldFocused = true
             } else if isFoldable {
-                // The search was closed before the wide page is drawn, so that page's field has to ask. An iPad window made
+                // The search was closed before the wide page is drawn, so that page's field asks if Ouro doesn't. An iPad window made
                 // wide leaves the caret away, as in `SearchView.systemFieldName`.
                 searchFocusRequest.handOver()
             }
@@ -1860,7 +1860,7 @@ struct PlatformNavigationView: View {
                 if routeSearch.route != navigation.route {
                     navigation.navigate(to: routeSearch.route)
                 }
-                if searchFocusRequest.isPending && !searchPageDrawsItsField {
+                if searchFocusRequest.asksNow && !searchPageDrawsItsField {
                     isSearchFieldFocused = true
                 }
             }
