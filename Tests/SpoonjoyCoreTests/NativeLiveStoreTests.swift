@@ -577,7 +577,8 @@ struct NativeLiveStoreTests {
                 transport: ThrowingLiveStoreSyncTransport(error: offline)
             )
             await restarted.bootstrap()
-            #expect(restarted.bootstrapState.contentState.recipe(id: recipe.id)?.recentSpoons.map(\.nextTime) == ["Half the salt."])
+            let reopened = try #require(restarted.bootstrapState.contentState.recipe(id: recipe.id))
+            #expect(RecipeDetailSpoonSummary(recipe: reopened).rows.map(\.nextTime) == ["Half the salt."])
         }
     }
 
