@@ -39,6 +39,22 @@ public struct AuthSession: Equatable, Codable, Sendable {
         keptSignInID ?? SHA256.hash(data: Data(refreshToken.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Who signed in, as far as the sign-in itself tells (`NativeAuthSession.savedWorkID`). Unlike the client id, which
+    /// everyone using the app shares, it tells one person from the next on the same device. Nil for a session stored
+    /// before the app kept it.
+    public let savedWorkID: String?
+
+    /// Whose saved work this is: the account, or this sign-in until a sync has named the account.
+    public var savedWorkOwner: String {
+        accountID ?? unnamedWorkOwner ?? "unbound:\(clientID)"
+    }
+
+    /// Who owns the work saved after this sign-in and before a sync named the account. Nil when nothing tells this
+    /// sign-in's work from someone else's.
+    var unnamedWorkOwner: String? {
+        savedWorkID.map { "unbound:\($0)" }
+    }
+
     public var authorizationHeader: String {
         "\(tokenType) \(accessToken)"
     }
@@ -51,7 +67,8 @@ public struct AuthSession: Equatable, Codable, Sendable {
         expiresAt: Date,
         scope: String,
         accountID: String? = nil,
-        serverOrigin: String? = nil
+        serverOrigin: String? = nil,
+        savedWorkID: String? = nil
     ) throws {
         try self.init(
             clientID: clientID,
@@ -62,6 +79,7 @@ public struct AuthSession: Equatable, Codable, Sendable {
             scope: scope,
             accountID: accountID,
             serverOrigin: serverOrigin,
+            savedWorkID: savedWorkID,
             keptSignInID: nil
         )
     }
@@ -75,6 +93,7 @@ public struct AuthSession: Equatable, Codable, Sendable {
         scope: String,
         accountID: String?,
         serverOrigin: String?,
+        savedWorkID: String?,
         keptSignInID: String?
     ) throws {
         let clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -114,6 +133,7 @@ public struct AuthSession: Equatable, Codable, Sendable {
         self.scope = scope
         self.accountID = accountID?.isEmpty == true ? nil : accountID
         self.serverOrigin = serverOrigin
+        self.savedWorkID = savedWorkID
         self.keptSignInID = keptSignInID
     }
 
@@ -156,6 +176,7 @@ public struct AuthSession: Equatable, Codable, Sendable {
             scope: response.scope,
             accountID: accountID,
             serverOrigin: serverOrigin,
+            savedWorkID: savedWorkID,
             keptSignInID: signInID
         )
     }
@@ -170,6 +191,7 @@ public struct AuthSession: Equatable, Codable, Sendable {
             scope: scope,
             accountID: accountID,
             serverOrigin: serverOrigin,
+            savedWorkID: savedWorkID,
             keptSignInID: keptSignInID
         )
     }
@@ -184,6 +206,7 @@ public struct AuthSession: Equatable, Codable, Sendable {
             scope: scope,
             accountID: accountID,
             serverOrigin: serverOrigin,
+            savedWorkID: savedWorkID,
             keptSignInID: keptSignInID
         )
     }
@@ -194,14 +217,21 @@ public struct AuthSession: Equatable, Codable, Sendable {
 public struct SignedInCook: Equatable, Sendable {
     public let accountID: String?
     public let signInID: String?
+    /// Whose name their work is saved under until a sync has named the account.
+    let unnamedWorkOwner: String?
 
     public init(accountID: String?, signInID: String? = nil) {
+        self.init(accountID: accountID, signInID: signInID, unnamedWorkOwner: nil)
+    }
+
+    init(accountID: String?, signInID: String?, unnamedWorkOwner: String?) {
         self.accountID = accountID
         self.signInID = signInID
+        self.unnamedWorkOwner = unnamedWorkOwner
     }
 
     public init(_ session: AuthSession) {
-        self.init(accountID: session.accountID, signInID: session.signInID)
+        self.init(accountID: session.accountID, signInID: session.signInID, unnamedWorkOwner: session.unnamedWorkOwner)
     }
 
     /// False when nothing says whether they are the same.

@@ -19,6 +19,15 @@ public enum NativeAuthSessionState: Equatable, Sendable {
 }
 
 extension NativeAuthSessionState {
+    var session: AuthSession? {
+        switch self {
+        case .signedOut:
+            nil
+        case .authenticated(let session), .refreshRequired(let session):
+            session
+        }
+    }
+
     /// The state a session that can no longer refresh (expired or revoked) is shown under. A stored session keeps
     /// its account, so every writer keeps using that account's snapshot and queue; with no stored session there
     /// is no account to keep.
@@ -40,6 +49,32 @@ public struct NativeAuthSignInStart: Equatable, Sendable {
 }
 
 public enum NativeAuthSession {
+    /// The same for the same person signing in the same way again, so what they saved before a sync named their account is
+    /// theirs once more. It says how they signed in, and holds a hash of who, not what they typed.
+    static func savedWorkID(_ method: String, _ name: String) -> String {
+        "\(method)-" + SHA256.hash(data: Data("\(method):\(name)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The server ignores case in an email address, and not in a username.
+    static func savedWorkID(emailOrUsername: String) -> String {
+        let name = emailOrUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        return savedWorkID("password", name.contains("@") ? name.lowercased() : name)
+    }
+
+    /// The person in an Apple identity token, or a new ID when it can't be read. The server has already checked the token.
+    static func savedWorkID(appleIdentityToken token: String) -> String {
+        struct Claims: Decodable {
+            let sub: String
+        }
+        let parts = token.split(separator: ".")
+        var payload = parts.count == 3 ? parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") : ""
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let data = Data(base64Encoded: payload), let claims = try? JSONDecoder().decode(Claims.self, from: data) else {
+            return UUID().uuidString
+        }
+        return savedWorkID("apple", claims.sub)
+    }
+
     public static let redirectURI = URL(string: "https://spoonjoy.app/oauth/callback")!
     public static let localDogfoodRedirectURI = URL(string: "http://127.0.0.1:53123/callback")!
     public static let nativeAppClientID = "spoonjoy-apple-native"

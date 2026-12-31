@@ -239,6 +239,52 @@ public struct CookModeProgress: Codable, Equatable {
         )
     }
 
+    /// One cook out of this one and a later one of the same recipe: everything either checked or did, at the later one's
+    /// step and scale unless it never left the start. When either is finished they are two cooks, and the later one counts.
+    /// One that was cleared, or never started, has only its servings to add: nobody is cooking at the step it was left on.
+    func continued(by later: CookModeProgress) -> CookModeProgress {
+        guard !isFinished, !later.isFinished else {
+            return later
+        }
+        let scaleFactor = later.scaleFactor == 1 ? scaleFactor : later.scaleFactor
+        guard hasStarted, later.hasStarted else {
+            return (hasStarted ? self : later).settingScaleFactor(scaleFactor, updatedAt: later.updatedAt)
+                .rememberingAutoStarted(autoStartedStepIDs + later.autoStartedStepIDs)
+        }
+        return CookModeProgress(
+            recipeID: recipeID,
+            stepIDs: later.stepIDs,
+            activeStepIndex: later.activeStepIndex == 0 ? currentStepID.flatMap(later.stepIDs.firstIndex(of:)) ?? 0 : later.activeStepIndex,
+            completedStepIDs: completedStepIDs + later.completedStepIDs,
+            ingredientIDs: later.ingredientIDs,
+            stepOutputUseIDs: later.stepOutputUseIDs,
+            scaleFactor: scaleFactor,
+            checkedIngredientIDs: checkedIngredientIDs + later.checkedIngredientIDs,
+            checkedStepOutputUseIDs: checkedStepOutputUseIDs + later.checkedStepOutputUseIDs,
+            startedAt: startedAt,
+            updatedAt: later.updatedAt,
+            autoStartedStepIDs: autoStartedStepIDs + later.autoStartedStepIDs
+        )
+    }
+
+    /// This cook, open on screen, with progress that reached the store another way: from another device, or from a cook
+    /// saved earlier that the first sync joined to it. A change made here is already in the store, so it is no news.
+    public func following(_ incoming: CookModeProgress) -> CookModeProgress {
+        // A cook finished in another window starts over here, so what it had done isn't this cook's.
+        guard !incoming.isFinished else {
+            return isFinished ? self : startingOver(at: incoming.updatedAt)
+        }
+        let moved = incoming.syncProgress.isSame(as: syncProgress) ? self : applyingSyncProgress(
+            incoming.syncProgress,
+            updatedAt: incoming.updatedAt,
+            cleared: incoming.clearedStepID != nil
+        )
+        return moved.copy(
+            completedStepIDs: moved.completedStepIDs + incoming.completedStepIDs,
+            autoStartedStepIDs: moved.autoStartedStepIDs + incoming.autoStartedStepIDs
+        )
+    }
+
     /// Finish cooking was a mistake: the cook carries on where it was, with its checks.
     public func keepingCooking(updatedAt: String) -> CookModeProgress {
         copy(updatedAt: updatedAt, finishedAt: .some(nil))
@@ -340,7 +386,7 @@ public struct CookModeProgress: Codable, Equatable {
         guard cleared ?? lostItsChecks else {
             return applied
         }
-        return applied.activeStepIndex == cook.activeStepIndex
+        return cleared == true || applied.activeStepIndex == cook.activeStepIndex
             ? applied.clearingProgress(at: updatedAt)
             : applied.startingFresh(onStep: applied.activeStepIndex, at: updatedAt)
     }

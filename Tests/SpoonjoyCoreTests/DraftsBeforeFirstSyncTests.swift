@@ -1,0 +1,626 @@
+import Foundation
+import Testing
+@testable import SpoonjoyCore
+
+/// Work started after signing in, before a sync has told the app which account it is.
+@Suite("Drafts and cooks started before the first sync")
+@MainActor
+struct DraftsBeforeFirstSyncTests {
+    private nonisolated static let now = Date(timeIntervalSince1970: 1_780_010_000)
+
+    /// The server as this phone meets it: which account the session belongs to, or the error every sync gets.
+    private actor Server {
+        var account = "chef_ari"
+        var failure: (any Error)?
+        /// How many more syncs work before the connection goes. Nil keeps it.
+        var syncsLeft: Int?
+
+        func answer(for account: String, syncs: Int? = nil) {
+            self.account = account
+            failure = nil
+            syncsLeft = syncs
+        }
+
+        func fail(with error: any Error) {
+            failure = error
+        }
+
+        func sync() throws -> NativeSyncBootstrapResult {
+            if let failure {
+                throw failure
+            }
+            if let left = syncsLeft {
+                guard left > 0 else {
+                    throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry)
+                }
+                syncsLeft = left - 1
+            }
+            return .syncData(NativeSyncData(
+                freshness: NativeSyncFreshness(
+                    accountID: account,
+                    environment: .production,
+                    schemaVersion: 1,
+                    sourceEndpoint: "/api/v1/me/sync",
+                    generatedAt: "2026-06-16T12:00:00.000Z",
+                    lastValidatedAt: "2026-06-16T12:00:00.000Z"
+                ),
+                entries: [],
+                nextCursor: nil,
+                hasMore: false
+            ))
+        }
+    }
+
+    private struct Transport: NativeSyncTransport {
+        let server: Server
+
+        func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+            try await server.sync()
+        }
+
+        func send(_ mutation: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+            .success(serverRevision: .updatedAt(mutation.createdAt))
+        }
+    }
+
+    /// One phone: its files, its Keychain, and the app running on it.
+    @MainActor
+    private final class Phone {
+        let directory: URL
+        let vault = InMemoryTokenVault()
+        let server = Server()
+        private(set) var app: NativeLiveAppStore!
+        /// What the person does while the first sync is still finishing, as Spotlight drops the drafts it knew before it.
+        var duringFirstSync: (@MainActor () -> Void)?
+
+        var appStateFile: URL { directory.appendingPathComponent("native-app-state.json") }
+        var content: NativeShellContentState { app.bootstrapState.contentState }
+
+        init() throws {
+            directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-first-sync-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try launch()
+        }
+
+        /// A new app process over the same files and Keychain.
+        func launch() throws {
+            let clock: @Sendable () -> Date = { DraftsBeforeFirstSyncTests.now }
+            let syncStore = try FileBackedNativeSyncStore(fileURL: directory.appendingPathComponent("sync.json"))
+            let engine = NativeSyncEngine(store: syncStore, transport: Transport(server: server), clock: clock)
+            let configuration = APIClientConfiguration.spoonjoyProduction
+            let appStateStore = NativeAppStateStore(fileURL: appStateFile)
+            app = NativeLiveAppStore(dependencies: NativeLiveAppStoreDependencies(
+                authSessionRepository: repository(),
+                cacheStore: NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")),
+                syncStore: syncStore,
+                syncEngine: engine,
+                syncTriggerCoordinator: NativeSyncTriggerCoordinator(runner: engine, configuration: configuration),
+                appStateStoreProvider: { appStateStore },
+                configuration: configuration,
+                cacheEnvironment: .production,
+                captureDraftEntityIndexPurge: { [weak self] request in
+                    // One draft leaving Spotlight names no domain. A sync that learns the account clears the whole one.
+                    if !request.domainIdentifiers.isEmpty { await self?.actDuringFirstSync() }
+                },
+                cookSessionClient: { _ in OffCookSessionClient() },
+                now: clock
+            ))
+        }
+
+        private func actDuringFirstSync() {
+            duringFirstSync?()
+        }
+
+        private func repository() -> NativeAuthSessionRepository {
+            NativeAuthSessionRepository(
+                vault: vault,
+                clientName: "Spoonjoy Apple Tests",
+                registerClient: { _, _ in "client_live" },
+                exchangeCode: { _, _, _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
+                exchangePasswordCredential: { _ in
+                    OAuthTokenResponse(accessToken: "sj_access", refreshToken: "sj_refresh", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
+                },
+                refresh: { _, _ in throw NativeAuthSessionError.missingAuthorizationCode },
+                revoke: { _, _ in },
+                now: { DraftsBeforeFirstSyncTests.now }
+            )
+        }
+
+        /// Signs in while online, and syncs, unless the connection goes before the first sync.
+        func signIn(as account: String, thenOffline: Bool = false) async throws {
+            await server.answer(for: account)
+            if thenOffline {
+                await server.fail(with: URLError(.badServerResponse))
+            }
+            _ = try await repository().handlePasswordSignInCredential(NativePasswordSignInCredential(emailOrUsername: account, password: "pw"))
+            await app.bootstrap()
+        }
+
+        /// The connection returns, and the next sync succeeds, unless the connection goes again after `syncs` of them.
+        func reconnect(as account: String, syncs: Int? = nil) async {
+            await server.answer(for: account, syncs: syncs)
+            await app.bootstrap()
+        }
+
+        func signOut() async throws {
+            try await app.performSettingsSessionOperation(.logout)
+        }
+
+        func erase() {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    private static func capture(_ id: String, minutesIn: Int = 0) -> CaptureDraft {
+        CaptureDraft(id: id, source: .text, rawText: "text of \(id)", imageAssetIdentifier: nil, createdAt: stamp(minutesIn))
+    }
+
+    private static func stamp(_ minutesIn: Int) -> String {
+        ISO8601DateFormatter().string(from: now.addingTimeInterval(TimeInterval(minutesIn * 60)))
+    }
+
+    private static func cook(_ recipeID: String, minutesIn: Int = 0, done: String? = nil, step: String? = nil) throws -> CookModeProgress {
+        var cook = CookModeProgress(recipeID: recipeID, stepIDs: ["step_1", "step_2"], startedAt: stamp(minutesIn))
+        if let done { cook = try cook.markingStepCompleted(done, updatedAt: stamp(minutesIn)) }
+        if let step { cook = try cook.selectingStep(id: step, updatedAt: stamp(minutesIn)) }
+        return cook
+    }
+
+    private static func cookLog(_ recipeID: String, note: String, photo: String? = nil) -> SpoonCookLogDraftState {
+        let photo = photo.map { NativeStagedMediaUpload(localStageID: $0, fileName: "\($0).jpg", contentType: "image/jpeg", data: Data($0.utf8)) }
+        return SpoonCookLogDraftState(recipeID: recipeID, note: note, nextTime: nil, stagedPhoto: photo, useAsRecipeCover: false, updatedAt: stamp(0))
+    }
+
+    @Test("work from before signing out and work started before the first sync are both there once the sync works")
+    func keepsOldAndNewWork() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("old"))
+        phone.app.recordCookProgress(try Self.cook("soup"))
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt"), forRecipeID: "soup")
+        try await phone.signOut()
+
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        #expect(phone.content.trustedAccountID == nil)
+        phone.app.recordCaptureDraft(Self.capture("new", minutesIn: 5))
+        phone.app.recordCookProgress(try Self.cook("bread", minutesIn: 5))
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof"), forRecipeID: "bread")
+        await phone.reconnect(as: "chef_ari")
+
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(Set(phone.content.cookProgressByRecipeID.keys) == ["soup", "bread"])
+        #expect(phone.content.spoonCookLogDraftsByRecipeID.mapValues(\.note) == ["soup": "more salt", "bread": "longer proof"])
+        #expect(phone.content.captureDraft?.id == "new")
+
+        // Capture shows one at a time. It is the same after a relaunch, and the older one follows the newer.
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.captureDraft?.id == "new")
+        phone.app.discardCaptureDraft(id: "new")
+        #expect(phone.content.captureDraft?.id == "old")
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.captureDraft?.id == "old")
+    }
+
+    @Test("someone else signing in sees none of it, and what they start doesn't replace it")
+    func anotherAccountSeesNothing() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("aris"))
+        phone.app.recordCookProgress(try Self.cook("soup"))
+        try await phone.signOut()
+
+        try await phone.signIn(as: "chef_bo", thenOffline: true)
+        #expect(phone.content.captureDraft == nil)
+        phone.app.recordCaptureDraft(Self.capture("bos"))
+        await phone.reconnect(as: "chef_bo")
+        #expect(phone.content.trustedAccountID == "chef_bo")
+        #expect(phone.content.captureDraft?.id == "bos")
+        #expect(phone.content.cookProgressByRecipeID.isEmpty)
+        phone.app.discardCaptureDraft(id: "bos")
+        #expect(phone.content.captureDraft == nil)
+        phone.app.recordCookProgress(try Self.cook("bread"))
+        try await phone.signOut()
+
+        try await phone.signIn(as: "chef_ari")
+        #expect(phone.content.captureDraft?.id == "aris")
+        #expect(Set(phone.content.cookProgressByRecipeID.keys) == ["soup"])
+    }
+
+    @Test("work started by someone who signed out before any sync named them is kept, and never shown to the next person")
+    func unnamedWorkIsNeverShownToTheNextPerson() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordCaptureDraft(Self.capture("unnamed"))
+        try await phone.signOut()
+
+        try await phone.signIn(as: "chef_bo", thenOffline: true)
+        #expect(phone.content.captureDraft == nil)
+        phone.app.recordCookProgress(try Self.cook("bread"))
+        await phone.reconnect(as: "chef_bo")
+        #expect(phone.content.captureDraft == nil)
+        #expect(Set(phone.content.cookProgressByRecipeID.keys) == ["bread"])
+        #expect(try String(contentsOf: phone.appStateFile, encoding: .utf8).contains("text of unnamed"))
+    }
+
+    @Test("two unfinished cooks of one recipe become one, and two cook logs for it become one")
+    func workOnOneRecipeIsCombined() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCookProgress(try Self.cook("soup", done: "step_1", step: "step_2"))
+        phone.app.recordCookProgress(try Self.cook("stew", minutesIn: 9))
+        phone.app.recordCookProgress(try Self.cook("cake", done: "step_1"))
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt"), forRecipeID: "soup")
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordCookProgress(try Self.cook("soup", minutesIn: 5, done: "step_2", step: "step_1"))
+        phone.app.recordCookProgress(try Self.cook("stew", minutesIn: 5))
+        phone.app.recordCookProgress(try Self.cook("cake", minutesIn: 5).finishing(at: Self.stamp(6)))
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "less water"), forRecipeID: "soup")
+        await phone.reconnect(as: "chef_ari")
+
+        // The soup is one cook: it is where it was left, with what was done since.
+        let soup = phone.content.cookProgressByRecipeID["soup"]
+        #expect(soup?.startedAt == Self.stamp(0))
+        #expect(soup?.activeStepIndex == 1)
+        #expect(soup?.completedStepIDs == ["step_1", "step_2"])
+        #expect(phone.content.cookProgressByRecipeID["stew"]?.updatedAt == Self.stamp(9))
+        #expect(phone.content.cookProgressByRecipeID["cake"]?.isFinished == true)
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "more salt\nless water")
+    }
+
+    @Test("a cook that was cleared, or never started, brings only its servings to the other one", arguments: [true, false])
+    func aClearedCookJoinsWithItsServings(clearedFirst: Bool) throws {
+        let live = { (minutes: Int) in try Self.cook("soup", minutesIn: minutes, done: "step_1") }
+        let cleared = { (minutes: Int) in
+            try Self.cook("soup", minutesIn: minutes, done: "step_1", step: "step_2")
+                .clearingProgress(at: Self.stamp(minutes)).settingScaleFactor(3, updatedAt: Self.stamp(minutes))
+        }
+        let joined = try clearedFirst ? cleared(0).continued(by: live(5)) : live(0).continued(by: cleared(5))
+        // Not the step the cleared cook was left on: nobody is cooking there.
+        #expect(joined.currentStepID == "step_1")
+        #expect(joined.completedStepIDs == ["step_1"])
+        #expect(joined.scaleFactor == 3)
+
+        // Two cooks with nothing under way stay that way, so neither shows as a cook to go back to.
+        let neither = try cleared(0).continued(by: clearedFirst ? cleared(5) : Self.cook("soup", minutesIn: 5))
+        #expect(!neither.hasStarted)
+        #expect(neither.scaleFactor == 3)
+        // A timer that a check started, though the check came off again, doesn't start by itself a second time.
+        let unchecked = try Self.cook("soup").rememberingAutoStarted(["step_1"])
+        #expect(try (clearedFirst ? unchecked.continued(by: live(5)) : live(0).continued(by: unchecked)).autoStartedStepIDs == ["step_1"])
+        let step = try Self.cook("soup", step: "step_2").continued(by: cleared(5).settingScaleFactor(1, updatedAt: Self.stamp(5)))
+        #expect(step.currentStepID == "step_2")
+        #expect(step.hasStarted)
+        #expect(step.scaleFactor == 1)
+    }
+
+    @Test("a guest's cook goes into the account whose earlier and unnamed cooks were joined", arguments: [true, false])
+    func pairWithGuests(guestCleared: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCookProgress(try Self.cook("soup", step: "step_2").clearingProgress(at: Self.stamp(0)))
+        try await phone.signOut()
+        let guest = GuestRecipeStore(directory: nil, server: phone.content.configuration.baseURL, now: { Self.now })
+        var cook = try Self.cook("soup", minutesIn: 5, done: "step_1")
+        if guestCleared { cook = cook.clearingProgress(at: Self.stamp(5)).settingScaleFactor(3, updatedAt: Self.stamp(5)) }
+        guest.record(cook)
+        guest.signingIn(from: "soup")
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        // Before the first sync there is no account to take it.
+        guest.handOver(to: phone.app, clock: CookTimerClock())
+        phone.app.recordCookProgress(try Self.cook("soup", minutesIn: 3, step: "step_2").clearingProgress(at: Self.stamp(3)))
+        await phone.reconnect(as: "chef_ari")
+        guest.handOver(to: phone.app, clock: CookTimerClock())
+        let soup = try #require(phone.content.cookProgressByRecipeID["soup"])
+        #expect(soup.completedStepIDs == (guestCleared ? [] : ["step_1"]))
+        #expect(soup.scaleFactor == (guestCleared ? 3 : 1))
+        #expect(soup.hasStarted == !guestCleared)
+        #expect(guest.progress(for: "soup") == nil)
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.cookProgressByRecipeID["soup"] == soup)
+    }
+
+    @Test("two cook logs with a photo each both stay: the older one comes back once the newer is done with")
+    func bothPhotosAreKept() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "first", photo: "stage_first"), forRecipeID: "soup")
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "second", photo: "stage_second"), forRecipeID: "soup")
+        await phone.reconnect(as: "chef_ari")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "second")
+
+        try phone.launch()
+        await phone.app.bootstrap()
+        phone.app.recordSpoonCookLogDraft(nil, forRecipeID: "soup")
+        // An emptied form stays empty while it is being rewritten; what waited returns at the next sync.
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"] == nil)
+        await phone.app.bootstrap()
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "first")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.stagedPhoto?.localStageID == "stage_first")
+        phone.app.recordSpoonCookLogDraft(nil, forRecipeID: "soup")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"] == nil)
+    }
+
+    @Test("logging a cook takes away only what was logged, not the older log the sync joined to it")
+    func loggingKeepsTheOlderLog() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt", photo: "stage_soup"), forRecipeID: "soup")
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        let logged = Self.cookLog("soup", note: "less water")
+        phone.app.recordSpoonCookLogDraft(logged, forRecipeID: "soup")
+        await phone.reconnect(as: "chef_ari")
+
+        let rest = phone.app.finishSpoonCookLogDraft(logged, forRecipeID: "soup")
+        #expect(rest?.note == "more salt")
+        #expect(rest?.stagedPhoto?.localStageID == "stage_soup")
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "more salt")
+        #expect(phone.app.finishSpoonCookLogDraft(rest, forRecipeID: "soup") == nil)
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"] == nil)
+        // Nothing written, nothing taken away.
+        phone.app.recordSpoonCookLogDraft(logged, forRecipeID: "soup")
+        #expect(phone.app.finishSpoonCookLogDraft(nil, forRecipeID: "soup")?.note == "less water")
+    }
+
+    @Test("what is written while the first sync finishes is kept once, as it was last written")
+    func writingDuringTheFirstSync() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "less water"), forRecipeID: "soup")
+        phone.app.recordCaptureDraft(Self.capture("new"))
+        // The sync may stop to clear Spotlight more than once; each time, the person has typed one more letter.
+        var note = "less water"
+        phone.duringFirstSync = {
+            note += "!"
+            phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: note), forRecipeID: "soup")
+        }
+        await phone.reconnect(as: "chef_ari")
+        #expect(note != "less water")
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == note)
+    }
+
+    @Test("old and new work stay on screen when the connection goes again during the first sync")
+    func offlineAgainDuringTheFirstSync() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt"), forRecipeID: "soup")
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof"), forRecipeID: "bread")
+        // Once the planned week is on the shopping list, the same sync asks for the list again.
+        let day = MealPlanDay(number: 20_606)
+        try await phone.app.queueMutation(.planShop(for: MealPlanDays(from: day, to: day), clientMutationID: "cm_shop", createdAt: Self.stamp(0)))
+        await phone.reconnect(as: "chef_ari", syncs: 1)
+
+        guard case .offlineStale = phone.app.bootstrapState else {
+            Issue.record("The second read should have found no connection, not \(phone.app.bootstrapState).")
+            return
+        }
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID.mapValues(\.note) == ["soup": "more salt", "bread": "longer proof"])
+    }
+
+    @Test("old and new work are shown and kept together when the first sync can't read the saved kitchen")
+    func unreadableKitchenDuringTheFirstSync() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("old"))
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "more salt"), forRecipeID: "soup")
+        phone.app.recordCookProgress(try Self.cook("soup"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordCaptureDraft(Self.capture("new", minutesIn: 5))
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof"), forRecipeID: "bread")
+
+        let kitchenFile = phone.directory.appendingPathComponent("cache.json"), kitchen = kitchenFile.path
+        try NativeDurableCacheStore(fileURL: kitchenFile).save(NativeDurableCacheSnapshot(
+            schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: "chef_ari", environment: .production,
+            createdAt: Self.now, records: [], dismissedIndicators: []
+        ))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: kitchen)
+        await phone.reconnect(as: "chef_ari")
+        #expect(phone.content.trustedAccountID == "chef_ari")
+        #expect(phone.content.captureDraft?.id == "new")
+        #expect(phone.content.waitingCaptureCount == 1)
+        #expect(Set(phone.content.cookProgressByRecipeID.keys) == ["soup"])
+        #expect(phone.content.spoonCookLogDraftsByRecipeID.mapValues(\.note) == ["soup": "more salt", "bread": "longer proof"])
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("bread", note: "longer proof, less water"), forRecipeID: "bread")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kitchen)
+        try phone.launch()
+        await phone.app.bootstrap()
+        #expect(phone.content.captureDraft?.id == "new")
+        #expect(phone.content.waitingCaptureCount == 1)
+        #expect(phone.content.spoonCookLogDraftsByRecipeID.mapValues(\.note) == ["soup": "more salt", "bread": "longer proof, less water"])
+    }
+
+    @Test("a cook log waiting behind another is kept when the person signs out before it comes back")
+    func waitingCookLogSurvivesSigningOut() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "first", photo: "stage_first"), forRecipeID: "soup")
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordSpoonCookLogDraft(Self.cookLog("soup", note: "second", photo: "stage_second"), forRecipeID: "soup")
+        await phone.reconnect(as: "chef_ari")
+        phone.app.recordSpoonCookLogDraft(nil, forRecipeID: "soup")
+        try await phone.signOut()
+
+        try await phone.signIn(as: "chef_bo")
+        phone.app.recordCookProgress(try Self.cook("bread"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari")
+        #expect(phone.content.spoonCookLogDraftsByRecipeID["soup"]?.note == "first")
+    }
+
+    @Test("an open cook log form shows what was saved elsewhere, and never its own letters again")
+    func openFormFollowsTheSavedLog() {
+        let log = { (note: String) in Self.cookLog("soup", note: note) }
+        var form = SpoonCookLogFormDraft(saved: nil)
+        // Its own typing comes back as it is saved, one letter late.
+        let typed = [form.isNew(log("l")), form.isNew(log("le")), form.isNew(log("le"))]
+        #expect(typed == [true, true, false])
+        let echoes = [form.shouldShow(log("l")), form.shouldShow(log("le"))]
+        #expect(echoes == [false, false])
+
+        // The first sync joins an older log, or brings one to a form that was emptied, or another form logs the cook.
+        let elsewhere = [form.shouldShow(log("more salt\nle")), form.isNew(log("more salt\nle"))]
+        #expect(elsewhere == [true, false])
+        let emptied = [form.isNew(nil), form.shouldShow(nil), form.shouldShow(log("more salt")), form.shouldShow(nil)]
+        #expect(emptied == [true, false, true, true])
+    }
+
+    @Test("open cook mode takes the finished steps of the older cook the sync joined to it")
+    func openCookTakesFinishedSteps() throws {
+        let older = try Self.cook("soup", done: "step_1", step: "step_2").rememberingAutoStarted(["step_1"])
+        let open = try Self.cook("soup", minutesIn: 5)
+        let shown = open.following(older.continued(by: open))
+        #expect(shown.completedStepIDs == ["step_1"])
+        #expect(shown.autoStartedStepIDs == ["step_1"])
+        #expect(shown.activeStepIndex == 1)
+        #expect(shown.following(shown) == shown)
+
+        // Steps done are news even when the step, scale and checks are the same.
+        let sameStep = try Self.cook("soup", minutesIn: 5, done: "step_1")
+        #expect(open.following(sameStep).completedStepIDs == ["step_1"])
+
+        // Finished in another window: the cook here starts over with nothing done.
+        let cooking = try Self.cook("soup", done: "step_1", step: "step_2")
+        let over = cooking.following(cooking.finishing(at: Self.stamp(6)))
+        #expect(over.completedStepIDs.isEmpty)
+        #expect(over.activeStepIndex == 0)
+        let firstStepDone = try Self.cook("soup", done: "step_1")
+        #expect(firstStepDone.following(firstStepDone.finishing(at: Self.stamp(6))).completedStepIDs.isEmpty)
+        // Cleared on another step, it isn't under way here either.
+        let clearedLater = try Self.cook("soup", step: "step_2").clearingProgress(at: Self.stamp(6))
+        let stillCleared = open.following(clearedLater)
+        #expect(stillCleared.currentStepID == "step_2")
+        #expect(!stillCleared.hasStarted)
+        // Finished here, the cook stays finished on screen.
+        let finished = cooking.finishing(at: Self.stamp(6))
+        #expect(finished.following(finished) == finished)
+
+        // The recipe gained a step at the front since the older cook, which stays on the step it was at.
+        let longer = try CookModeProgress(recipeID: "soup", stepIDs: ["step_0", "step_1", "step_2"], startedAt: Self.stamp(5))
+            .markingStepCompleted("step_0", updatedAt: Self.stamp(5))
+        #expect(older.continued(by: longer).currentStepID == "step_2")
+        // The step it was at has left the recipe, so the joined cook is at the start.
+        let rewritten = try CookModeProgress(recipeID: "soup", stepIDs: ["step_a", "step_b"], startedAt: Self.stamp(5))
+            .markingStepCompleted("step_a", updatedAt: Self.stamp(5))
+        #expect(older.continued(by: rewritten).currentStepID == "step_a")
+    }
+
+    @Test("when an account is signed out everywhere, its work leaves this phone and nobody else's does")
+    func revokingForgetsOnlyThatAccount() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("aris"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_bo")
+        phone.app.recordCaptureDraft(Self.capture("bos"))
+
+        await phone.server.fail(with: TokenRefreshError.sessionRevoked)
+        await phone.app.bootstrap()
+        #expect(try !String(contentsOf: phone.appStateFile, encoding: .utf8).contains("text of bos"))
+
+        try await phone.signIn(as: "chef_ari")
+        #expect(phone.content.captureDraft?.id == "aris")
+    }
+
+    @Test("a capture submitted before the first sync is gone once that sync has imported it")
+    func firstSyncClearsTheCaptureItImports() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        phone.app.recordCaptureDraft(Self.capture("old"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        let new = Self.capture("new")
+        phone.app.recordCaptureDraft(new)
+        let importing = NativeQueuedMutation.recipeImportSubmit(source: try new.importSource(), clientMutationID: "cm_new", createdAt: Self.stamp(0))
+        phone.app.recordCaptureImportRetry(importing)
+        try await phone.app.queueMutation(importing)
+        await phone.reconnect(as: "chef_ari")
+
+        #expect(phone.content.queuedMutations.isEmpty)
+        #expect(phone.content.captureDraft?.id == "old")
+        #expect(phone.content.waitingCaptureCount == 0)
+    }
+
+    @Test("someone who signs out before any sync finds their work again by signing in the same way")
+    func signingBackInFindsUnnamedWork() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari", thenOffline: true)
+        phone.app.recordCaptureDraft(Self.capture("aris"))
+        try await phone.signOut()
+        try await phone.signIn(as: "chef_bo")
+        #expect(phone.content.captureDraft == nil)
+        try await phone.signOut()
+
+        try await phone.signIn(as: "Chef_Ari", thenOffline: true)
+        // The server tells usernames that differ only by case apart, so the phone does too.
+        #expect(phone.content.captureDraft == nil)
+        try await phone.signOut()
+
+        try await phone.signIn(as: " chef_ari", thenOffline: true)
+        #expect(phone.content.captureDraft?.id == "aris")
+        await phone.reconnect(as: "chef_ari")
+        #expect(phone.content.captureDraft?.id == "aris")
+    }
+
+    @Test("Apple's sign-in tells people apart by the person in its token")
+    func appleSignInsAreTheSamePerson() {
+        let token = { (sub: String, nonce: String) in
+            let claims = Data("{\"sub\":\"\(sub)\",\"nonce\":\"\(nonce)\"}".utf8).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            return "head.\(claims).signature"
+        }
+        let ari = NativeAuthSession.savedWorkID(appleIdentityToken: token("001.ari", "1"))
+        #expect(ari == NativeAuthSession.savedWorkID(appleIdentityToken: token("001.ari", "22")))
+        #expect(ari != NativeAuthSession.savedWorkID(appleIdentityToken: token("002.bo", "1")))
+        #expect(NativeAuthSession.savedWorkID(appleIdentityToken: "unreadable") != NativeAuthSession.savedWorkID(appleIdentityToken: "unreadable"))
+    }
+
+    @Test("an import that was waiting for a connection takes its own capture away when it goes through, not the one on screen")
+    func importedCaptureLeavesTheOthers() throws {
+        let importing = NativeQueuedMutation.recipeImportSubmit(source: try Self.capture("old").importSource(), clientMutationID: "cm_import", createdAt: Self.stamp(0))
+        let empty = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "chef_ari", environment: .production, savedAt: Self.stamp(0))
+        let account = empty
+            .recordingCaptureDraft(Self.capture("old"), savedAt: Self.stamp(0))
+            .recordingCaptureImportRetry(importing, savedAt: Self.stamp(0))
+        let both = account.addingWork(from: empty.recordingCaptureDraft(Self.capture("new"), savedAt: Self.stamp(5)))
+        #expect(both.waitingCaptures.map(\.draft.id) == ["old"])
+
+        let drained = both.clearingDrainedCaptureImport(clientMutationIDs: ["cm_import"], savedAt: Self.stamp(6))
+        #expect(drained.captureDraft?.id == "new")
+        #expect(drained.waitingCaptures.isEmpty)
+
+        // Done with the newer one first: the older comes back still waiting for its import, which then clears it.
+        let older = both.discardingCaptureDraft(id: "new", savedAt: Self.stamp(6))
+        #expect(older.captureDraft?.id == "old")
+        #expect(older.pendingCaptureImport?.clientMutationID == "cm_import")
+        #expect(older.clearingDrainedCaptureImport(clientMutationIDs: ["cm_import"], savedAt: Self.stamp(7)).captureDraft == nil)
+    }
+}
