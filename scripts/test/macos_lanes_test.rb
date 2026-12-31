@@ -132,15 +132,18 @@ class MacosLanesTest < Minitest::Test
     end
   end
 
-  # Beside a newly booted phone, four of Feel's builds hit their 35-minute limit (#596). With the build no longer giving
-  # the phone time to settle, the first test must wait for it.
-  def test_feel_builds_before_its_phone_starts_and_waits_for_it_to_settle
+  # Beside a newly booted phone, four of Feel's builds hit their 35-minute limit (#596). With a new phone's
+  # first-day jobs running, five checks in a row ran out of time without starting a test (#843).
+  def test_feel_builds_before_its_phone_starts_and_starts_every_simulator_quiet
     steps = workflow("feel.yml").fetch("jobs").fetch("feel").fetch("steps")
     build = steps.index { |step| step["run"].to_s.include?("xcodebuild build-for-testing") }
-    phone = steps.index { |step| step["run"].to_s.include?("create-and-boot-simulator.sh") }
-    settle = steps.index { |step| step["run"].to_s.start_with?("python3 .github/scripts/wait-for-simulator-settle.py") }
+    phone = steps.index { |step| step["run"].to_s.include?("start-quiet-simulator.sh") }
     test = steps.index { |step| step["run"].to_s.include?("scripts/check-feel.sh") }
-    assert_equal [build, phone, settle, test].sort, [build, phone, settle, test], "feel.yml: build, start the phone, let it settle, test"
+    assert_equal [build, phone, test].uniq.sort, [build, phone, test], "feel.yml: build, start the phone, test"
+    steps.each { |step| refute_match(/create-and-boot-simulator|ci-simulator|simctl boot/, step["run"].to_s, "feel.yml: #{step["name"]}") }
+    starts = File.readlines(File.join(ROOT, ".github/scripts/start-quiet-simulator.sh")).grep(/"\$simulator" (start|wait)/)
+    assert_equal 2, starts.length
+    starts.each { |line| assert_includes line, "--no-first-boot-jobs" }
     assert_includes steps[build]["run"], "ARCHS=arm64", "feel.yml: a generic destination also builds x86_64 without it"
   end
 
