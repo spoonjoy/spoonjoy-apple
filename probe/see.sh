@@ -5,7 +5,7 @@ set -uo pipefail
 root="$GITHUB_WORKSPACE"; t="$RUNNER_TEMP"; out="$t/out"; dd="$t/dd"; see="$t/see"; qa="$root/probe-src/probe/qa.py"
 accounts="$t/private/accounts.json"; export HOLD_DIR="$t/hold"; log="$out/requests.log"
 mkdir -p "$out" "$t/private" "$HOLD_DIR"; chmod 700 "$t/private"
-app="$dd/Build/Products/BootstrapDebug/Spoonjoy.app"; reminders_seen=0
+app="$dd/Build/Products/BootstrapDebug/Spoonjoy.app"
 
 sign() { # The shipped sandbox, without the three entitlements only Apple's signing can grant.
   local ent="$t/ent.plist" k n
@@ -34,7 +34,7 @@ read_reminders() { echo "-- Reminders $1"; : > "$t/r.txt"; open -W -n -a "$t/Lis
 spotlight() { "$see" spotlight "$out" "$1" "$2"; }
 look() { "$see" look "$out" "$1"; }
 quit() { pkill -x Spoonjoy; for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Spoonjoy > /dev/null || return 0; sleep 1; done; pkill -9 -x Spoonjoy; sleep 1; }
-start() { open -a "$app" --env SPOONJOY_API_BASE_URL=http://localhost:8749; sleep 12; }
+start() { open -a "$app" --env SPOONJOY_API_BASE_URL=http://localhost:8749 --env SPOONJOY_JOURNEY_SYNC_READS=1; sleep 12; }
 link() { echo "  link: $1"; open -a "$app" "$1"; sleep 5; }
 part() { echo; echo "== $1"; echo "$(date -u +%H:%M:%S) == $1" >> "$log"; }
 wait_log() { # text, seconds; looks only after the last == line
@@ -44,6 +44,7 @@ wait_log() { # text, seconds; looks only after the last == line
   done
   echo "  NOT SEEN in $2 s: $1"; return 1
 }
+sign_in_again() { "$see" press settings.signin; sleep 4; sign_in; }
 sign_in() {
   python3 "$qa" field "$accounts" username > "$t/private/u"; python3 "$qa" field "$accounts" password > "$t/private/p"
   "$see" type "native sign-in email or username" "$t/private/u"
@@ -72,18 +73,15 @@ build() {
 send() { # recipe id, name of the reading
   link "spoonjoy://recipes/$1"
   "$see" menu recipeDetail.actions "Send to Reminders"; sleep 4
-  "$see" allow
-  if (( ! reminders_seen )); then
-    look "$2-list-picker"
-    printf 'Quokka picnic' > "$t/name"; "$see" type reminders.newListName "$t/name"; "$see" press reminders.createList; sleep 5
-    reminders_seen=1
-  fi
+  "$see" allow; sleep 4
   look "$2"; read_reminders "$2"
 }
 
 reminders() {
   part "Reminders: whole, brackets, large, each; sent three times"
   open -a Reminders; sleep 8; "$see" shot "$out" reminders-app-first; pkill -x Reminders
+  # The app uses a list with this name by itself. These releases' own list picker opens with nothing to press on a Mac.
+  : > "$t/r.txt"; open -W -n -a "$t/ListReader.app" --stdout "$t/r.txt" --args make-list; tee "$out/reminders-list.txt" < "$t/r.txt"
   for n in 1 2 3; do send "$counts" "counts-send-$n"; done
   part "Reminders: two recipes with a toe and a tablespoon of garlic; three rounds"
   for n in 1 2 3; do send "$toes1" "toes-bread-$n"; send "$toes2" "toes-soup-$n"; done
@@ -128,11 +126,13 @@ walk() {
   python3 "$qa" proxy >> "$log" 2>&1 & local proxy=$!
   part "sign in"; start; ps -axo pid,command | grep '[S]poonjoy.app/Contents/MacOS/Spoonjoy' | tee -a "$out/version.txt"
   look 00-first-start; sign_in; look 01-signed-in
-  words; reminders
+  words
+  grep -q "sea salt" "$out/words-recipe.txt" || { echo "::error::the kitchen is still empty, so nothing below would count"; tail -40 "$log"; kill "$proxy"; exit 1; }
+  reminders
   if [[ "$BUILD" != 189 ]]; then
     round 1 plain
-    for n in 2 3; do sign_in; look "in-$n"; round "$n" sync-first; done
-    for n in 4 5; do sign_in; look "in-$n"; round "$n" sync-during; done
+    for n in 2 3; do sign_in_again; look "in-$n"; round "$n" sync-first; done
+    for n in 4 5; do sign_in_again; look "in-$n"; round "$n" sync-during; done
   fi
   quit; kill "$proxy"; echo; cat "$out/version.txt"
 }

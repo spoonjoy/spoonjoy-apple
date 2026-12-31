@@ -10,7 +10,7 @@ jobs:
     name: Mac ${{ matrix.build }}
     runs-on: xcode-27
     concurrency:
-      group: spoonjoy-macos-lane-by-hand
+      group: ${{ format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) }}
       queue: max
     timeout-minutes: 90
     strategy:

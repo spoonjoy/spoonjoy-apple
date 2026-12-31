@@ -24,6 +24,12 @@ if args[1] == "spotlight" {
     let store = EKEventStore()
     Task {
         let allowed = (try? await store.requestFullAccessToReminders()) ?? false
+        if args[1] == "make-list" {
+            let list = EKCalendar(for: .reminder, eventStore: store)
+            list.title = "Groceries"
+            list.source = store.defaultCalendarForNewReminders()?.source ?? store.sources.first { $0.sourceType == .local } ?? store.sources.first
+            do { try store.saveCalendar(list, commit: true); print("made the Groceries list") } catch { print("NO LIST MADE: \(error)") }
+        }
         let lists = store.calendars(for: .reminder)
         print("reminders access: \(allowed), lists: \(lists.map(\.title))")
         store.fetchReminders(matching: store.predicateForReminders(in: lists)) { reminders in

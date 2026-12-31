@@ -92,6 +92,17 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             time.sleep(0.1)
         self.note("let go " + what)
 
+    def as_local(self, data):
+        """The app files a page under the server's own word for itself and calls this proxy's address `local`, so QA's
+        word would leave the kitchen empty. Only that word changes."""
+        page = json.loads(data)
+        freshness = page.get("data", page).get("freshness")
+        if not freshness or "environment" not in freshness:
+            self.note("NO ENVIRONMENT in a sync answer")
+            return data
+        freshness["environment"] = "local"
+        return json.dumps(page).encode()
+
     def serve(self):
         path = self.path.split("?")[0]
         with Proxy.lock:
@@ -112,6 +123,8 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             status, sent, data = error.code, error.headers, error.read()
         except Exception as error:
             status, sent, data = 502, {}, repr(error).encode()
+        if path.endswith("/sync") and status == 200:
+            data = self.as_local(data)
         try:
             self.send_response(status)
             for key, value in sent.items():
