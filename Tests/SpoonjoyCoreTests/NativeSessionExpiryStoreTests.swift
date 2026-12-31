@@ -1042,6 +1042,50 @@ struct NativeSessionExpiryStoreTests {
     }
 
     @MainActor
+    @Test("households saved by a read that ends while a revoked session is wiped don't stay on the device")
+    func householdsReadDuringTheWipeDoNotStay() async throws {
+        let fixture = try await Self.fixture(outcomes: [.revoked])
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let (syncStore, vault) = (fixture.syncStore, fixture.vault)
+        let server = FakeHouseholdServer()
+        await server.start("home", items: ["eggs"])
+        let (saving, isSaving) = AsyncStream.makeStream(of: Void.self)
+        let (wiped, isWiped) = AsyncStream.makeStream(of: Void.self)
+        let sync = HouseholdSync(
+            store: syncStore, transport: URLSessionAPITransport(session: server), configuration: .spoonjoyProduction,
+            accountID: "chef_ari", environment: .production,
+            isSignedIn: {
+                // Asked before the read, and again about to save what it brought.
+                if await !server.requests.isEmpty {
+                    isSaving.finish()
+                    for await _ in wiped {}
+                }
+                return (try? await vault.loadSession()) != nil
+            }
+        )
+        let reading = Task {
+            defer { isSaving.finish() }
+            try await sync.refresh()
+        }
+        for await _ in saving {}
+        await fixture.meanwhile.at(.beforeTheSessionIsCleared) {
+            isWiped.finish()
+            try await reading.value
+            let saved = HouseholdSync.saved(in: try await syncStore.loadSnapshot())
+            #expect(saved?.household(id: "home") != nil, "the read saved them after the wipe")
+        }
+
+        await fixture.store.bootstrap()
+        // The read must end whether or not the wipe came, or the test never would.
+        isWiped.finish()
+        try await reading.value
+
+        #expect(fixture.store.bootstrapState.isGuest)
+        let left = try await syncStore.loadSnapshot()
+        #expect(HouseholdSync.saved(in: left) == nil)
+    }
+
+    @MainActor
     @Test("a cook and a page waiting for the first sync go with a revoked session, whether or not someone signs in during the wipe", arguments: [true, false])
     func pendingLaunchRecordsGoWithTheRevokedSession(someoneSignsIn: Bool) async throws {
         let fixture = try await Self.fixture(outcomes: [.revoked], lastOpenedRoute: .kitchen)
