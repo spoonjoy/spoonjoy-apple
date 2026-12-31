@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 public protocol SpoonjoyAPITransport: Sendable {
     func send<Value: Decodable & Equatable>(
@@ -10,9 +11,44 @@ public protocol SpoonjoyAPITransport: Sendable {
 
 public protocol URLSessionPerforming: Sendable {
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
+
+    /// Like `data(for:)`, but a request that fails after any of it was sent throws `UnansweredRequest`.
+    func answer(to request: URLRequest) async throws -> (Data, URLResponse)
 }
 
-extension URLSession: URLSessionPerforming {}
+extension URLSessionPerforming {
+    public func answer(to request: URLRequest) async throws -> (Data, URLResponse) {
+        try await data(for: request)
+    }
+}
+
+/// A request that was sent, at least in part, and failed with no answer.
+struct UnansweredRequest: Error {
+    let failure: any Error
+}
+
+extension URLSession: URLSessionPerforming {
+    /// The last error alone can't tell whether the request was sent: the system may send it again by itself, and then
+    /// reports only how the last try failed.
+    public func answer(to request: URLRequest) async throws -> (Data, URLResponse) {
+        let watch = SendWatch()
+        do {
+            return try await data(for: request, delegate: watch)
+        } catch {
+            guard watch.sent.withLock({ $0 }) else { throw error }
+            throw UnansweredRequest(failure: error)
+        }
+    }
+}
+
+/// Notes whether any try at a request was sent. The system hands over the metrics before the request's error.
+private final class SendWatch: NSObject, URLSessionTaskDelegate {
+    let sent = Mutex(false)
+
+    func urlSession(_: URLSession, task _: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        sent.withLock { $0 = metrics.transactionMetrics.contains { $0.countOfRequestHeaderBytesSent > 0 } }
+    }
+}
 
 public protocol APIAuthenticationRefresher: Sendable {
     func refreshedConfiguration(
@@ -205,7 +241,9 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
         let response: (data: Data, urlResponse: URLResponse)
 
         do {
-            response = try await session.data(for: urlRequest)
+            response = try await session.answer(to: urlRequest)
+        } catch let error as UnansweredRequest {
+            throw Self.transportError(from: error.failure, wasSent: true)
         } catch {
             throw Self.transportError(from: error)
         }
@@ -229,7 +267,9 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
         let response: (data: Data, urlResponse: URLResponse)
 
         do {
-            response = try await session.data(for: urlRequest)
+            response = try await session.answer(to: urlRequest)
+        } catch let error as UnansweredRequest {
+            throw Self.transportError(from: error.failure, wasSent: true)
         } catch {
             throw Self.transportError(from: error)
         }
@@ -379,7 +419,7 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
         }
     }
 
-    private static func transportError(from error: Error) -> APITransportError {
+    private static func transportError(from error: Error, wasSent: Bool = false) -> APITransportError {
         if error is CancellationError {
             return APITransportError(
                 kind: .cancelled,
@@ -411,7 +451,7 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
                     apiError: nil,
                     retryDecision: .retrySameRequest(afterSeconds: nil),
                     urlErrorCode: urlError.code.rawValue,
-                    mayHaveBeenDone: !failsBeforeSending(urlError.code)
+                    mayHaveBeenDone: wasSent || !failsBeforeSending(urlError.code)
                 )
             }
         }
@@ -423,7 +463,7 @@ public struct URLSessionAPITransport: SpoonjoyAPITransport, Sendable {
             apiError: nil,
             retryDecision: .retrySameRequest(afterSeconds: nil),
             urlErrorCode: (error as? URLError)?.code.rawValue,
-            mayHaveBeenDone: (error as? URLError).map { !failsBeforeSending($0.code) } ?? true
+            mayHaveBeenDone: wasSent || (error as? URLError).map { !failsBeforeSending($0.code) } ?? true
         )
     }
 
