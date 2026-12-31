@@ -94,4 +94,47 @@ struct KnownCookbookRecipesTests {
         #expect(page.recipes.map(\.id) == ["tart", "stew", "toast"])
         #expect(page.recipeCountLabel == "3 recipes")
     }
+
+    // MARK: Siri, Shortcuts and Spotlight
+
+    /// The cookbooks found by a recipe's name, for Siri and Shortcuts.
+    private static func cookbooks(named query: String, in content: NativeShellContentState) async throws -> [String] {
+        let recipes = try content.recipes.map { NativeSyncCachedRecord(kind: .recipe, resourceID: $0.id, payload: try JSONValue.encoded($0), serverRevision: nil) }
+        let cookbooks = try content.cookbooks.map { NativeSyncCachedRecord(kind: .cookbook, resourceID: $0.id, payload: try JSONValue.encoded($0), serverRevision: nil) }
+        let saved = try content.savedRecipes.map { [try NativeSyncCachedRecord.savedRecipes($0)] } ?? []
+        let catalog = RecipeCookbookEntityCatalog(
+            syncSnapshot: NativeSyncSnapshot(
+                accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: recipes + cookbooks + saved
+            ),
+            currentAccountID: "chef_ari", environment: .production
+        )
+        return try await catalog.cookbookEntities(matching: query).map(\.title)
+    }
+
+    /// Each cookbook's Spotlight keywords after its chef.
+    private static func keywords(_ content: NativeShellContentState) throws -> [[String]] {
+        SpotlightIndexPlan.documents(
+            recipes: content.recipes, cookbooks: content.cookbooks, savedRecipes: content.savedRecipes,
+            shoppingList: ShoppingListState(id: "list", chef: ChefSummary(id: "chef_ari", username: "ari"), items: [], nextCursor: "", updatedAt: SavedRecipesTests.at),
+            scope: SpotlightIndexScope(accountID: "chef_ari", environment: .production)
+        ).filter { $0.type == .cookbook }.map { Array($0.keywords.dropFirst()) }
+    }
+
+    @Test("Siri and Spotlight find a cookbook by the recipes that name it")
+    func foundByLinkedRecipe() async throws {
+        let content = try SavedRecipesTests.kitchen(counts: [2, 1], recipes: Self.recipes)
+        #expect(try await Self.cookbooks(named: "tart", in: content) == ["winter", "party"])
+        #expect(try await Self.cookbooks(named: "stew", in: content) == ["winter"])
+        #expect(try await Self.cookbooks(named: "toast", in: content) == [])
+        #expect(try Self.keywords(content) == [["tart", "stew"], ["tart"]])
+    }
+
+    @Test("where the cook's Saved is known, Siri and Spotlight find a cookbook by the recipes Saved puts in it")
+    func foundBySavedRecipe() async throws {
+        let saved = try SavedRecipesTests.saved([("toast", false, ["winter"]), ("stew", false, ["party", "winter"])])
+        let content = try SavedRecipesTests.kitchen(counts: [2, 1], recipes: Self.recipes, saved: saved)
+        #expect(try await Self.cookbooks(named: "toast", in: content) == ["winter"])
+        #expect(try await Self.cookbooks(named: "tart", in: content) == [])
+        #expect(try Self.keywords(content) == [["toast", "stew"], ["stew"]])
+    }
 }
