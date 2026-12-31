@@ -1,0 +1,46 @@
+> type bread: done
+> tap 320 233: done
+> wait 2: done
+> tap 150 233: done
+> type butter: done
+> tap 320 233: done
+> wait 2: done
+> drag 210 400 210 700: done
+> wait 1: done
+> tap 211 860: done
+> wait 2: done
+1. Receipt actions, button
+2. Edit, button
+3. Shopping List
+4. 4 active
+5. Add an item, text field
+6. Add to list, button
+7. Add a recipe, button
+8. Need 4, button
+9. Basket 0, button
+10. All 4, button, selected
+11. Shopping list updated
+12. Protein
+13. 1
+14. 4 eggs, 0, switch
+15. Dairy
+16. 1
+17. butter, 0, switch
+18. Bakery
+19. 1
+20. bread, 0, switch
+21. Other
+22. 1
+23. dish soap, 0, switch
+24. Kitchen, button
+25. Recipes, button
+26. Plan, button
+27. Shopping, button, selected
+28. Search, button
+29. I, button
+30. The, button
+31. I’m, button
+(The keyboard is up.)
+32. Emoji, button
+33. Dictate, button
+34. Dictate, button
