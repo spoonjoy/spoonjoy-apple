@@ -1,5 +1,6 @@
 import AuthenticationServices
 import OSLog
+import OuroHX
 import Security
 import SpoonjoyCore
 import SwiftUI
@@ -85,7 +86,7 @@ struct SignedOutSetupView: View {
             // A start still waiting on its request must not open a sheet for a window that has gone.
             browserSignIn?.cancelStart()
         }
-        .sheet(isPresented: $showsServerPicker) {
+        .ouroFoldSheet(isPresented: $showsServerPicker, closeLabel: nil) {
             ServerPickerSheet(
                 builtIn: SpoonjoyAppServer.builtIn(),
                 current: server,
