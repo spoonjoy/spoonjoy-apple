@@ -33,7 +33,8 @@ public enum CookbookShelfSnapshot {
         return cookbooks.map { CookbookSurfaceRowViewModel(summary: CookbookSummary(cookbook: $0), coverEvidence: evidence) }
     }
 
-    /// The saved shelf and each saved cookbook page, with the kitchen's recipes the cookbook doesn't hold yet.
+    /// The saved shelf and each saved cookbook page, with the kitchen's recipes the cookbook doesn't hold yet. Pass the
+    /// cookbooks with their known recipes (`cookbooksWithKnownRecipes`): account sync sends them without any.
     public static func repository(cookbooks: [Cookbook], recipes: [Recipe], source: CookbookSurfaceDataSource) -> SnapshotCookbookSurfaceRepository {
         SnapshotCookbookSurfaceRepository(
             page: page(cookbooks: cookbooks, source: source),
