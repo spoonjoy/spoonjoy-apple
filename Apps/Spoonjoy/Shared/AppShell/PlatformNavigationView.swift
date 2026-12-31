@@ -2286,7 +2286,7 @@ struct PlatformNavigationView: View {
 
     private var cookbookSurfaceRepository: any CookbookSurfaceRepository {
         let snapshotRepository = CookbookShelfSnapshot.repository(
-            cookbooks: contentState.cookbooks,
+            cookbooks: contentState.cookbooksWithKnownRecipes,
             recipes: contentState.recipes,
             source: cookbookSurfaceDataSource
         )
