@@ -184,7 +184,7 @@ struct SavedRecipesTests {
     // MARK: What Saved lists
 
     /// Two cookbooks as account sync sends them: how many recipes each holds, and none of the recipes.
-    private static func kitchen(counts: [Int], recipes: [Recipe] = [], saved: SavedRecipes? = nil, serverHasNoSaved: Bool = false, isReading: Bool = false) throws -> NativeShellContentState {
+    private static func kitchen(counts: [Int], recipes: [Recipe] = [], saved: SavedRecipes? = nil, serverHasNoSaved: Bool = false, isReading: Bool = false, accountID: String? = "chef_ari") throws -> NativeShellContentState {
         let shelves = zip(["winter", "party"], counts).map { id, count in
             Cookbook(
                 id: id, title: id, chef: ChefSummary(id: "chef_ari", username: "ari"), recipeCount: count, cover: CookbookCover(imageURLs: []),
@@ -201,7 +201,7 @@ struct SavedRecipesTests {
                 tokenType: "Bearer",
                 expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
                 scope: NativeAuthSession.defaultScope,
-                accountID: "chef_ari"
+                accountID: accountID
             )),
             environment: .production,
             configuration: .spoonjoyProduction,
@@ -303,12 +303,26 @@ struct SavedRecipesTests {
         }
     }
 
+    @MainActor
+    @Test("before the first sync says whose account this is, Saved doesn't say nothing is saved")
+    func accountNotKnownYet() async throws {
+        let offline = try await Self.page(try Self.kitchen(counts: [], accountID: nil))
+        #expect(offline.count == nil)
+        #expect(offline.empty == .savedNotLoadedAndCookbooksEmpty)
+        let reading = try await Self.page(try Self.kitchen(counts: [], isReading: true, accountID: nil))
+        #expect(reading.count == nil)
+        #expect(reading.empty == .loadingSaved)
+    }
+
     // MARK: Which cookbooks a recipe is in
 
     /// The recipes and cookbooks after `changes`, each recipe with its cookbooks and each cookbook with its count and rows.
-    private static func after(_ changes: [NativeQueuedMutation], counts: [Int], recipes: [Recipe]) throws -> (recipes: [String], cookbooks: [String]) {
+    private static func after(
+        _ changes: [NativeQueuedMutation], counts: [Int], recipes: [Recipe], saved: SavedRecipes? = nil, waiting: [NativeQueuedMutation] = []
+    ) throws -> (recipes: [String], cookbooks: [String]) {
         let after = changes.applyingOptimistically(
-            toRecipes: recipes, cookbooks: try kitchen(counts: counts).cookbooks, fallbackChef: ChefSummary(id: "chef_ari", username: "ari")
+            toRecipes: recipes, cookbooks: try kitchen(counts: counts).cookbooks, saved: saved, after: waiting,
+            fallbackChef: ChefSummary(id: "chef_ari", username: "ari")
         )
         return (
             after.recipes.map { "\($0.id) \($0.cookbooks.map(\.title).joined(separator: "+"))" },
@@ -333,6 +347,62 @@ struct SavedRecipesTests {
         let deleted = try Self.after([.cookbookDelete(cookbookID: "winter", clientMutationID: "c", createdAt: Self.at)], counts: [2, 0], recipes: kitchen)
         #expect(deleted.recipes == ["tart ", "stew "])
         #expect(deleted.cookbooks == ["party 0 "])
+    }
+
+    private static func add(_ recipeID: String) -> NativeQueuedMutation {
+        .cookbookAddRecipe(cookbookID: "winter", recipeID: recipeID, clientMutationID: "add", createdAt: at)
+    }
+
+    private static func remove(_ recipeID: String) -> NativeQueuedMutation {
+        .cookbookRemoveRecipe(cookbookID: "winter", recipeID: recipeID, clientMutationID: "remove", createdAt: at)
+    }
+
+    @Test("a recipe the app knows is in the cookbook isn't counted again when it is added again")
+    func addedAgain() throws {
+        let kitchen = [try Self.recipe("tart", in: "winter")]
+        #expect(try Self.after([Self.add("tart")], counts: [2], recipes: kitchen).cookbooks == ["winter 2 tart"])
+
+        let saved = try Self.saved([("soup", false, ["winter"]), ("tart", true, [])])
+        #expect(try Self.after([Self.add("soup")], counts: [1], recipes: kitchen, saved: saved).cookbooks == ["winter 1 "])
+        #expect(try Self.after([Self.add("tart")], counts: [1], recipes: kitchen, saved: saved).cookbooks == ["winter 2 tart"], "Saved knows the tart was taken out since the recipe was synced")
+    }
+
+    @Test("another cook's recipe counts in the cookbook it is added to, once, and taking it out takes only it back")
+    func anotherCooksRecipe() throws {
+        let empty = [0]
+        #expect(try Self.after([Self.add("cake")], counts: empty, recipes: []).cookbooks == ["winter 1 "])
+        #expect(try Self.after([Self.add("cake"), Self.add("cake")], counts: empty, recipes: []).cookbooks == ["winter 1 "])
+        #expect(try Self.after([Self.add("cake")], counts: [1], recipes: [], waiting: [Self.add("cake")]).cookbooks == ["winter 1 "])
+        #expect(try Self.after([Self.add("cake"), Self.remove("cake")], counts: [2], recipes: []).cookbooks == ["winter 2 "])
+        #expect(try Self.after([Self.remove("cake"), Self.remove("cake")], counts: [2], recipes: []).cookbooks == ["winter 1 "])
+    }
+
+    @Test("once a change is sent the cookbook has the count the server answered, unless a sync brought a newer one")
+    func countTheServerAnswered() throws {
+        let winter = try #require(try Self.kitchen(counts: [3]).cookbooks.first)
+        let records = [
+            NativeSyncCachedRecord(kind: .cookbook, resourceID: "winter", payload: try JSONValue.encoded(winter), serverRevision: nil),
+            NativeSyncCachedRecord(kind: .recipe, resourceID: "cake", payload: try JSONValue.encoded(try Self.recipe("cake")), serverRevision: nil),
+        ]
+        func count(after change: NativeQueuedMutation, answered answer: NativeSyncAnsweredCookbook?) throws -> Int {
+            let patch = try NativeSyncEngine.drainedCachePatch(
+                drainedMutations: [change.recordingAnsweredCookbook(answer)],
+                snapshot: NativeSyncSnapshot(checkpoint: nil, queue: NativeMutationQueue(), cachedRecords: records),
+                accountID: "chef_ari"
+            )
+            let sent = try patch.upserting.first { $0.kind == .cookbook }.map { try $0.payload.decoded(Cookbook.self) }
+            return (sent ?? winter).recipeCount
+        }
+        let before = "2026-12-26T08:59:00.000Z", later = "2026-12-26T09:00:05.000Z"
+        for (change, unanswered) in [(Self.add("cake"), 4), (Self.remove("cake"), 2)] {
+            #expect(try count(after: change, answered: nil) == unanswered)
+            #expect(try count(after: change, answered: NativeSyncAnsweredCookbook(recipeCount: 6, updatedAt: later, isRepeat: false)) == 6)
+            #expect(try count(after: change, answered: NativeSyncAnsweredCookbook(recipeCount: 6, updatedAt: before, isRepeat: false)) == 6, "a first answer is the newest there is, whatever this device's clock wrote")
+            // The first answer was lost, so the change was sent again.
+            #expect(try count(after: change, answered: NativeSyncAnsweredCookbook(recipeCount: 3, updatedAt: Self.at, isRepeat: true)) == 3)
+            #expect(try count(after: change, answered: NativeSyncAnsweredCookbook(recipeCount: 6, updatedAt: before, isRepeat: true)) == 3)
+            #expect(try count(after: change, answered: NativeSyncAnsweredCookbook(recipeCount: 6, updatedAt: later, isRepeat: true)) == 6)
+        }
     }
 
     @Test("changes made one after another each start from the one before")

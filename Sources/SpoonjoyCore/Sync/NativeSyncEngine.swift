@@ -1442,12 +1442,14 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         self.dependencyKey == dependencyKey || dependentDependencyKeysBlockedWithThisMutation.contains(dependencyKey)
     }
 
-    /// `recipes` include one this deletes, which says which cookbooks it was in.
+    /// `recipes` include one this deletes, which says which cookbooks it was in. `wasInCookbook` says whether the
+    /// recipe this files or takes out was in the cookbook before; nil when the app can't tell.
     public func applyingOptimisticCookbookMutation(
         to cookbooks: [Cookbook],
         fallbackChef: ChefSummary,
         recipes: [Recipe],
-        now: String
+        now: String,
+        wasInCookbook: Bool? = nil
     ) -> [Cookbook] {
         switch queueableKind {
         case .cookbookCreate:
@@ -1472,20 +1474,21 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             return cookbooks.filter { $0.id != cookbookID }
         case .cookbookAddRecipe:
             guard let cookbookID = stringValue("cookbookId"),
-                  let recipeID = stringValue("recipeId"),
-                  let recipe = recipes.first(where: { $0.id == recipeID }) else {
+                  let recipeID = stringValue("recipeId") else {
                 return cookbooks
             }
-            let summary = RecipeSummary(recipe: recipe)
+            // Another cook's recipe may not be on this device. It still counts.
+            let added = recipes.first { $0.id == recipeID }.map { [RecipeSummary(recipe: $0)] } ?? []
             return cookbooks.map { cookbook in
-                guard cookbook.id == cookbookID,
-                      !cookbook.recipes.contains(where: { $0.id == recipeID }) else {
+                guard cookbook.id == cookbookID else {
                     return cookbook
                 }
-                return cookbook.copy(
-                    updatedAt: now,
-                    recipeCount: cookbook.recipeCount + 1,
-                    recipes: cookbook.recipes + [summary]
+                let isListed = cookbook.recipes.contains { $0.id == recipeID }
+                return changing(
+                    cookbook,
+                    rows: isListed ? cookbook.recipes : cookbook.recipes + added,
+                    countBy: isListed || wasInCookbook == true ? 0 : 1,
+                    now: isListed ? cookbook.updatedAt : now
                 )
             }
         case .cookbookRemoveRecipe:
@@ -1497,11 +1500,11 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
                 guard cookbook.id == cookbookID else {
                     return cookbook
                 }
-                let recipes = cookbook.recipes.filter { $0.id != recipeID }
-                return cookbook.copy(
-                    updatedAt: now,
-                    recipeCount: max(recipes.count, cookbook.recipeCount - 1),
-                    recipes: recipes
+                return changing(
+                    cookbook,
+                    rows: cookbook.recipes.filter { $0.id != recipeID },
+                    countBy: wasInCookbook == false ? 0 : -1,
+                    now: now
                 )
             }
         case .recipeDelete:
@@ -1516,6 +1519,18 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
         default:
             return cookbooks
         }
+    }
+
+    /// The server's answer, once there is one, says how many recipes the cookbook has. The answer to a change it had
+    /// taken before is from then, so a cookbook synced since stays as it is.
+    private func changing(_ cookbook: Cookbook, rows: [RecipeSummary], countBy change: Int, now: String) -> Cookbook {
+        guard let answer = answeredCookbook else {
+            return cookbook.copy(updatedAt: now, recipeCount: cookbook.recipeCount + change, rows: rows)
+        }
+        guard !answer.isRepeat || answer.updatedAt > cookbook.updatedAt else {
+            return cookbook
+        }
+        return cookbook.copy(updatedAt: answer.updatedAt, recipeCount: answer.recipeCount, rows: rows)
     }
 
     /// The cooks as they will read once this edit or deletion of one is sent. Other changes leave them alone.
@@ -2305,9 +2320,13 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
 extension [NativeQueuedMutation] {
     /// The recipes and cookbooks as they will read once the server has these changes, which say in both places which
     /// recipes a cookbook holds. A changed recipe reads as changed at `recipesUpdatedAt`, or when its change was made.
+    /// `saved` and the changes in `waiting`, which `recipes` and `cookbooks` already have, help say which recipes are
+    /// in which cookbooks.
     func applyingOptimistically(
         toRecipes recipes: [Recipe],
         cookbooks: [Cookbook],
+        saved: SavedRecipes? = nil,
+        after waiting: [NativeQueuedMutation] = [],
         fallbackChef: ChefSummary,
         recipesUpdatedAt: String? = nil
     ) -> (recipes: [Recipe], cookbooks: [Cookbook]) {
@@ -2333,14 +2352,52 @@ extension [NativeQueuedMutation] {
         // A recipe filed and then edited reads in its cookbook as it does after the edit. A deleted one is only in the
         // recipes from before its deletion, which say which cookbooks it was in.
         let edited = current.recipes
+        var places = CookbookPlaces(recipes: recipes, cookbooks: cookbooks, saved: saved, waiting: waiting)
         return (edited, zip(self, recipesBefore).reduce(cookbooks) { cookbooks, change in
             change.0.applyingOptimisticCookbookMutation(
                 to: cookbooks,
                 fallbackChef: fallbackChef,
                 recipes: edited + change.1,
-                now: change.0.createdAt
+                now: change.0.createdAt,
+                wasInCookbook: places.apply(change.0)
             )
         })
+    }
+}
+
+/// Which recipes are known to be in which cookbooks, or known not to be.
+private struct CookbookPlaces {
+    private struct Place: Hashable {
+        let cookbookID: String
+        let recipeID: String
+    }
+
+    private var isIn: [Place: Bool] = [:]
+
+    /// The server's Saved says it best: a synced recipe can still name a cookbook it was since taken out of.
+    init(recipes: [Recipe], cookbooks: [Cookbook], saved: SavedRecipes?, waiting: [NativeQueuedMutation]) {
+        for cookbook in cookbooks {
+            for recipe in cookbook.recipes {
+                isIn[Place(cookbookID: cookbook.id, recipeID: recipe.id)] = true
+            }
+        }
+        let filed: [(String, [String])] = saved.map { $0.recipes.map { ($0.summary.id, $0.cookbookIDs) } } ?? recipes.map { ($0.id, $0.cookbooks.map(\.id)) }
+        for (recipeID, cookbookIDs) in filed {
+            for cookbookID in cookbookIDs {
+                isIn[Place(cookbookID: cookbookID, recipeID: recipeID)] = true
+            }
+        }
+        for mutation in waiting {
+            _ = apply(mutation)
+        }
+    }
+
+    /// Files or takes out the recipe `mutation` names, and says whether it was in the cookbook before.
+    mutating func apply(_ mutation: NativeQueuedMutation) -> Bool? {
+        guard mutation.changesOneCookbookPlace, let cookbookID = mutation.cookbookID, let recipeID = mutation.recipeID else {
+            return nil
+        }
+        return isIn.updateValue(mutation.queueableKind == .cookbookAddRecipe, forKey: Place(cookbookID: cookbookID, recipeID: recipeID))
     }
 }
 
@@ -2830,6 +2887,34 @@ extension NativeQueuedMutation {
         return NativeSyncAddedShoppingItems(items: items, isRepeat: responseData.objectValue("mutation")?["replayed"] == .bool(true))
     }
 
+    /// Files a recipe in a cookbook, or takes it out.
+    var changesOneCookbookPlace: Bool {
+        queueableKind == .cookbookAddRecipe || queueableKind == .cookbookRemoveRecipe
+    }
+
+    var answeredCookbook: NativeSyncAnsweredCookbook? {
+        try? values["answeredCookbook"]?.decoded(NativeSyncAnsweredCookbook.self)
+    }
+
+    func recordingAnsweredCookbook(_ cookbook: NativeSyncAnsweredCookbook?) -> NativeQueuedMutation {
+        guard let cookbook, let value = try? JSONValue.encoded(cookbook) else { return self }
+        var nextValues = values
+        nextValues["answeredCookbook"] = value
+        return replacingValues(nextValues)
+    }
+
+    func answeredCookbook(from responseData: JSONValue) -> NativeSyncAnsweredCookbook? {
+        guard changesOneCookbookPlace,
+              let cookbook = responseData.objectValue("cookbook"),
+              case .number(let count)? = cookbook["recipeCount"],
+              let updatedAt = cookbook.stringValue("updatedAt") else {
+            return nil
+        }
+        return NativeSyncAnsweredCookbook(
+            recipeCount: Int(count), updatedAt: updatedAt, isRepeat: responseData.objectValue("mutation")?["replayed"] == .bool(true)
+        )
+    }
+
     func idRemaps(from responseData: JSONValue) -> [NativeSyncIDRemap] {
         switch queueableKind {
         case .recipeCreate:
@@ -3276,6 +3361,12 @@ private extension Recipe {
 }
 
 private extension Cookbook {
+    /// The same cookbook with these rows, counting at least them. Rows that didn't change leave the cover alone.
+    func copy(updatedAt: String, recipeCount: Int, rows: [RecipeSummary]) -> Cookbook {
+        let count = max(rows.count, recipeCount)
+        return copy(updatedAt: updatedAt, recipeCount: count, recipes: rows == recipes && count > 0 ? nil : rows)
+    }
+
     /// The server syncs a cookbook with its `recipeCount` and no recipes, so neither the count nor the cover can be
     /// taken from its recipes unless it holds them all. One left with no recipes has no cover.
     func copy(title: String? = nil, updatedAt: String, recipeCount: Int? = nil, recipes: [RecipeSummary]? = nil) -> Cookbook {
@@ -4691,9 +4782,23 @@ public struct NativeSyncAddedShoppingItems: Codable, Equatable, Sendable {
     }
 }
 
+/// What the server answered about a cookbook when a recipe was put in it or taken out.
+public struct NativeSyncAnsweredCookbook: Codable, Equatable, Sendable {
+    public let recipeCount: Int
+    public let updatedAt: String
+    /// The server had taken this change before, so this is how the cookbook was then.
+    public let isRepeat: Bool
+
+    public init(recipeCount: Int, updatedAt: String, isRepeat: Bool) {
+        self.recipeCount = recipeCount
+        self.updatedAt = updatedAt
+        self.isRepeat = isRepeat
+    }
+}
+
 public enum NativeSyncMutationResult: Equatable, Sendable {
     /// `planShop` is what shopping for planned meals came to; nil for every other change.
-    case success(serverRevision: NativeServerRevision?, idRemaps: [NativeSyncIDRemap] = [], addedItems: NativeSyncAddedShoppingItems? = nil, planShop: MealPlanShopAnswer? = nil)
+    case success(serverRevision: NativeServerRevision?, idRemaps: [NativeSyncIDRemap] = [], addedItems: NativeSyncAddedShoppingItems? = nil, planShop: MealPlanShopAnswer? = nil, cookbook: NativeSyncAnsweredCookbook? = nil)
     case conflict(kind: NativeSyncConflictKind, serverRevision: NativeServerRevision?, message: String)
     case authFailure(message: String)
     case blocked(NativeSyncMutationBlocker, message: String)
@@ -4740,7 +4845,8 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
                     serverRevision: nil,
                     idRemaps: mutation.idRemaps(from: envelope.data),
                     addedItems: mutation.addedShoppingItems(from: envelope.data),
-                    planShop: mutation.queueableKind == .planShop ? MealPlanShopAnswer(envelope.data) : nil
+                    planShop: mutation.queueableKind == .planShop ? MealPlanShopAnswer(envelope.data) : nil,
+                    cookbook: mutation.answeredCookbook(from: envelope.data)
                 )
             } catch let error as APITransportError {
                 NativeSyncDiagnostics.shared.recordSend(method: label.method, path: label.path, outcome: Self.diagnosticOutcome(for: error))
@@ -5211,10 +5317,12 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
                     }
                 }
                 switch result {
-                case .success(let revision, let idRemaps, let addedItems, let planShop):
+                case .success(let revision, let idRemaps, let addedItems, let planShop, let cookbook):
                     planShopAnswers[mutation.clientMutationID] = planShop
                     drainedClientMutationIDs.append(mutation.clientMutationID)
-                    drainedMutations.append(mutation.recordingIDRemaps(idRemaps).recordingAddedShoppingItems(addedItems))
+                    drainedMutations.append(
+                        mutation.recordingIDRemaps(idRemaps).recordingAddedShoppingItems(addedItems).recordingAnsweredCookbook(cookbook)
+                    )
                     for remap in idRemaps {
                         idReplacements[remap.localID] = remap.serverID
                     }
@@ -5816,6 +5924,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         let updated = drainedMutations.applyingOptimistically(
             toRecipes: cachedRecipes,
             cookbooks: cachedCookbooks,
+            saved: snapshot.savedRecipes,
             fallbackChef: cachedRecipes.first?.chef ?? cachedCookbooks.first?.chef ?? ChefSummary(id: accountID, username: "Spoonjoy")
         )
         let deletedRecipeKeys = Set(cachedRecipes.map(\.id)).subtracting(updated.recipes.map(\.id)).map { "\(NativeSyncEntryKind.recipe.rawValue):\($0)" }
