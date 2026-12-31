@@ -97,7 +97,12 @@ class FetchSwiftPackagesTest < Minitest::Test
     assert_includes result[:output], "::error::"
   end
 
-  def test_every_swiftpm_job_fetches_through_it
+  def test_standalone_swiftpm_resolves_use_the_retry_helper
     assert_includes File.read(ACTION), "run: scripts/fetch-swift-packages.sh"
+    [".github/workflows/app-intents-xray.yml", ".github/workflows/two-phones.yml"].each do |path|
+      workflow = File.read(File.join(ROOT, path))
+      assert_includes workflow, "scripts/fetch-swift-packages.sh"
+      refute_includes workflow, "swift package resolve"
+    end
   end
 end

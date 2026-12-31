@@ -5,15 +5,17 @@ set -uo pipefail
 
 delay="${FETCH_RETRY_SECONDS:-15}"
 for attempt in 1 2 3; do
-  if swift package resolve; then
+  if [[ "$attempt" -eq 1 ]]; then
+    if swift package resolve; then
+      exit 0
+    fi
+  elif swift package --disable-dependency-cache resolve; then
     exit 0
   fi
   if [[ "$attempt" -lt 3 ]]; then
-    echo "::warning::Fetching the Swift packages failed on attempt $attempt of 3 (#313). Trying again in ${delay} s."
-    # What a dropped clone leaves behind can fail the next attempt too.
+    echo "::warning::Fetching the Swift packages failed on attempt $attempt of 3 (#313). Retrying without SwiftPM's shared dependency cache in ${delay} s."
+    # SwiftPM can mask the clone error while validating a missing shared-cache repository.
     rm -rf .build/repositories
-    # Ari's Mac shares this cache with his other work.
-    [[ "${RUNNER_ENVIRONMENT:-}" == "self-hosted" ]] || rm -rf "$HOME/Library/Caches/org.swift.swiftpm/repositories"
     sleep "$delay"
   fi
 done

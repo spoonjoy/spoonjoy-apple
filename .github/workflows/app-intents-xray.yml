@@ -35,10 +35,10 @@ jobs:
         id: build
         run: |
           set -euo pipefail
+          scripts/fetch-swift-packages.sh
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodebuild -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -20
-          swift package resolve
           swift build -c release --package-path .build/checkouts/ouro-ui-apple --product ouro-ax-xray
           swift build -c release --package-path .build/checkouts/ouro-ui-apple --product ouro-ax-skills
       # The source bundle, strict, so a warning (a tool named by its type) fails here.
