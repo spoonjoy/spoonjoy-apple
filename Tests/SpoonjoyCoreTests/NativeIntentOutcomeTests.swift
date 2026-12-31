@@ -221,27 +221,38 @@ struct NativeIntentOutcomeTests {
         #expect(message == "You're offline, and this change can't wait for a connection. Nothing was changed.")
     }
 
-    @Test("a change that was sent may be made even when the last error is no connection")
-    func sentChangeThenNoConnection() async throws {
-        let transport = URLSessionAPITransport(session: SentThenOffline())
+    @Test("what was really sent decides, whatever the error, however the request is built", arguments: [
+        (URLError.Code.notConnectedToInternet, true, NativeIntentDialog.mayHaveBeenDone as String?),
+        (.timedOut, false, NativeIntentDialog.offlineOnlineOnly),
+        (.cancelled, true, nil),
+    ])
+    func whatWasSentDecides(code: URLError.Code, wasSent: Bool, sentence: String?) async throws {
+        let transport = URLSessionAPITransport(session: KnowsWhatItSent(code: code, wasSent: wasSent))
         let configuration = APIClientConfiguration(baseURL: APIClientConfiguration.spoonjoyProduction.baseURL, bearerToken: "sj_access")
-        let error = await #expect(throws: APITransportError.self) {
-            _ = try await transport.send(TokenCredentialRequests.revokeToken(credentialID: "cred_1"), configuration: configuration, decode: JSONValue.self)
+        let request = TokenCredentialRequests.revokeToken(credentialID: "cred_1")
+        let built = try request.urlRequest(configuration: configuration)
+        let errors = [
+            await #expect(throws: APITransportError.self) { _ = try await transport.send(request, configuration: configuration, decode: JSONValue.self) },
+            await #expect(throws: APITransportError.self) { _ = try await transport.send(built, configuration: configuration, decode: JSONValue.self) },
+        ]
+        for error in errors {
+            let error = try #require(error)
+            #expect(NativeIntentDialog.failureMessage(for: error) == sentence)
+            // A change that can wait is queued only when the error still counts as offline.
+            #expect(error.isOffline == (code != .cancelled))
+            #expect(error.isCancelled == (code == .cancelled))
         }
-        #expect(NativeIntentDialog.failureMessage(for: try #require(error)) == NativeIntentDialog.mayHaveBeenDone)
     }
 
-    @Test("a real session tells a request the server got from one that found no server")
-    func realSessionKnowsWhatWasSent() async throws {
-        let server = try VanishingServer()
-        var request = URLRequest(url: server.url)
-        request.httpMethod = "DELETE"
-        let session = URLSession(configuration: .ephemeral)
-        async let received = server.takeOneRequestThenVanish()
-        await #expect(throws: UnansweredRequest.self) { _ = try await session.answer(to: request) }
-        #expect(await received.hasPrefix("DELETE "))
-        // The server is gone now, so this one is never sent.
-        await #expect(throws: URLError.self) { _ = try await session.answer(to: request) }
+    @Test("over a real connection, Siri tells a change the server got from one that never left")
+    func realConnection() async throws {
+        let vanishing = try LocalServer(vanishes: true)
+        #expect(try await Self.messageRevokingAKey(at: vanishing.address(scheme: "http")) == NativeIntentDialog.mayHaveBeenDone)
+        #expect(try await Self.messageRevokingAKey(at: vanishing.address(scheme: "http")) == NativeIntentDialog.offlineOnlineOnly, "the server is gone, so this one never left")
+        let silent = try LocalServer(vanishes: false)
+        #expect(try await Self.messageRevokingAKey(at: silent.address(scheme: "http")) == NativeIntentDialog.mayHaveBeenDone, "read, then timed out")
+        let unopened = try LocalServer(vanishes: false)
+        #expect(try await Self.messageRevokingAKey(at: unopened.address(scheme: "https")) == NativeIntentDialog.offlineOnlineOnly, "timed out before the connection opened")
     }
 
     @Test("a change the server refused stays unmade when renewing the sign-in loses the connection")
@@ -298,6 +309,20 @@ struct NativeIntentOutcomeTests {
         let request = TokenCredentialRequests.revokeToken(credentialID: "cred_1")
         let error = await #expect(throws: APITransportError.self) {
             _ = try await transport.send(request, configuration: configuration, decode: JSONValue.self)
+        }
+        return NativeIntentDialog.failureMessage(for: try #require(error))
+    }
+
+    /// What Siri says after asking the server at `address` to revoke an access key over a real session.
+    private static func messageRevokingAKey(at address: URL) async throws -> String? {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.timeoutIntervalForResource = 3
+        let session = URLSession(configuration: settings)
+        defer { session.invalidateAndCancel() }
+        let transport = URLSessionAPITransport(session: session)
+        let configuration = APIClientConfiguration(baseURL: address, bearerToken: "sj_access")
+        let error = await #expect(throws: APITransportError.self) {
+            _ = try await transport.send(TokenCredentialRequests.revokeToken(credentialID: "cred_1"), configuration: configuration, decode: JSONValue.self)
         }
         return NativeIntentDialog.failureMessage(for: try #require(error))
     }
@@ -384,45 +409,52 @@ private actor ScriptedNetwork: URLSessionPerforming {
     }
 }
 
-/// A session whose request was sent and whose last try then found no connection.
-private struct SentThenOffline: URLSessionPerforming {
+/// A session that fails with `code` and knows whether the request was sent.
+private struct KnowsWhatItSent: URLSessionPerforming {
+    let code: URLError.Code
+    let wasSent: Bool
+
     func data(for _: URLRequest) async throws -> (Data, URLResponse) {
-        throw UnansweredRequest(failure: URLError(.notConnectedToInternet))
+        throw URLError(code)
+    }
+
+    func answer(to _: URLRequest) async throws -> (Data, URLResponse) {
+        throw FailedRequest(failure: URLError(code), wasSent: wasSent)
     }
 }
 
-/// A local server that reads one request, never answers it and is gone.
-private final class VanishingServer: Sendable {
-    let url: URL
-    private let listener: Int32
+/// A local server that takes one connection, reads from it and never answers: it hangs up and is gone, or stays silent
+/// until the caller gives up. Asked for https, it never answers the handshake, so the connection never opens.
+private final class LocalServer: Sendable {
+    private let port: UInt16
 
-    init() throws {
+    init(vanishes: Bool) throws {
         let listener = socket(AF_INET, SOCK_STREAM, 0)
-        self.listener = listener
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let listening = withUnsafeMutablePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(listener, $0, length) == 0 && listen(listener, 1) == 0 && getsockname(listener, $0, &length) == 0
+                bind(listener, $0, length) == 0 && listen(listener, 4) == 0 && getsockname(listener, $0, &length) == 0
             }
         }
         try #require(listening)
-        url = try #require(URL(string: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))/"))
+        port = UInt16(bigEndian: address.sin_port)
+        Thread.detachNewThread {
+            let connection = accept(listener, nil, nil)
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            var count = read(connection, &bytes, bytes.count)
+            while !vanishes, count > 0 {
+                count = read(connection, &bytes, bytes.count)
+            }
+            close(listener)
+            close(connection)
+        }
     }
 
-    func takeOneRequestThenVanish() async -> String {
-        await withCheckedContinuation { continuation in
-            Thread.detachNewThread { [listener] in
-                let connection = accept(listener, nil, nil)
-                var bytes = [UInt8](repeating: 0, count: 4096)
-                let count = read(connection, &bytes, bytes.count)
-                close(listener)
-                close(connection)
-                continuation.resume(returning: String(decoding: bytes.prefix(max(count, 0)), as: UTF8.self))
-            }
-        }
+    func address(scheme: String) throws -> URL {
+        try #require(URL(string: "\(scheme)://127.0.0.1:\(port)"))
     }
 }
 
