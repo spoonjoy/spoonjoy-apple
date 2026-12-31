@@ -3,6 +3,8 @@ import OuroFeelCore
 import UIKit
 import XCTest
 
+// No feel.picturesMoveOn: no step that stays on its page changes one picture for another. Cook mode's pages are words on an even card, which it leaves out.
+
 /// Ouro Feel (ourostack/ouro-ui-apple) over the fixture kitchen, by genre of jank: the way back from every screen the
 /// Chefs page reaches, and, on iPad, the library sidebar closing once you pick a section. They need the seeded fixture
 /// kitchen, so only `scripts/check-feel.sh` runs them; anywhere else they skip. Each writes its report to the result
