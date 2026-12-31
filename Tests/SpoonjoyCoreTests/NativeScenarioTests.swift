@@ -289,6 +289,7 @@ struct NativeScenarioTests {
         let documents = SpotlightIndexPlan.documents(
             recipes: recipes,
             cookbooks: cookbooks,
+            savedRecipes: nil,
             shoppingList: shoppingList,
             scope: scope
         )

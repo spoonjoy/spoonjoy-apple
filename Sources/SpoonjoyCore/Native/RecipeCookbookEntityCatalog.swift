@@ -419,6 +419,7 @@ public struct RecipeCookbookEntityCatalog: Sendable {
         cookbooks = syncSnapshot.cachedRecords
             .filter { $0.kind == NativeSyncEntryKind.cookbook && !tombstonedCookbooks.contains($0.resourceID) }
             .compactMap { Self.decode(Cookbook.self, from: $0) }
+            .withKnownRecipes(from: recipes, saved: syncSnapshot.savedRecipes?.applying([], known: recipes))
     }
 
     public static func loading(syncStore: any NativeSyncStore, currentAccountID: String?, environment: NativeCacheEnvironment) async throws -> RecipeCookbookEntityCatalog {
