@@ -3065,10 +3065,10 @@ public final class NativeLiveAppStore: ObservableObject {
         let keptIDs = Set(kept.map(\.id))
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
             // Listed again, so a cook an earlier list lacked isn't missing any more.
-            recipes: currentContentState.recipes.map { recipe in
-                recipe.id == recipeID
-                    ? recipe.replacingRecentSpoons(recipe.recentSpoons.filter { !keptIDs.contains($0.id) }).keepingCooks(kept)
-                    : recipe
+            recipes: currentContentState.recipes.map { saved in
+                saved.id == recipeID
+                    ? saved.replacingRecentSpoons(saved.recentSpoons.filter { !keptIDs.contains($0.id) }).keepingCooks(kept)
+                    : saved
             },
             keptCooks: keptCooks.keeping(listed.newest(kept: keptCooks))
         )))
