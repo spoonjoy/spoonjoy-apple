@@ -57,7 +57,9 @@ struct SpoonjoyRootView: View {
         _cookingNow = State(initialValue: cookingNow)
         _guest = State(initialValue: GuestRecipeStore.onThisDevice(server: liveStore.bootstrapState.contentState.configuration.baseURL))
         _moderation = State(initialValue: ModerationController(
-            store: ChefModerationLedgerStore(directoryURL: NativeAppStateLocation.defaultFileURL().deletingLastPathComponent()),
+            store: liveStore.moderationLedgerStore ?? ChefModerationLedgerStore(
+                directoryURL: NativeAppStateLocation.defaultFileURL().deletingLastPathComponent()
+            ),
             send: { [weak liveStore] request, responseHandling in
                 try await liveStore?.executeSettingsActionRequest(request, responseHandling: responseHandling)
             }
@@ -1066,6 +1068,7 @@ struct SpoonjoyRootView: View {
 #endif
         let configuration = Self.defaultAPIConfiguration(environment: environment)
         let appDirectory = NativeAppStateLocation.defaultFileURL().deletingLastPathComponent()
+        let moderationLedgerStore = ChefModerationLedgerStore(directoryURL: appDirectory)
 #if DEBUG
         let bootstrapMode: NativeLiveAppBootstrapMode = screenshotRestoreCacheOnlyEnabled(environment: environment)
             ? .restoreCacheOnly
@@ -1198,6 +1201,7 @@ struct SpoonjoyRootView: View {
             appStateStoreProvider: {
                 NativeAppStateStore(fileURL: NativeAppStateLocation.defaultFileURL())
             },
+            moderationLedgerStore: moderationLedgerStore,
             configuration: configuration,
             cacheEnvironment: Self.defaultCacheEnvironment(configuration: configuration),
             settingsSurfaceFetch: { accountID, environment, configuration, cache, grantedScopes in

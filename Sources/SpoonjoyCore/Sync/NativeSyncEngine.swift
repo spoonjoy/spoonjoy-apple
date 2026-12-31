@@ -210,6 +210,11 @@ public enum NativeSyncStoreError: Error, Equatable, Sendable {
     case accountDeleted
 }
 
+private struct NativeDeletedAccountScope: Hashable {
+    let accountID: String
+    let environment: NativeCacheEnvironment
+}
+
 public struct NativeSyncCachedRecord: Codable, Equatable, Sendable {
     public let kind: NativeSyncEntryKind
     public let resourceID: String
@@ -431,7 +436,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
     private var records: [String: NativeSyncCachedRecord]
     public private(set) var tombstones: NativeSyncTombstoneLog
     private var parkedQueues: [NativeParkedMutationQueue] = []
-    private var deletedAccounts = Set<String>()
+    private var deletedAccounts = Set<NativeDeletedAccountScope>()
 
     public init(
         accountID: String? = nil,
@@ -533,7 +538,12 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
     }
 
     public func apply(syncData: NativeSyncData, validatedAt: Date) throws -> NativeSyncApplyResult {
-        if deletedAccounts.contains(syncData.freshness.accountID) { throw NativeSyncStoreError.accountDeleted }
+        if deletedAccounts.contains(NativeDeletedAccountScope(
+            accountID: syncData.freshness.accountID,
+            environment: syncData.freshness.environment
+        )) {
+            throw NativeSyncStoreError.accountDeleted
+        }
         if shouldResetForIncomingSyncData(syncData) {
             enterScope(accountID: syncData.freshness.accountID, environment: syncData.freshness.environment)
         }
@@ -605,7 +615,10 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
         environment: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
-        if let accountID, deletedAccounts.contains(accountID) { throw NativeSyncStoreError.accountDeleted }
+        if let accountID, let environment,
+           deletedAccounts.contains(NativeDeletedAccountScope(accountID: accountID, environment: environment)) {
+            throw NativeSyncStoreError.accountDeleted
+        }
         let scopeMatches = self.accountID == accountID && self.environment == environment
         if !scopeMatches && accountID == nil {
             let update = try transform(NativeSyncSnapshot(
@@ -634,7 +647,7 @@ public actor InMemoryNativeSyncStore: NativeSyncStore {
 
     @discardableResult
     public func forgetAccount(_ accountID: String, environment: NativeCacheEnvironment) -> NativeMutationQueue {
-        deletedAccounts.insert(accountID)
+        deletedAccounts.insert(NativeDeletedAccountScope(accountID: accountID, environment: environment))
         let parked = NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues)
         parkedQueues = parked.parked
         var removed = parked.queue
@@ -685,7 +698,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     private var tombstones: [NativeSyncTombstone]
     private var parkedQueues: [NativeParkedMutationQueue]
     /// Kept in memory only, because a sync that could bring an account back ends with the app.
-    private var deletedAccounts = Set<String>()
+    private var deletedAccounts = Set<NativeDeletedAccountScope>()
 
     public init(
         fileURL: URL,
@@ -810,7 +823,12 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
     }
 
     public func apply(syncData: NativeSyncData, validatedAt: Date) throws -> NativeSyncApplyResult {
-        if deletedAccounts.contains(syncData.freshness.accountID) { throw NativeSyncStoreError.accountDeleted }
+        if deletedAccounts.contains(NativeDeletedAccountScope(
+            accountID: syncData.freshness.accountID,
+            environment: syncData.freshness.environment
+        )) {
+            throw NativeSyncStoreError.accountDeleted
+        }
         if shouldResetForIncomingSyncData(syncData) {
             enterScope(accountID: syncData.freshness.accountID, environment: syncData.freshness.environment)
         }
@@ -883,7 +901,10 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
         environment: NativeCacheEnvironment?,
         _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
     ) throws -> NativeQueueUpdate {
-        if let accountID, deletedAccounts.contains(accountID) { throw NativeSyncStoreError.accountDeleted }
+        if let accountID, let environment,
+           deletedAccounts.contains(NativeDeletedAccountScope(accountID: accountID, environment: environment)) {
+            throw NativeSyncStoreError.accountDeleted
+        }
         let scopeMatches = self.accountID == accountID && self.environment == environment
         if !scopeMatches && accountID == nil {
             let update = try transform(NativeSyncSnapshot(
@@ -914,7 +935,7 @@ public actor FileBackedNativeSyncStore: NativeSyncStore {
 
     @discardableResult
     public func forgetAccount(_ accountID: String, environment: NativeCacheEnvironment) throws -> NativeMutationQueue {
-        deletedAccounts.insert(accountID)
+        deletedAccounts.insert(NativeDeletedAccountScope(accountID: accountID, environment: environment))
         let parked = NativeMutationQueueParking.taking(accountID: accountID, environment: environment, from: parkedQueues)
         parkedQueues = parked.parked
         var removed = parked.queue

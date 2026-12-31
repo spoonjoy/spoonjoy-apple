@@ -152,6 +152,7 @@ public struct NativeLiveAppStoreDependencies {
     public let syncEngine: NativeSyncEngine
     public let syncTriggerCoordinator: NativeSyncTriggerCoordinator
     public let appStateStoreProvider: @MainActor () -> NativeAppStateStore?
+    public let moderationLedgerStore: ChefModerationLedgerStore?
     public let configuration: APIClientConfiguration
     public let cacheEnvironment: NativeCacheEnvironment
     public let fixtureFallbackPolicy: NativeFixtureFallbackPolicy
@@ -190,6 +191,7 @@ public struct NativeLiveAppStoreDependencies {
         syncEngine: NativeSyncEngine,
         syncTriggerCoordinator: NativeSyncTriggerCoordinator,
         appStateStoreProvider: @escaping @MainActor () -> NativeAppStateStore?,
+        moderationLedgerStore: ChefModerationLedgerStore? = nil,
         configuration: APIClientConfiguration,
         cacheEnvironment: NativeCacheEnvironment,
         fixtureFallbackPolicy: NativeFixtureFallbackPolicy = .disabledInProduction,
@@ -223,6 +225,7 @@ public struct NativeLiveAppStoreDependencies {
         self.syncEngine = syncEngine
         self.syncTriggerCoordinator = syncTriggerCoordinator
         self.appStateStoreProvider = appStateStoreProvider
+        self.moderationLedgerStore = moderationLedgerStore
         self.configuration = configuration
         self.cacheEnvironment = cacheEnvironment
         self.fixtureFallbackPolicy = fixtureFallbackPolicy
@@ -1940,6 +1943,10 @@ public final class NativeLiveAppStore: ObservableObject {
         dependencies.authSessionRepository
     }
 
+    public var moderationLedgerStore: ChefModerationLedgerStore? {
+        dependencies.moderationLedgerStore
+    }
+
     public var syncTriggerCoordinator: NativeSyncTriggerCoordinator {
         syncTriggerCoordinator(holdingNewMeals: false)
     }
@@ -2255,51 +2262,53 @@ public final class NativeLiveAppStore: ObservableObject {
     /// one's first sync. What is known to be another cook's is kept for them.
     private func wipeLocalAccountStores(of authSessionState: NativeAuthSessionState) async {
         let session = authSessionState.session
-        let signedOutScope = accountID(for: .signedOut)
-        // Read once, because the store can move to someone who signs in meanwhile.
-        let saved = try? await dependencies.syncStore.loadSnapshot()
-        let isSomeoneElses = saved?.accountID != nil && session?.accountID != nil && saved?.accountID != session?.accountID
-        let waiting = isSomeoneElses ? nil : saved?.queue
-        // Empty the queue inside the account's own scope first. Leaving a scope parks its edits for a later sign-in
-        // (see `NativeMutationQueueParking`), so saving straight into the signed-out scope would keep them.
-        if !isSomeoneElses, let syncSnapshot = saved {
-            try? await dependencies.syncStore.saveQueue(NativeMutationQueue(), accountID: syncSnapshot.accountID, environment: syncSnapshot.environment, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
+        let waiting: NativeMutationQueue?
+        if let accountID = session?.accountID {
+            waiting = try? await dependencies.syncStore.forgetAccount(accountID, environment: cacheEnvironment)
+        } else {
+            waiting = nil
         }
-        try? await dependencies.syncStore.saveQueue(NativeMutationQueue(), accountID: nil, environment: nil, upsertingCachedRecords: [], deletingCachedRecordKeys: [])
-        try? await dependencies.syncStore.clearCheckpoint()
-        // Someone else who signed out offline keeps their notifications setting; this account's goes with the rest.
-        // A file that can't be read is replaced with an empty one all the same.
-        let emptyCache = try? NativeDurableCacheSnapshot(schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: signedOutScope, environment: cacheEnvironment, createdAt: dependencies.now(), records: [], dismissedIndicators: [])
-        if let emptyCache, let accountID = session?.accountID, let theirs = try? dependencies.cacheStore.loadOrRecover(fallback: emptyCache).value, isAnotherCook(theirs.accountID, than: accountID) {
-            if let kept = try? theirs.forgettingDeviceNotifications(of: accountID) {
+        if let accountID = session?.accountID,
+           let fallback = try? NativeDurableCacheSnapshot(
+               schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
+               accountID: accountID,
+               environment: cacheEnvironment,
+               createdAt: dependencies.now(),
+               records: [],
+               dismissedIndicators: []
+           ),
+           let cache = try? dependencies.cacheStore.loadOrRecover(fallback: fallback).value {
+            if cache.accountID == accountID && cache.environment == cacheEnvironment {
+                if let signedOut = try? cache.withoutDeviceNotifications().switchingAccount(
+                    to: self.accountID(for: .signedOut),
+                    environment: cacheEnvironment,
+                    at: dependencies.now()
+                ) {
+                    try? dependencies.cacheStore.save(signedOut)
+                }
+            } else if let kept = try? cache.forgettingDeviceNotifications(of: accountID) {
                 try? dependencies.cacheStore.save(kept)
             }
-        } else {
-            let cache = try? loadOrCreateCacheSnapshot(authSessionState: currentContentState.authSessionState).value.withoutDeviceNotifications()
-                .switchingAccount(to: signedOutScope, environment: cacheEnvironment, at: dependencies.now())
-            if let nextCache = cache ?? emptyCache {
-                try? dependencies.cacheStore.save(nextCache)
-            }
         }
-        await wipeSavedWork(of: [session?.savedWorkOwner, session?.unnamedWorkOwner, signedOutScope].compactMap(\.self), andPhotosOf: waiting?.mutations)
-    }
-
-    /// True when a file saved for `owner` is known to be someone else's than `accountID`'s. One saved before its cook's
-    /// account was known can be anyone's.
-    private func isAnotherCook(_ owner: String?, than accountID: String) -> Bool {
-        guard let owner, owner != self.accountID(for: .signedOut), !owner.hasPrefix("unbound:") else {
-            return false
+        let owners = [session?.accountID, session?.unnamedWorkOwner].compactMap(\.self)
+        if let accountID = session?.accountID {
+            try? dependencies.moderationLedgerStore?.forget(accountID: accountID)
         }
-        return owner != accountID
+        await wipeSavedWork(of: owners, andPhotosOf: waiting?.mutations)
     }
 
     /// Deletes the photo files of changes and drafts that are gone from the stores. Every cook's profile photo has the same
     /// file name, so a file that a change still waiting needs stays.
-    private func deletePhotos(of mutations: [NativeQueuedMutation]?, andDraftsIn saved: [NativeAppSnapshot] = []) async {
-        guard let left = try? await dependencies.syncStore.loadSnapshot() else { return }
-        let needed = (left.queue.mutations + left.parkedQueues.flatMap(\.queue.mutations)).flatMap(\.stagedMediaUploadStageIDs)
+    private func deletePhotos(
+        of mutations: [NativeQueuedMutation]?,
+        andDraftsIn saved: [NativeAppSnapshot] = [],
+        stagedMediaIDs: Set<String> = []
+    ) async {
+        let left = try? await dependencies.syncStore.loadSnapshot()
+        let needed = ((left?.queue.mutations ?? []) + (left?.parkedQueues.flatMap(\.queue.mutations) ?? []))
+            .flatMap(\.stagedMediaUploadStageIDs)
         let drafts = saved.flatMap { $0.waitingCookLogs + $0.spoonCookLogDraftsByRecipeID.values }
-        let gone = Set((mutations ?? []).flatMap(\.stagedMediaUploadStageIDs) + drafts.compactMap { $0.stagedPhoto?.localStageID })
+        let gone = stagedMediaIDs.union((mutations ?? []).flatMap(\.stagedMediaUploadStageIDs) + drafts.compactMap { $0.stagedPhoto?.localStageID })
         for stageID in gone.subtracting(needed) {
             try? dependencies.stagedMediaDirectory?.delete(localStageID: stageID)
         }
@@ -2310,6 +2319,7 @@ public final class NativeLiveAppStore: ObservableObject {
         let signedOutScope = self.accountID(for: .signedOut)
         let now = dependencies.now()
         let waiting = try? await dependencies.syncStore.forgetAccount(accountID, environment: cacheEnvironment)
+        try? dependencies.moderationLedgerStore?.forget(accountID: accountID)
         if let fallback = try? NativeDurableCacheSnapshot(schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion, accountID: signedOutScope, environment: cacheEnvironment, createdAt: now, records: [], dismissedIndicators: []),
            let cache = try? dependencies.cacheStore.loadOrRecover(fallback: fallback).value,
            let withoutThem = cache.accountID == accountID
@@ -2329,7 +2339,11 @@ public final class NativeLiveAppStore: ObservableObject {
             environment: cacheEnvironment,
             savedAt: NativeLiveAppStoreClock.isoString(dependencies.now())
         ))
-        await deletePhotos(of: mutations, andDraftsIn: gone ?? [])
+        await deletePhotos(
+            of: mutations,
+            andDraftsIn: gone?.snapshots ?? [],
+            stagedMediaIDs: gone?.stagedMediaIDs ?? []
+        )
     }
 
     /// The server refused the stored refresh token for good. Syncing stops and a sign-in is offered, but the

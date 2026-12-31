@@ -4,6 +4,92 @@ import Testing
 
 @Suite("App state and screen view models")
 struct AppStateTests {
+    @Test("a late draft save cannot restore work after its owner was forgotten")
+    func forgetFencesLateDraftSaves() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("forgotten-app-state-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = NativeAppStateStore(fileURL: directory.appendingPathComponent("state.json"))
+        let draft = try CaptureDraft.localText(id: "draft_1", rawText: "A recipe", createdAt: "2026-12-31T00:00:00Z")
+        let cook = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "cook-1", environment: .production, savedAt: "before")
+            .recordingCaptureDraft(draft, savedAt: "before")
+        let signedOut = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "signed-out", environment: .production, savedAt: "after")
+        try store.save(cook)
+
+        _ = try store.forget(["cook-1"], in: .production, leaving: signedOut)
+        #expect(throws: NativeAppStateStoreError.ownerForgotten) {
+            try store.save(cook)
+        }
+
+        let forgotten = try store.loadOwn(fallback: NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "cook-1", environment: .production, savedAt: "fallback"))
+        #expect(forgotten.captureDraft == nil)
+    }
+
+    @Test("account naming that arrives after deletion cannot recreate that account's drafts")
+    func lateAccountNamingCannotRestoreDrafts() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("late-account-name-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = NativeAppStateStore(fileURL: directory.appendingPathComponent("state.json"))
+        let signedOut = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "signed-out", environment: .production, savedAt: "after")
+        let unnamedOwner = "unbound:sign-in-1"
+        let account = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "cook-1", environment: .production, savedAt: "late")
+        let draft = try CaptureDraft.localText(id: "draft_1", rawText: "A recipe", createdAt: "2026-12-31T00:00:00Z")
+        try store.save(NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: unnamedOwner, environment: .production, savedAt: "before")
+            .recordingCaptureDraft(draft, savedAt: "before"))
+        let nextCook = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "cook-2", environment: .production, savedAt: "next")
+
+        _ = try store.forget([unnamedOwner], in: .production, leaving: signedOut)
+        #expect(throws: NativeAppStateStoreError.ownerForgotten) {
+            try store.giveWork(of: unnamedOwner, to: account)
+        }
+        try store.save(nextCook)
+
+        let loaded = try store.loadOwn(fallback: NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "cook-1", environment: .production, savedAt: "fallback"))
+        #expect(loaded.captureDraft == nil)
+        #expect(try store.loadOrCreate(fallback: signedOut).value.accountID == "cook-2")
+    }
+
+    @Test("deleting an unnamed owner also removes drafts already moved to its named account")
+    func deletionAfterAccountNamingRemovesTransferredDrafts() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("named-account-delete-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = NativeAppStateStore(fileURL: directory.appendingPathComponent("state.json"))
+        let unnamedOwner = "unbound:sign-in-1"
+        let account = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "cook-1", environment: .production, savedAt: "named")
+        let signedOut = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "signed-out", environment: .production, savedAt: "deleted")
+        let draft = try CaptureDraft.localText(id: "draft_1", rawText: "A recipe", createdAt: "2026-12-31T00:00:00Z")
+        try store.save(NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: unnamedOwner, environment: .production, savedAt: "before")
+            .recordingCaptureDraft(draft, savedAt: "before"))
+
+        try store.giveWork(of: unnamedOwner, to: account)
+        #expect(try store.loadOwn(fallback: account).captureDraft == draft)
+
+        let forgotten = try store.forget([unnamedOwner], in: .production, leaving: signedOut)
+        #expect(forgotten.snapshots.contains { $0.accountID == "cook-1" && $0.captureDraft == draft })
+        #expect(try store.loadOwn(fallback: account).captureDraft == nil)
+    }
+
+    @Test("forgetting a cook with no state file still returns their indexed draft photos")
+    func missingStateFileStillFindsDraftPhotos() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("missing-app-state-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = directory.appendingPathComponent("state.json")
+        let store = NativeAppStateStore(fileURL: fileURL)
+        let photo = NativeStagedMediaUpload(localStageID: "stage_1", fileName: "photo.jpg", contentType: "image/jpeg", data: Data([1]))
+        let draft = SpoonCookLogDraftState(
+            recipeID: "recipe-1", note: nil, nextTime: nil, stagedPhoto: photo,
+            useAsRecipeCover: false, updatedAt: "2026-12-31T00:00:00Z"
+        )
+        let snapshot = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "cook-1", environment: .production, savedAt: "before")
+            .updatingSpoonCookLogDraft(draft, forRecipeID: "recipe-1", savedAt: "before")
+        let signedOut = NativeAppSnapshot.bootstrap(shoppingList: nil, accountID: "signed-out", environment: .production, savedAt: "after")
+        try store.save(snapshot)
+        try FileManager.default.removeItem(at: fileURL)
+
+        let forgotten = try store.forget(["cook-1"], in: .production, leaving: signedOut)
+
+        #expect(forgotten.stagedMediaIDs == ["stage_1"])
+    }
+
     @Test("navigation state tracks route sidebar recipe and cook mode")
     func navigationStateTracksRouteSidebarRecipeAndCookMode() {
         var navigation = AppNavigationState()

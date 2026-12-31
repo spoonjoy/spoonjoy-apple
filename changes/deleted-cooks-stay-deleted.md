@@ -1,6 +1,6 @@
 ---
-testflight: A cook you delete stays off the recipe page and out of your saved copy, also when you reopen the app offline.
+testflight: Delete an account, then check that its drafts, photos and known queued changes are gone without disturbing another cook's work.
 platforms: [ios, mac]
 order: 30
 ---
-You deleted a cook from a recipe, closed the app, and there it was again the next time you opened the page without a connection, like a stain on a clean apron. A cook you delete now leaves the copy kept on your device too, and so does one you deleted somewhere else, as soon as the recipe loads.
+After you deleted a cook, one of their drafts or photos could keep hiding in the pantry, and sweeping it out risked taking the next cook's work too. Spoonjoy now clears the deleted cook's local drafts, staged photos, block list and known queued changes, while leaving another cook's kitchen alone.
