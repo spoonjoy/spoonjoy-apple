@@ -1,0 +1,23 @@
+> tap 364 806: done
+> wait 2: done
+> tap 211 860: done
+> wait 2: done
+1. Plan
+2. Dec 28, 2026 – Jan 3, 2027
+3. Previous week, button
+4. Next week, button
+5. Earlier this week, 0 meals, Hidden, button
+6. Thursday, Dec 31
+7. Today
+8. Plan a meal for Thursday, button
+9. Friday, Jan 1
+10. Plan a meal for Friday, button
+11. Saturday, Jan 2
+12. Plan a meal for Saturday, button
+13. Sunday, Jan 3
+14. Plan a meal for Sunday, button
+15. Kitchen, button
+16. Recipes, button
+17. Plan, button, selected
+18. Shopping, button
+19. Search, button
