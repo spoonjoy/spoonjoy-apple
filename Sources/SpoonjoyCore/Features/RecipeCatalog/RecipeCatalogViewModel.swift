@@ -33,12 +33,26 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
         systemImage: "bookmark"
     )
 
-    /// The cook's cookbooks hold recipes this device doesn't know of: the server's list hasn't come yet, can't be
-    /// reached, or an older self-hosted server has none to send.
+    /// The cook's cookbooks hold recipes this device doesn't know of: the server's list can't be reached, or an older
+    /// self-hosted server has none to send.
     public static let savedNotLoaded = RecipeCatalogEmptyState(
         title: "Your saved list hasn't loaded",
         message: "The recipes you saved to your cookbooks are still there.",
         systemImage: "bookmark"
+    )
+
+    /// The server's list can't be reached and no cookbook holds a recipe, so whether anything is saved isn't known.
+    public static let savedNotLoadedAndCookbooksEmpty = RecipeCatalogEmptyState(
+        title: savedNotLoaded.title,
+        message: "",
+        systemImage: "bookmark"
+    )
+
+    /// A sync is on its way to the server's list.
+    public static let loadingSaved = RecipeCatalogEmptyState(
+        title: "Loading saved recipes",
+        message: "Opening the recipes you saved.",
+        systemImage: "book"
     )
 
     private static func state(forTitle title: String) -> RecipeCatalogEmptyState {
@@ -102,7 +116,7 @@ public struct RecipeCatalogState: Equatable, Sendable {
     public let cursor: PaginationCursor?
     public let nextCursor: PaginationCursor?
     public let hasMore: Bool
-    /// `RecipeCatalogPage.isComplete`.
+    /// False when this device may not know every recipe in the list (`RecipeCatalogPage.whileIncomplete`).
     public let isComplete: Bool
     public let rows: [RecipeCatalogRowViewModel]
     public let source: RecipeCatalogDataSource?
@@ -117,7 +131,7 @@ public struct RecipeCatalogState: Equatable, Sendable {
         Array(rows.dropFirst())
     }
 
-    /// Nil when the cook has recipes for this list that this device doesn't know of yet.
+    /// Nil when this device may not know every recipe in the list.
     public var resultCountLabel: String? {
         guard isComplete else {
             return nil
@@ -216,11 +230,11 @@ public struct RecipeCatalogState: Equatable, Sendable {
             cursor: page.cursor,
             nextCursor: page.nextCursor,
             hasMore: page.hasMore,
-            isComplete: page.isComplete,
+            isComplete: page.whileIncomplete == nil,
             rows: rows,
             source: page.source,
             offlineIndicator: page.offlineIndicator(now: now),
-            emptyState: rows.isEmpty ? (page.isComplete ? emptyState(for: query) : .savedNotLoaded) : nil
+            emptyState: rows.isEmpty ? (page.whileIncomplete ?? emptyState(for: query)) : nil
         )
     }
 
