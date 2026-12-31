@@ -11534,7 +11534,7 @@ extension NativeLiveStoreTests {
                 answers: answers
             )
             let asked = SavedWhileAsked()
-            @MainActor @Sendable func says() -> String? { store.bootstrapState.contentState.savedRecipesCatalog.whileIncomplete?.title }
+            let says: @MainActor @Sendable () -> String? = { store.bootstrapState.contentState.savedRecipesCatalog.whileIncomplete?.title }
 
             await answers.then {
                 await asked.note(says())
