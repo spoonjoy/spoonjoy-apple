@@ -18,7 +18,8 @@ struct ShoppingMutationCoordinatorTests {
                 try await gate.wait()
             },
             fetchShoppingList: { baseline },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         let first = try viewModel(visible).plan(.setItemChecked(
@@ -68,7 +69,8 @@ struct ShoppingMutationCoordinatorTests {
                 readCount += 1
                 return baseline
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let plan = try viewModel(visible).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -99,7 +101,8 @@ struct ShoppingMutationCoordinatorTests {
                 return baseline
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
         let first = try viewModel(visible).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -153,7 +156,8 @@ struct ShoppingMutationCoordinatorTests {
                 readCount += 1
                 return baseline
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let add = try viewModel(baseline).plan(.addItem(
             name: "mint",
@@ -193,7 +197,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in },
             fetchShoppingList: { throw ShoppingMutationCoordinatorTestError.readFailed },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let plan = try viewModel(visible).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -220,7 +225,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             fetchShoppingList: { visible },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
         let failed = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -251,7 +257,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { visible },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let staleViewModel = viewModel(baseline)
         let first = try staleViewModel.plan(.setItemChecked(
@@ -305,7 +312,8 @@ struct ShoppingMutationCoordinatorTests {
                 try await gate.wait()
             },
             fetchShoppingList: { baseline },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let first = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -347,7 +355,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in },
             fetchShoppingList: { visible },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         let firstPlan = try viewModel(firstAccount).plan(.setItemChecked(
@@ -383,7 +392,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { visible },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let staleViewModel = viewModel(baseline)
         let add = try staleViewModel.plan(.addItem(
@@ -433,7 +443,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { baseline },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         let first = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -477,7 +488,8 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { _ in throw cancelled },
             fetchShoppingList: { throw ShoppingMutationCoordinatorTestError.readFailed },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
         let plan = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -508,7 +520,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             executeRemote: { _ in remoteCount += 1 },
             fetchShoppingList: { baseline },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         let offlinePlan = try ShoppingSurfaceViewModel(
             shoppingList: baseline,
@@ -549,7 +562,8 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { _ in },
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 },
-            requestSync: { syncRequests.append(saves) }
+            requestSync: { syncRequests.append(saves) },
+            sleep: neverRunsOut
         )
         func queue(_ name: String) async throws -> ShoppingSurfaceMutationOutcome {
             try await coordinator.submit(viewModel(visible, connectivity: .offline).plan(.addItem(
@@ -573,7 +587,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyAppliedBatch: { _ in },
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { baseline },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         let plan = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -590,6 +605,79 @@ struct ShoppingMutationCoordinatorTests {
         await gate.resumeNext()
     }
 
+    /// Where a change can be when the next cook takes over.
+    enum ResetPoint: CaseIterable, Sendable {
+        case savingOffline, savingOfflineFails, readingAfterSuccess, readingAfterNoAnswer, readingAfterRefusal
+        case retryReading, retrySending, retryReadingAgain, retrySaving
+    }
+
+    @MainActor
+    @Test("a scope reset at any point answers every waiting change and leaves nothing to try again", arguments: ResetPoint.allCases)
+    func scopeResetAtAnyPoint(_ point: ResetPoint) async throws {
+        let baseline = try ShoppingListState.decodeFromBundle()
+        let gate = ShoppingMutationTestGate(
+            firstResult: point == .savingOfflineFails ? .failure(ShoppingMutationCoordinatorTestError.persistenceFailed) : .success(())
+        )
+        let noAnswer = APITransportError(
+            kind: .networkFailure, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil)
+        )
+        let isRetry = [.retryReading, .retrySending, .retryReadingAgain, .retrySaving].contains(point)
+        var saves = 0, sends = 0, reads = 0, shown = 0
+        let coordinator = ShoppingMutationCoordinator(
+            persistAlreadyAppliedBatch: { _ in
+                saves += 1
+                if point == .retrySaving, saves == 1 { throw ShoppingMutationCoordinatorTestError.persistenceFailed }
+                try await gate.wait()
+            },
+            executeRemote: { _ in
+                sends += 1
+                switch point {
+                case .readingAfterRefusal: throw ShoppingMutationCoordinatorTestError.rejected
+                case .readingAfterNoAnswer: throw noAnswer
+                case .retrySending where sends == 2: try await gate.wait()
+                default: if isRetry, sends == 1 { throw noAnswer }
+                }
+            },
+            fetchShoppingList: {
+                reads += 1
+                // A retry reads before and after it sends. The read before it is the change's own.
+                if isRetry, reads == 1 { throw ShoppingMutationCoordinatorTestError.readFailed }
+                if !isRetry || (point == .retryReading && reads == 2) || (point == .retryReadingAgain && reads == 3) {
+                    try await gate.wait()
+                }
+                return baseline
+            },
+            recordShoppingList: { _ in shown += 1 },
+            sleep: neverRunsOut
+        )
+        let isSaved = [.savingOffline, .savingOfflineFails, .retrySaving].contains(point)
+        let model = ShoppingSurfaceViewModel(
+            shoppingList: baseline, queuedMutations: [], conflicts: [], connectivity: isSaved ? .offline : .online,
+            now: { "2026-08-21T20:00:00.000Z" }
+        )
+        let plan = try model.plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_reset"))
+        let running: [Task<ShoppingSurfaceMutationOutcome, Error>]
+        if isRetry {
+            _ = try? await coordinator.submit(plan)
+            running = [Task { try await coordinator.retryCurrentRecovery() }]
+        } else {
+            // The second waits behind the first.
+            let second = try model.plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_reset_2"))
+            running = [Task { try await coordinator.submit(plan) }, Task { try await coordinator.submit(second) }]
+        }
+        await gate.waitUntilEntered(count: 1)
+
+        coordinator.resetScope()
+        let shownBeforeReset = shown, sentBeforeReset = sends
+        await gate.resumeNext()
+        for task in running {
+            _ = await task.result
+        }
+        #expect(shown == shownBeforeReset, "the last cook's list is shown to the next one")
+        #expect(try await coordinator.retryCurrentRecovery() == .synced, "nothing is left to try again")
+        #expect(sends == sentBeforeReset, "the last cook's change is sent again")
+    }
+
     @MainActor
     @Test("blocked and local-only plans fail or settle without transport")
     func blockedAndLocalOnlyPlans() async throws {
@@ -599,7 +687,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyAppliedBatch: { _ in },
             executeRemote: { _ in Issue.record("Local-only plan must not execute transport") },
             fetchShoppingList: { baseline },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         await #expect(throws: ShoppingMutationCoordinatorError.blocked("Not allowed")) {
@@ -649,7 +738,8 @@ struct ShoppingMutationCoordinatorTests {
                 return confirmedApplied
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
         let confirmed = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -683,7 +773,8 @@ struct ShoppingMutationCoordinatorTests {
                 if replayReads <= 2 { throw ShoppingMutationCoordinatorTestError.readFailed }
                 return confirmedApplied
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let replay = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -724,7 +815,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads < 3 ? baseline : applied
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
         #expect(try await recovered.submit(plan) == .recovering)
         #expect(visible.item(id: "item_lemons")?.isEffectivelyChecked == true)
@@ -746,7 +838,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyAppliedBatch: { _ in },
             executeRemote: { _ in throw definiteTransportError },
             fetchShoppingList: { baseline },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         await #expect(throws: APITransportError.self) {
             try await definite.submit(plan)
@@ -757,7 +850,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyAppliedBatch: { _ in },
             executeRemote: { _ in throw offline },
             fetchShoppingList: { baseline },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let noFallback = ShoppingSurfaceMutationPlan(
             identity: plan.identity,
@@ -781,7 +875,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyAppliedBatch: { _ in },
             executeRemote: { _ in Issue.record("Local projection must not execute transport") },
             fetchShoppingList: { visible },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         func local(_ plan: ShoppingSurfaceMutationPlan) -> ShoppingSurfaceMutationPlan {
             ShoppingSurfaceMutationPlan(
@@ -821,7 +916,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyAppliedBatch: { _ in },
             executeRemote: { _ in Issue.record("Partial local plans must not execute transport") },
             fetchShoppingList: { visible },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let incompleteCheck = ShoppingSurfaceMutationPlan(
             action: .setItemChecked(
@@ -877,7 +973,8 @@ struct ShoppingMutationCoordinatorTests {
                 persistAlreadyApplied: { _ in },
                 executeRemote: { _ in throw cancelled },
                 fetchShoppingList: { fetched },
-                recordShoppingList: { _ in }
+                recordShoppingList: { _ in },
+                sleep: neverRunsOut
             )
             return try await coordinator.submit(plan)
         }
@@ -1003,7 +1100,8 @@ struct ShoppingMutationCoordinatorTests {
                 reads += 1
                 return reads < 4 ? baseline : applied
             },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         let plan = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -1059,7 +1157,8 @@ struct ShoppingMutationCoordinatorTests {
                 }
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
         let check = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -1099,7 +1198,8 @@ struct ShoppingMutationCoordinatorTests {
                 reads += 1
                 return reads == 1 ? baseline : serverMint
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(check) == .recovering)
@@ -1133,7 +1233,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 2 ? baseline : serverWithBoth
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(addMint) == .recovering)
@@ -1171,7 +1272,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 2 ? baseline : serverBasilParsley
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(addMint) == .recovering)
@@ -1202,7 +1304,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             fetchShoppingList: { baseline },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1235,7 +1338,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 2 ? baseline : firstTarget
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1271,7 +1375,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 2 ? baseline : cumulativeTarget
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1306,7 +1411,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 2 ? baseline : misleading
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1352,7 +1458,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 3 ? baseline : cumulativeTarget
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(recipe) == .recovering)
@@ -1405,7 +1512,8 @@ struct ShoppingMutationCoordinatorTests {
                 default: serverChecked
                 }
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1448,7 +1556,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 2 ? baseline : serverRefresh
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1480,7 +1589,8 @@ struct ShoppingMutationCoordinatorTests {
                 reads += 1
                 return reads <= 2 ? baseline : serverChecked
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1518,7 +1628,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 3 ? baseline : finalTarget
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1555,7 +1666,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 3 ? baseline : reflectedPrefix
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1593,7 +1705,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 3 ? baseline : additiveOnlyFinal
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1639,7 +1752,8 @@ struct ShoppingMutationCoordinatorTests {
                     return finalState
                 },
                 recordShoppingList: { visible = $0 },
-                recordFeedback: { feedback = $0 }
+                recordFeedback: { feedback = $0 },
+                sleep: neverRunsOut
             )
             for plan in plans {
                 #expect(try await coordinator.submit(plan) == .recovering, Comment(rawValue: label))
@@ -1715,7 +1829,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 3 ? baseline : reflectedPrefix
             },
             recordShoppingList: { visible = $0 },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1751,7 +1866,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 3 ? baseline : serverWithoutClear
             },
             recordShoppingList: { _ in },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(first) == .recovering)
@@ -1788,7 +1904,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads <= 2 ? baseline : target
             },
             recordShoppingList: { _ in },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(add) == .recovering)
@@ -1847,7 +1964,8 @@ struct ShoppingMutationCoordinatorTests {
                 default: serverDeleted
                 }
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(add) == .recovering)
@@ -1908,7 +2026,8 @@ struct ShoppingMutationCoordinatorTests {
                 default: serverDeleted
                 }
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(restore) == .recovering)
@@ -1955,7 +2074,8 @@ struct ShoppingMutationCoordinatorTests {
                 default: serverFinal
                 }
             },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(restore) == .recovering)
@@ -1979,7 +2099,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in try await gate.wait() },
             fetchShoppingList: { baseline },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let restore = try withoutSavedCopies(baseline).plan(.addItem(name: "basil", quantity: 1, unit: "bunch", categoryKey: "produce", iconKey: "herb", clientMutationID: "cm_reject_restored_basil"))
         let restoreTask = Task { try await coordinator.submit(restore) }
@@ -2023,7 +2144,8 @@ struct ShoppingMutationCoordinatorTests {
                 reads += 1
                 return reads == 1 ? duplicateBaseline : serverChecked
             },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
 
         #expect(try await coordinator.submit(add) == .recovering)
@@ -2092,7 +2214,8 @@ struct ShoppingMutationCoordinatorTests {
                 }
                 return serverApplied
             },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         let creator = Task { try await coordinator.submit(recipe) }
         while fetchContinuation == nil { await Task.yield() }
@@ -2131,7 +2254,8 @@ struct ShoppingMutationCoordinatorTests {
                 persistAlreadyApplied: { _ in },
                 executeRemote: { _ in throw cancelled },
                 fetchShoppingList: { baseline },
-                recordShoppingList: { _ in }
+                recordShoppingList: { _ in },
+                sleep: neverRunsOut
             )
             return try await coordinator.submit(plan)
         }
@@ -2187,7 +2311,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in throw cancelled },
             fetchShoppingList: { duplicateBaseline },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         #expect(try await duplicateCoordinator.submit(duplicatePlan) == .recovering)
         #expect(try await duplicateCoordinator.submit(duplicatePlan) == .recovering)
@@ -2215,7 +2340,8 @@ struct ShoppingMutationCoordinatorTests {
                 fallbackReads += 1
                 return fallbackReads <= 2 ? baseline : appliedAdd
             },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         let invalidProjection = ShoppingSurfaceMutationPlan(
             action: .setItemChecked(
@@ -2260,7 +2386,8 @@ struct ShoppingMutationCoordinatorTests {
                 return reads == 1 ? baseline : applied
             },
             recordShoppingList: { _ in },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
         let failed = try viewModel(baseline).plan(.setItemChecked(
             itemID: "item_lemons",
@@ -2287,7 +2414,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in try await recipeGate.wait() },
             fetchShoppingList: { baseline },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let recipe = try viewModel(baseline).plan(.addRecipeIngredients(
             recipeID: "recipe_dependency",
@@ -2313,7 +2441,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyApplied: { _ in },
             executeRemote: { _ in try await actionlessGate.wait() },
             fetchShoppingList: { baseline },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         let actionless = ShoppingSurfaceMutationPlan(
             remoteRequestBuilder: request,
@@ -2841,7 +2970,8 @@ struct ShoppingMutationCoordinatorTests {
             },
             executeRemote: { _ in throw Self.offline },
             fetchShoppingList: { baseline },
-            recordShoppingList: { visible = $0 }
+            recordShoppingList: { visible = $0 },
+            sleep: neverRunsOut
         )
         let limit = endLongWaits(in: coordinator)
         defer { limit.cancel() }
@@ -2910,7 +3040,8 @@ struct ShoppingMutationCoordinatorTests {
             executeRemote: { _ in },
             fetchShoppingList: { baseline },
             recordShoppingList: { _ in },
-            recordFeedback: { feedback = $0 }
+            recordFeedback: { feedback = $0 },
+            sleep: neverRunsOut
         )
         let offline = ShoppingSurfaceViewModel(shoppingList: baseline, queuedMutations: [], conflicts: [], connectivity: .offline, now: { "2026-08-21T20:00:00.000Z" })
         func submit(_ name: String) async throws -> ShoppingSurfaceMutationOutcome {
@@ -2934,7 +3065,8 @@ struct ShoppingMutationCoordinatorTests {
             persistAlreadyAppliedBatch: { _ in try await gate.wait() },
             executeRemote: { _ in throw APITransportError(kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .doNotRetry) },
             fetchShoppingList: { baseline },
-            recordShoppingList: { _ in }
+            recordShoppingList: { _ in },
+            sleep: neverRunsOut
         )
         let plan = try viewModel(baseline).plan(.setItemChecked(itemID: "item_lemons", checked: true, clientMutationID: "cm_save_again"))
         let change = Task { try await coordinator.submit(plan) }
@@ -3028,6 +3160,13 @@ private enum ShoppingMutationCoordinatorTestError: Error {
     case rejected
     case readFailed
     case persistenceFailed
+}
+
+/// An add's time limit for the tests that aren't about it. With the app's own five seconds, a busy machine saves the add
+/// to the queue, and a test then waits forever for a request that never comes.
+@MainActor
+private func neverRunsOut(_: Duration) async {
+    try? await Task.sleep(for: .seconds(86_400))
 }
 
 /// An add's time limit that passes when a test says so.

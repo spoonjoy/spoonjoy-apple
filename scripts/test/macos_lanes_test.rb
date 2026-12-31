@@ -3,11 +3,11 @@
 # Run: ruby scripts/test/macos_lanes_test.rb
 #
 # spoonjoy runs at most 5 macOS jobs at once (GitHub Free), xcode-27 included. Optional work waits in lane c, one job at
-# a time (see the note at the top of native.yml), so it leaves those slots to the required checks, which wait in no
-# lane. A run started by hand waits in a lane of its own, so it isn't behind hours of main's. These tests fail an
-# optional macOS job with no lane, as a new Siri journey job was on 2026-11-11, including in
-# every reusable workflow that a workflow_run workflow calls, and a required one that waits for anything but a runner.
-# The phone checks of each published build (feel-each-build.yml) have a lane of their own; optional_checks_wait_test.rb checks it.
+# a time (see the note at the top of native.yml), and the required checks wait in no lane. A run started by hand waits
+# in one of three lanes of its own, so it isn't behind hours of main's (#926). These tests fail an optional macOS job
+# with no lane, as a new Siri journey job was on 2026-11-11, including in every reusable workflow that a workflow_run
+# workflow calls, and a required one that waits for anything but a runner. The phone checks of each published build
+# (feel-each-build.yml) have a lane of their own; optional_checks_wait_test.rb checks it.
 require "minitest/autorun"
 require "yaml"
 
@@ -17,7 +17,10 @@ class MacosLanesTest < Minitest::Test
   # Lane c's group is spoonjoy-macos-lane-c3. GitHub left spoonjoy-macos-lane-c held by a holder lost in the
   # 2026-11-12 outage (#309), and spoonjoy-macos-lane-c2 the same way on 2026-11-24, so no job in either starts again.
   LANE = /spoonjoy-macos-lane-(c)3\b/
-  BY_HAND = "github.event_name == 'workflow_dispatch' && 'spoonjoy-macos-lane-by-hand' || "
+  # A commit's hash is evenly spread, so a third of the commits go to each lane.
+  BY_HAND_LANE = "format('spoonjoy-macos-lane-by-hand-{0}', " \
+                 "github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3)"
+  BY_HAND = "github.event_name == 'workflow_dispatch' && #{BY_HAND_LANE} || "
   STUCK_GROUPS = ["spoonjoy-macos-lane-c'", "spoonjoy-macos-lane-c2"].freeze
   # Tied to shipping, so never laned: they share the slots outside the lanes with the merge queue and main.
   UNLANED = %w[testflight.yml testflight-signing-dry-run.yml review-demo-launch.yml].freeze
@@ -48,7 +51,7 @@ class MacosLanesTest < Minitest::Test
     return nil unless concurrency.is_a?(Hash) && concurrency["queue"] == "max"
 
     group = concurrency["group"].to_s
-    group[LANE, 1] || ("by hand" if group.include?("spoonjoy-macos-lane-by-hand"))
+    group[LANE, 1] || ("by hand" if group.include?(BY_HAND_LANE) || group == "spoonjoy-macos-lane-by-hand-1")
   end
 
   def called_workflows(name)

@@ -224,7 +224,7 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal ['["iPhone Duo"]'], first.map { |job| job.fetch("with").fetch("phones") }
     assert_equal "${{ needs.release-gate.outputs.source_sha }}", first[0].fetch("with").fetch("app-ref")
     refute first[0].key?("concurrency"), "a build must not wait behind lane c's optional runs"
-    assert_includes workflow("testflight.yml").dig("jobs", "publish-internal", "needs"), "feel"
+    assert_includes workflow("testflight.yml").dig("jobs", "feel-passed", "needs"), "feel"
     job = phones.("feel-each-build.yml").fetch(0)
     assert_equal({ "group" => "spoonjoy-phones-each-build" }, job.fetch("concurrency"), "a newer build replaces one still waiting")
     assert_equal 1, job.fetch("with").fetch("at-once")
@@ -292,7 +292,7 @@ class OptionalChecksWaitTest < Minitest::Test
     assert_equal 1, called.fetch("jobs").size, "each job more is one more Mac GitHub may never place"
     job = called.fetch("jobs").values.first
     assert_equal "${{ inputs.ref }}", job.fetch("steps").first.fetch("with").fetch("ref"), "it checks out the named commit"
-    assert_match(/\A\$\{\{ inputs\.ref && format\(.* \|\| 'spoonjoy-macos-lane-by-hand' \}\}\z/, job.fetch("concurrency").fetch("group"),
+    assert_match(/\A\$\{\{ inputs\.ref && format\(.* \|\| format\('spoonjoy-macos-lane-by-hand-.* \}\}\z/, job.fetch("concurrency").fetch("group"),
                  "TestFlight names a commit, so its run waits in no lane, even when TestFlight was started by hand")
   end
 

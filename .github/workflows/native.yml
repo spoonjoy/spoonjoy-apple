@@ -31,12 +31,13 @@ concurrency:
 # A push to main skips both Mac jobs when the merge queue already passed them on the same commit, and the release
 # gate then reads the queue's results (scripts/lib/green_commit.rb).
 #
-# Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main, one
-# at a time (lane c, spoonjoy-macos-lane-c3), so they leave the org's 5 macOS slots to the required checks; one started by
-# hand on a branch has a lane of its own (spoonjoy-macos-lane-by-hand). On pull requests, 32 of the 638 that were asked
-# for from 24 to 26 December 2026 got a Mac, and their queue kept main's waiting for a day (#685). The phone checks of
-# each published build (feel-each-build.yml) have a lane of their own, also one at a time, and saving its pages has
-# another.
+# Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main,
+# one at a time (lane c, spoonjoy-macos-lane-c3), and one started by hand on a branch waits in one of three others
+# (spoonjoy-macos-lane-by-hand-1 to -3), picked by its commit's hash. With one lane, such a run waited a day or more
+# behind runs it had nothing to do with (#926). With lane c that's at most four of the org's 5 macOS slots, so don't add
+# another: the required checks and releases need the rest. On pull requests, 32 of the 638 that were asked for from 24
+# to 26 December 2026 got a Mac, and their queue kept main's waiting for a day (#685). The phone checks of each
+# published build (feel-each-build.yml) have a lane of their own, also one at a time, and saving its pages has another.
 
 permissions:
   contents: read
