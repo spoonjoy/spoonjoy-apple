@@ -177,6 +177,8 @@ public struct NativeLiveAppStoreDependencies {
     public static let standardCookSessionPushDelay: Duration = .milliseconds(800)
     /// Makes the transport that reads the meal plan, with a refresher for an expired session. Nil reads no plan.
     public let mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
+    /// The same for the cook's households. Nil reads none.
+    public let householdTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
     /// Makes the transport that reads and saves the cook's layout choices. Nil keeps them on this device.
     public let recipeLayoutTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
     /// The features the server has switched off (`NativeKillSwitchCenter.current`), read each time a feature starts.
@@ -219,6 +221,7 @@ public struct NativeLiveAppStoreDependencies {
         },
         cookSessionPushDelay: Duration = NativeLiveAppStoreDependencies.standardCookSessionPushDelay,
         mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
+        householdTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
         recipeLayoutTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
         killSwitches: @escaping @Sendable () -> NativeKillSwitches = { .allOn },
         deviceNotifications: NativeDeviceNotifications? = nil,
@@ -251,6 +254,7 @@ public struct NativeLiveAppStoreDependencies {
         self.cookSessionClient = cookSessionClient
         self.cookSessionPushDelay = cookSessionPushDelay
         self.mealPlanTransport = mealPlanTransport
+        self.householdTransport = householdTransport
         self.recipeLayoutTransport = recipeLayoutTransport
         self.killSwitches = killSwitches
         self.deviceNotifications = deviceNotifications
@@ -381,6 +385,8 @@ public struct NativeShellContentState {
     public let shoppingList: ShoppingListState?
     /// The meal plan with the changes still queued made to it. Nil until it was read or something was planned here.
     public let mealPlan: MealPlan?
+    /// The cook's households with the changes still queued made to their lists. Nil until they were read.
+    public let households: Households?
     public let captureDraft: CaptureDraft?
     /// How many captures wait behind `captureDraft`.
     public let waitingCaptureCount: Int
@@ -1182,6 +1188,7 @@ public struct NativeShellContentState {
         organizers: KitchenOrganizers? = nil,
         shoppingList: ShoppingListState? = nil,
         mealPlan: MealPlan? = nil,
+        households: Households? = nil,
         captureDraft: CaptureDraft?? = nil,
         waitingCaptureCount: Int? = nil,
         unclaimedChanges: NativeUnclaimedChanges? = nil,
@@ -1211,6 +1218,7 @@ public struct NativeShellContentState {
             kitchen: kitchen,
             shoppingList: shoppingList ?? self.shoppingList,
             mealPlan: mealPlan ?? self.mealPlan,
+            households: households ?? self.households,
             captureDraft: captureDraft ?? self.captureDraft,
             waitingCaptureCount: waitingCaptureCount ?? self.waitingCaptureCount,
             unclaimedChanges: unclaimedChanges ?? self.unclaimedChanges,
@@ -1342,6 +1350,7 @@ public struct NativeShellContentState {
             ),
             shoppingList: shoppingList,
             mealPlan: MealPlanSync.shownPlan(in: syncSnapshot),
+            households: HouseholdSync.shown(in: syncSnapshot),
             captureDraft: captureDraft,
             waitingCaptureCount: appSnapshot?.waitingCaptures.count ?? 0,
             cookProgressByRecipeID: cookProgressByRecipeID,
@@ -1812,6 +1821,7 @@ public struct NativeShellContentState {
         kitchen: KitchenFixtureState,
         shoppingList: ShoppingListState?,
         mealPlan: MealPlan? = nil,
+        households: Households? = nil,
         captureDraft: CaptureDraft?,
         waitingCaptureCount: Int = 0,
         unclaimedChanges: NativeUnclaimedChanges = .none,
@@ -1843,6 +1853,7 @@ public struct NativeShellContentState {
         self.kitchen = kitchen
         self.shoppingList = shoppingList
         self.mealPlan = mealPlan
+        self.households = households
         self.captureDraft = captureDraft
         self.waitingCaptureCount = waitingCaptureCount
         self.unclaimedChanges = unclaimedChanges
@@ -2112,6 +2123,11 @@ public final class NativeLiveAppStore: ObservableObject {
     private var cookExchangeTail: Task<Void, Never>?
     /// A sync is running that will ask for Saved and hasn't yet had its answer.
     private var isReadingSaved = false
+    /// The one task that reads the households after a sync. The sync doesn't wait for it, so a slow answer holds up no
+    /// change waiting to be sent.
+    private var activeHouseholdRead: Task<Void, Never>?
+    /// Counts the times the households were asked for; the read goes again only when this changed while it was running.
+    private var householdReadVersion = 0
 
     /// The one task that reads the meal plan after a sync. The sync doesn't wait for it, so a slow answer holds up no
     /// change waiting to be sent.
@@ -2169,11 +2185,18 @@ public final class NativeLiveAppStore: ObservableObject {
         return task
     }
 
-    /// Waits for the sync that is running now, if any. Safe to await from a view task. The meal plan is read after a sync
-    /// and isn't waited for: only the Plan page shows it, and it reads the plan itself (`refreshMealPlan`).
+    /// Waits for the sync that is running now, if any. Safe to await from a view task. The meal plan and the
+    /// households are read after a sync and aren't waited for, so a slow answer holds up no other page: a page that needs
+    /// one reads it itself (`refreshMealPlan`, `refreshHouseholds`).
     public func waitForSync() async {
         await activeSync?.value
         await activeCookSync?.value
+    }
+
+    /// Waits for the sync that is running now and the reading of the households that follows it.
+    func waitForSyncAndHouseholds() async {
+        await waitForSync()
+        await activeHouseholdRead?.value
     }
 
     /// Waits for the sync that is running now and the reading of the plan that follows it.
@@ -2240,7 +2263,7 @@ public final class NativeLiveAppStore: ObservableObject {
             // A failed first load has nothing to keep on screen: it shows the sync-failed screen with a retry,
             // and that retry shows the loading screen as feedback. A failure after content loaded keeps it.
             let content = currentContentState
-            return !content.recipes.isEmpty || !content.cookbooks.isEmpty || !(content.shoppingList?.items.isEmpty ?? true)
+            return !content.recipes.isEmpty || !content.cookbooks.isEmpty || !(content.shoppingList?.items.isEmpty ?? true) || content.households?.all.isEmpty == false
         default:
             return true
         }
@@ -2287,6 +2310,8 @@ public final class NativeLiveAppStore: ObservableObject {
             guard case .authenticated(let session) = authState else {
                 apply(.signedOut(await signedOutContent()))
                 unusableSignIn = restoredAuthState
+                // However they signed out: another window or a shortcut can end the session without this store.
+                await forgetHouseholds()
                 return
             }
 
@@ -2498,6 +2523,8 @@ public final class NativeLiveAppStore: ObservableObject {
         let contentLeaving = currentContentState
         await wipeLocalAccountStores(of: scope)
         try? await dependencies.authSessionRepository.clearLocalSession(withRefreshToken: revokedRefreshToken)
+        // Again, because a read that was on its way saves them for as long as the session is there.
+        await forgetHouseholds(afterRevoking: revokedRefreshToken)
         // After the session is gone, when nothing can index this account again. A new sign-in can be on screen by now,
         // and only the account that left is purged.
         currentContentState = contentLeaving
@@ -2547,7 +2574,7 @@ public final class NativeLiveAppStore: ObservableObject {
     }
 
     private func hasKitchenContent(_ content: NativeShellContentState) -> Bool {
-        !content.recipes.isEmpty || !content.cookbooks.isEmpty || !(content.shoppingList?.activeItems.isEmpty ?? true)
+        !content.recipes.isEmpty || !content.cookbooks.isEmpty || !(content.shoppingList?.activeItems.isEmpty ?? true) || content.households?.all.isEmpty == false
     }
 
     /// Shows the kitchen saved for the restored account when nothing is on screen yet. Returns true when it did.
@@ -2576,7 +2603,7 @@ public final class NativeLiveAppStore: ObservableObject {
                     return false
                 }
                 let cached = try await restoreFromCache(authSessionState: restoredAuthState)
-                guard !cached.recipes.isEmpty || !cached.cookbooks.isEmpty || !(cached.shoppingList?.items.isEmpty ?? true) else {
+                guard !cached.recipes.isEmpty || !cached.cookbooks.isEmpty || !(cached.shoppingList?.items.isEmpty ?? true) || cached.households?.all.isEmpty == false else {
                     return false
                 }
                 apply(Self.cachedLaunchState(for: cached))
@@ -2845,6 +2872,8 @@ public final class NativeLiveAppStore: ObservableObject {
             guard owner != nil else { throw TokenRefreshError.missingSession }
         }
 
+        let maker = currentContentState.authSessionState.session
+        let environment = cacheEnvironment
         do {
             // Saved before the app has loaded its cook, the change would belong to nobody and never be sent.
             _ = try await loadedCookIfSignedIn()
@@ -2860,6 +2889,15 @@ public final class NativeLiveAppStore: ObservableObject {
                 environment: scope.environment,
                 seedingShoppingRecords: baseShoppingCacheRecords
             )
+            // They are saved for their maker and the server they were made for, and don't belong on any other's screen.
+            guard isOnScreen(maker), environment == cacheEnvironment else {
+                return NativeQueuedMutationBatchResult(
+                    submittedClientMutationIDs: submittedClientMutationIDs,
+                    drainedClientMutationIDs: [],
+                    remainingSubmittedClientMutationIDs: submittedClientMutationIDs,
+                    submittedConflicts: []
+                )
+            }
             let indicator = OfflineIndicatorState(
                 display: .queuedWork(
                     count: nextQueue.mutations.count,
@@ -2892,6 +2930,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 organizers: currentContentState.organizers.map { $0.applying(mutations) },
                 shoppingList: optimisticShoppingList,
                 mealPlan: mutations.reduce(currentContentState.mealPlan) { plan, mutation in mutation.applying(to: plan) },
+                households: mutations.reduce(currentContentState.households) { households, mutation in households?.applying(mutation) },
                 queuedMutations: nextQueue.mutations,
                 offlineIndicatorState: indicator
             )))
@@ -2901,6 +2940,7 @@ public final class NativeLiveAppStore: ObservableObject {
             }
             return queuedMutationBatchResult(submittedClientMutationIDs: submittedClientMutationIDs)
         } catch {
+            guard isOnScreen(maker), environment == cacheEnvironment else { throw error }
             apply(.syncFailed(
                 currentContentState.copy(offlineIndicatorState: OfflineIndicatorState(display: .syncFailure(errorID: "queue", retryAfter: nil), dismissal: nil)),
                 message: String(describing: error)
@@ -3173,6 +3213,125 @@ public final class NativeLiveAppStore: ObservableObject {
             clientMutationID: clientMutationID,
             createdAt: NativeLiveAppStoreClock.isoString(dependencies.now())
         )])
+    }
+
+    /// Reads the households again if anything in them changed, then shows them. Throws what kept them from being read.
+    public func refreshHouseholds() async throws {
+        guard let sync = try await householdSync() else {
+            return
+        }
+        try await sync.refresh()
+        try await showSavedHouseholds()
+    }
+
+    /// Takes the households off this device, because they hold what other people wrote, unless someone is signed in.
+    /// The session just revoked doesn't count as someone. A session that has only expired does: its cook comes back to
+    /// the kitchen they left.
+    public func forgetHouseholds(afterRevoking revokedRefreshToken: String? = nil) async {
+        let sessions = dependencies.authSessionRepository
+        try? await HouseholdSync.forget(on: dependencies.syncStore) {
+            let session = try await sessions.storedSession()
+            return session == nil || session?.refreshToken == revokedRefreshToken
+        }
+    }
+
+    /// Makes a change that needs a connection, and shows the household as it is afterwards. Throws the server's reason
+    /// when it refuses, with the household read again so the page shows how it is now.
+    ///
+    /// Trying again after an error, pass the same `clientMutationID`: if the first try arrived after all, the change
+    /// isn't made twice.
+    @discardableResult
+    public func changeHousehold(_ change: HouseholdChange, clientMutationID: String) async throws -> HouseholdAnswer {
+        try await sendHouseholdChange { try await $0.send(change, clientMutationID: clientMutationID) }
+    }
+
+    /// Makes a link that lets one person in, for 14 days.
+    public func inviteToHousehold(id: String, as role: HouseholdRole, clientMutationID: String) async throws -> URL {
+        try await sendHouseholdChange { try await $0.invite(to: id, as: role, clientMutationID: clientMutationID) }
+    }
+
+    private func sendHouseholdChange<Answer: Sendable>(_ send: (HouseholdSync) async throws -> Answer) async throws -> Answer {
+        guard let sync = try await householdSync() else {
+            throw HouseholdChangeError.notSignedIn
+        }
+        // The answer is one household; this reads the rest, and what the server has now when it refused.
+        defer { requestHouseholdRead() }
+        let answer = try await send(sync)
+        try await showSavedHouseholds()
+        return answer
+    }
+
+    private func householdSync() async throws -> HouseholdSync? {
+        guard let householdTransport = dependencies.householdTransport,
+              let reader = currentContentState.authSessionState.session,
+              let accountID = reader.accountID else {
+            return nil
+        }
+        let session = try await dependencies.authSessionRepository.validSession()
+        // Someone else may have signed in from another window. Their households must not be saved as this person's.
+        guard SignedInCook(reader).isSame(as: SignedInCook(session)) else {
+            return nil
+        }
+        return HouseholdSync(
+            store: dependencies.syncStore,
+            transport: householdTransport(NativeAuthSessionAPIRefresher(
+                authSessionRepository: dependencies.authSessionRepository,
+                baseURL: dependencies.configuration.baseURL
+            )),
+            configuration: APIClientConfiguration(baseURL: dependencies.configuration.baseURL, session: session),
+            accountID: accountID,
+            environment: cacheEnvironment,
+            isSignedIn: { @MainActor [self] in
+                (try? await dependencies.authSessionRepository.restoreState())?.session.map { SignedInCook($0).isSame(as: SignedInCook(reader)) } == true
+            }
+        )
+    }
+
+    private func showSavedHouseholds() async throws {
+        var snapshot: NativeSyncSnapshot
+        var queuedBefore: [NativeQueuedMutation]
+        repeat {
+            // Load again if the cook changed something meanwhile, or the change would leave the screen.
+            queuedBefore = currentContentState.queuedMutations
+            snapshot = try await dependencies.syncStore.loadSnapshot()
+        } while queuedBefore != currentContentState.queuedMutations
+        // Someone may have signed out while the server answered.
+        guard snapshot.accountID == trustedAccountID(for: currentContentState.authSessionState) else {
+            return
+        }
+        let households = HouseholdSync.shown(in: snapshot)
+        guard households != currentContentState.households || snapshot.queue.mutations != queuedBefore else {
+            return
+        }
+        apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
+            households: households,
+            queuedMutations: snapshot.queue.mutations
+        )))
+        let waiting = { (queue: [NativeQueuedMutation]) in queue.filter { $0.householdChange != nil } }
+        if waiting(snapshot.queue.mutations) != waiting(queuedBefore) {
+            // Deleting a list or leaving drops what waited for it. A sync counts again what is waiting and was refused.
+            queueVersion += 1
+            requestSync()
+        }
+    }
+
+    /// Reads the households on their own, after a sync. A failed read leaves the saved copy on screen; the next sync
+    /// asks again.
+    private func requestHouseholdRead() {
+        householdReadVersion += 1
+        guard activeHouseholdRead == nil else {
+            return
+        }
+        activeHouseholdRead = Task { @MainActor [self] in
+            var versionAtStart: Int
+            repeat {
+                versionAtStart = householdReadVersion
+                await Self.$syncPassAuthGeneration.withValue(authGeneration) {
+                    try? await refreshHouseholds()
+                }
+            } while householdReadVersion != versionAtStart
+            activeHouseholdRead = nil
+        }
     }
 
     /// Sends held changes to the server again. A change the server turned down stays in the queue with its
@@ -3780,6 +3939,11 @@ public final class NativeLiveAppStore: ObservableObject {
                 currentContentState = contentLeaving
             }
             await purgeLocalAccountData()
+            // They hold what other people wrote. After the session is gone, so a read still on its way saves nothing. A
+            // deleted account's went with `forgetAccount`, and what is there by now is someone else's.
+            if leaving == nil {
+                try? await HouseholdSync.forget(on: dependencies.syncStore)
+            }
             if let failure {
                 throw failure
             }
@@ -5103,7 +5267,7 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         let drainedOverlayMutations = report.drainedMutations.filter {
             !$0.mutatesRecipeCache && !$0.mutatesShoppingCache && !$0.mutatesCookbookCache && !$0.mutatesMealPlan && !$0.mutatesOrganizersCache
-                && !$0.mutatesSavedRecipesCache
+                && !$0.mutatesSavedRecipesCache && $0.householdChange == nil
         }
         let restoredContent: NativeShellContentState
         do {
@@ -5168,6 +5332,7 @@ public final class NativeLiveAppStore: ObservableObject {
 
         requestPlanRead()
         requestRecipeLayoutSync()
+        requestHouseholdRead()
         // The kitchen is on screen. Cook progress and the settings page refresh now, side by side, and each
         // updates what is shown when it answers; a settings failure still surfaces as a sync failure.
         let cookExchange = Task { @MainActor [self] in
