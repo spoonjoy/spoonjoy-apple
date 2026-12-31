@@ -283,6 +283,7 @@ public struct SpoonCookLogViewModel: Equatable, Sendable {
     public let recipeID: String
     public let data: SpoonCookLogData
     public let currentChefID: String?
+    public let keptCooks: [KeptCook]
     public let sentChanges: [NativeQueuedMutation]
     public let queuedMutations: [NativeQueuedMutation]
     public let conflicts: [NativeSyncConflict]
@@ -294,6 +295,7 @@ public struct SpoonCookLogViewModel: Equatable, Sendable {
         recipeID: String,
         data: SpoonCookLogData,
         currentChefID: String?,
+        keptCooks: [KeptCook] = [],
         sentChanges: [NativeQueuedMutation] = [],
         queuedMutations: [NativeQueuedMutation],
         conflicts: [NativeSyncConflict],
@@ -304,6 +306,7 @@ public struct SpoonCookLogViewModel: Equatable, Sendable {
         self.recipeID = recipeID
         self.data = data
         self.currentChefID = currentChefID
+        self.keptCooks = keptCooks
         self.sentChanges = sentChanges
         self.queuedMutations = queuedMutations
         self.conflicts = conflicts
@@ -316,6 +319,7 @@ public struct SpoonCookLogViewModel: Equatable, Sendable {
         lhs.recipeID == rhs.recipeID &&
             lhs.data == rhs.data &&
             lhs.currentChefID == rhs.currentChefID &&
+            lhs.keptCooks == rhs.keptCooks &&
             lhs.sentChanges == rhs.sentChanges &&
             lhs.queuedMutations == rhs.queuedMutations &&
             lhs.conflicts == rhs.conflicts &&
@@ -323,11 +327,11 @@ public struct SpoonCookLogViewModel: Equatable, Sendable {
             lhs.draftMediaUsage == rhs.draftMediaUsage
     }
 
-    /// The cooks to list, with the edits and deletions made on this device: those sent since the list began loading, then
+    /// The cooks to list, each in its newest version here, with the edits and deletions made on this device: those sent since the list began loading, then
     /// those still waiting to be sent.
     public var rows: [SpoonCookLogRow] {
         spoonQueuedMutations
-            .reduce(data.spoons.applyingSentCookChanges(sentChanges)) { cooks, change in change.applyingCookChange(to: cooks) }
+            .reduce(data.spoons.newest(kept: keptCooks).map(\.cook).applyingSentCookChanges(sentChanges)) { cooks, change in change.applyingCookChange(to: cooks) }
             .filter { $0.deletedAt == nil }
             .map { SpoonCookLogRow(spoon: $0, currentChefID: currentChefID) }
     }

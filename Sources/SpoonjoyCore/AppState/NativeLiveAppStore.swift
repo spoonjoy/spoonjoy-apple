@@ -363,6 +363,8 @@ public struct NativeShellContentState {
     /// The cook edits and deletions the server took from this device. A list of cooks that began loading before one of them
     /// is shown with it made (`SpoonCookLogViewModel.rows`).
     public let sentCookChanges: [NativeQueuedMutation]
+    /// The person's own cooks as last saved from the server, so an older list that finishes loading later can't undo them.
+    public let keptCooks: [KeptCook]
     public let captureDraft: CaptureDraft?
     public let cookProgressByRecipeID: [String: CookModeProgress]
     public let spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]
@@ -1117,6 +1119,7 @@ public struct NativeShellContentState {
         shoppingList: ShoppingListState? = nil,
         mealPlan: MealPlan? = nil,
         sentCookChanges: [NativeQueuedMutation]? = nil,
+        keptCooks: [KeptCook]? = nil,
         captureDraft: CaptureDraft?? = nil,
         cookProgressByRecipeID: [String: CookModeProgress]? = nil,
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState]? = nil,
@@ -1140,6 +1143,7 @@ public struct NativeShellContentState {
             shoppingList: shoppingList ?? self.shoppingList,
             mealPlan: mealPlan ?? self.mealPlan,
             sentCookChanges: sentCookChanges ?? self.sentCookChanges,
+            keptCooks: keptCooks ?? self.keptCooks,
             captureDraft: captureDraft ?? self.captureDraft,
             cookProgressByRecipeID: cookProgressByRecipeID ?? self.cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID ?? self.spoonCookLogDraftsByRecipeID,
@@ -1270,6 +1274,7 @@ public struct NativeShellContentState {
             shoppingList: shoppingList,
             mealPlan: MealPlanSync.shownPlan(in: syncSnapshot),
             sentCookChanges: syncSnapshot.sentCookChanges,
+            keptCooks: syncSnapshot.keptCooks,
             captureDraft: captureDraft,
             cookProgressByRecipeID: cookProgressByRecipeID,
             spoonCookLogDraftsByRecipeID: spoonCookLogDraftsByRecipeID,
@@ -1768,6 +1773,7 @@ public struct NativeShellContentState {
         shoppingList: ShoppingListState?,
         mealPlan: MealPlan? = nil,
         sentCookChanges: [NativeQueuedMutation] = [],
+        keptCooks: [KeptCook] = [],
         captureDraft: CaptureDraft?,
         cookProgressByRecipeID: [String: CookModeProgress],
         spoonCookLogDraftsByRecipeID: [String: SpoonCookLogDraftState],
@@ -1792,6 +1798,7 @@ public struct NativeShellContentState {
         self.shoppingList = shoppingList
         self.mealPlan = mealPlan
         self.sentCookChanges = sentCookChanges
+        self.keptCooks = keptCooks
         self.captureDraft = captureDraft
         self.cookProgressByRecipeID = cookProgressByRecipeID
         self.spoonCookLogDraftsByRecipeID = spoonCookLogDraftsByRecipeID
@@ -3028,23 +3035,32 @@ public final class NativeLiveAppStore: ObservableObject {
 
     /// Keeps the signed-in cook's own cooks of a saved recipe, as the server listed them, so their next-time notes show
     /// offline. Account sync sends recipes without their cooks and leaves these alone. One with a change still waiting to
-    /// be sent is left for the next load, and one they changed since this load began is kept as they left it.
+    /// be sent is left for the next load, and one they changed since this load began is kept as they left it. So is one a
+    /// load that began later already brought.
     public func keepOwnCooks(_ cooks: [RecipeDetailRecentSpoon], recipeID: String) async throws {
         let scope = currentQueueScope()
-        let listed = ownCooksToKeep(from: cooks.filter { $0.chefID == scope.accountID }, recipeID: recipeID)
-        guard !listed.isEmpty else {
+        let own = cooks.filter { $0.chefID == scope.accountID }
+        let changed = Set(ownCooksToKeep(from: own, recipeID: recipeID).map(\.id))
+        guard !changed.isEmpty else {
             return
         }
+        let listed = own.filter { changed.contains($0.id) }
+        let shown = currentContentState.keptCooks
         try await dependencies.syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
             // A change is saved here just before it shows, so this copy can know of one the screen doesn't yet.
-            let records = try listed.applyingSentCookChanges(snapshot.sentCookChanges).map {
-                NativeSyncCachedRecord(kind: .spoon, resourceID: $0.id, payload: try NativeShellContentState.encodedPayload($0), serverRevision: .updatedAt($0.updatedAt))
+            let records = try listed.newest(kept: snapshot.keptCooks + shown).flatMap { newest in
+                try [newest.cook].applyingSentCookChanges(snapshot.sentCookChanges).map {
+                    NativeSyncCachedRecord(
+                        kind: .spoon, resourceID: $0.id, payload: try NativeShellContentState.encodedPayload($0), serverRevision: .updatedAt(newest.version)
+                    )
+                }
             }
             return NativeQueueUpdate(queue: snapshot.queue, upsertingCachedRecords: records)
         }
         guard currentQueueScope().accountID == scope.accountID else {
             return
         }
+        let keptCooks = currentContentState.keptCooks
         let kept = ownCooksToKeep(from: listed, recipeID: recipeID)
         let keptIDs = Set(kept.map(\.id))
         apply(stateMatchingCurrentSeverity(with: currentContentState.copy(
@@ -3053,7 +3069,8 @@ public final class NativeLiveAppStore: ObservableObject {
                 recipe.id == recipeID
                     ? recipe.replacingRecentSpoons(recipe.recentSpoons.filter { !keptIDs.contains($0.id) }).keepingCooks(kept)
                     : recipe
-            }
+            },
+            keptCooks: keptCooks.keeping(listed.newest(kept: keptCooks))
         )))
     }
 
@@ -3063,7 +3080,8 @@ public final class NativeLiveAppStore: ObservableObject {
             return []
         }
         let waiting = Set(currentContentState.queuedMutations.compactMap(\.optimisticSpoonID))
-        return cooks.applyingSentCookChanges(currentContentState.sentCookChanges).filter {
+        let newest = cooks.newest(kept: currentContentState.keptCooks).map(\.cook)
+        return newest.applyingSentCookChanges(currentContentState.sentCookChanges).filter {
             $0.recipeID == recipeID && !saved.contains($0) && !waiting.contains($0.id)
         }
     }

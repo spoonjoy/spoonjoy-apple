@@ -2399,6 +2399,7 @@ struct PlatformNavigationView: View {
             recipeID: recipeID,
             data: data,
             currentChefID: currentChefID,
+            keptCooks: contentState.keptCooks,
             sentChanges: contentState.sentCookChanges,
             queuedMutations: contentState.queuedMutations,
             conflicts: contentState.syncConflicts,

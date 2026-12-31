@@ -21,6 +21,7 @@ extension SpoonjoyReinsShell {
             recipeID: recipe.id,
             data: SpoonCookLogData(spoons: recipe.recentSpoons),
             currentChefID: content.trustedAccountID,
+            keptCooks: content.keptCooks,
             sentChanges: content.sentCookChanges,
             queuedMutations: content.queuedMutations,
             conflicts: [],

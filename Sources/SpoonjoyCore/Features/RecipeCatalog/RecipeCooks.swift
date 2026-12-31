@@ -64,7 +64,30 @@ extension NativeQueuedMutation {
     }
 }
 
+/// One of the person's own cooks as saved on this device (`NativeLiveAppStore.keepOwnCooks`), with the time of the server
+/// version it came from. An edit made here changes the cook but not that time.
+public struct KeptCook: Equatable, Sendable {
+    public let version: String
+    public let cook: RecipeDetailRecentSpoon
+
+    public init(version: String, cook: RecipeDetailRecentSpoon) {
+        self.version = version
+        self.cook = cook
+    }
+}
+
 public extension [RecipeDetailRecentSpoon] {
+    /// These cooks, each as the newest server version this device has: a list that began loading before the kept one can
+    /// finish after it, with older words.
+    func newest(kept: [KeptCook]) -> [KeptCook] {
+        map { cook in
+            let listed = KeptCook(version: cook.updatedAt, cook: cook)
+            return kept.reduce(listed) { newest, kept in
+                kept.cook.id == cook.id && kept.version > newest.version ? kept : newest
+            }
+        }
+    }
+
     /// These cooks with the edits and deletions the person already sent (`NativeSyncSnapshot.sentCookChanges`), which a
     /// list that began loading earlier can't hold. A newer version from the server stays as it is.
     func applyingSentCookChanges(_ changes: [NativeQueuedMutation]) -> [RecipeDetailRecentSpoon] {
@@ -78,7 +101,24 @@ public extension [RecipeDetailRecentSpoon] {
     }
 }
 
+extension [KeptCook] {
+    /// These once `newer` was kept too.
+    func keeping(_ newer: [KeptCook]) -> [KeptCook] {
+        let ids = Set(newer.map(\.cook.id))
+        return filter { !ids.contains($0.cook.id) } + newer
+    }
+}
+
 extension NativeSyncSnapshot {
+    /// The person's own cooks saved beside their recipes.
+    var keptCooks: [KeptCook] {
+        cachedRecords.compactMap { record in
+            guard record.kind == .spoon, case .updatedAt(let version)? = record.serverRevision,
+                  let cook = try? record.payload.decoded(RecipeDetailRecentSpoon.self) else { return nil }
+            return KeptCook(version: version, cook: cook)
+        }
+    }
+
     /// The edits and deletions of cooks the server took from this device, oldest first, whoever's recipe they are on.
     var sentCookChanges: [NativeQueuedMutation] {
         cachedRecords.first { $0.kind == .sentCookChanges }.flatMap { try? $0.payload.decoded([NativeQueuedMutation].self) } ?? []
