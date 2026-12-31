@@ -1,0 +1,20 @@
+> drag 210 780 210 150: done
+> drag 210 780 210 150: done
+> drag 210 780 210 150: done
+> wait 1: done
+1. Kitchen, button
+2. AI features, Recipe import sends text to OpenAI, with Google Gemini as a backup. AI covers send your photo or recipe to Google Gemini or OpenAI. When this is off, Spoonjoy asks before sending anything., 0, switch
+3. Your data
+4. Download my data, button
+5. Delete account…, button
+6. About
+7. Privacy Policy, link
+8. Terms of Service, link
+9. Support, link
+10. Contact Spoonjoy, link
+11. Font licences, button
+12. Environment
+13. Environment
+14. preview:spoonjoy-v2-qa.mendelow-studio.workers.dev
+15. Kitchen, Collapsed, button, selected
+16. Search, button
