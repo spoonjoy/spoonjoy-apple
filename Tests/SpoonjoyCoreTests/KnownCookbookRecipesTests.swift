@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+@testable import SpoonjoyCore
+
+/// A cookbook page opened from the account sync's copy, which says how many recipes the cookbook holds and lists none.
+@Suite("Known cookbook recipes")
+struct KnownCookbookRecipesTests {
+    /// The saved copy of the "winter" cookbook's page.
+    private static func page(
+        _ content: NativeShellContentState, chefID: String = "chef_ari",
+        source: CookbookSurfaceDataSource = .cache(serverRevision: nil, lastValidatedAt: .distantPast)
+    ) throws -> CookbookDetailViewModel {
+        let repository = CookbookShelfSnapshot.repository(cookbooks: content.cookbooksWithKnownRecipes, recipes: content.recipes, source: source)
+        return page(try #require(repository.cachedCookbookDetail(id: "winter")), chefID: chefID)
+    }
+
+    private static func page(_ result: CookbookSurfaceDetailResult, chefID: String = "chef_ari") -> CookbookDetailViewModel {
+        CookbookDetailViewModel(
+            result: result, context: CookbookSurfaceContext(currentChefID: chefID), queuedMutations: [], conflicts: [], connectivity: .offline,
+            now: { Date(timeIntervalSince1970: 1_793_000_000) }, timestamp: { SavedRecipesTests.at }
+        )
+    }
+
+    /// The page as the app reads it when the live copy can't be reached, just after a sync.
+    private static func readWithoutConnection(_ content: NativeShellContentState) async throws -> CookbookDetailViewModel {
+        struct NoConnection: CookbookSurfaceRepository {
+            func listCookbooks(request _: CookbookSurfaceListRequest) async throws -> CookbookSurfacePage {
+                throw URLError(.notConnectedToInternet)
+            }
+
+            func cookbookDetail(id _: String) async throws -> CookbookSurfaceDetailResult {
+                throw URLError(.notConnectedToInternet)
+            }
+        }
+        let source = CookbookShelfSnapshot.source(display: .synced, cookbooks: content.cookbooks, now: .distantPast)
+        let saved = CookbookShelfSnapshot.repository(cookbooks: content.cookbooksWithKnownRecipes, recipes: content.recipes, source: source)
+        return page(try await FallbackCookbookSurfaceRepository(primary: NoConnection(), fallback: saved).cookbookDetail(id: "winter"))
+    }
+
+    private static let recipes = [
+        try! SavedRecipesTests.recipe("toast"), try! SavedRecipesTests.recipe("tart", in: "winter", "party"), try! SavedRecipesTests.recipe("stew", in: "winter"),
+    ]
+
+    @Test("the page lists the recipes that name the cookbook, and Add a recipe offers only the others")
+    func listsLinkedRecipes() throws {
+        let page = try Self.page(try SavedRecipesTests.kitchen(counts: [2, 1], recipes: Self.recipes))
+        #expect(page.recipes.map(\.id) == ["tart", "stew"])
+        #expect(page.recipeCountLabel == "2 recipes")
+        #expect(page.contentsNote() == nil)
+        #expect(page.ownerTools.availableRecipes.map(\.id) == ["toast"])
+    }
+
+    @Test("where the cook's Saved is known, it says what each cookbook holds, and out-of-date recipes don't")
+    func listsSavedRecipes() throws {
+        let saved = try SavedRecipesTests.saved([("soup", true, []), ("toast", false, ["winter"]), ("cake", false, ["party", "winter"])])
+        let page = try Self.page(try SavedRecipesTests.kitchen(counts: [2, 1], recipes: Self.recipes, saved: saved))
+        #expect(page.recipes.map(\.id) == ["toast", "cake"])
+        #expect(page.ownerTools.availableRecipes.map(\.id) == ["tart", "stew"])
+    }
+
+    @Test("a cookbook with recipes this device doesn't have says so, and only an empty one says it has none")
+    func saysWhatIsMissing() throws {
+        func note(_ count: Int, _ recipes: [Recipe], chefID: String = "chef_ari", whileReading: Bool = false) throws -> CookbookContentsNote? {
+            try Self.page(try SavedRecipesTests.kitchen(counts: [count], recipes: recipes), chefID: chefID).contentsNote(whileReading: whileReading)
+        }
+        let again = "Open this cookbook again to try once more."
+
+        let none = try #require(try note(2, []))
+        #expect([none.title, none.message] == ["These recipes haven't loaded", again])
+        let one = try #require(try note(3, Self.recipes))
+        #expect([one.title, one.message] == ["1 more recipe hasn't loaded", again])
+        #expect(try note(4, Self.recipes)?.title == "2 more recipes haven't loaded")
+
+        let reading = try #require(try note(2, [], whileReading: true))
+        #expect([reading.title, reading.message] == ["Loading recipes", "Opening the cookbook."])
+        #expect(try note(3, Self.recipes, whileReading: true) == nil)
+
+        for whileReading in [false, true] {
+            let own = try #require(try note(0, [], whileReading: whileReading))
+            #expect([own.title, own.message] == ["No recipes yet", "Add the first recipe from your kitchen."])
+            let theirs = try #require(try note(0, [], chefID: "chef_jules", whileReading: whileReading))
+            #expect([theirs.title, theirs.message] == ["No recipes yet", "This cookbook is empty."])
+        }
+    }
+
+    @Test("renaming, adding and taking out keep counting the recipes this device doesn't have")
+    func changesKeepTheCount() throws {
+        let page = try Self.page(try SavedRecipesTests.kitchen(counts: [5], recipes: Self.recipes))
+        func after(_ action: CookbookSurfaceAction) throws -> CookbookDetailViewModel {
+            page.applying(updatedCookbook: try #require(try page.plan(action).updatedCookbook))
+        }
+        let renamed = try after(.rename(title: "Cold nights", clientMutationID: "a"))
+        #expect(renamed.recipeCountLabel == "5 recipes")
+        #expect(renamed.contentsNote() == .moreNotLoaded(3))
+        #expect(try after(.addRecipe(recipeID: "toast", clientMutationID: "b")).recipeCountLabel == "6 recipes")
+        #expect(try after(.removeRecipe(recipeID: "tart", clientMutationID: "c", confirmation: .confirmed)).recipeCountLabel == "4 recipes")
+    }
+
+    @Test("a page that lists everything keeps its recipes when read again without a connection, unless the cookbook changed")
+    func rereadKeepsRecipes() async throws {
+        let whole = try Self.page(try SavedRecipesTests.kitchen(counts: [2], recipes: Self.recipes))
+        let reread = try await Self.readWithoutConnection(try SavedRecipesTests.kitchen(counts: [2])).replacing(whole)
+        #expect(reread.recipes.map(\.id) == ["tart", "stew"])
+        #expect(reread.recipeCountLabel == "2 recipes")
+        #expect(reread.ownerTools.availableRecipes.isEmpty)
+        #expect(try await Self.readWithoutConnection(try SavedRecipesTests.kitchen(counts: [2])).replacing(nil).recipes.isEmpty)
+        #expect(try await Self.readWithoutConnection(try SavedRecipesTests.kitchen(counts: [1])).replacing(whole).recipes.isEmpty)
+
+        let renamed = [NativeQueuedMutation.recipeUpdate(
+            recipeID: "tart", clientMutationID: "a", title: "Pear tart", description: nil, servings: nil, createdAt: SavedRecipesTests.at
+        )].applyingOptimistically(toRecipes: [try SavedRecipesTests.recipe("tart", in: "winter")], cookbooks: [], fallbackChef: ChefSummary(id: "chef_ari", username: "ari")).recipes
+        let afterRename = try await Self.readWithoutConnection(try SavedRecipesTests.kitchen(counts: [2], recipes: renamed)).replacing(whole)
+        #expect(afterRename.recipes.map(\.title) == ["Pear tart", "stew"])
+
+        let swapped = try SavedRecipesTests.kitchen(counts: [2], recipes: [try SavedRecipesTests.recipe("toast", in: "winter")])
+        let afterSwap = try await Self.readWithoutConnection(swapped).replacing(whole)
+        #expect(afterSwap.recipes.map(\.id) == ["toast"], "the toast took another recipe's place elsewhere, so the open page is out of date")
+        #expect(afterSwap.contentsNote() == .moreNotLoaded(1))
+    }
+
+    @Test("the live copy takes the place of a page that listed a recipe the cookbook no longer has")
+    func liveCopyStands() throws {
+        let stale = try Self.page(try SavedRecipesTests.kitchen(counts: [1], recipes: Self.recipes))
+        #expect(stale.recipes.map(\.id) == ["tart", "stew"], "the tart was taken out on the website, and still names the cookbook")
+        let live = try Self.page(
+            try SavedRecipesTests.kitchen(counts: [1], recipes: [try SavedRecipesTests.recipe("stew", in: "winter")]),
+            source: .live(requestID: "r1", validatedAt: .distantPast)
+        )
+        #expect(live.replacing(stale).recipes.map(\.id) == ["stew"])
+    }
+
+    @Test("a recipe just put in the cookbook joins the ones already known")
+    func addedRecipeJoins() throws {
+        let content = try SavedRecipesTests.kitchen(counts: [2], recipes: Self.recipes)
+        let changed = [NativeQueuedMutation.cookbookAddRecipe(cookbookID: "winter", recipeID: "toast", clientMutationID: "a", createdAt: SavedRecipesTests.at)]
+            .applyingOptimistically(toRecipes: content.recipes, cookbooks: content.cookbooks, fallbackChef: ChefSummary(id: "chef_ari", username: "ari"))
+        let page = try Self.page(content.copy(recipes: changed.recipes, cookbooks: changed.cookbooks))
+        #expect(page.recipes.map(\.id) == ["tart", "stew", "toast"])
+        #expect(page.recipeCountLabel == "3 recipes")
+    }
+
+    @Test("an empty cookbook doesn't say it has no recipes once another cook's recipe is put in it")
+    func anotherCooksRecipe() throws {
+        let content = try SavedRecipesTests.kitchen(counts: [0])
+        let changed = [NativeQueuedMutation.cookbookAddRecipe(cookbookID: "winter", recipeID: "cake", clientMutationID: "a", createdAt: SavedRecipesTests.at)]
+            .applyingOptimistically(toRecipes: [], cookbooks: content.cookbooks, fallbackChef: ChefSummary(id: "chef_ari", username: "ari"))
+        let page = try Self.page(content.copy(cookbooks: changed.cookbooks))
+        #expect(page.contentsNote() == .notLoaded)
+        #expect(page.recipeCountLabel == "1 recipe")
+    }
+}
