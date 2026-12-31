@@ -105,11 +105,14 @@ public struct CookbookSurfaceDetailResult: Equatable, Sendable {
     public let cookbook: Cookbook
     public let source: CookbookSurfaceDataSource
     public let availableRecipes: [RecipeSummary]
+    /// The device's own copy, given because the live one couldn't be read. `source` doesn't say so: it is live once the app has synced.
+    public let standsInForLive: Bool
 
-    public init(cookbook: Cookbook, source: CookbookSurfaceDataSource, availableRecipes: [RecipeSummary]) {
+    public init(cookbook: Cookbook, source: CookbookSurfaceDataSource, availableRecipes: [RecipeSummary], standsInForLive: Bool = false) {
         self.cookbook = cookbook
         self.source = source
         self.availableRecipes = availableRecipes
+        self.standsInForLive = standsInForLive
     }
 
     public func offlineIndicator(
@@ -265,7 +268,8 @@ public struct FallbackCookbookSurfaceRepository: CookbookSurfaceRepository {
         do {
             return try await primary.cookbookDetail(id: id)
         } catch {
-            return try await fallback.cookbookDetail(id: id)
+            let saved = try await fallback.cookbookDetail(id: id)
+            return CookbookSurfaceDetailResult(cookbook: saved.cookbook, source: saved.source, availableRecipes: saved.availableRecipes, standsInForLive: true)
         }
     }
 
