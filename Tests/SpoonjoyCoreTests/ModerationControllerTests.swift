@@ -113,6 +113,21 @@ struct ModerationControllerTests {
         #expect(!moderation.ledger.isBlocked(chefID: "chef_sam"))
     }
 
+    @Test("a moderation answer cannot recreate its ledger after account deletion")
+    func answeredAfterDeletion() async throws {
+        let directory = Self.directory()
+        let ledgerStore = ChefModerationLedgerStore(directoryURL: directory)
+        let moderation = ModerationController(store: ledgerStore) { _, _ in
+            try? ledgerStore.forget(accountID: "chef_me")
+            return nil
+        }
+        moderation.useAccount("chef_me")
+
+        try await moderation.block(Self.chef, from: nil)
+
+        #expect(ledgerStore.load(accountID: "chef_me") == ChefModerationLedger())
+    }
+
     @Test("refreshing blocks replaces the ledger's list, and with no account nothing is saved")
     func refreshAndSignedOut() async throws {
         let directory = Self.directory()

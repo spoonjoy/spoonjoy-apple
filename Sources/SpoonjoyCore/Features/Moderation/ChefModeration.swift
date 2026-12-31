@@ -1,5 +1,9 @@
 import Foundation
 
+private enum ChefModerationLedgerStoreError: Error {
+    case generationChanged
+}
+
 /// What a report points at. App Review guideline 1.2 asks apps that show other people's content to let a person
 /// report it and block its author.
 public enum ContentReportTargetType: String, Codable, CaseIterable, Sendable {
@@ -208,8 +212,10 @@ public struct ChefModerationLedger: Codable, Equatable, Sendable {
 
 /// Keeps one ledger per account in the app's directory, so a second account on the device starts clean and the
 /// journey reset, which empties that directory, clears it too.
-public struct ChefModerationLedgerStore: Sendable {
+public final class ChefModerationLedgerStore: @unchecked Sendable {
     public let directoryURL: URL
+    private let lock = NSLock()
+    private var generations: [String: UInt64] = [:]
 
     public init(directoryURL: URL) {
         self.directoryURL = directoryURL
@@ -224,6 +230,8 @@ public struct ChefModerationLedgerStore: Sendable {
 
     /// The saved ledger, or an empty one when there is none or it cannot be read.
     public func load(accountID: String) -> ChefModerationLedger {
+        lock.lock()
+        defer { lock.unlock() }
         guard let data = try? Data(contentsOf: fileURL(accountID: accountID)),
               let ledger = try? JSONDecoder().decode(ChefModerationLedger.self, from: data) else {
             return ChefModerationLedger()
@@ -231,8 +239,29 @@ public struct ChefModerationLedgerStore: Sendable {
         return ledger
     }
 
-    public func save(_ ledger: ChefModerationLedger, accountID: String) throws {
+    func generation(accountID: String) -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return generations[accountID, default: 0]
+    }
+
+    public func save(_ ledger: ChefModerationLedger, accountID: String, ifGeneration generation: UInt64? = nil) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if let generation, generations[accountID, default: 0] != generation {
+            throw ChefModerationLedgerStoreError.generationChanged
+        }
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         try JSONEncoder().encode(ledger).write(to: fileURL(accountID: accountID), options: .atomic)
+    }
+
+    public func forget(accountID: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        generations[accountID, default: 0] &+= 1
+        let url = fileURL(accountID: accountID)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
     }
 }

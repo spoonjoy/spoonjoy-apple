@@ -27,26 +27,30 @@ public final class ModerationController {
 
     public func report(_ target: ContentReportTarget, reason: ContentReportReason, details: String?) async throws {
         let asker = accountID
+        let generation = asker.map(store.generation(accountID:))
         _ = try await send(try ModerationRequests.report(target: target, reason: reason, details: details), .refreshInBackground)
-        update(asker) { $0.hide(target) }
+        update(asker, generation: generation) { $0.hide(target) }
     }
 
     public func block(_ chef: BlockedChef, from target: ContentReportTarget?) async throws {
         let asker = accountID
+        let generation = asker.map(store.generation(accountID:))
         _ = try await send(try ModerationRequests.block(chefID: chef.id), .refreshInBackground)
-        update(asker) { $0.block(chef, from: target) }
+        update(asker, generation: generation) { $0.block(chef, from: target) }
     }
 
     public func unblock(chefID: String) async throws {
         let asker = accountID
+        let generation = asker.map(store.generation(accountID:))
         _ = try await send(ModerationRequests.unblock(chefID: chefID), .refreshInBackground)
-        update(asker) { $0.unblock(chefID: chefID) }
+        update(asker, generation: generation) { $0.unblock(chefID: chefID) }
     }
 
     public func refreshBlocks() async throws {
         let asker = accountID
+        let generation = asker.map(store.generation(accountID:))
         if case .chefBlocks(let blocks)? = try await send(ModerationRequests.blocks(), .captureChefBlocks) {
-            update(asker) { $0.replaceBlocks(with: blocks) }
+            update(asker, generation: generation) { $0.replaceBlocks(with: blocks) }
         }
     }
 
@@ -57,12 +61,19 @@ public final class ModerationController {
     }
 
     /// The answer can come once someone else uses the app. It still belongs in the asker's own ledger.
-    private func update(_ asker: String?, _ change: (inout ChefModerationLedger) -> Void) {
+    private func update(_ asker: String?, generation: UInt64?, _ change: (inout ChefModerationLedger) -> Void) {
         var changed = asker == accountID ? ledger : asker.map(store.load(accountID:)) ?? ChefModerationLedger()
         change(&changed)
-        if asker == accountID { ledger = changed }
-        guard let asker else { return }
-        try? store.save(changed, accountID: asker)
+        guard let asker else {
+            if asker == accountID { ledger = changed }
+            return
+        }
+        do {
+            try store.save(changed, accountID: asker, ifGeneration: generation)
+            if asker == accountID { ledger = changed }
+        } catch {
+            return
+        }
     }
 
     /// What to tell the person when a report or block fails.

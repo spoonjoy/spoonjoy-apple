@@ -564,14 +564,160 @@ public struct NativeAppStateFile: Codable, Equatable {
     }
 }
 
+struct NativeForgottenAppWork {
+    let snapshots: [NativeAppSnapshot]
+    let stagedMediaIDs: Set<String>
+}
+
+private struct NativeAppSavedMediaOwner: Codable, Equatable {
+    let accountID: String?
+    let environment: NativeCacheEnvironment?
+    let stagedMediaIDs: Set<String>
+}
+
+private struct NativeAppWorkOwnerBinding: Codable, Equatable {
+    let unnamedOwner: String
+    let accountID: String
+    let environment: NativeCacheEnvironment?
+}
+
+private struct NativeAppSavedMediaIndex: Codable, Equatable {
+    var owners: [NativeAppSavedMediaOwner] = []
+    var bindings: [NativeAppWorkOwnerBinding] = []
+
+    init(snapshots: [NativeAppSnapshot] = []) {
+        refresh(snapshots)
+    }
+
+    mutating func refresh(_ snapshots: [NativeAppSnapshot]) {
+        owners = []
+        for snapshot in snapshots {
+            let IDs = Set((snapshot.waitingCookLogs + Array(snapshot.spoonCookLogDraftsByRecipeID.values))
+                .compactMap { $0.stagedPhoto?.localStageID })
+            if !IDs.isEmpty {
+                owners.append(NativeAppSavedMediaOwner(
+                    accountID: snapshot.accountID,
+                    environment: snapshot.environment,
+                    stagedMediaIDs: IDs
+                ))
+            }
+        }
+    }
+
+    mutating func bind(_ unnamedOwner: String, to account: NativeAppSnapshot) {
+        guard let accountID = account.accountID else { return }
+        bindings.removeAll { $0.unnamedOwner == unnamedOwner && $0.environment == account.environment }
+        bindings.append(NativeAppWorkOwnerBinding(
+            unnamedOwner: unnamedOwner,
+            accountID: accountID,
+            environment: account.environment
+        ))
+    }
+
+    func ownersIncludingBindings(_ owners: Set<String>, in environment: NativeCacheEnvironment) -> Set<String> {
+        var result = owners
+        var changed = true
+        while changed {
+            let previous = result
+            for binding in bindings where binding.environment == environment &&
+                result.contains(binding.unnamedOwner) {
+                result.insert(binding.accountID)
+            }
+            changed = previous != result
+        }
+        return result
+    }
+
+    mutating func forget(_ ownersToForget: Set<String>, in environment: NativeCacheEnvironment) -> Set<String> {
+        let matches = owners.filter {
+            $0.environment == environment && $0.accountID.map(ownersToForget.contains) == true
+        }
+        owners.removeAll {
+            $0.environment == environment && $0.accountID.map(ownersToForget.contains) == true
+        }
+        bindings.removeAll {
+            $0.environment == environment &&
+                (ownersToForget.contains($0.unnamedOwner) || ownersToForget.contains($0.accountID))
+        }
+        return Set(matches.flatMap(\.stagedMediaIDs))
+    }
+}
+
+private final class NativeAppStateWriteFence: @unchecked Sendable {
+    private struct OwnerScope: Hashable {
+        let filePath: String
+        let accountID: String
+        let environment: NativeCacheEnvironment?
+    }
+
+    static let shared = NativeAppStateWriteFence()
+    private let lock = NSRecursiveLock()
+    private var forgotten = Set<OwnerScope>()
+
+    func withWriteLock<Value>(
+        fileURL: URL,
+        requiring snapshot: NativeAppSnapshot,
+        alsoOwner: String? = nil,
+        _ operation: () throws -> Value
+    ) throws -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        if let accountID = snapshot.accountID,
+           forgotten.contains(scope(fileURL: fileURL, accountID: accountID, environment: snapshot.environment)) {
+            throw NativeAppStateStoreError.ownerForgotten
+        }
+        if let alsoOwner,
+           forgotten.contains(scope(fileURL: fileURL, accountID: alsoOwner, environment: snapshot.environment)) {
+            throw NativeAppStateStoreError.ownerForgotten
+        }
+        return try operation()
+    }
+
+    func forgetting<Value>(
+        _ owners: Set<String>,
+        in environment: NativeCacheEnvironment,
+        fileURL: URL,
+        _ operation: () throws -> Value
+    ) throws -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        for owner in owners {
+            forgotten.insert(scope(fileURL: fileURL, accountID: owner, environment: environment))
+        }
+        return try operation()
+    }
+
+    func markForgotten(_ owners: Set<String>, in environment: NativeCacheEnvironment, fileURL: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        for owner in owners {
+            forgotten.insert(scope(fileURL: fileURL, accountID: owner, environment: environment))
+        }
+    }
+
+    private func scope(fileURL: URL, accountID: String, environment: NativeCacheEnvironment?) -> OwnerScope {
+        OwnerScope(filePath: fileURL.standardizedFileURL.path, accountID: accountID, environment: environment)
+    }
+}
+
+enum NativeAppStateStoreError: Error, Equatable {
+    case ownerForgotten
+}
+
 public struct NativeAppStateStore {
     private let store: JSONFileStore<NativeAppStateFile>
     private let pendingLaunchStore: JSONFileStore<NativeLaunchPendingRecords>
+    private let savedMediaIndex: JSONFileStore<NativeAppSavedMediaIndex>
+    private let fileURL: URL
 
     public init(fileURL: URL) {
+        self.fileURL = fileURL
         store = JSONFileStore<NativeAppStateFile>(fileURL: fileURL)
         pendingLaunchStore = JSONFileStore<NativeLaunchPendingRecords>(
             fileURL: fileURL.deletingPathExtension().appendingPathExtension("launch-pending.json")
+        )
+        savedMediaIndex = JSONFileStore<NativeAppSavedMediaIndex>(
+            fileURL: fileURL.deletingPathExtension().appendingPathExtension("media-index.json")
         )
     }
 
@@ -606,44 +752,80 @@ public struct NativeAppStateStore {
     /// Saves `snapshot`, which must be built on `loadOwn` for its account. Another account's work is set aside, not replaced.
     public func save(_ snapshot: NativeAppSnapshot) throws {
         let snapshot = try snapshot.validated()
-        var file = try store.load()?.value ?? NativeAppStateFile(current: snapshot)
-        file.use(snapshot)
-        try store.save(file)
+        try NativeAppStateWriteFence.shared.withWriteLock(fileURL: fileURL, requiring: snapshot) {
+            var file = try store.load()?.value ?? NativeAppStateFile(current: snapshot)
+            file.use(snapshot)
+            var media = (try? savedMediaIndex.load()?.value) ?? NativeAppSavedMediaIndex()
+            media.refresh([file.current] + file.setAside)
+            try savedMediaIndex.save(media)
+            try store.save(file)
+        }
     }
 
     /// Gives `account` the work saved between its sign-in and the sync that named it, if there is any.
     func giveWork(of unnamedOwner: String, to account: NativeAppSnapshot) throws {
-        guard var file = try store.load()?.value,
-              let unnamed = file.snapshot(accountID: unnamedOwner, environment: account.environment) else {
-            return
+        try NativeAppStateWriteFence.shared.withWriteLock(fileURL: fileURL, requiring: account, alsoOwner: unnamedOwner) {
+            var media = (try? savedMediaIndex.load()?.value) ?? NativeAppSavedMediaIndex()
+            media.bind(unnamedOwner, to: account)
+            guard var file = try store.load()?.value,
+                  let unnamed = file.snapshot(accountID: unnamedOwner, environment: account.environment) else {
+                try savedMediaIndex.save(media)
+                return
+            }
+            let own = try loadOwn(fallback: account)
+            if file.current == unnamed {
+                file.current = own
+            }
+            file.setAside.removeAll { $0 == unnamed }
+            file.use(own.addingWork(from: unnamed))
+            media.refresh([file.current] + file.setAside)
+            try savedMediaIndex.save(media)
+            try store.save(file)
         }
-        let own = try loadOwn(fallback: account)
-        if file.current == unnamed {
-            file.current = own
-        }
-        file.setAside.removeAll { $0 == unnamed }
-        file.use(own.addingWork(from: unnamed))
-        try store.save(file)
     }
 
-    /// Forgets the work of `owners` in `environment` and returns it. `signedOut` takes its place if it was in use, and the place
-    /// of a file that can't be read, which may be theirs. Whoever else is using the app keeps what they have in use.
-    func forget(_ owners: Set<String>, in environment: NativeCacheEnvironment, leaving signedOut: NativeAppSnapshot) throws -> [NativeAppSnapshot] {
-        let isTheirs = { (snapshot: NativeAppSnapshot) in snapshot.environment == environment && snapshot.accountID.map(owners.contains) == true }
-        let saved: NativeAppStateFile?
-        do {
-            saved = try store.load()?.value
-        } catch {
-            try store.save(NativeAppStateFile(current: signedOut))
-            return []
+    /// Forgets the work of `owners` in `environment` and returns its drafts and staged photos. `signedOut` takes its place
+    /// if it was in use, and the place of a file that can't be read. Other cooks' work remains untouched.
+    func forget(_ owners: Set<String>, in environment: NativeCacheEnvironment, leaving signedOut: NativeAppSnapshot) throws -> NativeForgottenAppWork {
+        try NativeAppStateWriteFence.shared.forgetting(owners, in: environment, fileURL: fileURL) {
+            let saved: NativeAppStateFile?
+            do {
+                saved = try store.load()?.value
+            } catch {
+                var media = (try? savedMediaIndex.load()?.value) ?? NativeAppSavedMediaIndex()
+                let ownersToForget = media.ownersIncludingBindings(owners, in: environment)
+                NativeAppStateWriteFence.shared.markForgotten(ownersToForget, in: environment, fileURL: fileURL)
+                let stagedMediaIDs = media.forget(ownersToForget, in: environment)
+                try savedMediaIndex.save(media)
+                try store.save(NativeAppStateFile(current: signedOut))
+                return NativeForgottenAppWork(snapshots: [], stagedMediaIDs: stagedMediaIDs)
+            }
+
+            guard var file = saved else {
+                var media = (try? savedMediaIndex.load()?.value) ?? NativeAppSavedMediaIndex()
+                let ownersToForget = media.ownersIncludingBindings(owners, in: environment)
+                NativeAppStateWriteFence.shared.markForgotten(ownersToForget, in: environment, fileURL: fileURL)
+                let stagedMediaIDs = media.forget(ownersToForget, in: environment)
+                try savedMediaIndex.save(media)
+                return NativeForgottenAppWork(snapshots: [], stagedMediaIDs: stagedMediaIDs)
+            }
+            var media = (try? savedMediaIndex.load()?.value) ?? NativeAppSavedMediaIndex(snapshots: [file.current] + file.setAside)
+            let ownersToForget = media.ownersIncludingBindings(owners, in: environment)
+            NativeAppStateWriteFence.shared.markForgotten(ownersToForget, in: environment, fileURL: fileURL)
+            let isDeleted = { (snapshot: NativeAppSnapshot) in snapshot.environment == environment && snapshot.accountID.map(ownersToForget.contains) == true }
+            let theirs = ([file.current] + file.setAside).filter(isDeleted)
+            let stagedMediaIDs = media.forget(ownersToForget, in: environment)
+                .union(theirs.flatMap { snapshot in
+                    (snapshot.waitingCookLogs + Array(snapshot.spoonCookLogDraftsByRecipeID.values))
+                        .compactMap { $0.stagedPhoto?.localStageID }
+                })
+            file.setAside.removeAll(where: isDeleted)
+            if isDeleted(file.current) {
+                file.current = signedOut
+            }
+            try savedMediaIndex.save(media)
+            try store.save(file)
+            return NativeForgottenAppWork(snapshots: theirs, stagedMediaIDs: stagedMediaIDs)
         }
-        guard var file = saved else { return [] }
-        let theirs = ([file.current] + file.setAside).filter(isTheirs)
-        file.setAside.removeAll(where: isTheirs)
-        if isTheirs(file.current) {
-            file.current = signedOut
-        }
-        try store.save(file)
-        return theirs
     }
 }

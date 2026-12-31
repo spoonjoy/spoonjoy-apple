@@ -29,18 +29,18 @@ struct ChangesStayWithTheirCookTests {
     )
 
     /// Each cook's token names them: "ari" holds "sj_ari". A cook who has just signed in has no account on the session yet.
-    nonisolated private static func session(_ cook: String, account: String? = nil, hasAccount: Bool = true, hasEnded: Bool = false, savedWorkID: String? = nil) throws -> AuthSession {
+    nonisolated private static func session(_ cook: String, account: String? = nil, hasAccount: Bool = true, hasEnded: Bool = false, savedWorkID: String? = nil, hasSavedWorkID: Bool = true) throws -> AuthSession {
         try AuthSession(
             clientID: "client_live", accessToken: "sj_\(cook)", refreshToken: "refresh_\(cook)", tokenType: "Bearer",
             expiresAt: now.addingTimeInterval(hasEnded ? -1 : 600), scope: NativeAuthSession.defaultScope, accountID: hasAccount ? account ?? cook : nil,
-            savedWorkID: savedWorkID ?? "sign-in-\(cook)"
+            savedWorkID: hasSavedWorkID ? savedWorkID ?? "sign-in-\(cook)" : nil
         )
     }
 
     private struct Kitchen {
         let store: NativeLiveAppStore
         let engine: NativeSyncEngine
-        let syncStore: InMemoryNativeSyncStore
+        let syncStore: any NativeSyncStore
         let server: HeldKitchenServer
         let cookServer: HeldCookServer
         let vault: NamesKeptVault
@@ -48,6 +48,7 @@ struct ChangesStayWithTheirCookTests {
         let search: PurgedSearch
         let readingSettings: Gate
         let serverChoice: ServerChoice
+        let moderationStore: ChefModerationLedgerStore
         /// Where the app keeps its files.
         let directory: URL
         var cacheStore: NativeDurableCacheStore { NativeDurableCacheStore(fileURL: directory.appendingPathComponent("cache.json")) }
@@ -127,7 +128,7 @@ struct ChangesStayWithTheirCookTests {
         /// What the app shows and keeps for the cook using it.
         @MainActor func kept() async throws -> Kept {
             let content = store.bootstrapState.contentState
-            let saved = await syncStore.loadSnapshot()
+            let saved = try await syncStore.loadSnapshot()
             return Kept(
                 recipes: content.recipes.map(\.id),
                 signedIn: content.authSessionState,
@@ -167,7 +168,12 @@ struct ChangesStayWithTheirCookTests {
     }
 
     private static func withKitchen(
-        ariHasAccount: Bool = true, queued: [NativeQueuedMutation] = [], readsSettings: Bool = false, _ body: @MainActor (Kitchen) async throws -> Void
+        ariHasAccount: Bool = true,
+        queued: [NativeQueuedMutation] = [],
+        readsSettings: Bool = false,
+        hasSavedWorkID: Bool = true,
+        syncStore suppliedSyncStore: (any NativeSyncStore)? = nil,
+        _ body: @MainActor (Kitchen) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-own-cook-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -180,8 +186,9 @@ struct ChangesStayWithTheirCookTests {
         let readingSettings = Gate()
         let search = PurgedSearch()
         let serverChoice = ServerChoice()
+        let moderationStore = ChefModerationLedgerStore(directoryURL: directory.appendingPathComponent("moderation"))
         try await vault.saveClientID("client_live")
-        try await vault.saveSession(try session("ari", hasAccount: ariHasAccount))
+        try await vault.saveSession(try session("ari", hasAccount: ariHasAccount, hasSavedWorkID: hasSavedWorkID))
         let tokens = OAuthTokenResponse(accessToken: "sj_ari-renewed", refreshToken: "refresh_new", tokenType: "Bearer", expiresIn: 3_600, scope: NativeAuthSession.defaultScope)
         let repository = NativeAuthSessionRepository(
             vault: vault, clientName: "Spoonjoy Apple Tests", registerClient: { _, _ in "client_live" },
@@ -191,10 +198,15 @@ struct ChangesStayWithTheirCookTests {
             }, revoke: { _, _ in await revoking.pass() }, serverBaseURL: configuration.baseURL,
             isChosenServer: { serverChoice.isThisServer }, now: { now }
         )
-        let syncStore = InMemoryNativeSyncStore(
-            accountID: ariHasAccount ? "ari" : nil, environment: ariHasAccount ? .production : nil,
-            checkpoint: nil, queue: try NativeMutationQueue(mutations: queued)
-        )
+        let syncStore: any NativeSyncStore
+        if let suppliedSyncStore {
+            syncStore = suppliedSyncStore
+        } else {
+            syncStore = InMemoryNativeSyncStore(
+                accountID: ariHasAccount ? "ari" : nil, environment: ariHasAccount ? .production : nil,
+                checkpoint: nil, queue: try NativeMutationQueue(mutations: queued)
+            )
+        }
         let engine = NativeSyncEngine(
             store: syncStore,
             transport: URLSessionNativeSyncTransport.refreshing(repository, baseURL: configuration.baseURL, session: server),
@@ -215,6 +227,7 @@ struct ChangesStayWithTheirCookTests {
             syncEngine: engine,
             syncTriggerCoordinator: NativeSyncTriggerCoordinator(runner: engine, configuration: configuration),
             appStateStoreProvider: { NativeAppStateStore(fileURL: stateFile) },
+            moderationLedgerStore: moderationStore,
             configuration: configuration,
             cacheEnvironment: .production,
             recipeEditorAPITransport: { URLSessionAPITransport(session: server, authenticationRefresher: $0) },
@@ -226,7 +239,8 @@ struct ChangesStayWithTheirCookTests {
         ))
         try await body(Kitchen(
             store: store, engine: engine, syncStore: syncStore, server: server, cookServer: cookServer, vault: vault,
-            revoking: revoking, search: search, readingSettings: readingSettings, serverChoice: serverChoice, directory: directory
+            revoking: revoking, search: search, readingSettings: readingSettings, serverChoice: serverChoice,
+            moderationStore: moderationStore, directory: directory
         ))
     }
 
@@ -689,9 +703,13 @@ struct ChangesStayWithTheirCookTests {
 
     /// Ari has asked, and the server has not answered yet.
     private static func whileAriWaits(
-        for asked: Asked, knowsAccount: Bool = true, _ body: @MainActor (_ kitchen: Kitchen, _ asking: Task<Bool, Never>) async throws -> Void
+        for asked: Asked,
+        knowsAccount: Bool = true,
+        hasSavedWorkID: Bool = true,
+        syncStore: (any NativeSyncStore)? = nil,
+        _ body: @MainActor (_ kitchen: Kitchen, _ asking: Task<Bool, Never>) async throws -> Void
     ) async throws {
-        try await withKitchen(ariHasAccount: knowsAccount) { kitchen in
+        try await withKitchen(ariHasAccount: knowsAccount, hasSavedWorkID: hasSavedWorkID, syncStore: syncStore) { kitchen in
             await kitchen.server.keep("ari_soup", try json("ari_soup"), for: "ari")
             await kitchen.server.keep("bea_bread", try json("bea_bread"), for: "bea")
             await kitchen.server.answer(changesWith: try asked.answer)
@@ -904,8 +922,11 @@ struct ChangesStayWithTheirCookTests {
     @Test("a deleted account leaves no saved drafts in a file that can't be read")
     func deletedWithADamagedFile() async throws {
         try await Self.whileAriWaits(for: .deletingTheAccount) { kitchen, asking in
+            var ledger = ChefModerationLedger()
+            ledger.block(BlockedChef(id: "chef_blocked", username: "blocked"))
+            try kitchen.moderationStore.save(ledger, accountID: "ari")
             try await kitchen.vault.saveSession(try Self.session("bea"))
-            try kitchen.saveDraft(of: "ari")
+            try kitchen.saveDraft(of: "ari", photo: Self.photo("ari-damaged-draft"))
             let file = kitchen.directory.appendingPathComponent("state/native-app-state.json")
             try (Data(contentsOf: file) + Data("damaged".utf8)).write(to: file)
             await kitchen.server.answer()
@@ -913,6 +934,55 @@ struct ChangesStayWithTheirCookTests {
             await kitchen.store.waitForSyncAndMealPlan()
             #expect(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("ari_bread") == false)
             #expect(try await kitchen.kept().session?.accessToken == "sj_bea")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path).isEmpty)
+            #expect(kitchen.moderationStore.load(accountID: "ari") == ChefModerationLedger())
+        }
+    }
+
+    @Test("an unreadable sync store does not keep a deleted draft photo")
+    func deletedDraftPhotoWithUnavailableSyncStore() async throws {
+        try await Self.whileAriWaits(
+            for: .deletingTheAccount,
+            syncStore: UnavailableNativeSyncStore(message: "unavailable")
+        ) { kitchen, asking in
+            try kitchen.saveDraft(of: "ari", photo: Self.photo("ari-unavailable-sync"))
+            await kitchen.server.answer()
+
+            _ = await asking.value
+
+            #expect(try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path).isEmpty)
+        }
+    }
+
+    @Test("deleting an account keeps a draft from before sign-in identity was recorded")
+    func deletionKeepsAmbiguousLegacyDraft() async throws {
+        try await Self.whileAriWaits(
+            for: .deletingTheAccount,
+            knowsAccount: false,
+            hasSavedWorkID: false
+        ) { kitchen, asking in
+            let sharedOwner = "unbound:client_live"
+            try kitchen.saveDraft(of: sharedOwner, photo: Self.photo("legacy-shared-draft"))
+            try await kitchen.vault.saveSession(try Self.session("bea"))
+            await kitchen.server.answer()
+
+            _ = await asking.value
+
+            #expect(try kitchen.savedWork(of: sharedOwner)?.spoonCookLogDraftsByRecipeID.isEmpty == false)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: kitchen.directory.appendingPathComponent("photos").path).count == 1)
+        }
+    }
+
+    @Test("deleting an account with no known account ID keeps the unknown queued changes")
+    func deletedAccountDoesNotClearUnknownQueue() async throws {
+        try await Self.whileAriWaits(for: .deletingTheAccount, knowsAccount: false) { kitchen, asking in
+            try await kitchen.syncStore.appendMutations([Self.change], accountID: nil, environment: .production)
+            await kitchen.server.answer()
+
+            _ = await asking.value
+
+            let saved = try await kitchen.syncStore.loadSnapshot()
+            #expect(saved.queue(accountID: nil, environment: .production).mutations.map(\.clientMutationID) == ["cm_ari"])
         }
     }
 
@@ -936,7 +1006,7 @@ struct ChangesStayWithTheirCookTests {
             await kitchen.server.answer()
             #expect(await asking.value)
 
-            let saved = await kitchen.syncStore.loadSnapshot()
+            let saved = try await kitchen.syncStore.loadSnapshot()
             #expect((saved.parkedQueues.flatMap(\.queue.mutations) + saved.queue.mutations).map(\.clientMutationID) == ["cm_bea"])
             #expect(try await kitchen.kept().signedIn == .signedOut)
         }
@@ -994,7 +1064,7 @@ struct ChangesStayWithTheirCookTests {
             await kitchen.server.answer()
             _ = await asking.value
 
-            let saved = await kitchen.syncStore.loadSnapshot()
+            let saved = try await kitchen.syncStore.loadSnapshot()
             #expect(saved.queue.mutations.map(\.clientMutationID) == (beaSignsIn ? ["cm_bea"] : []))
             #expect(saved.parkedQueues.flatMap(\.queue.mutations).map(\.clientMutationID) == [])
             let after = try await kitchen.kept()

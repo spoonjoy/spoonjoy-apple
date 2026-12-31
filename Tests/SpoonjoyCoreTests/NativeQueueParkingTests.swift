@@ -301,6 +301,39 @@ struct NativeQueueParkingTests {
         }
     }
 
+    @Test("forgetting an account on one server leaves that account's queue usable on another", arguments: [true, false])
+    func forgettingAccountIsScopedToEnvironment(isOnDisk: Bool) async throws {
+        try await Self.withDirectory { directory in
+            let fileURL = directory.appendingPathComponent("sync.json")
+            let store: any NativeSyncStore = if isOnDisk {
+                try FileBackedNativeSyncStore(
+                    fileURL: fileURL,
+                    fallback: NativeSyncSnapshot(
+                        accountID: "chef_same",
+                        environment: .production,
+                        checkpoint: nil,
+                        queue: try NativeMutationQueue(mutations: [Self.edit("cm_production")])
+                    )
+                )
+            } else {
+                InMemoryNativeSyncStore(
+                    accountID: "chef_same",
+                    environment: .production,
+                    checkpoint: nil,
+                    queue: try NativeMutationQueue(mutations: [Self.edit("cm_production")])
+                )
+            }
+
+            _ = try await store.forgetAccount("chef_same", environment: .production)
+            try await store.appendMutations([Self.edit("cm_preview")], accountID: "chef_same", environment: .preview)
+
+            let preview = try await store.loadSnapshot()
+            #expect(preview.accountID == "chef_same")
+            #expect(preview.environment == .preview)
+            #expect(preview.queue.mutations.map(\.clientMutationID) == ["cm_preview"])
+        }
+    }
+
     @Test("store files written before parked edits existed still open")
     func snapshotWithoutParkedQueuesDecodes() throws {
         let snapshot = try JSONDecoder().decode(NativeSyncSnapshot.self, from: Data(#"{"accountID":"chef_ari","environment":"production"}"#.utf8))
