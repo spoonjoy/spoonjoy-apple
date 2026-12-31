@@ -173,6 +173,8 @@ public struct NativeLiveAppStoreDependencies {
     public let cookSessionPushDelay: Duration
     /// The app's pause: a tap on an ingredient, then another, then a step go together.
     public static let standardCookSessionPushDelay: Duration = .milliseconds(800)
+    /// The shopping add deadline, injectable so tests do not depend on the machine's clock.
+    public let shoppingMutationSleep: ShoppingMutationCoordinator.Sleep?
     /// Makes the transport that reads the meal plan, with a refresher for an expired session. Nil reads no plan.
     public let mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)?
     /// Makes the transport that reads and saves the cook's layout choices. Nil keeps them on this device.
@@ -211,6 +213,7 @@ public struct NativeLiveAppStoreDependencies {
             URLSessionCookSessionClient(configuration: configuration)
         },
         cookSessionPushDelay: Duration = NativeLiveAppStoreDependencies.standardCookSessionPushDelay,
+        shoppingMutationSleep: ShoppingMutationCoordinator.Sleep? = nil,
         mealPlanTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
         recipeLayoutTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,
         killSwitches: @escaping @Sendable () -> NativeKillSwitches = { .allOn },
@@ -240,6 +243,7 @@ public struct NativeLiveAppStoreDependencies {
         self.bootstrapMode = bootstrapMode
         self.cookSessionClient = cookSessionClient
         self.cookSessionPushDelay = cookSessionPushDelay
+        self.shoppingMutationSleep = shoppingMutationSleep
         self.mealPlanTransport = mealPlanTransport
         self.recipeLayoutTransport = recipeLayoutTransport
         self.killSwitches = killSwitches
@@ -1933,7 +1937,8 @@ public final class NativeLiveAppStore: ObservableObject {
         requestSync: { [weak self] in
             self?.queueVersion += 1
             self?.requestSync()
-        }
+        },
+        sleep: dependencies.shoppingMutationSleep
     )
 
     public var authSessionRepository: NativeAuthSessionRepository {

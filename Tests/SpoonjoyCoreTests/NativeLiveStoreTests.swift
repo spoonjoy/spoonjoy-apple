@@ -6697,12 +6697,14 @@ struct NativeLiveStoreTests {
                 queue: NativeMutationQueue()
             )
             let transport = CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData))
+            let clock = LiveStoreShoppingMutationClock()
             let liveStore = Self.liveStore(
                 directory: directory,
                 vault: vault,
                 syncStore: syncStore,
                 transport: transport,
-                recipeEditorAPITransport: { _ in StalledAPITransport() }
+                shoppingMutationSleep: clock.sleep,
+                recipeEditorAPITransport: { _ in StalledAPITransport(onStart: { await clock.pass() }) }
             )
             await liveStore.bootstrap()
             guard case .liveSynced(let content) = liveStore.bootstrapState, let shoppingList = content.shoppingList else {
@@ -6718,7 +6720,9 @@ struct NativeLiveStoreTests {
                 clientMutationID: "cm_stalled_add"
             ))
 
-            #expect(try await liveStore.performShoppingMutation(plan) == .queuedForSync)
+            let adding = Task { try await liveStore.performShoppingMutation(plan) }
+            #expect(try await adding.value == .queuedForSync)
+            #expect(clock.requestedDurations == [.seconds(5)])
             await liveStore.waitForSync()
 
             #expect(await transport.sentClientMutationIDs() == ["cm_stalled_add"])
@@ -7917,11 +7921,18 @@ private struct LostConnectionAPITransport: SpoonjoyAPITransport {
 }
 
 private struct StalledAPITransport: SpoonjoyAPITransport {
+    let onStart: @Sendable () async -> Void
+
+    init(onStart: @escaping @Sendable () async -> Void = {}) {
+        self.onStart = onStart
+    }
+
     func send<Value: Decodable & Equatable>(
         _: APIRequestBuilder,
         configuration _: APIClientConfiguration,
         decode _: Value.Type
     ) async throws -> APIEnvelope<Value> {
+        await onStart()
         try await Task.sleep(for: .seconds(3_600))
         throw NativeLiveStoreTestError.unexpectedRequest
     }
@@ -8342,6 +8353,30 @@ private func withTemporaryLiveStoreDirectory<T>(_ body: @MainActor (URL) async t
     return try await body(directory)
 }
 
+@MainActor
+private func liveStoreNeverRunsOut(_: Duration) async {
+    try? await Task.sleep(for: .seconds(86_400))
+}
+
+@MainActor
+private final class LiveStoreShoppingMutationClock {
+    private(set) var requestedDurations: [Duration] = []
+    private var hasPassed = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func sleep(_ duration: Duration) async {
+        requestedDurations.append(duration)
+        guard !hasPassed else { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func pass() {
+        hasPassed = true
+        waiter?.resume()
+        waiter = nil
+    }
+}
+
 private extension NativeLiveStoreTests {
     @MainActor
     static func liveStore(
@@ -8360,6 +8395,7 @@ private extension NativeLiveStoreTests {
         settingsSurfaceFetch: NativeSettingsSurfaceFetchOperation? = nil,
         stagedMediaDirectory: NativeStagedMediaDirectory? = nil,
         shoppingEntityIndexPurge: @escaping NativeShoppingEntityIndexPurgeOperation = { _ in },
+        shoppingMutationSleep: @escaping ShoppingMutationCoordinator.Sleep = liveStoreNeverRunsOut,
         spoonEntityIndexPurge: @escaping NativeSpoonEntityIndexPurgeOperation = { _ in },
         captureDraftEntityIndexPurge: @escaping NativeCaptureDraftEntityIndexPurgeOperation = { _ in },
         chefProfileEntityIndexPurge: @escaping NativeChefProfileEntityIndexPurgeOperation = { _ in },
@@ -8400,6 +8436,7 @@ private extension NativeLiveStoreTests {
             bootstrapMode: bootstrapMode,
             cookSessionClient: cookSessionClient,
             cookSessionPushDelay: cookSessionPushDelay,
+            shoppingMutationSleep: shoppingMutationSleep,
             killSwitches: { killSwitches },
             deviceNotifications: deviceNotifications,
             now: { Self.now }
