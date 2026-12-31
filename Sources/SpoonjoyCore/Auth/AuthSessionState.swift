@@ -69,6 +69,22 @@ public struct AuthSession: Equatable, Codable, Sendable {
         SignedInCook(self).unnamedWorkOwner
     }
 
+    private static let returningOwnerPrefix = "\(unnamedOwnerPrefix)returning-"
+
+    static func isReturningOwner(_ owner: String?) -> Bool {
+        owner?.hasPrefix(returningOwnerPrefix) == true
+    }
+
+    /// Whose name work waits under when `owner` made it after being signed out everywhere, in a window that still shows them.
+    /// If the next account this device knows is signed in is theirs, it gets the work. Otherwise the work is deleted.
+    static func returningOwner(of owner: String) -> String {
+        returningOwnerPrefix + (owner.hasPrefix(unnamedOwnerPrefix) ? String(owner.dropFirst(unnamedOwnerPrefix.count)) : owner)
+    }
+
+    var returningWorkOwner: String {
+        Self.returningOwner(of: savedWorkOwner)
+    }
+
     public var authorizationHeader: String {
         "\(tokenType) \(accessToken)"
     }

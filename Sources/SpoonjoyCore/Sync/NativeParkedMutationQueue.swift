@@ -148,11 +148,17 @@ extension NativeSyncSnapshot {
         return NativeMutationQueueParking.unnamedQueue(of: accountID, environment: environment, in: parkedQueues)
     }
 
+    /// Whoever has edits waiting for the app to know if they have signed in again (`AuthSession.returningOwner(of:)`).
+    func returningOwners(in environment: NativeCacheEnvironment) -> Set<String> {
+        Set(parkedQueues.filter { $0.environment == environment && AuthSession.isReturningOwner($0.accountID) }.compactMap(\.accountID))
+    }
+
     /// How many edits on this device were made before a sync named the account, by someone who isn't `session`'s person
     /// as far as the app can tell.
     func unclaimedChanges(besides session: AuthSession?, environment: NativeCacheEnvironment) -> NativeUnclaimedChanges {
         let unclaimed = parkedQueues.filter { entry in
             entry.environment == environment && NativeMutationQueueParking.isUnnamed(entry.accountID) &&
+                !AuthSession.isReturningOwner(entry.accountID) &&
                 (entry.accountID == nil || entry.accountID != session?.unnamedQueueOwner)
         }
         let count = { (canReturn: Bool) in

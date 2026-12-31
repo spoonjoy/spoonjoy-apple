@@ -626,6 +626,12 @@ public struct NativeAppStateStore {
         try store.save(file)
     }
 
+    /// Whoever has work waiting for the app to know if they have signed in again (`AuthSession.returningOwner(of:)`).
+    func returningOwners(in environment: NativeCacheEnvironment) throws -> Set<String> {
+        guard let file = try store.load()?.value else { return [] }
+        return Set(([file.current] + file.setAside).filter { $0.environment == environment }.compactMap(\.accountID).filter(AuthSession.isReturningOwner))
+    }
+
     /// Forgets the work of `owners` in `environment` and returns it. `signedOut` takes its place if it was in use, and the place
     /// of a file that can't be read, which may be theirs. Whoever else is using the app keeps what they have in use.
     func forget(_ owners: Set<String>, in environment: NativeCacheEnvironment, leaving signedOut: NativeAppSnapshot) throws -> [NativeAppSnapshot] {

@@ -5492,7 +5492,10 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             }
         }
         if let queueAccountID, let unnamedOwner = scope.unnamedOwner {
-            try await store.giveEdits(of: unnamedOwner, to: queueAccountID, environment: queueEnvironment)
+            // What they made before this sign-in was on screen comes first.
+            for owner in [AuthSession.returningOwner(of: queueAccountID), unnamedOwner] {
+                try await store.giveEdits(of: owner, to: queueAccountID, environment: queueEnvironment)
+            }
         }
         // A queue stored for another account is left alone: the save below parks it when it moves the store.
         var originalQueue: NativeMutationQueue
