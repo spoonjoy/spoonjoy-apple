@@ -1302,6 +1302,8 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
     case cookbookDelete = "cookbook.delete"
     case cookbookAddRecipe = "cookbook.addRecipe"
     case cookbookRemoveRecipe = "cookbook.removeRecipe"
+    case savedRecipeKeep = "savedRecipe.keep"
+    case savedRecipeRemove = "savedRecipe.remove"
     case shoppingAddItem = "shopping.addItem"
     case shoppingCheckItem = "shopping.checkItem"
     case shoppingDeleteItem = "shopping.deleteItem"
@@ -1353,6 +1355,8 @@ public enum NativeQueuedMutationKind: String, Codable, CaseIterable, Equatable, 
         .cookbookDelete,
         .cookbookAddRecipe,
         .cookbookRemoveRecipe,
+        .savedRecipeKeep,
+        .savedRecipeRemove,
         .shoppingAddItem,
         .shoppingCheckItem,
         .shoppingDeleteItem,
@@ -1857,6 +1861,8 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             "cookbook:new:\(clientMutationID)"
         case .cookbookUpdate, .cookbookDelete, .cookbookAddRecipe, .cookbookRemoveRecipe:
             "cookbook:\(stringValue("cookbookId") ?? "")"
+        case .savedRecipeKeep, .savedRecipeRemove:
+            "saved:\(stringValue("recipeId") ?? "")"
         case .shoppingAddItem, .shoppingAddFromRecipe:
             "shopping:new:\(clientMutationID)"
         case .shoppingCheckItem, .shoppingDeleteItem:
@@ -2157,6 +2163,10 @@ public struct NativeQueuedMutation: Codable, Equatable, Sendable {
             return try json(.post, ["api", "v1", "cookbooks", requiredString("cookbookId"), "recipes", requiredString("recipeId")], excluding: ["cookbookId", "recipeId"])
         case .cookbookRemoveRecipe:
             return try bodyDelete(["api", "v1", "cookbooks", requiredString("cookbookId"), "recipes", requiredString("recipeId")], excluding: ["cookbookId", "recipeId"])
+        case .savedRecipeKeep:
+            return try json(.put, ["api", "v1", "saved-recipes", requiredString("recipeId")], excluding: ["recipeId", Self.recipeSummaryKey])
+        case .savedRecipeRemove:
+            return try bodyDelete(["api", "v1", "saved-recipes", requiredString("recipeId")], excluding: ["recipeId"])
         case .shoppingAddItem:
             return try json(.post, ["api", "v1", "shopping-list", "items"])
         case .shoppingCheckItem:
@@ -2532,6 +2542,10 @@ extension NativeQueuedMutation {
         default:
             return false
         }
+    }
+
+    var mutatesSavedRecipesCache: Bool {
+        queueableKind == .savedRecipeKeep || queueableKind == .savedRecipeRemove
     }
 
     var mutatesCookbookCache: Bool {
@@ -3775,6 +3789,17 @@ public extension NativeQueuedMutation {
 
     static func cookbookAddRecipe(cookbookID: String, recipeID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
         NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .cookbookAddRecipe, values: ["cookbookId": .string(cookbookID), "recipeId": .string(recipeID)])
+    }
+
+    /// `recipe` lets Saved show a recipe this device has no copy of, before the change is sent.
+    static func savedRecipeKeep(recipe: RecipeSummary, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
+        var values: [String: JSONValue] = ["recipeId": .string(recipe.id)]
+        values[recipeSummaryKey] = try? JSONValue.encoded(recipe)
+        return NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .savedRecipeKeep, values: values)
+    }
+
+    static func savedRecipeRemove(recipeID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
+        NativeQueuedMutation(clientMutationID: clientMutationID, createdAt: createdAt, queueableKind: .savedRecipeRemove, values: ["recipeId": .string(recipeID)])
     }
 
     static func cookbookRemoveRecipe(cookbookID: String, recipeID: String, clientMutationID: String, createdAt: String) -> NativeQueuedMutation {
@@ -5148,6 +5173,12 @@ public struct URLSessionNativeSyncTransport: NativeSyncTransport {
             return answer
         }
 
+        // The recipe was deleted or made private before this save was sent. Saved is read again after the sync, without
+        // it. An older server that has no Saved doesn't name the recipe, and that save stays held.
+        if error.statusCode == 404, mutation.queueableKind == .savedRecipeKeep, error.apiError?.details["resource"] == .string("recipe") {
+            return .success(serverRevision: nil)
+        }
+
         if case .retrySameRequest(let afterSeconds) = error.retryDecision {
             return .retry(
                 afterSeconds: afterSeconds ?? NativeSyncRetrySchedule().baseDelaySeconds(forRetryCount: mutation.retryCount),
@@ -6439,6 +6470,13 @@ private extension JSONValue {
 // MARK: - Saved
 
 extension NativeQueuedMutation {
+    /// Where a save keeps what a list shows of the recipe. It stays on this device: the request leaves it out.
+    static let recipeSummaryKey = "recipeSummary"
+
+    var savedRecipeSummary: RecipeSummary? {
+        try? values[Self.recipeSummaryKey]?.decoded(RecipeSummary.self)
+    }
+
     var cookbookID: String? {
         stringValue("cookbookId")
     }
