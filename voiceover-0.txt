@@ -1,0 +1,21 @@
+1. Add a recipe, button
+2. Import queue, button
+3. Chefs, button
+4. Account and settings, button
+5. C
+6. @codex_native_r52597735909a1xe1c71f_3
+7. My Kitchen
+8. 2 recipes and 1 cookbook
+9. S
+10. On the counter
+11. Skillet Cornbread
+12. 22 min · Serves 8 · by codex_native_r52597735909a1xe1c71f_3
+13. Start cooking, button
+14. Recipe, button
+15. Your recipes, 2 recipes · 1 cookbook
+16. See all, button
+17. Kitchen, button, selected
+18. Recipes, button
+19. Plan, button
+20. Shopping, button
+21. Search, button
