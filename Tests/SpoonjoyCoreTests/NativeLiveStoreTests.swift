@@ -11656,6 +11656,29 @@ extension NativeLiveStoreTests {
     }
 
     @MainActor
+    @Test("a recipe saved online shows in Saved even when the list can't be read again")
+    func onlineSaveShowsAtOnce() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let answers = SavedAnswers()
+            let store = try await Self.savingStore(
+                in: directory,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                answers: answers
+            )
+            let list = try Self.saved("v1", "tart")
+            await answers.then { .list(list) }
+            await store.bootstrap()
+
+            await answers.then { throw URLError(.notConnectedToInternet) }
+            try await store.executeRecipeEditorRequest(
+                try SavedRecipesRequests.keep(recipeID: "soup", clientMutationID: "a"),
+                making: .savedRecipeKeep(recipe: try SavedRecipesTests.summary("soup"), clientMutationID: "a", createdAt: SavedRecipesTests.at)
+            )
+            #expect(Self.savedTitles(store) == ["soup", "tart"])
+        }
+    }
+
+    @MainActor
     @Test("a change the server takes while Saved is being read isn't lost to the older answer")
     func saveDuringTheRead() async throws {
         try await withTemporaryLiveStoreDirectory { directory in
@@ -11698,6 +11721,36 @@ extension NativeLiveStoreTests {
             await store.bootstrap()
             #expect(Self.savedTitles(store) == ["tart"])
             #expect(await syncStore.loadSnapshot().savedRecipes == nil)
+        }
+    }
+
+    @MainActor
+    @Test("only someone else's recipe can be kept in Saved, and only once the server has a Saved")
+    func whichRecipesCanBeKept() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let answers = SavedAnswers()
+            let store = try await Self.savingStore(
+                in: directory,
+                syncStore: InMemoryNativeSyncStore(checkpoint: nil, queue: NativeMutationQueue()),
+                answers: answers
+            )
+            let own = Self.sampleRecipe(id: "pasta", title: "Pasta")
+            func others(_ id: String) -> Recipe {
+                Recipe(
+                    id: id, title: id, description: nil, servings: nil,
+                    chef: ChefSummary(id: "chef_jules", username: "jules"), coverImageURL: nil, coverProvenanceLabel: nil, coverSourceType: nil, coverVariant: nil,
+                    href: own.href, canonicalURL: own.canonicalURL, attribution: own.attribution,
+                    createdAt: own.createdAt, updatedAt: own.updatedAt, steps: [], cookbooks: []
+                )
+            }
+            #expect(store.bootstrapState.contentState.inSaved(others("soup")) == nil)
+
+            let list = try Self.saved("v1", "soup")
+            await answers.then { .list(list) }
+            await store.bootstrap()
+            #expect(store.bootstrapState.contentState.inSaved(others("soup")) == true)
+            #expect(store.bootstrapState.contentState.inSaved(others("stew")) == false)
+            #expect(store.bootstrapState.contentState.inSaved(own) == nil)
         }
     }
 }
