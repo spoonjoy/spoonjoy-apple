@@ -1596,9 +1596,11 @@ struct RecipeDetailView: View {
                     actionStatusMessage = IngredientAddedCopy.status(name: oneItemNamed, queuedForSync: outcome == .queuedForSync)
                 } else {
                     localHasIngredientsInShoppingList = true
-                    actionStatusMessage = outcome == .queuedForSync
-                        ? "Ingredients saved for sync"
-                        : "\(stepIngredientCount) ingredients added at \(shoppingScaleFactor.formatted(.number.precision(.fractionLength(0...2))))x"
+                    actionStatusMessage = IngredientAddedCopy.recipeStatus(
+                        ingredientCount: stepIngredientCount,
+                        scale: shoppingScaleFactor,
+                        queuedForSync: outcome == .queuedForSync
+                    )
                 }
             } catch {
                 actionStatusMessage = nil
