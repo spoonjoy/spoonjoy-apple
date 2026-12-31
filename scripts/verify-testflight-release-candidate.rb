@@ -81,8 +81,8 @@ class LiveCandidateEvidence
     gh_json("repos/#{@repository}/compare/#{base}...#{head}")
   end
 
-  # The step of each testflight.yml job that a newer run may already have done, by job ID: putting a build on App Store
-  # Connect, or giving the iPhone's to testers.
+  # The step of each testflight.yml job that puts its build on App Store Connect, by job ID.
+  # The iPhone's publish-internal is the exception: it gives testers the build that build-internal put there.
   UPLOAD_STEPS = {
     "build-internal" => "Upload exact candidate for Spoonjoy Internal",
     "publish-internal" => "Publish exact candidate to Spoonjoy Internal",
