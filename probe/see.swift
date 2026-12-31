@@ -141,6 +141,7 @@ case "look":
 case "press":
     let hits = tree().filter { $0.id == args[2] || $0.label == args[2] }
     guard let h = hits.first(where: { ["AXButton", "AXCheckBox"].contains($0.role) }) ?? hits.first else { print("  NOT THERE: \(args[2])"); exit(0) }
+    print("  \(args[2]) enabled: \(str(h.el, "AXEnabled"))")
     AXUIElementPerformAction(h.el, "AXScrollToVisible" as CFString); pause(0.8)
     let f = frame(h.el), w = main.map(frame) ?? .zero
     if w.insetBy(dx: 4, dy: 50).contains(CGPoint(x: f.midX, y: f.midY)) {

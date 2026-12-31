@@ -38,7 +38,8 @@ read_reminders() { # name, reminders | make-list; presses Allow for the reader's
 spotlight() { "$see" spotlight "$out" "$1" "$2"; }
 look() { "$see" look "$out" "$1"; }
 quit() { pkill -x Spoonjoy; for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Spoonjoy > /dev/null || return 0; sleep 1; done; pkill -9 -x Spoonjoy; sleep 1; }
-start() { open -a "$app" --env SPOONJOY_API_BASE_URL=http://localhost:8749 --env SPOONJOY_JOURNEY_SYNC_READS=1; sleep 12; }
+launch() { open -a "$app" --env SPOONJOY_API_BASE_URL=http://localhost:8749 --env SPOONJOY_JOURNEY_SYNC_READS=1; }
+start() { launch; sleep 12; }
 link() { echo "  link: $1"; open -a "$app" "$1"; sleep 5; }
 part() { echo; echo "== $1"; echo "$(date -u +%H:%M:%S) == $1" >> "$log"; }
 wait_log() { # text, seconds; looks only after the last == line
@@ -94,21 +95,22 @@ reminders() {
   open -a Reminders; sleep 6; "$see" shot "$out" reminders-app-last; pkill -x Reminders
 }
 
-ask_to_sign_out() { "$see" key settings; sleep 4; "$see" press settings.signout; sleep 2; look "out-$1-asking"; }
+press_sign_out() { "$see" press settings.signout; sleep 1; "$see" shot "$out" "out-$1-asking"; "$see" confirm "Sign Out"; }
 round() { # number, kind: plain | launch (its sync is under way) | unhide (a sync starts when the app is shown again)
   part "Sign Out $1 ($2): before"
   link "spoonjoy://shopping-list"; sleep 5; look "out-$1-signed-in"; read_index "$1-before"
   python3 "$qa" add "$accounts" "quokkashop round $1"
   case "$2" in
-    plain) ask_to_sign_out "$1"; part "Sign Out $1 ($2): now" ;;
-    launch) quit; touch "$HOLD_DIR/revoke" "$HOLD_DIR/sync"; part "Sign Out $1 ($2): now"; start ;;
-    unhide) touch "$HOLD_DIR/revoke" "$HOLD_DIR/sync"; part "Sign Out $1 ($2): now"; "$see" hide; sleep 4; open -a "$app"; sleep 2 ;;
+    plain) "$see" key settings; sleep 4; part "Sign Out $1 ($2): now" ;;
+    # The app gives a request 15 seconds, then says it is offline and greys Sign Out, so the press has to come sooner.
+    launch) quit; touch "$HOLD_DIR/revoke" "$HOLD_DIR/sync"; part "Sign Out $1 ($2): now"; launch ;;
+    unhide) "$see" key settings; sleep 4; touch "$HOLD_DIR/revoke" "$HOLD_DIR/sync"; part "Sign Out $1 ($2): now"; "$see" hide; sleep 4; open -a "$app" ;;
   esac
   if [[ "$2" != plain ]]; then
     if ! wait_log "held GET .*sync" 10; then rm -f "$HOLD_DIR/sync"; echo "::warning::round $1 ($2) had no sync, so it is a plain Sign Out"; fi
-    ask_to_sign_out "$1"
+    if [[ "$2" == launch ]]; then sleep 1; "$see" key settings; sleep 2; fi
   fi
-  "$see" confirm "Sign Out"
+  press_sign_out "$1"
   if [[ "$2" != plain ]]; then
     wait_log "held POST /oauth/revoke" 15
     rm -f "$HOLD_DIR/sync"; wait_log "answered GET .*sync" 15; sleep 9
@@ -124,6 +126,9 @@ round() { # number, kind: plain | launch (its sync is under way) | unhide (a syn
     if (( s >= 20 )) && grep -q "entries, error: nil" "$out/index-$1-after-$s.txt" && ! grep -qiE "quokka|codex" "$out/index-$1-after-$s.txt"; then break; fi
   done
   spotlight "out-$1-after-item" "quokka"
+  if ! grep -qE "asked POST /oauth/revoke" <(awk '/ == /{text=""} {text=text "\n" $0} END{print text}' "$log"); then
+    echo "::warning::round $1 ($2) never signed out, so its readings show nothing"; rm -f "$HOLD_DIR/sync" "$HOLD_DIR/revoke"; quit; start
+  fi
 }
 
 walk() {
@@ -138,9 +143,9 @@ walk() {
   link "spoonjoy://recipes/$words"; look words-recipe
   grep -q "sea salt" "$out/words-recipe.txt" || { echo "::error::the kitchen is still empty, so nothing below would count"; tail -40 "$log"; kill "$proxy"; exit 1; }
   if [[ "$BUILD" != 190 ]]; then reminders; fi
-  if [[ "$BUILD" == 190 ]]; then # Mac 191 did its rounds in run 52910443034
+  if [[ "$BUILD" != 189 ]]; then
     n=0
-    for kind in plain launch unhide plain launch; do
+    for kind in plain unhide unhide launch plain; do
       n=$((n + 1)); if (( n > 1 )); then sign_in_again; look "in-$n"; fi
       round "$n" "$kind"
     done
