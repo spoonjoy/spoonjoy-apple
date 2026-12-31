@@ -195,10 +195,21 @@ end
 
 # What GreenCommit asks GitHub, from either kind of evidence.
 QueueEvidence = Struct.new(:evidence) do
-  def runs(sha) = evidence.workflow_runs(sha)["workflow_runs"]
-  def jobs(run_id) = evidence.jobs(run_id)["jobs"]
-  def parent(sha) = evidence.commit(sha).fetch("parents").dig(0, "sha")
-  def comparison(base, head) = evidence.comparison(base, head)
+  def runs(sha)
+    evidence.workflow_runs(sha)["workflow_runs"]
+  end
+
+  def jobs(run_id)
+    evidence.jobs(run_id)["jobs"]
+  end
+
+  def parent(sha)
+    evidence.commit(sha).fetch("parents").dig(0, "sha")
+  end
+
+  def comparison(base, head)
+    evidence.comparison(base, head)
+  end
 end
 
 class FixtureCandidateEvidence

@@ -5,6 +5,8 @@
 # passed them on the same commit, count as the queue's run left them. So do those the queue skipped too, because every file
 # changed since it last passed them is one they can't read (UNREAD_BY_MAC_CHECKS). TestFlight's candidate verifier reads
 # this list, and the App Store workflow sends only builds that TestFlight published.
+#
+# Keep to Ruby 2.6 here and in the verifier: Swift tests runs the verifier with macOS's own /usr/bin/ruby.
 module GreenCommit
   # Native's jobs for the required checks on main, by name. Keep in step with the branch protection and AGENTS.md.
   REQUIRED_CHECKS = [
@@ -12,12 +14,15 @@ module GreenCommit
     "App bundle",
     "Contracts"
   ].freeze
+  # The ones a commit can borrow from an earlier one. Contracts reads files they can't, and runs every time.
+  MAC_CHECKS = ["Swift tests", "App bundle"].freeze
+  FAILED = %w[failure timed_out].freeze
   # Jobs of their own until #811 made them steps of Swift tests. An older commit's queue run still has them.
   NOW_IN_SWIFT_TESTS = ["Reins journeys", "Native scenario verifier"].freeze
   NATIVE_WORKFLOW_PATH = ".github/workflows/native.yml"
 
   # Files Swift tests and App bundle can't read: both jobs delete them before they check anything, so one that starts to
-  # read a file listed here fails. A change to only these can't change either job's answer. In the 50 pull requests merged
+  # open a file listed here fails. A change to only these can't change either job's answer. In the 50 pull requests merged
   # up to 2026-12-31 that was about one in four, and each still held the queue for both builds, 40 to 55 minutes
   # (ourostack/.github#1238). Anything not listed runs both. Before you add a file, check that no test looks for it with
   # a glob or only if it exists: such a test would pass without it.
@@ -52,15 +57,22 @@ module GreenCommit
     end
   end
 
-  # The checks that stand for sha: the queue's own on that commit, or on the nearest one before it with nothing between
-  # them but files the Mac checks can't read. Otherwise nil. own: false leaves out the queue's run of sha itself.
+  # The checks that stand for sha: the queue's own on that commit, or the Mac checks of the nearest one before it with
+  # nothing between them but files those can't read. Otherwise nil, and so when the queue's last word on a commit in
+  # between was a failed Mac check. own: false leaves out the queue's run of sha itself.
   # github answers runs(sha), jobs(run_id) and comparison(base, head), as GitHub's API does; parent(sha) is a sha.
   def self.checks_for(sha, github, own: true)
+    earlier = false
     MAX_STEPS.times do
-      checks = queue_checks(github.runs(sha), sha: sha) { |id| github.jobs(id) } if own
-      return checks if checks
+      if own || earlier
+        runs = github.runs(sha)
+        jobs = Hash.new { |known, id| known[id] = github.jobs(id) }
+        checks = queue_checks(runs, sha: sha) { |id| jobs[id] }
+        return earlier ? checks.slice(*MAC_CHECKS) : checks if checks
+        return nil if jobs.values.flatten.any? { |job| MAC_CHECKS.include?(job["name"]) && FAILED.include?(job["conclusion"]) }
+      end
 
-      own = true
+      earlier = true
       parent = github.parent(sha)
       return nil if parent.nil?
 
