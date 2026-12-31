@@ -1,0 +1,18 @@
+> tap 138 860: done
+1. Add a recipe, button
+2. Search my recipes, search field
+3. Mine, button, selected
+4. Saved, button
+5. Everyone, button
+6. Cookbooks, button
+7. My
+8. Recipes
+9. 2
+10. recipes
+11. Red Lentil Soup, A weeknight soup with lemon at the end. · By codex_native_r52597735909a1xe1c71f_2 · Serves 4, button
+12. Skillet Cornbread, Crisp at the edges. · By codex_native_r52597735909a1xe1c71f_2 · Serves 8, button
+13. Kitchen, button
+14. Recipes, button, selected
+15. Plan, button
+16. Shopping, button
+17. Search, button
