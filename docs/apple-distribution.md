@@ -202,7 +202,7 @@ version, for the same reason. The TestFlight workflow's checkout of
 then built with pinned Node `22.17.1` from its lockfile under
 `.ci/apple-distribution-kit`. The complete generated `dist/` tree must match the
 audited aggregate SHA-256
-`6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2`.
+`2f36475309971b7bb5c9774e489512b603e0a8db848dedb379416ce2fcb6f5a3`.
 The `Ouro Feel` job, which opens every screen of that exact commit on an iPhone Duo
 folded shut, and the `Build for TestFlight` job start together, so a release waits for a
 Mac once. The build goes to Apple with no testers on it, and the job stops before

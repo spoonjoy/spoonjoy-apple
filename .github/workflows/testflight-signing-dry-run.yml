@@ -50,7 +50,7 @@ jobs:
       - name: Build pinned apple-distribution-kit
         working-directory: .ci/apple-distribution-kit
         env:
-          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 6663ef8ef53e749416c46d375bf6dc2c4330a0c5690a5acfb863a09061bd12c2
+          EXPECTED_APPLE_DISTRIBUTION_KIT_DIST_SHA256: 2f36475309971b7bb5c9774e489512b603e0a8db848dedb379416ce2fcb6f5a3
         run: |
           set -euo pipefail
           npm ci --loglevel=error
