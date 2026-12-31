@@ -55,9 +55,11 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
             "After opening the Duo, the search field lost the caret. Screen: \(journey.screen)"
         )
 
+        let pageField = journey.focusedField(JourneyID.searchField)
+        assertTypingGoesOn(journey, in: pageField, after: token, when: "After opening the Duo")
+
         // UI: turned upright, one page again, the bar's field has them; turned on, the page's own has them back. The turn is
         // finished before anything is checked, so a failure leaves the Duo held as the next journey expects.
-        let pageField = journey.focusedField(JourneyID.searchField)
         try DuoHinge.rotateRight()
         let uprightText = text(in: tabField)
         try capture("fold-search-2b-turned-upright")
@@ -69,15 +71,8 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
         XCTAssertEqual(uprightText, token, "Turning the open Duo upright lost the caret or what was typed. Screen: \(journey.screen)")
         XCTAssertEqual(turnedOnText, token, "Turning the open Duo sideways lost the caret or what was typed. Screen: \(journey.screen)")
 
-        // UI: typing goes on where it stopped, so the letters come out in order. The caret used to come back in front of them.
-        let typedOn = text(in: pageField)
-        pageField.typeText("q")
-        let withOneMore = text(in: pageField)
+        assertTypingGoesOn(journey, in: pageField, after: token, when: "After turning the open Duo all the way round")
         try capture("fold-search-2d-typed-on")
-        pageField.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertEqual(typedOn, token, "Turning the open Duo all the way round lost the caret or what was typed. Screen: \(journey.screen)")
-        XCTAssertEqual(withOneMore, token + "q", "Typing on after turning the open Duo did not add to the end. Screen: \(journey.screen)")
-        journey.assertFieldValue(JourneyID.searchField, equals: token)
 
         // UI: shut again, the same in the Search tab's field.
         try DuoHinge.set(.closed)
@@ -94,6 +89,7 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
             tabField.value as? String, token,
             "After shutting the Duo, the search field does not hold what was typed. Screen: \(journey.screen)"
         )
+        assertTypingGoesOn(journey, in: tabField, after: token, when: "After shutting the Duo")
 
         // UI: with the Duo already open, Search puts the caret in its empty field, opened by its link or from the sidebar.
         try DuoHinge.set(.open)
@@ -211,6 +207,19 @@ final class DuoFoldKeepsPlaceJourney: JourneyTestCase {
     /// What a field with the caret holds, or nil if none has it.
     private func text(in focusedField: XCUIElement) -> String? {
         focusedField.waitForExistence(timeout: JourneyApp.interactionTimeout) ? focusedField.value as? String : nil
+    }
+
+    /// Types one more letter and takes it away again: it lands after the words, so the caret came back where it was. It used
+    /// to come back in front of them.
+    private func assertTypingGoesOn(
+        _ journey: JourneyApp, in focusedField: XCUIElement, after words: String, when moment: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertEqual(text(in: focusedField), words, "\(moment), the field with the caret does not hold the words. Screen: \(journey.screen)", file: file, line: line)
+        focusedField.typeText("q")
+        XCTAssertEqual(text(in: focusedField), words + "q", "\(moment), typing does not go on after the words. Screen: \(journey.screen)", file: file, line: line)
+        focusedField.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(text(in: focusedField), words, "\(moment), the letter typed was not taken away. Screen: \(journey.screen)", file: file, line: line)
     }
 
     /// Opens the Kitchen by its link and waits for Search's field to go.

@@ -7,28 +7,33 @@ import UIKit
 #endif
 
 #if os(iOS)
-/// Puts the caret after the words when the page's own field takes over from the system's as an open Duo is turned. The
-/// system's field reports its caret at the start as it goes, and Ouro, which carries the caret across, gives the new field
-/// that, so typing on would go in front of what was typed.
+/// Puts the caret after the words when another field takes over from the system's search field, as an open Duo is turned.
+/// The system's field reports its caret at the start as it goes, and Ouro, which carries the caret across, gives the new
+/// field that, so typing on would go in front of what was typed.
 @MainActor
 private final class SearchCaretHandover {
-    /// A turn swaps the fields well within this. A field the cook left longer ago hands nothing over.
-    private static let moment: TimeInterval = 2
+    /// One for the app: opening or shutting the Duo builds the page again between the two fields.
+    static let shared = SearchCaretHandover()
+    /// Longer than the five seconds Ouro keeps a caret for, as it leaves out the time the app was stalled.
+    private static let moment: TimeInterval = 10
+    private weak var systemField: UITextField?
     private var systemFieldLeftAt: Date?
 
     func ended(_ field: Any?) {
-        systemFieldLeftAt = field is UISearchTextField ? Date() : nil
+        systemField = field as? UISearchTextField
+        systemFieldLeftAt = systemField == nil ? nil : Date()
     }
 
-    func began(_ field: Any?) {
-        let leftAt = systemFieldLeftAt
-        systemFieldLeftAt = nil
-        guard let leftAt, Date().timeIntervalSince(leftAt) < Self.moment,
-              let field = field as? UITextField, !(field is UISearchTextField) else { return }
+    /// `words` is what Search holds, so a field that holds anything else is left alone.
+    func began(_ field: Any?, words: String) {
+        let (left, leftAt) = (systemField, systemFieldLeftAt)
+        (systemField, systemFieldLeftAt) = (nil, nil)
+        guard !words.isEmpty, let leftAt, Date().timeIntervalSince(leftAt) < Self.moment,
+              let field = field as? UITextField, field !== left else { return }
         Task {
             // Ouro places the caret just after the field takes it.
             try? await Task.sleep(for: .milliseconds(100))
-            guard field.isFirstResponder, field.hasText, let caret = field.selectedTextRange, caret.isEmpty,
+            guard field.isFirstResponder, field.text == words, let caret = field.selectedTextRange, caret.isEmpty,
                   field.compare(caret.start, to: field.beginningOfDocument) == .orderedSame else { return }
             field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
         }
@@ -49,9 +54,6 @@ struct SearchView: View {
     @FocusState private var isPageFieldFocused: Bool
     /// Whether the page draws the field, so focus is asked for the one field there is.
     @State private var drawsField = false
-#if os(iOS)
-    @State private var caretHandover = SearchCaretHandover()
-#endif
 
     private let viewModel: SearchSurfaceViewModel
     private let openRoute: (AppRoute) -> Void
@@ -124,10 +126,10 @@ struct SearchView: View {
         // the caret is asked for, field or no field.
         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { notification in
             focusRequest.end()
-            caretHandover.began(notification.object)
+            SearchCaretHandover.shared.began(notification.object, words: search.text)
         }
         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification)) { notification in
-            caretHandover.ended(notification.object)
+            SearchCaretHandover.shared.ended(notification.object)
         }
         // A field asked before it is in a window doesn't take the caret, and asking again changes nothing until the flag
         // has gone back, so ask anew for a few seconds.
