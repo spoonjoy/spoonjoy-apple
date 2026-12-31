@@ -62,7 +62,7 @@ On compact iPhone, the compact iPhone tabs are exactly `Kitchen`, `Recipes`, `Pl
 
 Cookbooks gave its tab to Plan because an iPhone's tab bar holds five: a sixth goes under More, on the smallest iPhone and the largest alike, and a week you look at every day is worth more there than a shelf you change now and then. So Cookbooks stays one tap away in two places, See all on the Kitchen's cookbook shelf and Cookbooks in the Recipes picker. Links, Siri, widgets, Spotlight and a place restored from before all open it there, with the way back a cookbook always had. The regular-width sidebar has room, so it keeps Cookbooks and lists Plan between it and Shopping List.
 
-Saved Recipes derive from cookbooks owned by the current chef: filter cookbooks to the authenticated chef, flatten cookbook recipes, dedupe by recipe ID, and preserve deterministic first-seen ordering. My Recipes means authored by the current chef, not every recipe they saved.
+Saved Recipes are the recipes the current chef kept in Saved or in one of their cookbooks, last saved first, read from `GET /api/v1/saved-recipes` as the website's Saved page lists them, with the cookbook changes still waiting on this device. Until that list first arrives, and against a self-hosted server that lacks the route, they are the recipes this device knows are in the chef's own cookbooks; when a cookbook says it holds more, the page shows no count, and an empty one says the list hasn't loaded instead of "No saved recipes yet". My Recipes means authored by the current chef, not every recipe they saved.
 
 The route matrix covers `kitchen`, `recipes`, `saved-recipes`, `cookbooks`, `plan`, `shopping-list`, `chefs`, and `search` for this navigation model.
 
@@ -229,7 +229,7 @@ The manifest is not a substitute for screenshots or human-grade review, but it m
 - Shopping List uses receipt rows, large check controls, native `List`/`Section` grouping, edit/check affordances, and stable ordering.
 - Cook Mode uses one focused step, persisted progress, large controls, duration/native-timer affordances, and no dense multi-step primary list.
 - Search uses native `.searchable` scopes, typed rows, and the accepted scopes `all`, `recipes`, `cookbooks`, `chefs`, and `shopping-list`.
-- My Recipes and Saved Recipes are separate personal drawers; Saved Recipes come from owned cookbook membership, not authorship.
+- My Recipes and Saved Recipes are separate personal drawers; Saved Recipes come from Saved and owned cookbooks, not authorship.
 - Chefs is a first-class route and sidebar destination, not a search alias.
 - Capture creates a local draft and does not claim server recipe writes before backend support exists.
 - Settings shows offline/auth/environment state and validation state through quiet native rows or forms.

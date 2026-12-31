@@ -2828,6 +2828,18 @@ struct NativeSyncEngineTests {
         ])
     }
 
+    @Test("a cookbook account sync sent without its recipes keeps count of them when it changes here")
+    func cookbookSentWithoutRecipesKeepsItsCount() {
+        let recipe = Self.optimisticRecipe(id: "recipe_new", title: "New Pasta")
+        let synced = Self.optimisticCookbook(id: "cookbook_synced", recipeCount: 3)
+        func count(after change: NativeQueuedMutation) -> Int? {
+            change.applyingOptimisticCookbookMutation(to: [synced], fallbackChef: synced.chef, recipes: [recipe], now: Self.createdAt(2)).first?.recipeCount
+        }
+        #expect(count(after: .cookbookUpdate(cookbookID: synced.id, title: "Renamed", clientMutationID: "cm_rename", createdAt: Self.createdAt(1))) == 3)
+        #expect(count(after: .cookbookAddRecipe(cookbookID: synced.id, recipeID: recipe.id, clientMutationID: "cm_add", createdAt: Self.createdAt(1))) == 4)
+        #expect(count(after: .cookbookRemoveRecipe(cookbookID: synced.id, recipeID: "recipe_old", clientMutationID: "cm_remove", createdAt: Self.createdAt(1))) == 2)
+    }
+
     @Test("drained cookbook mutations patch cached cookbook records")
     func drainedCookbookMutationsPatchCachedCookbookRecords() async throws {
         let recipe = Self.optimisticRecipe(id: "recipe_cached", title: "Cached Pasta")
@@ -5411,6 +5423,7 @@ struct NativeSyncEngineTests {
     private static func optimisticCookbook(
         id: String = "cookbook_weeknight",
         title: String = "Weeknight",
+        recipeCount: Int? = nil,
         recipes: [RecipeSummary] = []
     ) -> Cookbook {
         let canonicalURL = URL(string: "https://spoonjoy.app/cookbooks/\(id)")!
@@ -5418,7 +5431,7 @@ struct NativeSyncEngineTests {
             id: id,
             title: title,
             chef: ChefSummary(id: "chef_ari", username: "ari"),
-            recipeCount: recipes.count,
+            recipeCount: recipeCount ?? recipes.count,
             cover: CookbookCover(imageURLs: []),
             href: "/cookbooks/\(id)",
             canonicalURL: canonicalURL,

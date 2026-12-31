@@ -1210,6 +1210,7 @@ struct SpoonjoyRootView: View {
                     grantedScopes: grantedScopes
                 )
             },
+            savedRecipesFetch: SavedRecipesRequests.fetch(),
             stagedMediaDirectory: stagedMediaDirectory,
             shoppingEntityIndexPurge: { request in
                 await Self.purgeShoppingEntityIdentifiersIfAvailable(request)

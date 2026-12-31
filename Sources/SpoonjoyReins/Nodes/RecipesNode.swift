@@ -20,7 +20,8 @@ extension SpoonjoyReinsShell {
     /// The Recipes tab: Mine, Saved and Everyone (`RecipesView` over `RecipeCatalogViewModel`), with the picker above.
     func recipesNode(_ route: AppRoute) -> ReinsNode {
         let scope = Self.scopes.first { $0.route == route }?.name ?? "mine"
-        let state = page.recipeCatalogs[route.stateIdentifier] ?? recipeCatalogViewModel(for: route).state
+        // Saved follows its list while it is open, as `SavedRecipesView` does; the others keep what they loaded.
+        let state = (route == .savedRecipes ? nil : page.recipeCatalogs[route.stateIdentifier]) ?? recipeCatalogViewModel(for: route).state
         let ids = state.rows.map(\.id)
         var actions = [chooseScope]
         if !ids.isEmpty {
@@ -42,8 +43,8 @@ extension SpoonjoyReinsShell {
                 ]
                 return .object(fields)
             }),
-            "count": .string(state.resultCountLabel),
-            "empty": state.emptyState.map { .string($0.title) } ?? .null,
+            "count": state.resultCountLabel.map(ReinsValue.string) ?? .null,
+            "empty": state.resolvedEmptyState(overridingDefaultWith: route == .savedRecipes ? .noSavedRecipes : nil).map { .string($0.title) } ?? .null,
         ], actions: actions)
     }
 
@@ -73,7 +74,7 @@ extension SpoonjoyReinsShell {
     /// `RecipesView`'s `.task` and `loadCatalog(query:)`: the list loads when it appears.
     func loadRecipeCatalog(_ route: AppRoute) async {
         let viewModel = recipeCatalogViewModel(for: route)
-        try? await viewModel.load(query: viewModel.state.query, limit: viewModel.state.limit)
+        try? await viewModel.load(query: viewModel.state.query)
         page.recipeCatalogs[route.stateIdentifier] = viewModel.state
     }
 }

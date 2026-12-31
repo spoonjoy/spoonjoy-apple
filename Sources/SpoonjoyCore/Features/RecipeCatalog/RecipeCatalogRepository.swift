@@ -24,6 +24,8 @@ public struct RecipeCatalogPage: Equatable, Sendable {
     public let cursor: PaginationCursor?
     public let nextCursor: PaginationCursor?
     public let hasMore: Bool
+    /// False when the cook has recipes for this list that this device doesn't know of yet.
+    public let isComplete: Bool
     public let rows: [RecipeSummary]
     public let source: RecipeCatalogDataSource
 
@@ -33,6 +35,7 @@ public struct RecipeCatalogPage: Equatable, Sendable {
         cursor: PaginationCursor?,
         nextCursor: PaginationCursor?,
         hasMore: Bool,
+        isComplete: Bool = true,
         rows: [RecipeSummary],
         source: RecipeCatalogDataSource
     ) {
@@ -42,6 +45,7 @@ public struct RecipeCatalogPage: Equatable, Sendable {
         self.cursor = cursor
         self.nextCursor = nextCursor
         self.hasMore = hasMore
+        self.isComplete = isComplete
         self.rows = rows
         self.source = source
     }
@@ -199,6 +203,7 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
             cursor: request.cursor,
             nextCursor: nil,
             hasMore: filteredRows.count > request.limit,
+            isComplete: page.isComplete,
             rows: Array(filteredRows.prefix(request.limit)),
             source: page.source
         )
