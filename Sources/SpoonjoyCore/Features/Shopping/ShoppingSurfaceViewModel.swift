@@ -305,6 +305,8 @@ public final class ShoppingMutationCoordinator {
     public typealias RecordShoppingList = @MainActor (ShoppingListState) -> Void
     public typealias RecordFeedback = @MainActor (ShoppingMutationFeedback?) -> Void
     public typealias RequestSync = @MainActor () -> Void
+    /// Whether nothing saved on the device has to be written down before a change with this ID is sent.
+    public typealias CanSend = @MainActor (String) async -> Bool
     public typealias Sleep = @MainActor (Duration) async -> Void
 
     /// How long an add waits for the server before it is saved to the queue instead. Siri runs this add while the
@@ -344,6 +346,8 @@ public final class ShoppingMutationCoordinator {
         let generation: UInt64
         var requiresReplay: Bool
         var feedback: ShoppingMutationFeedback
+        /// The list was read after the server took this, and doesn't show the item a waiting change needs.
+        var itemIsMissing = false
     }
 
     /// A change as the queue would hold it, and when it was made.
@@ -380,6 +384,7 @@ public final class ShoppingMutationCoordinator {
     private let recordShoppingList: RecordShoppingList
     private let recordFeedback: RecordFeedback
     private let requestSync: RequestSync?
+    private let canSend: CanSend?
     private let sleep: Sleep?
     private var entries: [Entry] = []
     private var isDraining = false
@@ -390,6 +395,11 @@ public final class ShoppingMutationCoordinator {
     private var finishing: (entry: Entry, outcome: Outcome)?
     private var pendingPersistenceBatch: [Unsent] = []
     private var pendingPersistenceIdentity: ShoppingSurfaceMutationIdentity?
+    /// Changes in the queue, for the next sync to send, that couldn't be written: closing the app loses them.
+    private var notWritten: [String] = []
+    private var hasUnsavedChanges: Bool { !pendingPersistenceBatch.isEmpty || !notWritten.isEmpty }
+    /// The newest change made by the time the last save finished. Up to it, changes follow that save into the queue.
+    private var savedThroughGeneration: UInt64 = 0
     private var isSaving = false
     private var saveWaiters: [CheckedContinuation<Void, Never>] = []
     private var pendingRecoveries: [PendingRecovery] = []
@@ -407,6 +417,7 @@ public final class ShoppingMutationCoordinator {
         recordShoppingList: @escaping RecordShoppingList,
         recordFeedback: @escaping RecordFeedback = { _ in },
         requestSync: RequestSync? = nil,
+        canSend: CanSend? = nil,
         sleep: Sleep? = nil
     ) {
         self.persistAlreadyAppliedBatch = persistAlreadyAppliedBatch
@@ -415,6 +426,7 @@ public final class ShoppingMutationCoordinator {
         self.recordShoppingList = recordShoppingList
         self.recordFeedback = recordFeedback
         self.requestSync = requestSync
+        self.canSend = canSend
         self.sleep = sleep
     }
 
@@ -488,6 +500,8 @@ public final class ShoppingMutationCoordinator {
         finishing = nil
         pendingPersistenceBatch = []
         pendingPersistenceIdentity = nil
+        // The queue keeps these for their maker.
+        notWritten = []
         // The next person's changes don't wait for a save of the last person's.
         endSaving()
         pendingRecoveries = []
@@ -556,6 +570,8 @@ public final class ShoppingMutationCoordinator {
             let answer = Answer(continuation)
             let task = Task { @MainActor in
                 do {
+                    // Called off before it began, as when its maker signs out: it would be sent as whoever is next.
+                    try Task.checkCancellation()
                     answer.give(.success(try await request()))
                 } catch {
                     answer.give(.failure(error))
@@ -587,7 +603,11 @@ public final class ShoppingMutationCoordinator {
         for index in entries.indices {
             entries[index].isOutOfTime = false
         }
-        await persist(entries.filter { $0.plan.savedForLater != nil && !depends($0.plan, on: recoveriesNotSaved) })
+        await persist(entries.filter(canBeSaved))
+    }
+
+    private func canBeSaved(_ entry: Entry) -> Bool {
+        entry.plan.savedForLater != nil && !depends(entry.plan, on: recoveriesNotSaved)
     }
 
     /// Recoveries with no copy to save, which only Retry can finish.
@@ -602,7 +622,19 @@ public final class ShoppingMutationCoordinator {
                 continue
             }
             if depends(entries[0].plan, on: pendingRecoveries) {
+                // No read will give the item its real id, but sending its add again does, and makes it only once.
+                if depends(entries[0].plan, on: pendingRecoveries.filter(\.itemIsMissing)), canBeSaved(entries[0]) {
+                    await saveForLater()
+                    continue
+                }
                 await withCheckedContinuation { recoveryWaiters.append($0) }
+                continue
+            }
+            let entry = entries[0]
+            let mustWait = await waitsForRoom(entry)
+            guard isCurrent(entry), !entries[0].isOutOfTime else { continue }
+            if mustWait || goesToTheQueue(entry) {
+                await persist(Array(entries.prefix(while: canBeSaved)))
                 continue
             }
             await performFirstEntry()
@@ -615,13 +647,23 @@ public final class ShoppingMutationCoordinator {
         isDraining = false
     }
 
+    /// Whether `entry` is saved to go out with the next sync. Sent right away, it would overtake the changes made before
+    /// it that are in the queue, or that couldn't be saved.
+    private func goesToTheQueue(_ entry: Entry) -> Bool {
+        let followsASave = hasUnsavedChanges || entry.generation <= savedThroughGeneration
+        return (entry.plan.queuedMutation != nil || followsASave) && canBeSaved(entry)
+    }
+
+    /// Whether an earlier change that has been sent is still in the file because the device is full. If the app closed, the
+    /// file would send that one again, so `entry` waits in the queue until it can be taken out.
+    private func waitsForRoom(_ entry: Entry) async -> Bool {
+        guard let canSend, canBeSaved(entry), let change = entry.plan.savedForLater else { return false }
+        return await !canSend(change.clientMutationID)
+    }
+
     private func performFirstEntry() async {
         let entry = entries[0]
         let plan = entry.plan
-        if plan.queuedMutation != nil {
-            await persistQueuedPrefix()
-            return
-        }
 
         guard let remoteRequest = plan.remoteRequestBuilder else {
             entries.removeFirst()
@@ -659,12 +701,13 @@ public final class ShoppingMutationCoordinator {
         }
         removeFirstEntry(whenLate: .success(.synced))
         finishing = (entry, .made)
+        let confirmed = confirmedRecoveries
         let reconciled = try? await fetchBeforeTimeRunsOut()
         if endedBySignOut(entry) { return }
         finishing = nil
         if let reconciled {
             baselineShoppingList = reconciled
-            settleReflectedRecoveries(in: reconciled)
+            settleReflectedRecoveries(in: reconciled, confirmed: confirmed)
             reprojectVisibleState()
             clearRefusal(madeSince: entry)
             entry.answer.give(.success(.synced))
@@ -690,22 +733,29 @@ public final class ShoppingMutationCoordinator {
     }
 
     public func retryPendingPersistence() async throws -> ShoppingSurfaceMutationOutcome {
-        guard !pendingPersistenceBatch.isEmpty else { return .synced }
+        guard hasUnsavedChanges else { return .synced }
         try await save([])
         publishCurrentFeedback()
         return .queuedForSync
     }
 
+    /// After a sync: tries again to write what it left in the queue, and stops asking for a retry once nothing is left.
+    func checkUnwrittenChanges() async {
+        guard !notWritten.isEmpty else { return }
+        try? await save([], asksForSync: false)
+        publishCurrentFeedback()
+    }
+
     /// Saves `batch` after the changes that couldn't be saved before it. One save runs at a time, so changes are kept in
     /// the order they were made.
-    private func save(_ batch: [Unsent]) async throws {
+    private func save(_ batch: [Unsent], asksForSync: Bool = true) async throws {
         let epoch = scopeEpoch
         while isSaving, epoch == scopeEpoch {
             await withCheckedContinuation { saveWaiters.append($0) }
         }
         guard epoch == scopeEpoch else { throw CancellationError() }
         let unsaved = pendingPersistenceBatch + batch
-        guard !unsaved.isEmpty else { return }
+        guard !unsaved.isEmpty || !notWritten.isEmpty else { return }
         isSaving = true
         defer {
             if epoch == scopeEpoch { endSaving() }
@@ -714,8 +764,17 @@ public final class ShoppingMutationCoordinator {
             try await persistAlreadyAppliedBatch(unsaved.map(\.change))
             guard epoch == scopeEpoch else { throw CancellationError() }
             pendingPersistenceBatch = []
+            notWritten = []
+            savedThroughGeneration = nextGeneration
             // Asked for once a save, so a sync that finds no connection starts no other.
-            requestSync?()
+            if asksForSync { requestSync?() }
+        } catch let error as ShoppingChangesNotWritten where epoch == scopeEpoch {
+            // The queue has them, so they go out with the next sync, and a sync can have sent the earlier ones by now.
+            pendingPersistenceBatch = []
+            notWritten = (notWritten + unsaved.map(\.change.clientMutationID)).filter(error.queued.contains)
+            savedThroughGeneration = nextGeneration
+            if asksForSync { requestSync?() }
+            if !notWritten.isEmpty { throw error }
         } catch {
             if epoch == scopeEpoch { pendingPersistenceBatch = unsaved }
             throw error
@@ -730,22 +789,21 @@ public final class ShoppingMutationCoordinator {
     }
 
     public func retryCurrentRecovery() async throws -> ShoppingSurfaceMutationOutcome {
-        if !pendingPersistenceBatch.isEmpty {
+        if hasUnsavedChanges {
             return try await retryPendingPersistence()
         }
         guard let pendingRecovery = pendingRecoveries.first else { return .synced }
         let plan = pendingRecovery.plan
         let epoch = scopeEpoch
+        let confirmed = confirmedRecoveries
         let preflight = try? await fetchShoppingList()
         guard epoch == scopeEpoch else { throw CancellationError() }
         // While Retry waits, a timed-out add can save this change for the next sync.
         if let preflight, isPending(pendingRecovery) {
             baselineShoppingList = preflight
-            settleReflectedRecoveries(in: preflight)
-            if !isPending(pendingRecovery) {
-                reprojectVisibleState()
-                return .synced
-            }
+            settleReflectedRecoveries(in: preflight, confirmed: confirmed)
+            reprojectVisibleState()
+            if !isPending(pendingRecovery) { return .synced }
             if mutationIsReflected(plan, in: preflight) {
                 return settleRecovery(plan, with: preflight) ? .synced : .recovering
             }
@@ -773,9 +831,11 @@ public final class ShoppingMutationCoordinator {
         let reconciled = try await fetchShoppingList()
         guard epoch == scopeEpoch else { throw CancellationError() }
         guard isPending(pendingRecovery) else { return .synced }
+        baselineShoppingList = reconciled
+        settleConfirmedRecoveries(confirmed, in: reconciled)
+        reprojectVisibleState()
+        guard isPending(pendingRecovery) else { return .synced }
         guard mutationIsReflected(plan, in: reconciled) else {
-            baselineShoppingList = reconciled
-            reprojectVisibleState()
             publishCurrentFeedback()
             return .recovering
         }
@@ -788,10 +848,6 @@ public final class ShoppingMutationCoordinator {
 
     private static func isWithoutSession(_ error: any Error) -> Bool {
         error is TokenRefreshError || (error as? APITransportError)?.retryDecision == .refreshAuthentication
-    }
-
-    private func persistQueuedPrefix() async {
-        await persist(Array(entries.prefix { $0.plan.queuedMutation != nil && !depends($0.plan, on: recoveriesNotSaved) }))
     }
 
     private func persistOfflineRemainder(error: Error) async {
@@ -867,10 +923,14 @@ public final class ShoppingMutationCoordinator {
         // An item that is gone shouldn't come back onto the list.
         if !entries.isEmpty || ChangeFailure.isGone(error) {
             finishing = (entry, .refused)
+            let confirmed = confirmedRecoveries
             let reconciled = try? await fetchBeforeTimeRunsOut()
             if endedBySignOut(entry) { return }
             finishing = nil
-            if let reconciled { baselineShoppingList = reconciled }
+            if let reconciled {
+                baselineShoppingList = reconciled
+                settleConfirmedRecoveries(confirmed, in: reconciled)
+            }
         }
         refuse(entry.plan, error: error)
         entry.answer.give(.failure(error))
@@ -902,6 +962,7 @@ public final class ShoppingMutationCoordinator {
     private func recoverIndeterminate(_ entry: Entry) async {
         // The entry stays in the journal while the list is read: nobody knows yet whether the server has the change, so
         // if time runs out it is saved like one that was never sent.
+        let confirmed = confirmedRecoveries
         var reconciled: ShoppingListState?
         do {
             reconciled = try await fetchBeforeTimeRunsOut()
@@ -909,6 +970,7 @@ public final class ShoppingMutationCoordinator {
             return
         } catch {}
         guard isCurrent(entry) else { return }
+        if let reconciled { settleConfirmedRecoveries(confirmed, in: reconciled) }
         let isOnTheServer = reconciled.map { mutationIsReflected(entry.plan, in: $0) } ?? false
         if !isOnTheServer, case .addItem = entry.plan.action, entry.plan.savedForLater != nil {
             // Siri says this add will sync, so it can't wait only in memory: it is saved now, as if time had run out.
@@ -959,7 +1021,29 @@ public final class ShoppingMutationCoordinator {
         return true
     }
 
-    private func settleReflectedRecoveries(in reconciled: ShoppingListState) {
+    /// The changes the server is known to have. Taken before the list is read, because only a read that starts after a
+    /// change was made can settle it.
+    private var confirmedRecoveries: Set<UInt64> {
+        Set(pendingRecoveries.filter { !$0.requiresReplay }.map(\.generation))
+    }
+
+    /// Ends the wait of changes the server had before `reconciled` was read. They are in it, whatever it shows: a later
+    /// change, here or on another device, may have altered or removed what they made. One whose item a waiting change
+    /// still needs is saved with that change instead.
+    private func settleConfirmedRecoveries(_ confirmed: Set<UInt64>, in reconciled: ShoppingListState) {
+        guard !confirmed.isEmpty else { return }
+        for recovery in pendingRecoveries where confirmed.contains(recovery.generation) {
+            if rebindDependentEntries(createdBy: recovery.plan, in: reconciled) {
+                pendingRecoveries.removeAll { $0.generation == recovery.generation }
+            } else if let index = recoveryIndex(of: recovery) {
+                pendingRecoveries[index].itemIsMissing = recovery.plan.savedForLater != nil
+            }
+        }
+        signalRecoveryChange()
+        publishCurrentFeedback()
+    }
+
+    private func settleReflectedRecoveries(in reconciled: ShoppingListState, confirmed: Set<UInt64>) {
         var didSettle = false
         if let endIndex = pendingRecoveries.indices.reversed().first(where: { index in
             let prefix = pendingRecoveries[...index]
@@ -978,6 +1062,7 @@ public final class ShoppingMutationCoordinator {
                 didSettle = true
             }
         }
+        settleConfirmedRecoveries(confirmed, in: reconciled)
         while let recovery = pendingRecoveries.first,
               mutationIsReflected(recovery.plan, in: reconciled),
               rebindDependentEntries(createdBy: recovery.plan, in: reconciled) {
@@ -1007,13 +1092,13 @@ public final class ShoppingMutationCoordinator {
     }
 
     private var unsavedFeedback: ShoppingMutationFeedback? {
-        guard !pendingPersistenceBatch.isEmpty else { return nil }
+        guard hasUnsavedChanges else { return nil }
         return ShoppingMutationFeedback(
             identity: pendingPersistenceIdentity,
             state: .failed,
             title: "Couldn't save your shopping changes",
             message: "They're on this list but not saved yet. Retry before you close Spoonjoy.",
-            retryIntent: .persistAlreadyAppliedBatch(pendingPersistenceBatch.map(\.change.clientMutationID))
+            retryIntent: .persistAlreadyAppliedBatch(notWritten + pendingPersistenceBatch.map(\.change.clientMutationID))
         )
     }
 
@@ -1463,6 +1548,12 @@ public final class ShoppingMutationCoordinator {
             updatedAt: deletedAt
         )
     }
+}
+
+/// The changes are in the queue, so a sync sends them, but its file couldn't be written.
+struct ShoppingChangesNotWritten: Error {
+    /// Every change in the queue.
+    let queued: Set<String>
 }
 
 public enum ShoppingMutationCoordinatorError: Error, Equatable, Sendable {

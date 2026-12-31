@@ -833,6 +833,198 @@ struct ChangesBeforeFirstSyncTests {
         #expect(await phone.server.clashes.isEmpty)
     }
 
+    /// Whether the phone has room to save anything.
+    private static func setRoom(_ hasRoom: Bool, in directory: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: hasRoom ? 0o755 : 0o555], ofItemAtPath: directory.path)
+    }
+
+    @Test("a shopping change that couldn't be saved is saved by Retry, or with the next change, and both go out in order", arguments: [false, true])
+    func failedSaveIsMadeGood(retries: Bool) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        try Self.setRoom(false, in: phone.directory)
+        defer { try? Self.setRoom(true, in: phone.directory) }
+        await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await phone.app.performShoppingMutation(Self.shoppingAdd("milk")) }
+        await #expect(throws: (any Error).self) { try await phone.app.retryShoppingMutationRecovery() }
+        #expect(phone.app.shoppingMutationFeedback?.retryIntent == .persistAlreadyAppliedBatch(["cm_milk"]))
+        // The sync that finds the milk would write it too.
+        await phone.app.waitForSync()
+
+        try Self.setRoom(true, in: phone.directory)
+        if retries {
+            #expect(try await phone.app.retryShoppingMutationRecovery() == .queuedForSync)
+            #expect(phone.app.shoppingMutationFeedback == nil)
+        }
+        #expect(try await phone.app.performShoppingMutation(Self.shoppingAdd("soap")) == .queuedForSync)
+        #expect(phone.app.shoppingMutationFeedback == nil)
+        await phone.app.waitForSync()
+        #expect(try await FileBackedNativeSyncStore(fileURL: phone.syncFile).loadQueue().mutations.map(\.clientMutationID) == ["cm_milk", "cm_soap"])
+        await phone.reconnect(as: "chef_ari")
+        try await Self.expectMilkAndSoapMadeOnce(phone)
+    }
+
+    /// Ari, offline on a full phone, adds milk, ticks it and clears the list. None of it can be saved.
+    private static func changeListWithoutRoom(on phone: Phone) async throws {
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        try setRoom(false, in: phone.directory)
+        let actions: [ShoppingSurfaceAction] = [
+            .addItem(name: "milk", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_milk"),
+            .setItemChecked(itemID: "item_local_cm_milk", checked: true, clientMutationID: "cm_tick"),
+            .clearAll(clientMutationID: "cm_clear", confirmation: .confirmed)
+        ]
+        for action in actions {
+            let list = try phone.content.shoppingList ?? .decodeFromBundle()
+            let plan = try ShoppingSurfaceViewModel(shoppingList: list, queuedMutations: [], conflicts: [], connectivity: .online, now: { madeAt }).plan(action)
+            await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await phone.app.performShoppingMutation(plan) }
+        }
+        #expect(phone.app.shoppingMutationFeedback?.retryIntent == .persistAlreadyAppliedBatch(["cm_milk", "cm_tick", "cm_clear"]))
+        await phone.app.waitForSync()
+        #expect(phone.app.shoppingMutationFeedback != nil)
+        #expect(await phone.server.sent.isEmpty)
+    }
+
+    private static func expectMilkTickedAndCleared(_ phone: Phone) async {
+        let inOrder = ["chef_ari: cm_milk", "chef_ari: cm_tick", "chef_ari: cm_clear"]
+        #expect(await phone.server.sent == inOrder)
+        #expect(await phone.server.made == inOrder)
+        #expect(await phone.server.clashes.isEmpty)
+        #expect(phone.app.shoppingMutationFeedback == nil)
+    }
+
+    @Test("on a phone that stays full, shopping changes still reach the server, in order and once each")
+    func changesLeaveAFullPhone() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        defer { try? Self.setRoom(true, in: phone.directory) }
+        try await Self.changeListWithoutRoom(on: phone)
+
+        await phone.server.answer(for: "chef_ari")
+        await phone.server.answerChanges(with: .success(
+            serverRevision: nil,
+            idRemaps: [NativeSyncIDRemap(localID: "item_local_cm_milk", serverID: "item_milk")]
+        ))
+        // It still can't be saved, but the sync it asks for sends everything.
+        await #expect(throws: ShoppingChangesNotWritten.self) { try await phone.app.retryShoppingMutationRecovery() }
+        await phone.app.waitForSync()
+        await Self.expectMilkTickedAndCleared(phone)
+        #expect(try await phone.app.retryShoppingMutationRecovery() == .synced)
+
+        // Nothing goes out again once there is room.
+        try Self.setRoom(true, in: phone.directory)
+        await phone.reconnect(as: "chef_ari")
+        await Self.expectMilkTickedAndCleared(phone)
+    }
+
+    @Test("once a full phone has room, the next sync saves its shopping changes, even with no connection")
+    func syncSavesOnceThereIsRoom() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        defer { try? Self.setRoom(true, in: phone.directory) }
+        try await Self.changeListWithoutRoom(on: phone)
+
+        try Self.setRoom(true, in: phone.directory)
+        await phone.app.requestSync().value
+        #expect(phone.app.shoppingMutationFeedback == nil)
+        #expect(try await FileBackedNativeSyncStore(fileURL: phone.syncFile).loadQueue().mutations.map(\.clientMutationID) == ["cm_milk", "cm_tick", "cm_clear"])
+        await phone.reconnect(as: "chef_ari")
+        await Self.expectMilkTickedAndCleared(phone)
+    }
+
+    /// Adds milk to the list on screen, with whatever is queued before it.
+    private static func addMilk(on phone: Phone) async throws -> ShoppingSurfaceMutationOutcome {
+        let list = try phone.content.shoppingList ?? .decodeFromBundle()
+        let plan = try ShoppingSurfaceViewModel(
+            shoppingList: list, queuedMutations: phone.content.queuedMutations, conflicts: [], connectivity: .online, now: { madeAt }
+        ).plan(.addItem(name: "milk", quantity: nil, unit: nil, categoryKey: nil, iconKey: nil, clientMutationID: "cm_milk"))
+        return try await phone.app.performShoppingMutation(plan)
+    }
+
+    /// The list was cleared and then milk was added, once each, and a relaunch leaves it so.
+    private static func expectMilkOutlivesTheClear(_ phone: Phone) async throws {
+        try await Waiting.wait(for: "the milk to be sent") { await phone.server.sent.count >= 2 }
+        await phone.app.waitForSync()
+        try phone.launch()
+        await phone.app.bootstrap()
+        await phone.app.waitForSync()
+        #expect(await phone.server.sent == ["chef_ari: cm_clear", "chef_ari: cm_milk"])
+        #expect(await phone.server.sentDirectly.isEmpty)
+        #expect(phone.content.shoppingList?.items.contains { $0.name == "milk" && $0.deletedAt == nil } == true)
+    }
+
+    @Test("a saved clear waits while the phone is full, and an item added after it isn't sent first or cleared by it")
+    func savedClearWaitsForRoom() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        _ = try await phone.app.queueMutations([.shoppingClearAll(clientMutationID: "cm_clear", createdAt: Self.madeAt)])
+        await phone.app.waitForSync()
+        try Self.setRoom(false, in: phone.directory)
+        defer { try? Self.setRoom(true, in: phone.directory) }
+
+        await phone.server.answer(for: "chef_ari")
+        await phone.app.requestSync().value
+        #expect(await phone.server.sent.isEmpty)
+        #expect(phone.content.offlineIndicatorState.display == .blocker(.storageFull))
+        await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await Self.addMilk(on: phone) }
+        await phone.app.requestSync().value
+        #expect(await phone.server.sent.isEmpty)
+        #expect(await phone.server.sentDirectly.isEmpty)
+
+        try Self.setRoom(true, in: phone.directory)
+        await phone.app.requestSync().value
+        try await Self.expectMilkOutlivesTheClear(phone)
+    }
+
+    @Test("when the phone fills up just after a clear was sent, nothing follows it until the clear is off the phone")
+    func nothingFollowsAClearStillInTheFile() async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        try await phone.signIn(as: "chef_ari")
+        await phone.server.fail(with: URLError(.badServerResponse))
+        _ = try await phone.app.queueMutations([.shoppingClearAll(clientMutationID: "cm_clear", createdAt: Self.madeAt)])
+        await phone.app.waitForSync()
+        let directory = phone.directory
+        defer { try? Self.setRoom(true, in: directory) }
+        await phone.server.afterNextChange { try await Self.setRoom(false, in: directory) }
+
+        await phone.server.answer(for: "chef_ari")
+        await phone.app.requestSync().value
+        #expect(await phone.server.sent == ["chef_ari: cm_clear"])
+        await #expect(throws: ShoppingMutationCoordinatorError.unsaved) { try await Self.addMilk(on: phone) }
+        await phone.app.requestSync().value
+        #expect(await phone.server.sent == ["chef_ari: cm_clear"])
+        #expect(await phone.server.sentDirectly.isEmpty)
+        #expect(phone.content.offlineIndicatorState.display == .blocker(.storageFull))
+
+        try Self.setRoom(true, in: directory)
+        await phone.app.requestSync().value
+        try await Self.expectMilkOutlivesTheClear(phone)
+    }
+
+    @Test("a change that couldn't be saved isn't queued, and can be saved again", arguments: ["chef_ari", "unbound:password-ari"])
+    func failedAppendIsTakenBack(maker: String) async throws {
+        let phone = try Phone()
+        defer { phone.erase() }
+        let store = try FileBackedNativeSyncStore(fileURL: phone.syncFile)
+        try await store.appendMutations([Self.milk("cm_bos")], accountID: "chef_bo", environment: .production)
+        try Self.setRoom(false, in: phone.directory)
+        defer { try? Self.setRoom(true, in: phone.directory) }
+        await #expect(throws: (any Error).self) {
+            try await store.appendMutations([Self.milk()], accountID: maker, environment: .production)
+        }
+        #expect(try await store.queuedMutations(accountID: maker, environment: .production).isEmpty)
+
+        try Self.setRoom(true, in: phone.directory)
+        try await store.appendMutations([Self.milk()], accountID: maker, environment: .production)
+        let saved = try FileBackedNativeSyncStore(fileURL: phone.syncFile)
+        #expect(try await saved.queuedMutations(accountID: maker, environment: .production).map(\.clientMutationID) == ["cm_milk"])
+        #expect(try await saved.queuedMutations(accountID: "chef_bo", environment: .production).map(\.clientMutationID) == ["cm_bos"])
+    }
+
     @Test("a shopping change still waiting at sign-out is kept for its maker and sent once they are back", arguments: [false, true])
     func signOutKeepsWaitingShoppingChanges(milkIsQueuedAlready: Bool) async throws {
         let phone = try Phone()

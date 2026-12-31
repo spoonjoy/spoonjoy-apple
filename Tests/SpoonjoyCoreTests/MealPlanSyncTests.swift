@@ -44,8 +44,8 @@ struct MealPlanSyncTests {
         let server: FakePlanServer
         let now: Date
 
-        init(_ queue: [NativeQueuedMutation] = [], server: FakePlanServer = FakePlanServer(), now: Date = Date(timeIntervalSince1970: 1_780_400_000)) throws {
-            store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .local, checkpoint: nil, queue: try NativeMutationQueue(mutations: queue))
+        init(_ queue: [NativeQueuedMutation] = [], server: FakePlanServer = FakePlanServer(), now: Date = Date(timeIntervalSince1970: 1_780_400_000), store: (any NativeSyncStore)? = nil) throws {
+            self.store = try store ?? InMemoryNativeSyncStore(accountID: "chef_ari", environment: .local, checkpoint: nil, queue: try NativeMutationQueue(mutations: queue))
             self.server = server
             self.now = now
         }
@@ -671,6 +671,38 @@ struct MealPlanSyncTests {
         try await device.drain()
         #expect(try await device.queued() == ["cm_recipe", "cm_add", "cm_shop"])
         #expect(await device.server.requests.allSatisfy { !$0.contains("/plan") })
+    }
+
+    @Test("a meal waits, with everything after it, until the device has room to note that it is being sent")
+    func mealWaitsForRoom() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoonjoy-full-plan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func setRoom(_ hasRoom: Bool) throws {
+            try FileManager.default.setAttributes([.posixPermissions: hasRoom ? 0o755 : 0o555], ofItemAtPath: directory.path)
+        }
+        let file = directory.appendingPathComponent("sync.json")
+        let store = try FileBackedNativeSyncStore(fileURL: file)
+        try await store.saveQueue(try NativeMutationQueue(mutations: [Self.add("cm_add"), Self.shop("cm_shop")]), accountID: "chef_ari", environment: .local)
+        let device = try Device(store: store)
+        try setRoom(false)
+        defer { try? setRoom(true) }
+        for _ in 1...2 {
+            #expect(try await device.drain().isHeldForSpace)
+            #expect(await device.server.requests.allSatisfy { !$0.hasPrefix("POST") })
+            #expect(try await store.loadQueue().mutations.map(\.mayBeOnServer) == [false, false])
+        }
+
+        // With room again it is noted before it is sent, so an app that closes before the answer knows it may be made.
+        try setRoom(true)
+        await #expect(throws: QuittingTransport.Quit.self) {
+            try await NativeSyncEngine(store: store, transport: QuittingTransport(FakePlanSyncTransport(server: device.server)), clock: { device.now })
+                .bootstrapAndDrain(configuration: Self.configuration, trigger: .foreground, scope: Self.scope)
+        }
+        #expect(try await FileBackedNativeSyncStore(fileURL: file).loadQueue().mutations.first?.mayBeOnServer == true)
+        #expect(try await device.drain().isHeldForSpace == false)
+        #expect(try await device.queued().isEmpty)
+        #expect(await device.server.ids() == ["entry_cm_add"])
     }
 
     // MARK: Reading the plan

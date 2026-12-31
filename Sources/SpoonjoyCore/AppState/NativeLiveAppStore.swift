@@ -2010,8 +2010,13 @@ public final class NativeLiveAppStore: ObservableObject {
             queueVersion += 1
             requestSync()
         },
+        canSend: Self.canSend(from: dependencies.syncStore),
         sleep: dependencies.shoppingAddLimit
     )
+
+    private static func canSend(from syncStore: any NativeSyncStore) -> ShoppingMutationCoordinator.CanSend {
+        { await syncStore.canSend($0) }
+    }
 
     public var authSessionRepository: NativeAuthSessionRepository {
         dependencies.authSessionRepository
@@ -2152,6 +2157,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 await Self.$syncPassAuthGeneration.withValue(authGeneration) {
                     await performSync(trigger: trigger)
                 }
+                await shoppingMutationCoordinator.checkUnwrittenChanges()
                 // Someone who signed in while this ran joined this sync, so it goes once more for them. They can also
                 // sign in during this read, after it had its answer, so it reads again if anyone joined meanwhile. When a
                 // session was lost and nobody joined, whoever signed in did so in another window: this one's next sync is theirs.
@@ -2818,15 +2824,20 @@ public final class NativeLiveAppStore: ObservableObject {
             try mutation.saveStagedMedia(to: dependencies.stagedMediaDirectory)
         }
         // The shopping screen already shows this batch, so the list on screen is not a server list: cache nothing.
-        let nextQueue = try await dependencies.syncStore.appendMutations(
-            mutations,
-            accountID: scope.accountID,
-            environment: scope.environment
-        )
-        // After a sign-out or a change of server, the saved changes don't belong on the screen that came next.
-        guard generation == authGeneration, environment == cacheEnvironment else { throw CancellationError() }
-        // Someone else signed in from another window: the changes are saved, and theirs isn't the screen to show them on.
-        guard isOnScreen(maker) else { return }
+        // It stays in the queue even when it can't be written, so a sync sends it all the same, in its place. Saving it
+        // again finds what is already there.
+        let saved = try await dependencies.syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
+            let queued = Set(snapshot.queue.mutations.map(\.clientMutationID))
+            return NativeQueueUpdate(
+                queue: try snapshot.queue.appending(contentsOf: mutations.filter { !queued.contains($0.clientMutationID) })
+            ).keptIfNotWritten()
+        }
+        // They are saved for their maker and the server they were made for, and don't belong on any other's screen.
+        guard isOnScreen(maker), generation == authGeneration, environment == cacheEnvironment else { throw CancellationError() }
+        let nextQueue = saved.queue
+        guard saved.isWritten else { throw ShoppingChangesNotWritten(queued: Set(nextQueue.mutations.map(\.clientMutationID))) }
+        // Only what was in the queue already has been written, so there is nothing new to show.
+        guard !mutations.isEmpty else { return }
         let indicator = OfflineIndicatorState(
             display: .queuedWork(
                 count: nextQueue.mutations.count,
@@ -3370,7 +3381,7 @@ public final class NativeLiveAppStore: ObservableObject {
                 with: resolved,
                 clientMutationID: settledID,
                 in: snapshot.queue.mutations
-            )))
+            ))).takenBackIfNotWritten()
         }
         // A sync already running goes once more, to send the choice.
         queueVersion += 1
@@ -5144,7 +5155,8 @@ public final class NativeLiveAppStore: ObservableObject {
                 environment: request.environment
             )
         }
-        dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations)
+        // A file that couldn't be written still names their photos, and can't be opened without them.
+        if report.isWritten { dependencies.stagedMediaDirectory?.deleteMedia(ofDrained: report.drainedMutations) }
         for (id, answer) in report.planShopAnswers {
             planShopAnswers[id] = answer
         }
@@ -5206,6 +5218,8 @@ public final class NativeLiveAppStore: ObservableObject {
         } else if let providerSecretResourceID {
             try? persistCaptureImportProviderBlocker(resourceID: providerSecretResourceID, authSessionState: boundAuthState)
             apply(.blocker(content.copy(offlineIndicatorState: OfflineIndicatorState(display: .blocker(.providerSecret(resourceID: providerSecretResourceID)), dismissal: nil))))
+        } else if report.isHeldForSpace {
+            apply(.blocker(content.copy(offlineIndicatorState: OfflineIndicatorState(display: .blocker(.storageFull), dismissal: nil))))
         } else if let retryAfterSeconds = report.retryAfterSeconds {
             apply(.syncFailed(
                 content.copy(offlineIndicatorState: OfflineIndicatorState(display: .syncFailure(errorID: "sync", retryAfter: .seconds(retryAfterSeconds)), dismissal: nil)),
