@@ -278,7 +278,8 @@ struct PlatformNavigationView: View {
             }
             guard closedTabSearchHadCaret, routeKeepsSearchFocus(navigation.route) else { return }
             if horizontalSizeClass == .compact {
-                // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back.
+                // Shut again by then, the Duo keeps the tab's field, so nothing else gives it the caret back. It
+                // comes back after the words, wherever it was.
                 isSearchTabFieldFocused = true
             } else if isFoldable {
                 // The search was closed before the wide page is drawn, so that page's field asks if Ouro doesn't. An iPad window made

@@ -83,9 +83,10 @@ public struct SearchFieldSync: Equatable, Sendable {
 ///
 /// The first field to take the caret uses it up, and the cook typing, picking a scope or leaving ends it. Cancelling the
 /// search or putting the keyboard away comes after a field has had the caret, so neither brings it back. As a Duo opens, the
-/// field that had the caret can be gone before the next one is drawn, so the caret is asked for again (`handOver`).
+/// field that had the caret can be gone before the next one is drawn, so the caret is handed over: left to Ouro first, then
+/// asked for again (`handOver`).
 public struct SearchFocusRequest: Equatable, Sendable {
-    /// Whether the caret is still wanted, so a field drawn now asks for it.
+    /// Whether the caret is still wanted. Whether the page asks for it now is `asksNow`.
     public private(set) var isPending = false
     /// The caret is left for `ouroKeepsFocus` to give back where it was: SwiftUI puts one the page asks for after the words.
     private var isLeftToOuro = false
@@ -105,7 +106,7 @@ public struct SearchFocusRequest: Equatable, Sendable {
     }
 
     /// The field that had the caret went with its layout, so the one that takes its place gets it. A request no field has
-    /// answered yet has no place to keep, and stays as it is.
+    /// answered yet stays as it is.
     public mutating func handOver() {
         guard !isPending else { return }
         (isPending, isLeftToOuro) = (true, true)
