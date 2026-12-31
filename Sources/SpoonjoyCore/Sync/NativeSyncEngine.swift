@@ -381,7 +381,8 @@ public struct NativeQueueUpdate: Sendable {
     let takingOverFrom: String?
 
     /// What a store that can't write this to its file does about it.
-    enum NotWritten: Sendable {
+    /// Public because the update stores it: other modules that hold an update need this type to link in Release.
+    public enum NotWritten: Sendable {
         /// Keeps it in memory, and fails.
         case fail
         /// Goes back to what it had, and fails.
