@@ -76,8 +76,10 @@ final class DuoCanonicalScreensJourney: JourneyTestCase {
         try capture.search()
         // UI: held like a book, Search keeps its field, its scopes and its results off the fold, as the web does
         // (spoonjoy-apple#654); all three ran across it.
+        // QA's search covers every kitchen, so other cooks' lemon recipes can push the seeded one below the screen: the
+        // results' own line and a result stand for them.
         try DuoHinge.assertOffTheFold(journey, on: "Search", expecting: FoldEvidence(
-            text: [ParityCapture.searchResultsLine, ParityCapture.recipeTitle],
+            text: [ParityCapture.searchResultsLine],
             controls: [JourneyID.searchField, JourneyID.searchResult]
         ))
         // UI: opened from another page without a query, Search has one field, the page's own, with the caret in it.
