@@ -77,7 +77,7 @@ final class PlanJourney: JourneyTestCase {
         journey.tap(JourneyID.planMove)
         assertMeal(in: journey, "Lunch", title, "Serves 5")
 
-        let planned = try await qa.plannedMeal(on: today) { $0.title == title && $0.mealType == .lunch }
+        let planned = try await qa.plannedMeal(on: today) { $0.recipe?.title == title && $0.mealType == .lunch }
         XCTAssertEqual(planned.scaleFactor, 1.25, "QA has the meal at other servings.")
         XCTAssertTrue(planned.onShoppingList, "QA does not have the meal on the shopping list.")
 
