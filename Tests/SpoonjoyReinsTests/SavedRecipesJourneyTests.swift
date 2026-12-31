@@ -40,7 +40,8 @@ struct SavedRecipesJourney {
         )
     }
 
-    /// Opens Saved and waits for exactly these recipes, with the count under the title and the empty page's title.
+    /// Opens Saved and waits for exactly these recipes in this order (the server's, or without its list the cookbooks'
+    /// on the shelf, Party before Winter), with the count under the title and the empty page's title.
     private func openSaved(_ app: HeadlessApp, expecting titles: [String], count: String?, empty: String? = nil) async throws {
         app.shell.navigate(to: .recipes)
         try await app.journey.expect("recipes")
@@ -105,7 +106,7 @@ struct SavedRecipesJourney {
         try await headless {
             let api = try Self.api(hasSaved: false)
             let whole = try await HeadlessApp.launch(Self.kitchen(), fixtures: .online(api))
-            try await openSaved(whole, expecting: ["Jules Stew", "Jules Tart"], count: "2 recipes")
+            try await openSaved(whole, expecting: ["Jules Tart", "Jules Stew"], count: "2 recipes")
 
             let part = try await HeadlessApp.launch(Self.kitchen(filedSinceSent: [Self.tart]), fixtures: .online(api))
             try await openSaved(part, expecting: ["Jules Stew"], count: nil)
@@ -126,7 +127,7 @@ struct SavedRecipesJourney {
             try await openSaved(app, expecting: ["Jules Soup", "Jules Stew", "Jules Tart"], count: "3 recipes")
             await api.removeSaved()
             try await app.relaunch()
-            try await openSaved(app, expecting: ["Jules Stew", "Jules Tart"], count: "2 recipes")
+            try await openSaved(app, expecting: ["Jules Tart", "Jules Stew"], count: "2 recipes")
         }
     }
 }
