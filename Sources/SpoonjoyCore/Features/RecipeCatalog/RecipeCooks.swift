@@ -24,12 +24,12 @@ public extension Recipe {
     }
 
     /// This recipe with the cooks a page already loaded for it. The server's account sync sends recipes without their
-    /// cooks, so a saved copy would otherwise empty the list. The newer version of a cook wins, and one the saved copy
-    /// says was deleted stays deleted. Changes still waiting to be sent are made by `SpoonCookLogViewModel.rows`.
+    /// cooks, so a saved copy would otherwise empty the list. The loaded version of a cook wins, since a saved copy can
+    /// hold an older one, unless the saved copy says it was deleted since. Changes still waiting to be sent are made by
+    /// `SpoonCookLogViewModel.rows`.
     func keepingCooks(_ loaded: [RecipeDetailRecentSpoon]) -> Recipe {
-        let ours = loaded.filter { cook in
-            cook.recipeID == id && !recentSpoons.contains { $0.outlasts(cook) }
-        }
+        let deleted = Set(recentSpoons.filter { $0.deletedAt != nil }.map(\.id))
+        let ours = loaded.filter { $0.recipeID == id && !deleted.contains($0.id) }
         guard !ours.isEmpty else {
             return self
         }
@@ -39,18 +39,6 @@ public extension Recipe {
             let rhs = $1.cookedAt ?? $1.createdAt
             return lhs == rhs ? $0.id > $1.id : lhs > rhs
         })
-    }
-
-    /// The cooks a load just brought, as they are now: those `chefID` deleted since it began are left out, and those they
-    /// edited since read as edited. Someone else's cook, or one with a change still waiting to be sent, stays as loaded.
-    func currentCooks(_ loaded: [RecipeDetailRecentSpoon], of chefID: String, waiting: Set<String>) -> [RecipeDetailRecentSpoon] {
-        loaded.compactMap { cook in
-            guard cook.chefID == chefID, !waiting.contains(cook.id),
-                  let saved = recentSpoons.first(where: { $0.outlasts(cook) }) else {
-                return cook
-            }
-            return saved.deletedAt == nil ? saved : nil
-        }
     }
 
     /// The deletions this saved copy missed: its cooks that the server's full list no longer has, such as one deleted
@@ -76,10 +64,46 @@ extension NativeQueuedMutation {
     }
 }
 
-extension RecipeDetailRecentSpoon {
-    /// Whether this saved cook says more than a loaded copy of it: that it was deleted, or something newer.
-    func outlasts(_ loaded: RecipeDetailRecentSpoon) -> Bool {
-        id == loaded.id && (deletedAt != nil || updatedAt > loaded.updatedAt)
+public extension [RecipeDetailRecentSpoon] {
+    /// These cooks with the edits and deletions the person already sent (`NativeSyncSnapshot.sentCookChanges`), which a
+    /// list that began loading earlier can't hold. A newer version from the server stays as it is.
+    func applyingSentCookChanges(_ changes: [NativeQueuedMutation]) -> [RecipeDetailRecentSpoon] {
+        changes.reduce(self) { cooks, change in
+            cooks.compactMap { cook in
+                guard cook.id == change.optimisticSpoonID else { return cook }
+                if change.queueableKind == .spoonDelete { return nil }
+                return change.madeAt > cook.updatedAt ? change.updatedSpoon(cook, updatedAt: change.madeAt) : cook
+            }
+        }
+    }
+}
+
+extension NativeSyncSnapshot {
+    /// The edits and deletions of cooks the server took from this device, oldest first, whoever's recipe they are on.
+    var sentCookChanges: [NativeQueuedMutation] {
+        cachedRecords.first { $0.kind == .sentCookChanges }.flatMap { try? $0.payload.decoded([NativeQueuedMutation].self) } ?? []
+    }
+
+    /// The record of `sentCookChanges` once `sent` went too, or nil when none of them belongs in it.
+    func sentCookChangesRecord(adding sent: [NativeQueuedMutation]) throws -> NativeSyncCachedRecord? {
+        let changes = sentCookChanges.addingSentCookChanges(sent)
+        guard changes != sentCookChanges else { return nil }
+        return NativeSyncCachedRecord(kind: .sentCookChanges, resourceID: "sent", payload: try JSONValue.encoded(changes), serverRevision: nil)
+    }
+}
+
+extension [NativeQueuedMutation] {
+    /// Only what the person did counts: a cook is also missing from the server's list while its chef is blocked. An edit
+    /// counts once the server said when it made it, because this device's clock can't be compared with the server's.
+    /// The oldest go first, long after any list that began loading before them.
+    func addingSentCookChanges(_ sent: [NativeQueuedMutation]) -> [NativeQueuedMutation] {
+        Array((self + sent.filter { change in
+            switch change.queueableKind {
+            case .spoonDelete: !change.isMissedCookDeletion
+            case .spoonUpdate: change.serverMadeAt != nil
+            default: false
+            }
+        }).suffix(100))
     }
 }
 

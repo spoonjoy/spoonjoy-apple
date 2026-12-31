@@ -25,7 +25,7 @@ struct CookModeRouteView: View {
     let spoonRepository: (any SpoonCookLogRepository)?
     /// The reader's next-time notes, given the cooks loaded here.
     let nextTimeNotes: (Recipe, [RecipeDetailRecentSpoon]) -> [String]
-    let serverCooksDidLoad: @MainActor ([RecipeDetailRecentSpoon]) async -> [RecipeDetailRecentSpoon]
+    let serverCooksDidLoad: @MainActor ([RecipeDetailRecentSpoon]) async -> Void
     let shoppingViewModel: ShoppingSurfaceViewModel
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     let close: () -> Void
@@ -47,7 +47,7 @@ struct CookModeRouteView: View {
         cookModeOpened: @escaping (String) -> Void = { _ in },
         spoonRepository: (any SpoonCookLogRepository)? = nil,
         nextTimeNotes: @escaping (Recipe, [RecipeDetailRecentSpoon]) -> [String] = { _, _ in [] },
-        serverCooksDidLoad: @escaping @MainActor ([RecipeDetailRecentSpoon]) async -> [RecipeDetailRecentSpoon] = { $0 },
+        serverCooksDidLoad: @escaping @MainActor ([RecipeDetailRecentSpoon]) async -> Void = { _ in },
         shoppingViewModel: ShoppingSurfaceViewModel,
         performShoppingAction: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome = { _ in .synced },
         close: @escaping () -> Void = {}
@@ -126,7 +126,8 @@ struct CookModeRouteView: View {
         guard layoutSetting.layout.notes, let cooks = try? await spoonRepository?.fullCookLog(recipeID: recipeID) else {
             return
         }
-        loadedCooks = await serverCooksDidLoad(cooks)
+        loadedCooks = cooks
+        await serverCooksDidLoad(cooks)
     }
 
     private func restoredProgress(for recipe: Recipe) -> CookModeProgress {

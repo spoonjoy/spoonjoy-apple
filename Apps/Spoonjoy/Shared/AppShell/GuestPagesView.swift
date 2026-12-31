@@ -98,7 +98,7 @@ struct GuestPagesView<SignIn: View>: View {
             openRoute: { pages.open($0) },
             performRecipeAction: { _ in },
             performSpoonCookLogAction: { _ in },
-            serverCooksDidLoad: { $0 },
+            serverCooksDidLoad: { _ in },
             recordSpoonCookLogDraft: { _, _ in },
             discardSpoonCookLogConflict: { _ in },
             performShoppingAction: { _ in .synced },

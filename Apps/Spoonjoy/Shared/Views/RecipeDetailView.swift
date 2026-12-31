@@ -108,7 +108,7 @@ struct RecipeDetailRouteView: View {
     let performRecipeAction: @MainActor @Sendable (RecipeActionPlan) async throws -> Void
     let performSpoonCookLogAction: @MainActor @Sendable (SpoonCookLogMutationPlan) async throws -> Void
     /// Told every cook the server has for this recipe, so the saved copy can drop one deleted elsewhere.
-    let serverCooksDidLoad: @MainActor ([RecipeDetailRecentSpoon]) async -> [RecipeDetailRecentSpoon]
+    let serverCooksDidLoad: @MainActor ([RecipeDetailRecentSpoon]) async -> Void
     let recordSpoonCookLogDraft: @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void
     let discardSpoonCookLogConflict: @MainActor @Sendable (String) async throws -> Void
     let performShoppingAction: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
@@ -148,7 +148,7 @@ struct RecipeDetailRouteView: View {
         openRoute: @escaping (AppRoute) -> Void,
         performRecipeAction: @escaping @MainActor @Sendable (RecipeActionPlan) async throws -> Void,
         performSpoonCookLogAction: @escaping @MainActor @Sendable (SpoonCookLogMutationPlan) async throws -> Void,
-        serverCooksDidLoad: @escaping @MainActor ([RecipeDetailRecentSpoon]) async -> [RecipeDetailRecentSpoon],
+        serverCooksDidLoad: @escaping @MainActor ([RecipeDetailRecentSpoon]) async -> Void,
         recordSpoonCookLogDraft: @escaping @MainActor @Sendable (SpoonCookLogDraftState?, String) -> Void,
         discardSpoonCookLogConflict: @escaping @MainActor @Sendable (String) async throws -> Void,
         performShoppingAction: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
@@ -268,15 +268,9 @@ struct RecipeDetailRouteView: View {
         }
         do {
             let result = try await repository.recipeDetail(id: recipeID)
-            var cooks = try? await spoonRepository.fullCookLog(recipeID: result.recipe.id)
+            let cooks = try? await spoonRepository.fullCookLog(recipeID: result.recipe.id)
             guard load == latestLoad else {
                 return
-            }
-            if let listed = cooks {
-                cooks = await serverCooksDidLoad(listed)
-                guard load == latestLoad else {
-                    return
-                }
             }
             if let cooks {
                 loadedCooks = cooks
@@ -287,6 +281,9 @@ struct RecipeDetailRouteView: View {
             )
             routeState = .loaded(RecipeDetailScreenViewModel(result: detailResult, context: context(detailResult.recipe)))
             errorMessage = nil
+            if let cooks {
+                await serverCooksDidLoad(cooks)
+            }
         } catch {
             // `RecipePageFailure` (SpoonjoyCore) names the failure, as Ouro Reins' not-found page does.
             // Someone signed out loses a saved copy the server no longer shows them.

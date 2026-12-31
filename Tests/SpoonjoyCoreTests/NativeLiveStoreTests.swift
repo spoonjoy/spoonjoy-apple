@@ -582,56 +582,86 @@ struct NativeLiveStoreTests {
         }
     }
 
+    /// The recipe page and cook mode both list cooks this way, in every window.
     @MainActor
-    @Test("a load that began before the cook deleted or edited a cook never undoes it, sent at once or later", arguments: [true, false])
-    func lateLoadNeverUndoesAChangeToACook(sentLater: Bool) async throws {
+    private static func listed(_ loaded: [RecipeDetailRecentSpoon], recipeID: String, in store: NativeLiveAppStore) -> [String: String?] {
+        let content = store.bootstrapState.contentState
+        let rows = SpoonCookLogViewModel(
+            recipeID: recipeID, data: SpoonCookLogData(spoons: loaded), currentChefID: "chef_ari", sentChanges: content.sentCookChanges,
+            queuedMutations: content.queuedMutations, conflicts: [], connectivity: .online, now: { "" }
+        ).rows
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.nextTime) })
+    }
+
+    @MainActor
+    private static func saved(_ recipeID: String, in store: NativeLiveAppStore) -> [RecipeDetailRecentSpoon] {
+        store.bootstrapState.contentState.recipe(id: recipeID)?.recentSpoons.filter { $0.deletedAt == nil } ?? []
+    }
+
+    @MainActor
+    private static func restartedOffline(directory: URL, vault: InMemoryTokenVault, syncStoreURL: URL) async throws -> NativeLiveAppStore {
+        let offline = APITransportError(
+            kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil)
+        )
+        let store = Self.liveStore(
+            directory: directory, vault: vault, syncStore: try FileBackedNativeSyncStore(fileURL: syncStoreURL),
+            transport: ThrowingLiveStoreSyncTransport(error: offline)
+        )
+        await store.bootstrap()
+        return store
+    }
+
+    private static func cook(
+        _ id: String, by chefID: String = "chef_ari", recipeID: String, nextTime: String, photoURL: URL? = nil, updated: TimeInterval = -60
+    ) -> RecipeDetailRecentSpoon {
+        let made = Self.isoString(Self.now.addingTimeInterval(-60))
+        return RecipeDetailRecentSpoon(
+            id: id, chefID: chefID, recipeID: recipeID, cookedAt: made, photoURL: photoURL, note: nil, nextTime: nextTime,
+            deletedAt: nil, createdAt: made, updatedAt: Self.isoString(Self.now.addingTimeInterval(updated)),
+            chef: ChefSummary(id: chefID, username: chefID)
+        )
+    }
+
+    @MainActor
+    @Test("a load that began before the cook deleted or edited a cook never undoes it, sent at once or later, on any recipe", arguments: [true, false], [true, false])
+    func lateLoadNeverUndoesAChangeToACook(sentLater: Bool, ofSavedRecipe: Bool) async throws {
         try await withTemporaryLiveStoreDirectory { directory in
             let vault = try await Self.signedInVault(accountID: "chef_ari")
-            let recipe = Self.sampleRecipe(id: "recipe_late", title: "Late Pasta")
-            let syncData = try Self.sampleSyncData(recipe: recipe, shoppingItem: nil, accountID: "chef_ari")
-            func cook(_ id: String, by chefID: String = "chef_ari", nextTime: String, updated: TimeInterval = -60) -> RecipeDetailRecentSpoon {
-                let made = Self.isoString(Self.now.addingTimeInterval(-60))
-                return RecipeDetailRecentSpoon(
-                    id: id, chefID: chefID, recipeID: recipe.id, cookedAt: made, photoURL: nil, note: nil, nextTime: nextTime,
-                    deletedAt: nil, createdAt: made, updatedAt: Self.isoString(Self.now.addingTimeInterval(updated)),
-                    chef: ChefSummary(id: chefID, username: chefID)
-                )
-            }
-            let mine = cook("spoon_mine", nextTime: "Less salt.")
-            let gone = cook("spoon_gone", nextTime: "More pepper.")
-            let theirs = cook("spoon_theirs", by: "chef_other", nextTime: "More salt.")
+            let savedRecipe = Self.sampleRecipe(id: "recipe_late", title: "Late Pasta")
+            let syncData = try Self.sampleSyncData(recipe: savedRecipe, shoppingItem: nil, accountID: "chef_ari")
+            let recipeID = ofSavedRecipe ? savedRecipe.id : "recipe_of_someone_else"
+            let mine = Self.cook("spoon_mine", recipeID: recipeID, nextTime: "Less salt.")
+            let gone = Self.cook("spoon_gone", recipeID: recipeID, nextTime: "More pepper.")
+            let theirs = Self.cook("spoon_theirs", by: "chef_other", recipeID: recipeID, nextTime: "More salt.")
             let loadedBefore = [mine, gone, theirs]
             let serverTime = Self.isoString(Self.now)
             let syncStoreURL = directory.appendingPathComponent("sync.json")
-            let syncStore = try FileBackedNativeSyncStore(fileURL: syncStoreURL)
             let liveStore = Self.liveStore(
                 directory: directory,
                 vault: vault,
-                syncStore: syncStore,
+                syncStore: try FileBackedNativeSyncStore(fileURL: syncStoreURL),
                 transport: CapturingLiveStoreSyncTransport(bootstrap: .syncData(syncData), answeringAt: serverTime),
                 recipeEditorAPITransport: { _ in CookEditAPITransport(updatedAt: serverTime) }
             )
-            @MainActor func shown(in store: NativeLiveAppStore) -> [String: String?]? {
-                store.bootstrapState.contentState.recipe(id: recipe.id).map { recipe in
-                    Dictionary(uniqueKeysWithValues: recipe.recentSpoons.filter { $0.deletedAt == nil }.map { ($0.id, $0.nextTime) })
-                }
-            }
             await liveStore.bootstrap()
-            #expect(try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipe.id) == loadedBefore)
+            try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipeID)
+            #expect(Set(Self.saved(recipeID, in: liveStore).map(\.id)) == (ofSavedRecipe ? [mine.id, gone.id] : []))
 
             // This device's clock is an hour slow, so only the server's time can say the edit is the newer version.
             let deviceTime = Self.isoString(Self.now.addingTimeInterval(-3_600))
             let changes: [NativeQueuedMutation] = [
-                .spoonDelete(recipeID: recipe.id, spoonID: gone.id, clientMutationID: "cm_gone", createdAt: deviceTime),
+                .spoonDelete(recipeID: recipeID, spoonID: gone.id, clientMutationID: "cm_gone", createdAt: deviceTime),
                 .spoonUpdate(
-                    recipeID: recipe.id, spoonID: mine.id, clientMutationID: "cm_mine", note: nil, nextTime: "Half the salt.",
+                    recipeID: recipeID, spoonID: mine.id, clientMutationID: "cm_mine", note: nil, nextTime: "Half the salt.",
                     cookedAt: mine.cookedAt, photoURL: nil, createdAt: deviceTime
                 )
             ]
+            let asChanged: [String: String?] = [mine.id: "Half the salt.", theirs.id: "More salt."]
+            let savedAsChanged = ofSavedRecipe ? ["Half the salt."] : []
             if sentLater {
                 try await liveStore.queueMutations(changes)
-                try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipe.id)
-                #expect(shown(in: liveStore) == [mine.id: "Half the salt."])
+                try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipeID)
+                #expect(Self.listed(loadedBefore, recipeID: recipeID, in: liveStore) == asChanged)
                 await liveStore.bootstrap()
             } else {
                 for change in changes {
@@ -640,31 +670,96 @@ struct NativeLiveStoreTests {
             }
             #expect(liveStore.bootstrapState.contentState.queuedMutations.isEmpty)
             for _ in 0..<2 {
-                let current = try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipe.id)
-                #expect(current.map(\.id) == [mine.id, theirs.id])
-                #expect(current.map(\.nextTime) == ["Half the salt.", "More salt."])
-                #expect(shown(in: liveStore) == [mine.id: "Half the salt."])
+                try await liveStore.keepOwnCooks(loadedBefore, recipeID: recipeID)
+                #expect(Self.listed(loadedBefore, recipeID: recipeID, in: liveStore) == asChanged)
+                #expect(Self.saved(recipeID, in: liveStore).map(\.nextTime) == savedAsChanged)
                 await liveStore.bootstrap()
             }
 
-            let offline = APITransportError(
-                kind: .offline, requestID: nil, statusCode: nil, apiError: nil, retryDecision: .retrySameRequest(afterSeconds: nil)
-            )
-            let restarted = Self.liveStore(
+            let restarted = try await Self.restartedOffline(directory: directory, vault: vault, syncStoreURL: syncStoreURL)
+            #expect(Self.saved(recipeID, in: restarted).map(\.nextTime) == savedAsChanged)
+            try await restarted.keepOwnCooks(loadedBefore, recipeID: recipeID)
+            #expect(Self.saved(recipeID, in: restarted).map(\.nextTime) == savedAsChanged)
+            #expect(Self.listed(loadedBefore, recipeID: recipeID, in: restarted) == asChanged)
+
+            // Words changed on the web after that are the newer version.
+            let onTheWeb = Self.cook(mine.id, recipeID: recipeID, nextTime: "No salt.", updated: 60)
+            try await restarted.keepOwnCooks([onTheWeb], recipeID: recipeID)
+            #expect(Self.listed([onTheWeb], recipeID: recipeID, in: restarted) == [mine.id: "No salt."])
+            #expect(Self.saved(recipeID, in: restarted).map(\.nextTime) == (ofSavedRecipe ? ["No salt."] : []))
+        }
+    }
+
+    @MainActor
+    @Test("the server's newer copy of a cook logged offline wins, whatever this device's clock said", arguments: [3_600.0, -3_600.0])
+    func newerCopyWinsWhateverTheClock(clockAhead: TimeInterval) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let recipe = Self.sampleRecipe(id: "recipe_clock", title: "Clock Pasta")
+            let syncStoreURL = directory.appendingPathComponent("sync.json")
+            let liveStore = Self.liveStore(
                 directory: directory,
                 vault: vault,
                 syncStore: try FileBackedNativeSyncStore(fileURL: syncStoreURL),
-                transport: ThrowingLiveStoreSyncTransport(error: offline)
+                transport: CapturingLiveStoreSyncTransport(
+                    bootstrap: .syncData(try Self.sampleSyncData(recipe: recipe, shoppingItem: nil, accountID: "chef_ari")),
+                    answeringAt: Self.isoString(Self.now)
+                )
             )
-            await restarted.bootstrap()
-            #expect(shown(in: restarted) == [mine.id: "Half the salt."])
-            try await restarted.keepOwnCooks(loadedBefore, recipeID: recipe.id)
-            #expect(shown(in: restarted) == [mine.id: "Half the salt."])
+            await liveStore.bootstrap()
+            let deviceTime = Self.isoString(Self.now.addingTimeInterval(clockAhead))
+            let logged = NativeQueuedMutation.spoonCreate(
+                recipeID: recipe.id, clientMutationID: "cm_logged", note: nil, nextTime: "Less salt.", cookedAt: deviceTime,
+                photoURL: nil, useAsRecipeCover: false, createdAt: deviceTime
+            )
+            try await liveStore.queueMutations([logged])
+            #expect(Self.saved(recipe.id, in: liveStore).map(\.nextTime) == ["Less salt."])
+            await liveStore.bootstrap()
+            let sent = try #require(Self.saved(recipe.id, in: liveStore).first)
+            #expect(sent.nextTime == "Less salt.")
 
-            // Words changed on the web after that are the newer version.
-            let onTheWeb = cook(mine.id, nextTime: "No salt.", updated: 60)
-            #expect(try await restarted.keepOwnCooks([onTheWeb], recipeID: recipe.id) == [onTheWeb])
-            #expect(shown(in: restarted) == [mine.id: "No salt."])
+            let photo = try #require(URL(string: "https://spoonjoy.app/photos/cook.jpg"))
+            let newer = Self.cook(sent.id, recipeID: recipe.id, nextTime: "No salt.", photoURL: photo, updated: 60)
+            try await liveStore.keepOwnCooks([newer], recipeID: recipe.id)
+            #expect(Self.listed([newer], recipeID: recipe.id, in: liveStore) == [sent.id: "No salt."])
+            #expect(Self.saved(recipe.id, in: liveStore) == [newer])
+
+            let restarted = try await Self.restartedOffline(directory: directory, vault: vault, syncStoreURL: syncStoreURL)
+            #expect(Self.saved(recipe.id, in: restarted) == [newer])
+        }
+    }
+
+    @MainActor
+    @Test("a cook missing from one list is back once the server lists it again", arguments: [true, false])
+    func cookListedAgainIsBack(syncedBetween: Bool) async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let recipe = Self.sampleRecipe(id: "recipe_back", title: "Back Pasta")
+            let syncStoreURL = directory.appendingPathComponent("sync.json")
+            let liveStore = Self.liveStore(
+                directory: directory,
+                vault: vault,
+                syncStore: try FileBackedNativeSyncStore(fileURL: syncStoreURL),
+                transport: CapturingLiveStoreSyncTransport(
+                    bootstrap: .syncData(try Self.sampleSyncData(recipe: recipe, shoppingItem: nil, accountID: "chef_ari"))
+                )
+            )
+            await liveStore.bootstrap()
+            let mine = Self.cook("spoon_mine", recipeID: recipe.id, nextTime: "Less salt.")
+            try await liveStore.keepOwnCooks([mine], recipeID: recipe.id)
+            let savedRecipe = try #require(liveStore.bootstrapState.contentState.recipe(id: recipe.id))
+            try await liveStore.recordSentCookChanges(savedRecipe.missedCookDeletions(serverCooks: [], queuedMutations: [], at: Self.isoString(Self.now)))
+            #expect(Self.saved(recipe.id, in: liveStore) == [])
+            if syncedBetween {
+                await liveStore.bootstrap()
+                #expect(Self.saved(recipe.id, in: liveStore) == [])
+            }
+
+            try await liveStore.keepOwnCooks([mine], recipeID: recipe.id)
+            #expect(Self.listed([mine], recipeID: recipe.id, in: liveStore) == [mine.id: "Less salt."])
+            #expect(Self.saved(recipe.id, in: liveStore) == [mine])
+            let restarted = try await Self.restartedOffline(directory: directory, vault: vault, syncStoreURL: syncStoreURL)
+            #expect(Self.saved(recipe.id, in: restarted) == [mine])
         }
     }
 

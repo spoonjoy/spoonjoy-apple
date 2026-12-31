@@ -77,6 +77,8 @@ public enum NativeSyncEntryKind: String, Codable, Equatable, Hashable, Sendable 
     case shoppingItem
     /// The meal plan, one record this device writes (`MealPlanSync`). The account sync never sends it.
     case mealPlan
+    /// The cook edits and deletions the server took, one record this device writes (`NativeSyncSnapshot.sentCookChanges`).
+    case sentCookChanges
 }
 
 public enum NativeSyncEntryAction: String, Codable, Equatable, Sendable {
@@ -2758,7 +2760,12 @@ extension NativeQueuedMutation {
 
     /// When a change was made: by the server's clock where it said, otherwise by this device's.
     var madeAt: String {
-        stringValue("serverUpdatedAt") ?? createdAt
+        serverMadeAt ?? createdAt
+    }
+
+    /// When the server made this edit of a cook, if it said.
+    var serverMadeAt: String? {
+        stringValue("serverUpdatedAt")
     }
 
     func addedShoppingItems(from responseData: JSONValue) -> NativeSyncAddedShoppingItems? {
@@ -5733,6 +5740,9 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
         if let mealPlan = try MealPlanSync.cachedRecord(applyingSent: drainedMutations, in: snapshot) {
             cachePatch.upserting.append(mealPlan)
         }
+        if let sentCookChanges = try snapshot.sentCookChangesRecord(adding: drainedMutations) {
+            cachePatch.upserting.append(sentCookChanges)
+        }
         return cachePatch
     }
 
@@ -5766,27 +5776,7 @@ public final class NativeSyncEngine: NativeSyncTriggerRunning, @unchecked Sendab
             )
         }
         let edited = try editedCooks(drainedMutations, in: snapshot).filter { !deletedCacheKeys.contains($0.cacheKey) }
-        let deleted = try deletedCooks(drainedMutations, of: accountID)
-        return (upserts + edited + deleted, deletedCacheKeys)
-    }
-
-    /// What stays of a cook the person deleted: that it is deleted, and nothing it said. A page that loaded it before can
-    /// then never bring it back. A missed deletion leaves nothing, because a cook is also missing from the server's list
-    /// while its chef is blocked.
-    private static func deletedCooks(_ mutations: [NativeQueuedMutation], of accountID: String) throws -> [NativeSyncCachedRecord] {
-        try mutations.compactMap { mutation in
-            guard mutation.queueableKind == .spoonDelete, !mutation.isMissedCookDeletion,
-                  let spoonID = mutation.optimisticSpoonID,
-                  let recipeID = mutation.recipeID else {
-                return nil
-            }
-            let cook = RecipeDetailRecentSpoon(
-                id: spoonID, chefID: accountID, recipeID: recipeID, cookedAt: nil, photoURL: nil, note: nil, nextTime: nil,
-                deletedAt: mutation.createdAt, createdAt: mutation.createdAt, updatedAt: mutation.createdAt,
-                chef: ChefSummary(id: accountID, username: "")
-            )
-            return NativeSyncCachedRecord(kind: .spoon, resourceID: spoonID, payload: try JSONValue.encoded(cook), serverRevision: nil)
-        }
+        return (upserts + edited, deletedCacheKeys)
     }
 
     /// The cooks kept beside their recipes (`NativeLiveAppStore.keepOwnCooks`) that these changes edited, as edited.
