@@ -29,7 +29,8 @@ concurrency:
 # outside contributor's run needs (scripts/pick-mac-runner.rb).
 #
 # A push to main skips both Mac jobs when the merge queue already passed them on the same commit, and the release
-# gate then reads the queue's results (scripts/lib/green_commit.rb).
+# gate then reads the queue's results (scripts/lib/green_commit.rb). Any run skips both when all that changed since a
+# commit the queue passed is files they can't read. Each deletes those files first, which is what makes that true.
 #
 # Required checks are the only macOS jobs here, and they wait for nothing but a runner. The optional ones run on main,
 # one at a time (lane c, spoonjoy-macos-lane-c3), and one started by hand on a branch waits in one of three others
@@ -200,6 +201,9 @@ jobs:
         with:
           ruby-version: '3.3'
           bundler-cache: true
+      - name: Delete the files this job doesn't read
+        # A change to only these skips this job, so nothing here may depend on one (scripts/lib/green_commit.rb).
+        run: ruby -r./scripts/lib/green_commit -e 'GreenCommit.delete_unread_files'
       - uses: ./.github/actions/select-swift-toolchain
       - name: Install the gems on the local Mac, apart from its own
         if: runner.environment == 'self-hosted'
@@ -422,6 +426,9 @@ jobs:
           set -euo pipefail
           echo /opt/homebrew/opt/ruby@3.3/bin >> "$GITHUB_PATH"
           /opt/homebrew/opt/ruby@3.3/bin/ruby -e 'abort "Ruby #{RUBY_VERSION} is not 3.3" unless RUBY_VERSION.start_with?("3.3.")'
+      - name: Delete the files this job doesn't read
+        # A change to only these skips this job, so nothing here may depend on one (scripts/lib/green_commit.rb).
+        run: ruby -r./scripts/lib/green_commit -e 'GreenCommit.delete_unread_files'
       - uses: ./.github/actions/select-xcode
       # Every xcodebuild here uses $RUNNER_TEMP/DerivedData, which the runner empties after each job, so the local
       # Mac keeps no DerivedData and never shares DerivedData with other work on it.

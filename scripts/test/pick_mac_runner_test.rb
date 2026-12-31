@@ -217,12 +217,16 @@ class PickMacRunnerTest < Minitest::Test
   end
 
   # What the two picks write for this commit when the queue's run ended its Mac checks this way.
-  def picks_after(event, conclusion, sha: "a" * 40, fail: false)
+  # changed: the files between this commit and the one before it.
+  def picks_after(event, conclusion, sha: "a" * 40, fail: false, changed: ["Package.swift"])
     checks = GreenCommit::REQUIRED_CHECKS.map { |name| { "name" => name, "status" => "completed", "conclusion" => "success" } }
     checks.last["conclusion"] = conclusion
     github = lambda do |path|
       raise "gh api #{path} failed: Server Error (HTTP 502)" if fail
       next [{ "jobs" => checks }] if path.include?("/runs/5/jobs")
+      next [{ "parents" => [{ "sha" => path.end_with?("a" * 40) ? "b" * 40 : "c" * 40 }] }] if path.include?("/commits/")
+      next [{ "files" => changed.map { |file| { "filename" => file } } }] if path.end_with?("/compare/#{"b" * 40}...#{"a" * 40}")
+      next [{ "files" => [{ "filename" => "Package.swift" }] }] if path.include?("/compare/")
 
       [{ "workflow_runs" => [{ "id" => 5, "event" => "merge_group", "head_sha" => sha, "path" => ".github/workflows/native.yml" }] }]
     end
@@ -246,7 +250,18 @@ class PickMacRunnerTest < Minitest::Test
     assert_equal ["mac=hosted\n"], picks_after("push", "cancelled"), "it never got a Mac"
     assert_equal ["mac=hosted\n"], picks_after("push", "success", sha: "b" * 40), "another commit"
     assert_equal ["mac=hosted\n"], picks_after("push", "success", fail: true), "GitHub didn't say"
-    assert_equal ["mac=hosted\n"], picks_after("merge_group", "success"), "a queue run always tests"
+    assert_equal ["mac=hosted\n"], picks_after("merge_group", "success"), "a queue run never counts its own commit's earlier run"
+  end
+
+  def test_no_run_repeats_the_mac_checks_for_a_change_they_cant_read
+    before = "b" * 40
+    %w[push merge_group].each do |event|
+      assert_equal ["mac=tested\n"], picks_after(event, "success", sha: before, changed: ["changes/a-tale.md"]), event
+      assert_equal ["mac=hosted\n"], picks_after(event, "success", sha: before, changed: ["changes/a-tale.md", "Package.swift"]), event
+      assert_equal ["mac=hosted\n"], picks_after(event, "failure", sha: before, changed: ["changes/a-tale.md"]), event
+      assert_equal ["mac=hosted\n"], picks_after(event, "success", sha: before, changed: ["changes/a-tale.md"], fail: true), event
+    end
+    assert_equal ["mac=tested\n"], picks_after("pull_request", "success", sha: before, changed: ["changes/a-tale.md"])
   end
 
   # On 2026-12-25 three picks met a run seconds old, and one sent a merge-queue run to the hosted Macs past the idle Mac.
