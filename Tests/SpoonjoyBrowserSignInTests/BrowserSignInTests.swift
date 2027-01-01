@@ -5,9 +5,9 @@ import Testing
 
 /// "Continue with Google" from the tap to the https://spoonjoy.app/oauth/callback return, with a fake browser sheet in
 /// place of ASWebAuthenticationSession. These tests run under `swift test` and on an iOS simulator 
-/// (browser-sign-in-simulator.yml). The server keeps one provider sign-in per browser cookie jar (its
-/// `__oauth` cookie) and answers a callback without it with `invalid_state`, so the app must never have two server
-/// starts open at once, and must check each return against the attempt that started it.
+/// (browser-sign-in-simulator.yml). The server keeps each provider sign-in in a cookie of its own (for Google,
+/// `__oauth_google_` and an ending of its own) and answers a callback it finds no start for with `invalid_state`. The
+/// app opens one server start at a time and checks each return against the attempt that started it.
 @MainActor
 @Suite("Browser sign-in", .serialized)
 struct BrowserSignInTests {
@@ -898,6 +898,23 @@ struct BrowserSignInTests {
         #expect(NativeBrowserOAuthGate.shared.activeAttemptID == nil)
     }
 
+    @Test("the live chain takes the Google start's own cookie, never the old shared one or another provider's")
+    func googleStartCookieIsTheStartsOwn() throws {
+        func cookie(_ name: String) throws -> HTTPCookie {
+            try #require(HTTPCookie(properties: [.name: name, .value: "signed", .domain: "spoonjoy.app", .path: "/"]))
+        }
+        let own = try cookie("__oauth_google_Ab3dEf9hIj2k")
+        let shared = try cookie("__oauth")
+        let others = [
+            shared,
+            try cookie("__oauth_github_Ab3dEf9hIj2k"),
+            try cookie("__oauth_google_"),
+            try cookie("__oauthx_google_Ab3dEf9hIj2k"),
+        ]
+        #expect(RedirectStep.googleStartCookie(in: [shared, own])?.name == own.name)
+        #expect(RedirectStep.googleStartCookie(in: others) == nil)
+    }
+
     /// Optional and network-dependent: the live production chain from the URL the app builds, up to Google. Runs only
     /// with SPOONJOY_LIVE_OAUTH_CHAIN=1 (the simulator job sets it); it registers a public client the way the app's
     /// first sign-in does (one row in production per run, the cost of walking the real chain), and signs nobody in.
@@ -936,7 +953,10 @@ struct BrowserSignInTests {
         #expect(google.path == "/o/oauth2/v2/auth")
         #expect(google.queryItems?.first { $0.name == "redirect_uri" }?.value == "https://spoonjoy.app/auth/google/callback")
         #expect(google.queryItems?.first { $0.name == "state" }?.value?.isEmpty == false)
-        let cookie = try #require(googleStart.setCookies.first { $0.name == "__oauth" }, "GET /auth/google set no __oauth cookie")
+        let cookie = try #require(
+            RedirectStep.googleStartCookie(in: googleStart.setCookies),
+            "GET /auth/google set no __oauth_google_ cookie of its own"
+        )
         #expect(cookie.isHTTPOnly)
         #expect(cookie.isSecure)
         #expect(cookie.path == "/")
@@ -1213,6 +1233,14 @@ private struct RedirectStep {
     let status: Int
     let location: URL?
     let setCookies: [HTTPCookie]
+
+    /// The cookie the server keeps one Google start in: `__oauth_google_` and an ending of its own, so two starts in one
+    /// browser never share one (spoonjoy-v2 3f7946c01). The shared `__oauth` of older starts and another provider's
+    /// start cookie don't count.
+    static func googleStartCookie(in cookies: [HTTPCookie]) -> HTTPCookie? {
+        let prefix = "__oauth_google_"
+        return cookies.first { $0.name.hasPrefix(prefix) && $0.name.count > prefix.count }
+    }
 }
 
 private final class RedirectWalker: NSObject, URLSessionTaskDelegate, Sendable {
