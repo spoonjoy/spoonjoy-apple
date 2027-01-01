@@ -9,12 +9,15 @@ struct RecipeVisibilityControl: View {
     @Binding var selection: RecipeVisibility?
     /// What to say while no level is shown.
     let unknownNote: String?
+    /// Checks the level again, where the last check failed.
+    let retry: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(_ label: String, selection: Binding<RecipeVisibility?>, unknownNote: String? = nil) {
+    init(_ label: String, selection: Binding<RecipeVisibility?>, unknownNote: String? = nil, retry: (() -> Void)? = nil) {
         self.label = label
         _selection = selection
         self.unknownNote = unknownNote
+        self.retry = retry
     }
 
     var body: some View {
@@ -40,6 +43,11 @@ struct RecipeVisibilityControl: View {
                     .font(KitchenTableTheme.bodyNote)
                     .foregroundStyle(KitchenTableTheme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if selection == nil, let retry {
+                Button("Try Again", action: retry)
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("visibility.retry")
             }
         }
         .accessibilityElement(children: .contain)

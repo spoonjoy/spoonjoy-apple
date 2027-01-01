@@ -392,9 +392,13 @@ public actor NativeAuthSessionRepository {
         return serverBaseURL.map { !session.wasIssued(elsewhereThan: $0) } ?? true
     }
 
-    /// Fails if the session was signed out or replaced meanwhile, so naming the account never brings it back.
-    public func bindAccountID(_ accountID: String) async throws -> AuthSession {
+    /// Names the account of the cook who got `signedIn`. Fails if they signed out or another cook signed in meanwhile, so it
+    /// never brings a session back or puts one cook's name on another's.
+    public func bindAccountID(_ accountID: String, to signedIn: AuthSession) async throws -> AuthSession {
         let session = try await validSession()
+        guard SignedInCook(session).isSame(as: SignedInCook(signedIn)) else {
+            throw TokenRefreshError.missingSession
+        }
         let boundSession = try session.bindingAccountID(accountID)
         guard try await vault.replaceSession(withRefreshToken: session.refreshToken, by: boundSession) else {
             throw TokenRefreshError.missingSession
@@ -408,6 +412,24 @@ public actor NativeAuthSessionRepository {
         pendingAppleLink = nil
         appleConnectedOnLastSignIn = false
         try await refreshCoordinator.disconnect()
+    }
+
+    /// The refresh token of the sign-in the server just revoked. Read it before doing anything slow, because someone else
+    /// can sign in meanwhile. When no refresh was refused here, the revoked sign-in is the stored one.
+    func revokedRefreshToken() async -> String? {
+        if let revoked = await refreshCoordinator.revokedRefreshToken {
+            return revoked
+        }
+        return try? await vault.loadSession()?.refreshToken
+    }
+
+    /// `clearLocalSession`, but only while the stored session still has `refreshToken`: a sign-in saved since stays.
+    func clearLocalSession(withRefreshToken refreshToken: String?) async throws {
+        guard let refreshToken, try await refreshCoordinator.disconnect(refreshToken: refreshToken) else {
+            return
+        }
+        pendingAppleLink = nil
+        appleConnectedOnLastSignIn = false
     }
 
     /// Signs this device out. The local session and saved client ID are always

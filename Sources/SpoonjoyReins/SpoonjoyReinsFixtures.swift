@@ -38,6 +38,9 @@ public struct SpoonjoyReinsFixtures: Sendable {
     /// relaunches without it starts on the Kitchen.
     public var restoresPages: Bool
 
+    /// How long the editor waits before it checks again who can see a recipe, after a check failed.
+    public var visibilityCheckPause: @MainActor @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
     public init(
         now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_793_000_000) },
         apiTransport: (@Sendable (any APIAuthenticationRefresher) -> any SpoonjoyAPITransport)? = nil,

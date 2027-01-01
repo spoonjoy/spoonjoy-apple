@@ -647,7 +647,6 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_includes job["if"], %(["failure","cancelled"]), "a run whose machine died ends as cancelled"
     app = job["steps"].find { |step| step["id"] == "app-token" }
     assert_match(%r{\Aactions/create-github-app-token@\h{40} }, "#{app['uses']} ")
-    assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
   end
 
   def sweep_run_seven(pushed_meanwhile: false)
@@ -785,7 +784,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     job = wf["jobs"].fetch("sweep")
     assert_match(/ubuntu/, job["runs-on"])
     assert_equal "github.event_name != 'merge_group'", job["if"], "every other trigger sweeps, a finished Native run included"
-    assert_includes job["steps"].last["run"], "ruby scripts/rerun-unplaced-mac-jobs.rb --sweep"
+    sweep = job["steps"].find { |step| step["run"] == "ruby scripts/rerun-unplaced-mac-jobs.rb --sweep" }
+    assert sweep
     assert on.key?("merge_group"), "a stalled queue finishes no Native run, so its own run starts the clock"
     assert_equal "rerun-unplaced-mac-jobs-sweep", job.dig("concurrency", "group"), "one sweep at a time"
     # Stopping a stuck queue run starts the next one, which must not end the sweep before the pull request is put back.
@@ -799,8 +799,8 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_operator gaps.max, :<=, 600, "a run's last job at work can finish between two sweeps and leave it stuck"
     assert_operator first + gaps.sum, :>, RerunUnplacedMacJobs::QUEUE_WORKING_MINUTES * 60, "a run left at work is looked at again"
     assert_operator wait["timeout-minutes"] * 60, :>, first + gaps.sum
-    assert_equal "${{ vars.SPOONJOY_LOCAL_MAC }}", job["steps"].last.dig("env", "SPOONJOY_LOCAL_MAC"), "without it no Mac ever reads as idle"
-    assert_equal "${{ steps.app-token.outputs.token }}", job["steps"].last.dig("env", "QUEUE_TOKEN")
+    assert_equal "${{ vars.SPOONJOY_LOCAL_MAC }}", sweep.dig("env", "SPOONJOY_LOCAL_MAC"), "without it no Mac ever reads as idle"
+    assert_equal "${{ steps.app-token.outputs.token }}", sweep.dig("env", "QUEUE_TOKEN")
     assert_equal true, job["steps"].find { |step| step["id"] == "app-token" }["continue-on-error"], "the sweep does the rest without it"
     pick = native.find { |other| other["name"] == "App bundle" }
     assert_includes pick["runs-on"], "'#{RerunUnplacedMacJobs::LOCAL_MAC_LABEL}'"

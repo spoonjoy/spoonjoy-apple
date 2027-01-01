@@ -8,20 +8,11 @@ struct RecipeLayoutChange: ReinsInput {
 }
 
 extension SpoonjoyReinsShell {
-    /// The signed-in cook's layout choices, for every recipe: the one place the recipe page and cook mode read them from
-    /// and change them.
-    ///
-    /// The web keeps them on the cook's account. The API has no way to read or change them yet (spoonjoy-v2#1522); once
-    /// it does, this property loads and saves them there. Until then a change lasts while the app is open, and
-    /// never reaches the next cook to sign in.
+    /// The cook's layout choices, for every recipe: the one place the recipe page and cook mode read them from and change
+    /// them. The store keeps them on the cook's account.
     var recipeLayout: RecipeLayout {
-        get {
-            guard let kept = page.recipeLayout, kept.owner == content.trustedAccountID else {
-                return .standard
-            }
-            return kept.layout
-        }
-        set { page.recipeLayout = (content.trustedAccountID, newValue) }
+        get { store.recipeLayout }
+        set { store.chooseRecipeLayout(newValue) }
     }
 
     /// What those choices show on the recipe's page.
@@ -54,13 +45,14 @@ extension SpoonjoyReinsShell {
             "nextTime": .array(parts.nextTimeNotes.map(ReinsValue.string)),
             "stepAmounts": .bool(parts.stepAmounts),
             "largeText": .bool(parts.largeText),
+            "refusal": store.recipeLayoutRefusal.map(ReinsValue.string) ?? .null,
             "notice": parts.ingredientsHidden ? .string(RecipeLayoutParts.ingredientsHiddenMessage) : .null,
         ]
     }
 
     func recipeLayoutActions(_ parts: RecipeLayoutParts) -> [ReinsAction] {
         var actions = [
-            ReinsAction("changeLayout", "Turn one of the layout choices on or off, for every recipe, while the app is open", input: RecipeLayoutChange.self) { [unowned self] input in
+            ReinsAction("changeLayout", "Turn one of the layout choices on or off, for every recipe", input: RecipeLayoutChange.self) { [unowned self] input in
                 guard let choice = RecipeLayoutChoice(rawValue: input.choice) else { return }
                 self.recipeLayout[choice] = input.on
             }.narrowed(.object(properties: ["choice": .oneOf(RecipeLayoutChoice.allCases.map(\.rawValue)), "on": .boolean], required: ["choice", "on"])),

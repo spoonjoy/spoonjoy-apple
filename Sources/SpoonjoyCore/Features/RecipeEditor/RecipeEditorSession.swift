@@ -290,12 +290,18 @@ public enum RecipeEditorPlanRunner {
 extension NativeRecipeEditConflict {
     /// The held-change banner's heading: a conflict with a change made elsewhere, or an edit the server turned down.
     public static func heldChangeTitle(_ conflict: NativeRecipeEditConflict?) -> String {
-        conflict == nil ? "A change to this recipe was not saved" : "This recipe changed somewhere else"
+        guard let conflict else {
+            return "A change to this recipe was not saved"
+        }
+        return conflict.isOnlyVisibility ? "Check who can see this recipe" : "This recipe changed somewhere else"
     }
 
     /// The banner's body. A conflict's heading already says the recipe changed somewhere else, so the body only asks
     /// for the choice instead of repeating it.
     public static func heldChangeMessage(_ conflict: NativeRecipeEditConflict?, serverMessage: String) -> String {
-        conflict == nil ? serverMessage : choicePrompt
+        guard let conflict else {
+            return serverMessage
+        }
+        return conflict.isOnlyVisibility ? visibilityPrompt : choicePrompt
     }
 }

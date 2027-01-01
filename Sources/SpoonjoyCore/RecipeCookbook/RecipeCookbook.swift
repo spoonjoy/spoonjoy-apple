@@ -309,6 +309,19 @@ public enum RecipeVisibility: String, Codable, CaseIterable, Equatable, Hashable
         case .private: "Hidden from everyone else, in search and on your profile."
         }
     }
+
+    /// True when fewer people can see a recipe at this level than at `other`.
+    func isNarrower(than other: RecipeVisibility) -> Bool {
+        reach < other.reach
+    }
+
+    private var reach: Int {
+        switch self {
+        case .private: 0
+        case .household: 1
+        case .public: 2
+        }
+    }
 }
 
 public struct Recipe: Codable, Equatable, Sendable {

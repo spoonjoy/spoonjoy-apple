@@ -74,10 +74,10 @@ struct SpoonjoyNativeDogfood {
         )
         let syncEnvelope = try await URLSessionAPITransport().send(
             NativeSyncBootstrapRequest.defaultRequest(cursor: nil),
-            configuration: APIClientConfiguration(baseURL: arguments.baseURL, bearerToken: session.accessToken),
+            configuration: APIClientConfiguration(baseURL: arguments.baseURL, session: session),
             decode: NativeSyncData.self
         )
-        let boundSession = try await repository.bindAccountID(syncEnvelope.data.freshness.accountID)
+        let boundSession = try await repository.bindAccountID(syncEnvelope.data.freshness.accountID, to: session)
 
         return DogfoodReport(
             ok: true,

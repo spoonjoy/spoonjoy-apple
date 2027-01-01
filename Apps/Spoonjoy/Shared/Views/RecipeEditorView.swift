@@ -12,6 +12,8 @@ struct RecipeEditorView: View {
     let conflictDidDiscardLocalChange: @MainActor @Sendable (RecipeEditorConflict) async throws -> Void
     /// Creates the recipe and uploads the chosen photo as its cover; returns the route to open next.
     let createRecipeWithPhoto: @MainActor @Sendable (RecipeEditorMutationPlan, NativeStagedMediaUpload) async throws -> AppRoute
+    /// Reads and keeps who can see a saved recipe this device doesn't know that of.
+    let readVisibility: @MainActor @Sendable (_ recipeID: String) async throws -> Void
     let close: @MainActor @Sendable (AppRoute) -> Void
     let shellOfflineIndicatorState: OfflineIndicatorState?
     let onDismissOfflineIndicator: @MainActor @Sendable () -> Void
@@ -24,6 +26,8 @@ struct RecipeEditorView: View {
     @OuroKeptState private var runtimeConflict: RecipeEditorConflict? = nil
     @OuroKeptState private var offlineDisplayOverride: OfflineIndicatorDisplay? = nil
     @OuroKeptState private var pasteStepID: String? = nil
+    @State private var visibilityCheck = RecipeVisibilityCheck.checking
+    @State private var visibilityCheckNumber = 0
     @State private var selectedPhotoItem: PhotosPickerItem?
     @OuroKeptState private var stagedPhoto: NativeStagedMediaUpload? = nil
     @OuroKeptState private var photoMessage: String? = nil
@@ -39,6 +43,7 @@ struct RecipeEditorView: View {
         mutationsDidQueue: @escaping @MainActor @Sendable ([NativeQueuedMutation], Bool) async throws -> NativeQueuedMutationBatchResult,
         conflictDidDiscardLocalChange: @escaping @MainActor @Sendable (RecipeEditorConflict) async throws -> Void,
         createRecipeWithPhoto: @escaping @MainActor @Sendable (RecipeEditorMutationPlan, NativeStagedMediaUpload) async throws -> AppRoute,
+        readVisibility: @escaping @MainActor @Sendable (_ recipeID: String) async throws -> Void,
         close: @escaping @MainActor @Sendable (AppRoute) -> Void,
         shellOfflineIndicatorState: OfflineIndicatorState? = nil,
         onDismissOfflineIndicator: @escaping @MainActor @Sendable () -> Void = {}
@@ -48,6 +53,7 @@ struct RecipeEditorView: View {
         self.mutationsDidQueue = mutationsDidQueue
         self.conflictDidDiscardLocalChange = conflictDidDiscardLocalChange
         self.createRecipeWithPhoto = createRecipeWithPhoto
+        self.readVisibility = readVisibility
         self.close = close
         self.shellOfflineIndicatorState = shellOfflineIndicatorState
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
@@ -82,6 +88,11 @@ struct RecipeEditorView: View {
             .frame(maxWidth: .infinity)
         }
         .ouroKeepsScroll()
+        // Coming back online starts the check again, and so does Try Again.
+        .task(id: visibilityCheckID) {
+            guard liveViewModel.needsVisibility, let recipeID = draft.recipeID else { return }
+            await RecipeVisibilityCheck.run(read: { try await readVisibility(recipeID) }, report: { visibilityCheck = $0 })
+        }
         .scrollDismissesKeyboard(.interactively)
         .background(KitchenTableTheme.page.ignoresSafeArea())
         // The scrolled editor would show through the glass behind Cancel, the title and Save.
@@ -211,11 +222,12 @@ struct RecipeEditorView: View {
                         "Who can see this recipe",
                         selection: Binding(
                             get: { activeViewModel.shownVisibility(of: draft) },
-                            set: { draft.visibility = $0 }
+                            set: { level in
+                                if let level { draft = activeViewModel.choosing(level, in: draft) }
+                            }
                         ),
-                        unknownNote: draft.recipeID == nil
-                            ? "Follows your setting for new recipes."
-                            : "We couldn't check who can see this recipe. It stays as it is unless you choose."
+                        unknownNote: activeViewModel.visibilityNote(of: draft, check: visibilityCheck),
+                        retry: activeViewModel.needsVisibility && visibilityCheck == .failed ? { visibilityCheckNumber += 1 } : nil
                     )
                     .accessibilityIdentifier("editor.visibility")
                 }
@@ -729,6 +741,10 @@ struct RecipeEditorView: View {
             return localDisplay
         }
         return shellOfflineIndicatorState.display
+    }
+
+    private var visibilityCheckID: String {
+        "\(liveViewModel.needsVisibility) \(visibilityCheckNumber)"
     }
 
     /// The shell's current view model, still based on the recipe as the editor opened it.

@@ -33,13 +33,18 @@ class AppStoreWorkflowTest < Minitest::Test
         [[ -f "$GH_STATE/open" ]] && ours='{"number":7,"isCrossRepository":false}' || ours=""
         filter="${@: -1}"
         echo "[{\"number\":666,\"isCrossRepository\":true}${ours:+,$ours}]" | jq -r "$filter" ;;
-      "issue list") cat "$GH_STATE/issues" 2>/dev/null || true ;;
+      "issue list")
+        if [[ "$*" == *number,title* ]]; then
+          jq -Rn '[inputs | {number: 9, title: .}]' < <(cat "$GH_STATE/issues" 2>/dev/null) | jq -r "${@: -1}"
+        else cat "$GH_STATE/issues" 2>/dev/null || true; fi ;;
+      "issue close") rm "$GH_STATE/issues" ;;
       "issue create") echo "$4" >> "$GH_STATE/issues"; echo "$6" >> "$GH_STATE/bodies" ;;
       "pr create") touch "$GH_STATE/open"; echo "https://github.com/spoonjoy/spoonjoy-apple/pull/7" ;;
       "pr merge") [[ "$3" == 7 && "$4" == --auto ]] ;;
       "api /users/ouro-current[bot]") echo 42 ;;
       "api graphql")
-        [[ " $* " == *" owner=spoonjoy "*" name=spoonjoy-apple "*" number=7 "* ]]
+        # GitHub takes the number only as a number, which is -F and not -f.
+        [[ " $* " == *" -F owner=spoonjoy "*"-F name=spoonjoy-apple "*"-F number=7 "*"{ isInMergeQueue }"* ]] || { echo "bad query" >&2; exit 1; }
         [[ -f "$GH_STATE/queued" ]] && queued=true || queued=false
         if [[ -f "$GH_STATE/joins" ]]; then mv "$GH_STATE/joins" "$GH_STATE/queued"; fi
         echo "{\"data\":{\"repository\":{\"pullRequest\":{\"isInMergeQueue\":$queued}}}}" | jq -r "${@: -1}" ;;
@@ -206,6 +211,7 @@ class AppStoreWorkflowTest < Minitest::Test
       write_tale("live", "A tale told again.")
       commit("tell it again")
       git("push", "-q", "origin", "main")
+      refute run_retire.last.success?, "a refusal for another reason still fails"
       FileUtils.touch(File.join(@state, state))
       assert_ran run_retire
       assert_equal first, branch_sha
@@ -284,24 +290,91 @@ class AppStoreWorkflowTest < Minitest::Test
 
   def test_each_platform_is_sent_on_its_own_answer
     release = WORKFLOW.dig("jobs", "release")
-    script = step("release", "Choose each platform's build and write its What's New")["run"]
+    script = step("release", "Choose each platform's build and write its listing")["run"]
     fake = File.join(@tmp, "bin", "ruby")
     File.write(fake, <<~'BASH', perm: 0o755)
       #!/bin/bash
       while [[ $# -gt 0 ]]; do case "$1" in --platform) platform="$2" ;; --github-output) out="$2" ;; esac; shift; done
-      [[ "$platform" == IOS ]] && printf 'send=true\nlive_sha=abc\n' >> "$out" || printf 'send=false\nlive_sha=\n' >> "$out"
+      [[ "$platform" == IOS ]] && printf 'send=true\nsha=def\nlive_sha=abc\n' >> "$out" || printf 'send=false\nsha=def\nlive_sha=\n' >> "$out"
     BASH
     env = @env.merge("RUNNER_TEMP" => @tmp, "GITHUB_OUTPUT" => File.join(@tmp, "outputs"))
     out, status = Open3.capture2e(env, "bash", "-c", script, chdir: @repo)
     assert status.success?, out
     outputs = File.readlines(File.join(@tmp, "outputs"), chomp: true).to_h { |line| line.split("=", 2) }
 
-    assert_equal({ "ios_send" => "true", "ios_live_sha" => "abc", "mac_send" => "false", "mac_live_sha" => "" }, outputs)
-    read = release["outputs"].values + release["steps"].map { |step| step["if"].to_s }
+    assert_equal({ "ios_send" => "true", "ios_sha" => "def", "ios_live_sha" => "abc", "mac_send" => "false", "mac_sha" => "def", "mac_live_sha" => "" }, outputs)
+    read = release["outputs"].values + release["steps"].map { |step| step["if"].to_s } + step("release", "Find the photographs of each build's commit")["env"].values
     used = read.join(" ").scan(/steps\.candidate\.outputs\.(\w+)/).flatten
     assert_equal outputs.keys.sort, used.sort, "every answer is read, and nothing is read that isn't written"
     assert_match(/ios_send == 'true'/, step("release", "iPhone and iPad")["if"])
     assert_match(/mac_send == 'true'/, step("release", "Mac")["if"])
+  end
+
+  # One platform's failure leaves only its own folder out, and the action holds a version whose folder is not there.
+  def test_a_platform_whose_screenshots_fail_has_no_folder_and_the_other_has_its_own
+    File.write(File.join(@tmp, "bin", "node"), <<~'BASH', perm: 0o755)
+      #!/bin/bash
+      while [[ $# -gt 0 ]]; do case "$1" in --rev) rev="$2" ;; --out) out="$2" ;; esac; shift; done
+      [[ "$rev" != bad ]] && mkdir -p "$out"
+    BASH
+    make = step("release", "Make the screenshots")
+    { "bad" => %w[mac], "good" => %w[ios mac] }.each do |ios, folders|
+      FileUtils.mkdir_p(File.join(@tmp, ios, "store-pictures/ios/phone/half-restored")) if ios == "bad"
+      env = @env.merge("RUNNER_TEMP" => File.join(@tmp, ios), "IOS_SHA" => ios, "MAC_SHA" => "good", "IOS_RUN" => "1", "MAC_RUN" => "",
+                       "IOS_KEY" => "k", "MAC_KEY" => "k")
+      _, status = Open3.capture2e(env, "bash", "-c", make["run"], chdir: @repo)
+      assert_equal ios == "good", status.success?, "only a whole set is kept for the next run"
+      assert_equal folders, Dir.children(File.join(@tmp, ios, "store-pictures")).sort
+    end
+    assert_equal true, make["continue-on-error"], "the action says why it held the version"
+    { "iPhone and iPad" => "ios", "Mac" => "mac" }.each do |name, folder|
+      asked = step("release", name)["with"]
+      assert_equal "${{ runner.temp }}/store-pictures/#{folder}", asked["screenshots"]
+      assert_equal true, asked["whole-listing"], "a listing without its folder of pictures is held, not sent half"
+    end
+  end
+
+  # Whatever goes wrong before the action, it still runs, because only the action says why a version is held.
+  def test_nothing_about_pictures_or_reports_can_stop_the_action
+    steps = WORKFLOW.dig("jobs", "release", "steps")
+    first = steps.index { |found| found["id"] == "candidate" } + 1
+    last = steps.index { |found| found["name"] == "iPhone and iPad" }
+    before = steps[first...last]
+    assert_operator before.length, :>=, 5
+    before.each do |found|
+      assert_equal true, found["continue-on-error"], found["name"]
+      assert_operator found.fetch("timeout-minutes"), :<=, 12, found["name"]
+    end
+  end
+
+  def test_photographs_that_cannot_be_found_leave_the_other_platforms_alone
+    File.write(File.join(@tmp, "bin", "node"), <<~'BASH', perm: 0o755)
+      #!/bin/bash
+      [[ "$*" != *"--rev bad"* ]] && printf 'run=1
+key=k
+'
+    BASH
+    env = @env.merge("RUNNER_TEMP" => @tmp, "GITHUB_OUTPUT" => File.join(@tmp, "found"), "IOS_SHA" => "bad", "MAC_SHA" => "good")
+    _, status = Open3.capture2e(env, "bash", "-c", step("release", "Find the photographs of each build's commit")["run"], chdir: @repo)
+    refute status.success?
+    assert_equal "mac_run=1\nmac_key=k\n", File.read(File.join(@tmp, "found"))
+  end
+
+  def test_screenshots_without_photographs_open_one_issue_and_close_it_when_they_have_some
+    %w[ios mac].each { |name| FileUtils.mkdir_p(File.join(@tmp, "store-pictures", name)) }
+    say = lambda do |text|
+      File.write(File.join(@tmp, "store-pictures/ios/missing.txt"), text)
+      File.write(File.join(@tmp, "store-pictures/mac/missing.txt"), "")
+      assert_ran Open3.capture2e(@env.merge("RUNNER_TEMP" => @tmp), "bash", "-c",
+                                 step("release", "Report screenshots that need new photographs")["run"], chdir: @repo)
+    end
+    say.call("")
+    assert_empty calls("issue (create|close)")
+    2.times { say.call("ipad-13: kitchen\n") }
+    assert_equal 1, calls("issue create").length
+    assert_includes File.read(File.join(@state, "bodies")), "ipad-13: kitchen"
+    say.call("")
+    assert_equal ["issue close 9"], calls("issue close")
   end
 
   def test_the_action_that_sends_reads_the_tags_of_its_own_platform

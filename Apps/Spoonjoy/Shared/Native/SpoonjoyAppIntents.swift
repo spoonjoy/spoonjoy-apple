@@ -1913,7 +1913,15 @@ struct SpoonjoyIntentTelemetry {
         await record(NativeIntentTelemetryDescriptor.failed(intentName: intentName, error: error))
     }
 
+    /// Sends the event without making Siri wait for it: renewing the sign-in and sending can outlast Siri's deadline.
     private static func record(_ descriptor: NativeIntentTelemetryDescriptor) async {
+        let sending = Task {
+            await send(descriptor)
+        }
+        await AppLeavingForegroundWork.finish(sending, named: "Send Siri telemetry")
+    }
+
+    private static func send(_ descriptor: NativeIntentTelemetryDescriptor) async {
         do {
             let refresher = SpoonjoyIntentAPIRefresher(vault: SpoonjoyAppTokenVault.current())
             let configuration = try await refresher.validConfiguration()
@@ -2004,13 +2012,17 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
                 )
             },
             serverBaseURL: baseURL,
-            refreshLock: .keychain
+            refreshLock: .keychain,
+            // Siri can answer before the refresh ends, and iOS may then suspend the app before the new token is stored.
+            keepRunning: { refresh in
+                Task { @MainActor in AppLeavingForegroundWork.finish(refresh, named: "Renew sign-in") }
+            }
         )
     }
 
     func validConfiguration() async throws -> APIClientConfiguration {
         let session = try await refreshCoordinator.validSession(at: Date())
-        return APIClientConfiguration(baseURL: baseURL, bearerToken: session.accessToken)
+        return APIClientConfiguration(baseURL: baseURL, session: session)
     }
 
     func refreshedConfiguration(
@@ -2021,7 +2033,7 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
             accessToken: configuration.bearerToken,
             at: Date()
         )
-        return APIClientConfiguration(baseURL: configuration.baseURL, bearerToken: session.accessToken)
+        return try configuration.renewed(by: session)
     }
 }
 

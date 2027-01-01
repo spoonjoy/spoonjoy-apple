@@ -25,12 +25,15 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         /// The `startedAt` of the cook's progress, so a timer never counts towards the recipe's next cook.
         public let cook: String
         public let at: Date
+        /// When the timer ran to its end; nil while it runs.
+        public fileprivate(set) var rangAt: Date?
 
-        public init(owner: String, recipeID: String, cook: String, at: Date) {
+        public init(owner: String, recipeID: String, cook: String, at: Date, rangAt: Date? = nil) {
             self.owner = owner
             self.recipeID = recipeID
             self.cook = cook
             self.at = at
+            self.rangAt = rangAt
         }
     }
 
@@ -74,6 +77,8 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         }
         if record.pausedRemaining != nil || record.endsAt > now.addingTimeInterval(Self.endAllowance) {
             cookStarts[alarmID.uuidString] = nil
+        } else {
+            cookStarts[alarmID.uuidString]?.rangAt = record.endsAt
         }
     }
 
@@ -92,6 +97,14 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         records[alarmID.uuidString] = Record(duration: record.duration, endsAt: now.addingTimeInterval(remaining), pausedRemaining: nil)
     }
 
+    /// When a timer rings, or rang. A paused one would ring its remaining time after `now`.
+    func ringsAt(alarmID: String, now: Date) -> Date? {
+        guard let record = records[alarmID] else {
+            return cookStarts[alarmID]?.rangAt
+        }
+        return record.pausedRemaining.map(now.addingTimeInterval) ?? record.endsAt
+    }
+
     /// The timers still running at `now`: paused ones, and those that have not reached their end. An in-app timer (the
     /// Mac's) has no system alarm list to follow, so after a relaunch this is what is still running.
     public func liveAlarmIDs(at now: Date) -> Set<UUID> {
@@ -100,7 +113,7 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
         })
     }
 
-    /// `owner` logged a cook of the recipe, so the cook their timers were started in is over. Timers still running go on
+    /// `owner` logged a cook of the recipe, or ended it on another device, so the cook their timers were started in is over. Timers still running go on
     /// counting down, and one started after this counts again.
     public mutating func cookLogged(recipeID: String, owner: String) {
         cookStarts = cookStarts.filter { $0.value.recipeID != recipeID || $0.value.owner != owner }
@@ -110,7 +123,7 @@ public struct CookTimerClock: Codable, Equatable, Sendable {
     /// registry stopped instead, because `to` already timed that step, is dropped as `end(alarmID:now:)` does.
     public mutating func takeOver(from: String, to: String, runningAlarmIDs: Set<UUID>, now: Date) {
         for (id, start) in cookStarts where start.owner == from {
-            cookStarts[id] = CookStart(owner: to, recipeID: start.recipeID, cook: start.cook, at: start.at)
+            cookStarts[id] = CookStart(owner: to, recipeID: start.recipeID, cook: start.cook, at: start.at, rangAt: start.rangAt)
             if let alarmID = UUID(uuidString: id), !runningAlarmIDs.contains(alarmID) {
                 end(alarmID: alarmID, now: now)
             }

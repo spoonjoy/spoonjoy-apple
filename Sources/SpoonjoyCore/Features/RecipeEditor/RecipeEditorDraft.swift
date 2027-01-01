@@ -82,8 +82,11 @@ public struct RecipeEditorDraft: Equatable, Sendable {
     public var description: String?
     public var servings: String?
     public var steps: [RecipeEditorStepDraft]
-    /// Who can see the recipe. On a new recipe, `nil` until the cook picks a level: it then follows their default.
-    public var visibility: RecipeVisibility?
+    /// The level the cook picked, or `nil` while they haven't: a saved recipe then keeps the one it has, and a new one
+    /// follows their setting.
+    public private(set) var visibility: RecipeVisibility?
+    /// The level on screen when they picked, or `nil` when it wasn't known.
+    public private(set) var visibilitySeen: RecipeVisibility?
 
     public init(
         recipeID: String?,
@@ -91,8 +94,7 @@ public struct RecipeEditorDraft: Equatable, Sendable {
         title: String,
         description: String?,
         servings: String?,
-        steps: [RecipeEditorStepDraft],
-        visibility: RecipeVisibility? = nil
+        steps: [RecipeEditorStepDraft]
     ) {
         self.recipeID = recipeID
         self.currentChefID = currentChefID
@@ -100,7 +102,12 @@ public struct RecipeEditorDraft: Equatable, Sendable {
         self.description = description
         self.servings = servings
         self.steps = steps
-        self.visibility = visibility
+    }
+
+    /// The cook picks a level while the editor shows `seen`. Picking the one shown changes nothing.
+    public mutating func choose(_ level: RecipeVisibility, seeing seen: RecipeVisibility?) {
+        visibility = level == seen ? nil : level
+        visibilitySeen = level == seen ? nil : seen
     }
 
     public static func blank(currentChefID: String) -> RecipeEditorDraft {
@@ -138,8 +145,7 @@ public struct RecipeEditorDraft: Equatable, Sendable {
                     },
                     outputStepNums: step.usingSteps.map(\.outputStepNum)
                 )
-            },
-            visibility: recipe.visibility
+            }
         )
     }
 

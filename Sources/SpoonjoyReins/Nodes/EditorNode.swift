@@ -14,6 +14,7 @@ public struct SpoonjoyReinsEditorPages {
     var scratch: [String: SpoonjoyReinsEditorScratch] = [:]
 
     mutating func close(_ identity: String) {
+        scratch[identity]?.visibilityTask?.cancel()
         scratch[identity] = nil
         visits.keep(only: visits.identities.subtracting([identity]))
     }
@@ -28,6 +29,9 @@ struct SpoonjoyReinsEditorScratch {
     var pendingExit: AppRoute?
     var blockedMessage: String?
     var runtimeConflict: RecipeEditorConflict?
+    /// The check of who can see the recipe, under way while this device doesn't know.
+    var visibilityCheck = RecipeVisibilityCheck.checking
+    var visibilityTask: Task<Void, Never>?
 }
 
 struct EditorText: ReinsInput { let text: String }
@@ -56,9 +60,10 @@ extension SpoonjoyReinsShell {
             return notFoundNode(route)
         }
         let visit = page.editors.visits.open(identity, with: viewModel)
-        let scratch = page.editors.scratch[identity] ?? SpoonjoyReinsEditorScratch()
         // `RecipeEditorView.liveViewModel` and `activeViewModel`.
         let live = viewModel.keepingRecipe(of: visit.opened)
+        checkVisibility(identity, live)
+        let scratch = page.editors.scratch[identity] ?? SpoonjoyReinsEditorScratch()
         let active = scratch.runtimeConflict.map { live.replacingConflict($0) } ?? live
         let draft = visit.draft
         let editor = active.updatingDraft(draft)
@@ -69,6 +74,7 @@ extension SpoonjoyReinsShell {
             "title": .string(draft.title),
             "servings": draft.servings.map(ReinsValue.string) ?? .null,
             "visibility": editor.shownVisibility(of: draft).map { .string($0.rawValue) } ?? .null,
+            "visibilityNote": editor.visibilityNote(of: draft, check: scratch.visibilityCheck).map(ReinsValue.string) ?? .null,
             "connectivity": .string(editor.connectivity == .online ? "online" : "offline"),
             "canSave": .bool(editor.canSubmit),
             "hasChanges": .bool(draft != live.draft),
@@ -147,8 +153,14 @@ extension SpoonjoyReinsShell {
         if editor.offersVisibility {
             actions.append(ReinsAction("setVisibility", "Change who can see this recipe", input: VisibilityLevel.self) { [unowned self] input in
                 guard let level = RecipeVisibility(rawValue: input.level) else { return }
-                self.editDraft(identity) { $0.visibility = level }
+                self.editDraft(identity) { $0 = editor.choosing(level, in: $0) }
             }.narrowed(VisibilityLevel.schema))
+            if editor.needsVisibility, scratch.visibilityCheck == .failed, editor.shownVisibility(of: draft) == nil {
+                actions.append(ReinsAction("retryVisibility", "Try Again") { [unowned self] in
+                    self.stopVisibilityCheck(identity)
+                    self.checkVisibility(identity, live)
+                })
+            }
         }
         if editor.canSubmit {
             actions.append(ReinsAction("save", "Save") { [unowned self] in await self.saveEditor(identity) })
@@ -170,6 +182,35 @@ extension SpoonjoyReinsShell {
         var scratch = page.editors.scratch[identity] ?? SpoonjoyReinsEditorScratch()
         change(&scratch)
         page.editors.scratch[identity] = scratch
+    }
+
+    /// `RecipeEditorView`'s `.task(id: visibilityCheckID)`: it runs while the level is needed.
+    private func checkVisibility(_ identity: String, _ live: RecipeEditorViewModel) {
+        guard live.needsVisibility, let recipeID = live.draft.recipeID else {
+            stopVisibilityCheck(identity)
+            return
+        }
+        guard page.editors.scratch[identity]?.visibilityTask == nil else { return }
+        let pause = fixtures.visibilityCheckPause
+        editScratch(identity) { scratch in
+            scratch.visibilityCheck = .checking
+            scratch.visibilityTask = Task { [weak self] in
+                await RecipeVisibilityCheck.run(
+                    read: { try await self?.store.readRecipeVisibility(recipeID: recipeID) },
+                    report: { check in
+                        guard let self, self.page.editors.scratch[identity] != nil, !Task.isCancelled else { return }
+                        self.editScratch(identity) { $0.visibilityCheck = check }
+                    },
+                    pause: pause
+                )
+            }
+        }
+    }
+
+    private func stopVisibilityCheck(_ identity: String) {
+        guard let task = page.editors.scratch[identity]?.visibilityTask else { return }
+        task.cancel()
+        editScratch(identity) { $0.visibilityTask = nil }
     }
 
     private func editDraft(_ identity: String, _ change: (inout RecipeEditorDraft) -> Void) {

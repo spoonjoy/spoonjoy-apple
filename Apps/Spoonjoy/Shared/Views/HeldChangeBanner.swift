@@ -111,7 +111,7 @@ private struct ConflictFieldComparison: View {
             Text(field.field.label)
                 .font(KitchenTableTheme.uiLabel)
             version("Yours", value: field.field.display(field.mine), identifier: "mine")
-            version("Saved elsewhere", value: field.field.display(field.theirs), identifier: "theirs")
+            version(field.field.theirsLabel, value: field.field.display(field.theirs), identifier: "theirs")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)

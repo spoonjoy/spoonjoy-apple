@@ -23,6 +23,11 @@ public enum PublicCatalogRequests {
         )
     }
 
+    /// The same read signed in, for a recipe only its owner or their household can see: to anyone else it's a 404.
+    static func ownRecipeDetail(id: String) -> APIRequestBuilder {
+        APIRequestSupport.privateRead(pathComponents: ["api", "v1", "recipes", id])
+    }
+
     public static func listCookbooks(
         query: String?,
         limit: Int,
@@ -71,7 +76,7 @@ public struct RecipeListData: Decodable, Equatable {
     public let recipes: [RecipeSummary]
 }
 
-public struct RecipeDetailData: Decodable, Equatable {
+public struct RecipeDetailData: Decodable, Equatable, Sendable {
     public let recipe: Recipe
 }
 

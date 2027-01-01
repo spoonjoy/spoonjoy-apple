@@ -1,6 +1,7 @@
 import Foundation
 import OuroReins
 import SpoonjoyCore
+import Synchronization
 @testable import SpoonjoyReins
 import Testing
 
@@ -124,7 +125,7 @@ struct RecipeLayoutJourneyTests {
         }
     }
 
-    @Test func testAChoiceHoldsForEveryRecipeAndNeverForTheNextCook() async throws {
+    @Test func testAChoiceHoldsForEveryRecipeAndOutlastsTheApp() async throws {
         try await headless {
             let app = try await launch()
             try await change(app, "miseEnPlace", false)
@@ -133,8 +134,118 @@ struct RecipeLayoutJourneyTests {
             #expect(layout(app.screen, "miseEnPlace") == [])
             #expect(!app.shell.recipeLayout.miseEnPlace)
 
-            app.shell.page.recipeLayout?.owner = "chef_layout_next"
+            // The choices are kept with the cook's kitchen, so opening the app again finds them.
+            try await app.relaunch()
+            #expect(!app.shell.recipeLayout.miseEnPlace)
+            #expect(app.shell.recipeLayout.stepAmounts)
+        }
+    }
+
+    // MARK: On the cook's account
+
+    /// A clock the app and the server both read, which a test moves on.
+    private final class Clock: Sendable {
+        private let seconds = Mutex<Double>(1_793_000_000)
+        var now: Date { Date(timeIntervalSince1970: seconds.withLock { $0 }) }
+        func pass(_ time: Double) { seconds.withLock { $0 += time } }
+    }
+
+    /// The next cook to sign in here, on the sign-in screen.
+    private static let nextCook = "chef_layout_next"
+
+    private func online() async throws -> (app: HeadlessApp, api: SpoonjoyFakeAPI, clock: Clock) {
+        let clock = Clock()
+        let api = SpoonjoyFakeAPI(recipes: try Self.kitchen.recipeValues(), otherAccounts: ["next_access": Self.nextCook], now: { clock.now })
+        // With the online settings surface, which Sign Out needs.
+        var fixtures = SpoonjoyReinsFixtures.online(api, base: .online(vault: try .signedIn(), now: { clock.now }))
+        fixtures.signInSession = try AuthSession(
+            clientID: "cm_next",
+            accessToken: "next_access",
+            refreshToken: "next_refresh",
+            tokenType: "Bearer",
+            expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
+            scope: NativeAuthSession.defaultScope,
+            accountID: Self.nextCook
+        )
+        let app = try await HeadlessApp.launch(Self.kitchen, fixtures: fixtures)
+        try await app.journey.do("openRecipe", ["id": .string(Self.recipe)], until: { $0.focus == "recipe" })
+        return (app, api, clock)
+    }
+
+    /// Waits until the server has been asked this often.
+    private func sent(_ api: SpoonjoyFakeAPI, _ method: String, times: Int, by account: String = SpoonjoyFixtureKitchen.accountID) async throws {
+        let deadline = ContinuousClock.now + HeadlessApp.stepDeadline
+        while await api.requests(method, "/api/v1/me/recipe-layout").filter({ $0.accountID == account }).count < times {
+            try #require(ContinuousClock.now < deadline, "the server never got \(times) \(method)s")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @Test func testAChoiceReachesTheAccountAndAnotherDevicesChoiceShowsHere() async throws {
+        try await headless {
+            let (app, api, _) = try await online()
+            try await change(app, "largeText", true)
+            try await sent(api, "PATCH", times: 1)
+            #expect(await api.recipeLayout["largeText"] == true)
+            #expect(await api.recipeLayout["notes"] == true, "only what the cook changed is sent")
+
+            await api.chooseLayout("notes", false)
+            app.shell.store.requestSync()
+            try await app.journey.expect("recipe", describing: "the website's choice shows") { layout($0, "nextTime") == [] }
+            #expect(layout(app.screen, "largeText") == true)
+            #expect(await api.unexpected.isEmpty)
+        }
+    }
+
+    @Test func testTheNextCookNeitherSeesNorSendsTheLastOnesChoices() async throws {
+        try await headless {
+            let (app, api, _) = try await online()
+            try await change(app, "largeText", true)
+            try await sent(api, "PATCH", times: 1)
+            try await app.journey.do("goBack", until: { $0.focus == "kitchen" })
+            try await app.journey.do("openSettings", until: { $0.focus == "settings" })
+            try await app.journey.do("signOut", until: { $0.focus == "confirmSignOut" })
+            try await app.journey.do("confirm", until: { $0.actionNames.contains("closeSettings") })
+            #expect(app.shell.recipeLayout == .standard, "signed out, the last cook's choices are gone")
+            try await app.journey.do("closeSettings", until: { $0.focus == "signIn" })
+
+            try await app.journey.do("signIn", until: { $0.focus != "signIn" })
+            try await sent(api, "GET", times: 1, by: Self.nextCook)
             #expect(app.shell.recipeLayout == .standard)
+            #expect(await api.requests("PATCH", "/api/v1/me/recipe-layout").map(\.accountID) == [SpoonjoyFixtureKitchen.accountID])
+            #expect(await api.recipeLayout["largeText"] == true, "the first cook's choice stays on their account")
+        }
+    }
+
+    @Test func testChoicesMadeOfflineShowAtOnceAndTheNewestOfEachWins() async throws {
+        try await headless {
+            let (app, api, clock) = try await online()
+            try await sent(api, "GET", times: 1)
+            await api.setOffline(true)
+            try await change(app, "stepAmounts", false)
+            clock.pass(60)
+            try await change(app, "notes", false)
+            // The website changes one of them after that, before this device is back.
+            clock.pass(600)
+            await api.chooseLayout("stepAmounts", true)
+            clock.pass(60)
+
+            // They outlast the app, and show before there is a connection.
+            try await app.relaunch()
+            try await app.journey.do("openRecipe", ["id": .string(Self.recipe)], until: { $0.focus == "recipe" })
+            #expect(layout(app.screen, "stepAmounts") == false)
+            #expect(layout(app.screen, "nextTime") == [])
+
+            await api.setOffline(false)
+            app.shell.store.requestSync()
+            try await sent(api, "PATCH", times: 2)
+            try await app.journey.expect("recipe", describing: "the website's later choice stands") { layout($0, "stepAmounts") == true }
+            #expect(layout(app.screen, "nextTime") == [], "notes were changed last on this device")
+            #expect(await api.recipeLayout == ["miseEnPlace": true, "stepAmounts": true, "notes": false, "largeText": false])
+            // One at a time, each with its own age, the oldest first.
+            let bodies = await api.requests("PATCH", "/api/v1/me/recipe-layout").compactMap(\.json)
+            #expect(bodies.map { $0["changedSecondsAgo"] as? Double } == [720, 660])
+            #expect(bodies.map { Set($0.keys) } == [["changedSecondsAgo", "stepAmounts"], ["changedSecondsAgo", "notes"]])
         }
     }
 }

@@ -19,10 +19,19 @@ public enum NativeRecipeEditField: String, CaseIterable, Equatable, Sendable {
 
     /// A value of this field as the cook reads it: a level by its name, any other field as written.
     public func display(_ value: String?) -> String? {
-        guard self == .visibility, let value else {
+        guard self == .visibility else {
             return value
         }
+        guard let value else {
+            return "Not known"
+        }
         return RecipeVisibility(rawValue: value)?.label ?? value
+    }
+
+    /// What the held-change banner calls the server's value. A level can differ because this device never read it, so it
+    /// isn't called a change made elsewhere.
+    public var theirsLabel: String {
+        self == .visibility ? "Saved now" : "Saved elsewhere"
     }
 }
 
@@ -65,14 +74,28 @@ public struct NativeRecipeFields: Equatable, Sendable {
 public struct NativeRecipeFieldChange: Equatable, Sendable {
     public let field: NativeRecipeEditField
     public let value: String?
-    /// The value the edit started from, or `nil` when it is not known (an edit queued by an earlier version
-    /// of the app, which did not record it).
+    /// The value the edit started from, or `nil` when it is not known: an edit queued by an earlier version of the
+    /// app, which did not record it, or a level chosen while this device didn't know the recipe's.
     public let base: NativeRecipeFieldBase?
 
     public init(field: NativeRecipeEditField, value: String?, base: NativeRecipeFieldBase?) {
         self.field = field
         self.value = value
         self.base = base
+    }
+}
+
+private extension NativeRecipeFieldChange {
+    /// For a level, when the cook's or the server's side doesn't say what it was: true when the cook's level can't show
+    /// the recipe to anyone it is hidden from now. Any other level needs the cook to choose again.
+    func isSafeOverUnseenLevel(_ current: String?) -> Bool {
+        guard let mine = value.flatMap(RecipeVisibility.init(rawValue:)) else {
+            return false
+        }
+        guard let current = current.flatMap(RecipeVisibility.init(rawValue:)) else {
+            return mine == .private
+        }
+        return base?.value == nil && mine.isNarrower(than: current)
     }
 }
 
@@ -101,9 +124,11 @@ public struct NativeRecipeEdit: Equatable, Sendable {
     public init(from original: NativeRecipeFields, to edited: NativeRecipeFields, expectedUpdatedAt: String?) {
         self.init(
             changes: NativeRecipeEditField.allCases.compactMap { field in
-                original[field] == edited[field]
-                    ? nil
-                    : NativeRecipeFieldChange(field: field, value: edited[field], base: NativeRecipeFieldBase(original[field]))
+                guard original[field] != edited[field] else {
+                    return nil
+                }
+                let isUnknown = field == .visibility && original[field] == nil
+                return NativeRecipeFieldChange(field: field, value: edited[field], base: isUnknown ? nil : NativeRecipeFieldBase(original[field]))
             },
             expectedUpdatedAt: expectedUpdatedAt
         )
@@ -112,6 +137,18 @@ public struct NativeRecipeEdit: Equatable, Sendable {
     public var isEmpty: Bool {
         changes.isEmpty
     }
+
+    /// The version to send. A level chosen without knowing the recipe's could show it to people it is hidden from, so
+    /// that edit names a version no recipe has: the server then changes nothing and answers with the recipe as it is,
+    /// which `merged(with:)` compares. Only me hides the recipe from everyone else, so it needs no such check.
+    public var sentExpectedUpdatedAt: String? {
+        let mayWidenUnseen = changes.contains {
+            $0.field == .visibility && $0.base == nil && $0.value != RecipeVisibility.private.rawValue
+        }
+        return mayWidenUnseen ? Self.noVersion : expectedUpdatedAt
+    }
+
+    private static let noVersion = "1970-01-01T00:00:00.000Z"
 
     /// Compares this edit with the recipe as the server has it now, after the server turned the edit down.
     ///
@@ -126,10 +163,7 @@ public struct NativeRecipeEdit: Equatable, Sendable {
             if current == change.value {
                 continue
             }
-            // Who can see the recipe can be unknown on either side: an answer that doesn't say it, or an edit begun
-            // before this device had read it. Neither shows that somebody else changed it.
-            let isUnknown = change.field == .visibility && (current == nil || change.base?.value == nil)
-            if isUnknown || change.base == NativeRecipeFieldBase(current) {
+            if change.base == NativeRecipeFieldBase(current) || (change.field == .visibility && change.isSafeOverUnseenLevel(current)) {
                 unconflicted.append(NativeRecipeFieldChange(field: change.field, value: change.value, base: NativeRecipeFieldBase(current)))
             } else {
                 conflicts.append(NativeRecipeEditConflict.Field(field: change.field, mine: change.value, theirs: current))
@@ -234,6 +268,19 @@ public struct NativeRecipeEditConflict: Equatable, Sendable {
 
     /// What the banner says above the two versions.
     public static let message = "This recipe was changed somewhere else after you started editing it. Choose which version to keep."
+
+    /// True when who can see the recipe is all there is to choose.
+    public var isOnlyVisibility: Bool {
+        fields.allSatisfy { $0.field == .visibility }
+    }
+
+    /// What this conflict says. A level can differ without anyone having changed it, so that isn't claimed.
+    public var message: String {
+        isOnlyVisibility ? Self.visibilityPrompt : Self.message
+    }
+
+    /// The body for a conflict over who can see the recipe.
+    public static let visibilityPrompt = "It isn't what this device last knew. Choose which to keep."
 
     /// What the conflict banner says under its heading, which already says the recipe changed somewhere else.
     public static let choicePrompt = "Choose which version to keep."
