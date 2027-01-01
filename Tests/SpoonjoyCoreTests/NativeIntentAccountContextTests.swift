@@ -205,6 +205,56 @@ struct NativeIntentAccountContextTests {
         }
     }
 
+    @Test("a request is never sent with another cook's sign-in")
+    func anotherCooksSignInSendsNothing() async throws {
+        let cookB = try Self.session(accountID: "cook_b", access: "access_b", refresh: "refresh_b")
+        let context = try #require(NativeIntentAccountContext(accountID: "cook_a", environment: .production))
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(cookB)
+        let store = Self.store(for: context)
+        let gate = HeldIntentURLSession(responses: [.success])
+        await gate.release()
+
+        await #expect(throws: TokenRefreshError.missingSession) {
+            _ = try await context.send(
+                try Self.request(for: "profile"),
+                using: URLSessionAPITransport(session: gate),
+                configuration: { APIClientConfiguration(baseURL: Self.baseURL, session: cookB) },
+                decode: JSONValue.self,
+                to: store,
+                signedInTo: vault,
+                offlineFallbackMutation: Self.profileMutation("cook_a")
+            )
+        }
+        #expect(await gate.requests().isEmpty)
+        #expect(try await store.loadQueue().mutations.isEmpty)
+    }
+
+    @Test("with no connection, a request that can't wait fails as offline and queues nothing")
+    func offlineRequestThatCannotWaitFails() async throws {
+        let cook = try Self.session(accountID: "cook_a", access: "access_a", refresh: "refresh_a")
+        let context = try #require(NativeIntentAccountContext(accountID: cook.accountID, environment: .production))
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(cook)
+        let store = Self.store(for: context)
+        let gate = HeldIntentURLSession(responses: [.offline])
+        await gate.release()
+
+        let error = await #expect(throws: APITransportError.self) {
+            _ = try await context.send(
+                try Self.request(for: "profile"),
+                using: URLSessionAPITransport(session: gate),
+                configuration: { try context.configuration(baseURL: Self.baseURL, for: cook) },
+                decode: JSONValue.self,
+                to: store,
+                signedInTo: vault
+            )
+        }
+        #expect(error?.isOffline == true)
+        #expect(Self.tokens(await gate.requests()) == ["access_a"])
+        #expect(try await store.loadQueue().mutations.isEmpty)
+    }
+
     @Test("a sign-in landing between the check and the queue keeps the store with the next cook")
     func queueingNeverSwitchesTheStoreBack() async throws {
         let cook = try Self.session(accountID: "cook_a", access: "access_a", refresh: "refresh_a")
@@ -352,6 +402,22 @@ struct NativeIntentAccountContextTests {
             try await context.signOut(using: coordinator) { _ in Issue.record("revoked the next cook's session") }
         }
         #expect(try await vault.loadSession() == cookB)
+    }
+
+    @Test("signing out through Siri is done when the app signs the cook out meanwhile")
+    func signOutEndsWhenTheSessionIsAlreadyGone() async throws {
+        let context = try #require(NativeIntentAccountContext(accountID: "cook_a", environment: .production))
+        let vault = InMemoryTokenVault()
+        try await vault.saveSession(try Self.session(accountID: "cook_a", access: "access_a", refresh: "refresh_a"))
+        let revoked = OSAllocatedUnfairLock(initialState: [String]())
+
+        try await context.signOut(using: Self.signOutCoordinator(vault)) { session in
+            revoked.withLock { $0.append(session.refreshToken) }
+            try? await vault.clearSession()
+        }
+
+        #expect(revoked.withLock { $0 } == ["refresh_a"])
+        #expect(try await vault.loadSession() == nil)
     }
 
     @Test("signing out through Siri stops, and leaves what is stored, once another server is chosen")
