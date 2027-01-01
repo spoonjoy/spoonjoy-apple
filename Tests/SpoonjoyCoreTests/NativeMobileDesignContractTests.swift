@@ -202,7 +202,7 @@ struct NativeMobileDesignContractTests {
             in: recipesPath,
             contains: [
                 "hidesTitleInCompactNavigation: true",
-                "state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride)",
+                "state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride, noMatches: noMatchesOverride)",
                 "RecipeCatalogEmptyState.noSavedRecipes"
             ],
             forbids: [
