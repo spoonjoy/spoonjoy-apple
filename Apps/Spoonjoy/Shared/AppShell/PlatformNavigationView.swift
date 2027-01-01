@@ -1764,6 +1764,7 @@ struct PlatformNavigationView: View {
                 fallbackChefs: chefProfiles.map {
                     NativeChefRef(id: $0.profile.id, username: $0.profile.username, photoURL: $0.profile.photoURL)
                 },
+                isSigningIn: contentState.isReadingAccount,
                 openRoute: openRoute
             )
         case .plan(let week):
@@ -2203,7 +2204,7 @@ struct PlatformNavigationView: View {
 
     private var recipeCatalogViewModel: RecipeCatalogViewModel {
         let viewModel = RecipeCatalogViewModel(repository: recipeCatalogRepository)
-        viewModel.apply(page: contentState.recipeCatalog)
+        viewModel.apply(page: contentState.everyoneRecipesCatalogBeforeAnswer)
         return viewModel
     }
 

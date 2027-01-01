@@ -1,12 +1,29 @@
 import Foundation
 
 extension NativeShellContentState {
-    /// Everyone's Recipes: the server's public catalog, and the catalog this device last saw when the server can't
-    /// be reached.
+    /// Everyone's Recipes before the server answers: nothing this device holds is what every kitchen made.
+    public var everyoneRecipesCatalogBeforeAnswer: RecipeCatalogPage {
+        everyoneRecipesPage(rows: [], whileIncomplete: .loadingEveryone)
+    }
+
+    private func everyoneRecipesPage(rows: [RecipeSummary], whileIncomplete: RecipeCatalogEmptyState) -> RecipeCatalogPage {
+        RecipeCatalogPage(
+            query: nil,
+            limit: recipeCatalog.limit,
+            cursor: nil,
+            nextCursor: nil,
+            hasMore: false,
+            whileIncomplete: whileIncomplete,
+            rows: rows,
+            source: .cache(serverRevision: nil, lastValidatedAt: lastSyncedAt ?? .distantPast)
+        )
+    }
+
+    /// Everyone's Recipes: the server's public catalog, and the recipes on this device when the server can't be reached.
     public func everyoneRecipeCatalogRepository(live: any RecipeCatalogRepository) -> any RecipeCatalogRepository {
         let catalog = recipeCatalog
         let snapshotRepository = SnapshotRecipeCatalogRepository(
-            page: catalog,
+            page: everyoneRecipesPage(rows: catalog.rows, whileIncomplete: .everyoneNotLoaded),
             details: recipes.map { RecipeCatalogDetailResult(recipe: $0, source: catalog.source) }
         )
         return FallbackRecipeCatalogRepository(primary: live, fallback: snapshotRepository)

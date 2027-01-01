@@ -11435,6 +11435,26 @@ private actor SavedAnswers {
     }
 }
 
+@MainActor
+private final class StoreBox {
+    var store: NativeLiveAppStore?
+}
+
+/// Answers every sync alike, after noting what the app says meanwhile.
+private struct NotingSyncTransport: NativeSyncTransport {
+    let answer: NativeSyncBootstrapResult
+    let note: @MainActor @Sendable () -> Void
+
+    func bootstrap(request _: APIRequest, configuration _: APIClientConfiguration) async throws -> NativeSyncBootstrapResult {
+        await note()
+        return answer
+    }
+
+    func send(_ mutation: NativeQueuedMutation, configuration _: APIClientConfiguration) async throws -> NativeSyncMutationResult {
+        .success(serverRevision: .updatedAt(mutation.createdAt))
+    }
+}
+
 /// What Saved said each time the server was asked for it.
 @MainActor
 private final class SavedWhileAsked {
@@ -11584,6 +11604,50 @@ extension NativeLiveStoreTests {
             #expect(Self.savedTitles(store) == ["tart"])
             #expect(!store.bootstrapState.contentState.serverHasNoSavedRecipes)
             #expect(asked.said == ["Loading saved recipes", "Loading saved recipes", nil])
+        }
+    }
+
+    @MainActor
+    @Test("the account is loading while a sync is on its way to it, on a first launch and on one that remembers the last, then not loaded when it fails")
+    func accountLoadsUntilItsAnswer() async throws {
+        try await withTemporaryLiveStoreDirectory { directory in
+            let vault = try await Self.signedInVault(accountID: "chef_ari")
+            let syncStore = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .production, checkpoint: nil, queue: NativeMutationQueue())
+            let syncData = try Self.sampleSyncData(recipe: Self.sampleRecipe(id: "pasta", title: "Pasta"), shoppingItem: nil, accountID: "chef_ari")
+            // A launch notes what the app says while the kitchen is asked for, and while the account's details are.
+            let launch: @MainActor () async -> (during: [String?], after: NativeShellContentState) = {
+                let asked = SavedWhileAsked()
+                let box = StoreBox()
+                let note: @MainActor @Sendable () -> Void = {
+                    guard let content = box.store?.bootstrapState.contentState else { return }
+                    let token = content.configuration.bearerToken == nil ? "no sign-in" : "sign-in"
+                    asked.note("\(content.recipes.count) recipes, \(token), \(content.settingsSurfaceViewModel.accountStatus), \(content.isReadingAccount)")
+                }
+                let store = Self.liveStore(
+                    directory: directory,
+                    vault: vault,
+                    syncStore: syncStore,
+                    transport: NotingSyncTransport(answer: .syncData(syncData), note: note),
+                    settingsSurfaceFetch: { _, _, _, _, _ in
+                        await note()
+                        throw URLError(.notConnectedToInternet)
+                    }
+                )
+                box.store = store
+                await store.bootstrap()
+                return (asked.said, store.bootstrapState.contentState)
+            }
+
+            let failed = await launch()
+            #expect(failed.during == ["0 recipes, sign-in, loading, true", "1 recipes, sign-in, loading, true"])
+            #expect(failed.after.settingsSurfaceViewModel.accountStatus == .notLoaded)
+            #expect(!failed.after.isReadingAccount)
+
+            // The kitchen is remembered, and there is still no sign-in to ask anything with.
+            let remembered = await launch()
+            #expect(remembered.during.first == "1 recipes, no sign-in, loading, true")
+            #expect(remembered.after.configuration.bearerToken != nil)
+            #expect(!remembered.after.isReadingAccount)
         }
     }
 

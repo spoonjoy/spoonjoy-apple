@@ -454,6 +454,15 @@ struct SettingsView: View {
                 "You need to sign in again.",
                 detail: "Your session on this device has ended. Sign in again to go on, or sign out here to leave this account."
             )
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Loading your account")
+                    .font(KitchenTableTheme.uiLabel)
+                    .foregroundStyle(KitchenTableTheme.ink2)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.account.loading")
         case .loaded, .notLoaded:
             accountNote(
                 "Account sync has not finished yet.",

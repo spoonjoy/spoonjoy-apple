@@ -162,6 +162,17 @@ final class HeldAnswersServer: @unchecked Sendable {
         case "cooking-now":
             let tomorrow = ISO8601DateFormatter.string(from: Date().addingTimeInterval(86_400), timeZone: .gmt, formatOptions: [.withInternetDateTime, .withFractionalSeconds])
             data["recipes"] = (data["recipes"] as? [[String: Any]])?.map { $0.merging(["touchedAt": now, "expiresAt": tomorrow]) { $1 } }
+        case "search":
+            // It was recorded signed out, for "pasta". The check is signed in and looks for lemon, which is on the list too.
+            data["query"] = "lemon"
+            data["isAuthenticated"] = true
+            let lemon: [String: Any] = [
+                "type": "shopping-list-item", "id": "uuid_019", "ownerId": accountID, "ownerUsername": "contract_chef",
+                "title": "lemon", "subtitle": "Shopping list item for contract_chef", "snippet": "lemon 1 whole produce citrus unchecked",
+                "href": "/shopping-list", "canonicalUrl": "http://localhost/shopping-list", "imageUrl": NSNull(), "score": -0.5,
+                "metadata": ["quantity": 1, "unit": "whole", "checked": false, "categoryKey": "produce", "iconKey": "citrus", "sortIndex": 4] as [String: Any],
+            ]
+            data["results"] = (data["results"] as? [[String: Any]] ?? []) + [lemon]
         default: break
         }
         return body.merging(["data": data]) { $1 }

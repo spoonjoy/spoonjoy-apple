@@ -201,40 +201,52 @@ public struct LiveChefsSurfaceRepository: ChefsSurfaceRepository {
     }
 }
 
-/// What the Chefs screen shows. Live data matches the website; when the chef graph cannot be loaded
-/// (offline, signed out, request failure) the screen falls back to the chefs already known from the local cache.
+/// What the Chefs screen shows. Live data matches the website; until it arrives, and when it cannot be loaded
+/// (offline, signed out, request failure), the screen shows the chefs already known from the local cache.
 public enum ChefsSurfaceContent: Equatable, Sendable {
+    /// The answer is still on its way, over the chefs this device knows.
+    case loading([NativeChefRef])
     case live(NativeChefsData)
+    /// The answer could not be had, over the chefs this device knows.
     case cachedFallback([NativeChefRef])
 
+    /// `isSigningIn`: the sign-in the repository asks with is still on its way. `shown`: what the screen shows now; an
+    /// answer from the server stays when asking again fails, until nobody is signed in.
     public static func load(
         repository: (any ChefsSurfaceRepository)?,
-        fallbackChefs: [NativeChefRef]
+        fallbackChefs: [NativeChefRef],
+        isSigningIn: Bool = false,
+        shown: ChefsSurfaceContent? = nil
     ) async -> ChefsSurfaceContent {
-        guard let repository, let data = try? await repository.fetchChefs() else {
-            return .cachedFallback(fallbackChefs)
+        if let repository, let data = try? await repository.fetchChefs() {
+            return .live(data)
         }
-        return .live(data)
+        if let shown, case .live = shown, repository != nil || isSigningIn {
+            return shown
+        }
+        return repository == nil && isSigningIn ? .loading(fallbackChefs) : .cachedFallback(fallbackChefs)
     }
 
     public var fellowChefCount: Int {
         switch self {
         case .live(let data):
             data.fellowChefs.total
-        case .cachedFallback(let chefs):
+        case .loading(let chefs), .cachedFallback(let chefs):
             chefs.count
         }
     }
 
-    public var subtitle: String {
-        "\(fellowChefCount) \(fellowChefCount == 1 ? "chef" : "chefs")"
+    /// How many chefs there are, once the server has said: this device may not know them all.
+    public var subtitle: String? {
+        guard case .live = self else { return nil }
+        return "\(fellowChefCount) \(fellowChefCount == 1 ? "chef" : "chefs")"
     }
 
     public var fellowChefs: [NativeChefRef] {
         switch self {
         case .live(let data):
             data.fellowChefs.rows.map { NativeChefRef(id: $0.chefID, username: $0.username, photoURL: $0.photoURL) }
-        case .cachedFallback(let chefs):
+        case .loading(let chefs), .cachedFallback(let chefs):
             chefs
         }
     }
@@ -243,7 +255,7 @@ public enum ChefsSurfaceContent: Equatable, Sendable {
         switch self {
         case .live(let data):
             data.chefsUsingMyRecipes.rows
-        case .cachedFallback:
+        case .loading, .cachedFallback:
             []
         }
     }
@@ -252,7 +264,7 @@ public enum ChefsSurfaceContent: Equatable, Sendable {
         switch self {
         case .live(let data):
             data.fellowChefs.rows
-        case .cachedFallback:
+        case .loading, .cachedFallback:
             []
         }
     }
@@ -261,7 +273,7 @@ public enum ChefsSurfaceContent: Equatable, Sendable {
         switch self {
         case .live(let data):
             data.activity
-        case .cachedFallback:
+        case .loading, .cachedFallback:
             []
         }
     }

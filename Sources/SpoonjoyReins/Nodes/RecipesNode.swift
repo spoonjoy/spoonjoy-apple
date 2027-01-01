@@ -44,12 +44,12 @@ extension SpoonjoyReinsShell {
                 return .object(fields)
             }),
             "count": state.resultCountLabel.map(ReinsValue.string) ?? .null,
-            "loading": .bool(state.emptyState == .loadingSaved),
+            "loading": .bool(state.emptyState?.isLoading == true),
             "empty": state.resolvedEmptyState(
                 overridingDefaultWith: route == .savedRecipes ? .noSavedRecipes : nil,
                 noMatches: route == .savedRecipes ? .noSavedMatches : route == .everyoneRecipes ? .noEveryoneMatches : nil
             )
-                .flatMap { $0 == .loadingSaved ? nil : .string($0.title) } ?? .null,
+                .flatMap { $0.isLoading ? nil : .string($0.title) } ?? .null,
         ], actions: actions)
     }
 
@@ -60,7 +60,7 @@ extension SpoonjoyReinsShell {
         let repository: any RecipeCatalogRepository
         switch route {
         case .everyoneRecipes:
-            page = content.recipeCatalog
+            page = content.everyoneRecipesCatalogBeforeAnswer
             let live = fixtures.catalogTransport.map { LiveRecipeCatalogRepository(transport: $0, configuration: content.configuration) }
                 ?? LiveRecipeCatalogRepository(configuration: content.configuration)
             repository = content.everyoneRecipeCatalogRepository(live: live)

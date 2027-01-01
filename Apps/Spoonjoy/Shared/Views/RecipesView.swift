@@ -22,7 +22,7 @@ struct RecipesView: View {
     /// The empty list's one way in: Add a recipe for your own kitchen, Open cookbooks for the saved list.
     private let emptyAction: RecipesEmptyAction?
     /// Replaces the result count under the title when the list is not the whole set, like Everyone's most recent.
-    private let subtitleOverride: String?
+    private let subtitleOverride: ((RecipeCatalogState) -> String?)?
     /// Loads the list again when it changes while it is open, as Saved does when the server answers after the page opened.
     private let followsChanges: Bool
     @OuroKeptState private var state: RecipeCatalogState
@@ -46,7 +46,7 @@ struct RecipesView: View {
         emptyStateOverride: RecipeCatalogEmptyState? = nil,
         noMatchesOverride: RecipeCatalogEmptyState? = nil,
         emptyAction: RecipesEmptyAction? = nil,
-        subtitleOverride: String? = nil,
+        subtitleOverride: ((RecipeCatalogState) -> String?)? = nil,
         followsChanges: Bool = false
     ) {
         self.viewModel = viewModel
@@ -76,11 +76,11 @@ struct RecipesView: View {
             KitchenTableHeader(
                 eyebrow: headerEyebrow,
                 title: title,
-                subtitle: subtitleOverride ?? state.resultCountLabel,
+                subtitle: subtitleOverride.map { $0(state) } ?? state.resultCountLabel,
                 hidesTitleInCompactNavigation: true
             )
 
-            if isLoading && state.rows.isEmpty || state.emptyState == .loadingSaved {
+            if isLoading && state.rows.isEmpty || state.emptyState?.isLoading == true {
                 KitchenTableLoadingStateView(title: loadingTitle, subtitle: loadingSubtitle, systemImage: "book")
             } else if let emptyState = state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride, noMatches: noMatchesOverride) {
                 recipesEmptyState(emptyState)
@@ -232,13 +232,12 @@ struct EveryoneRecipesView: View {
             openRoute: openRoute,
             title: "Everyone's Recipes",
             searchPrompt: "Search every recipe",
-            loadingTitle: "Loading recipes",
-            loadingSubtitle: "Opening every kitchen's recipes.",
+            loadingTitle: RecipeCatalogEmptyState.loadingEveryone.title,
+            loadingSubtitle: RecipeCatalogEmptyState.loadingEveryone.message,
             proofRoute: "everyone-recipes",
             proofSource: "EveryoneRecipesView",
             noMatchesOverride: RecipeCatalogEmptyState.noEveryoneMatches,
-            // The server returns its most recent recipes, not every recipe, so no total is claimed.
-            subtitleOverride: "Recent recipes from every kitchen"
+            subtitleOverride: { $0.everyoneSubtitle }
         )
     }
 }
@@ -273,12 +272,23 @@ struct ChefsView: View {
 
     let repository: (any ChefsSurfaceRepository)?
     let fallbackChefs: [NativeChefRef]
+    /// The sign-in the repository asks with is still on its way.
+    let isSigningIn: Bool
     let openRoute: (AppRoute) -> Void
 
     @State private var content: ChefsSurfaceContent?
+    @State private var tries = 0
+
+    /// What the page asks again for: the sign-in arriving, other chefs on this device, or Try Again.
+    private struct Ask: Equatable {
+        let chefIDs: [String]
+        let canAsk: Bool
+        let isSigningIn: Bool
+        let tries: Int
+    }
 
     var body: some View {
-        let resolved = content ?? .cachedFallback(fallbackChefs)
+        let resolved = content ?? .loading(fallbackChefs)
         KitchenTablePage {
             KitchenTableHeader(
                 title: "Chefs",
@@ -297,8 +307,11 @@ struct ChefsView: View {
                 }
             }
         }
-        .task(id: fallbackChefs.map(\.id)) {
-            content = await ChefsSurfaceContent.load(repository: repository, fallbackChefs: fallbackChefs)
+        .task(id: Ask(chefIDs: fallbackChefs.map(\.id), canAsk: repository != nil, isSigningIn: isSigningIn, tries: tries)) {
+            let loaded = await ChefsSurfaceContent.load(
+                repository: repository, fallbackChefs: fallbackChefs, isSigningIn: isSigningIn, shown: content
+            )
+            if !Task.isCancelled { content = loaded }
         }
         .task {
             await ScreenshotAccessibilityProofWriter.writeIfNeeded(
@@ -314,7 +327,25 @@ struct ChefsView: View {
 
     @ViewBuilder
     private func fellowChefsSection(_ resolved: ChefsSurfaceContent) -> some View {
-        if resolved.fellowChefs.isEmpty {
+        if resolved.fellowChefs.isEmpty, case .loading = resolved {
+            KitchenTableLoadingStateView(title: "Loading chefs", subtitle: "Opening your kitchen's chefs.", systemImage: "person.2")
+        } else if resolved.fellowChefs.isEmpty, case .cachedFallback = resolved {
+            OuroEmptyState(
+                "Your chefs haven't loaded",
+                description: "Spoonjoy couldn't get them from the server.",
+                alignment: .leading,
+                variant: .outline
+            ) {
+                Button {
+                    content = .loading(fallbackChefs)
+                    tries += 1
+                } label: {
+                    Label("Try Again", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
+                .accessibilityIdentifier("chefs.notLoaded.retry")
+            }
+        } else if resolved.fellowChefs.isEmpty {
             OuroEmptyState(
                 "No fellow chefs yet",
                 description: "Cook, save, or fork another chef's recipe to start building your kitchen.",
