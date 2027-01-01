@@ -8,7 +8,7 @@ Spoonjoy's product language is **The Kitchen Table**: quiet bone paper, charcoal
 
 **Same look as web, platform behaviour.** A screenshot of any Spoonjoy screen on web and on an Apple device, side by side, should look like the same book: the same three typefaces, the same palette, the same eyebrows, section headers, ingredient rows, covers and cook-step page. What differs is only what the platform owns (see "Same Look, Platform Behaviour (1.2)"): on Apple, navigation, Liquid Glass controls, system sheets, haptics, Dynamic Type, the Dynamic Island and Siri.
 
-Source pin: this brief mirrors `spoonjoy/spoonjoy-v2` `docs/design-language.md` on `main` at SHA-256 `3e7cd48db32e9453fef9bd6566b83a7c84454d88e6d9feaaf311e49baeecbb5c` (spoonjoy-v2 commit `5647a350`). A changed source hash means the native brief and contract must be intentionally reviewed together.
+Source pin: this brief mirrors `spoonjoy/spoonjoy-v2` `docs/design-language.md` on `main` at SHA-256 `b981e48d5254a16aaf8cbd7e77a866ed52a7a0be3bcb5637bdde5d35fcb0f816` (spoonjoy-v2 commit `f51e314c`). A changed source hash means the native brief and contract must be intentionally reviewed together.
 
 ## Invariants To Preserve
 
