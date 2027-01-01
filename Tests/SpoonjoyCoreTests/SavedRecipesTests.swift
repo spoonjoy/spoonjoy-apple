@@ -219,6 +219,21 @@ struct SavedRecipesTests {
     }
 
     @MainActor
+    @Test("Saved finds a recipe by the name of a cookbook it is in, with or without the server's list, as Saved on the web does")
+    func findsByCookbook() async throws {
+        let saved = try Self.saved([("stew", false, ["winter"]), ("tart", true, ["party"]), ("soup", true, [])])
+        let fromServer = RecipeCatalogViewModel(repository: try Self.kitchen(counts: [1, 1], saved: saved).savedRecipeCatalogRepository())
+        try await fromServer.load(query: "Winter")
+        #expect(fromServer.state.rows.map(\.id) == ["stew"])
+        let cached = try Self.kitchen(counts: [1, 1], recipes: [try Self.recipe("tart", in: "party")])
+        let fromCookbooks = RecipeCatalogViewModel(repository: cached.savedRecipeCatalogRepository())
+        try await fromCookbooks.load(query: "party")
+        #expect(fromCookbooks.state.rows.map(\.id) == ["tart"])
+        try await fromCookbooks.load(query: "winter")
+        #expect(fromCookbooks.state.rows.isEmpty)
+    }
+
+    @MainActor
     @Test("Saved lists the server's recipes once each when the cookbooks came without theirs")
     func listsTheServersRecipes() async throws {
         let saved = try Self.saved([("stew", false, ["winter"]), ("tart", false, ["winter", "party"])])
