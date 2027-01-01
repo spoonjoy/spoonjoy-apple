@@ -84,6 +84,20 @@ final class BackNavigationUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         shell.showSidebar()
+        // The sidebar calls /search Search, as the web does (#1002), and its row opens the Search page and its field.
+        let searchRow = shell.element("sidebar.search")
+        XCTAssertEqual(searchRow.label, "Search", "The sidebar's search row is not called Search.")
+        let openSidebar = XCTAttachment(screenshot: app.screenshot())
+        openSidebar.name = "sidebar-open"
+        openSidebar.lifetime = .keepAlways
+        XCTContext.runActivity(named: "The sidebar is open, with its Search row") { $0.add(openSidebar) }
+        searchRow.tap()
+        XCTAssertTrue(
+            shell.element("search.scopes").waitForExistence(timeout: 15) && app.searchFields.firstMatch.exists,
+            "The sidebar's Search row did not open the Search page and its field."
+        )
+        // Sideways the sidebar stays beside Search, so Cookbooks is chosen from it straight away: a keyboard raised for
+        // the field can cover the Search row that showSidebar looks for.
         shell.sidebarRow("Cookbooks").tap()
         for sidebar in ["open", "put away"] {
             let shelf = shell.element("cookbookShelf")
