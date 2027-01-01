@@ -112,7 +112,10 @@ struct RecipeCatalogDetailTests {
             "Try a different cookbook, chef, or recipe term.",
             "Try another word from a recipe's title or description.",
         ])
-        #expect([RecipeCatalogEmptyState.noSavedMatches, .noEveryoneMatches].map(\.title) == ["No matching saved recipes", "No matching recipes yet"])
+        let savedMatches: RecipeCatalogEmptyState = "No matching saved recipes"
+        let everyoneMatches: RecipeCatalogEmptyState = "No matching recipes yet"
+        #expect(savedMatches == .noSavedMatches)
+        #expect(everyoneMatches == .noEveryoneMatches)
     }
 
     @Test("a saved copy of a recipe keeps the cooks the page loaded")
