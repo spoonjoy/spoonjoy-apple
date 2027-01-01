@@ -7,9 +7,9 @@ import Testing
 struct SavedRecipesTests {
     static let at = "2026-12-26T09:00:00.000Z"
 
-    static func summary(_ id: String) throws -> RecipeSummary {
+    static func summary(_ id: String, title: String? = nil) throws -> RecipeSummary {
         let sent = JSONValue.object([
-            "id": .string(id), "title": .string(id), "href": .string("/recipes/\(id)"),
+            "id": .string(id), "title": .string(title ?? id), "href": .string("/recipes/\(id)"),
             "canonicalUrl": .string("https://spoonjoy.app/recipes/\(id)"),
             "chef": .object(["id": .string("chef_jules"), "username": .string("jules")]),
             "attribution": .object(["creditText": .string("jules"), "canonicalUrl": .string("https://spoonjoy.app/recipes/\(id)")]),
@@ -19,9 +19,9 @@ struct SavedRecipesTests {
     }
 
     /// A recipe on this device, naming the cookbooks it is in as account sync does.
-    static func recipe(_ id: String, in cookbooks: String...) throws -> Recipe {
+    static func recipe(_ id: String, title: String? = nil, in cookbooks: String...) throws -> Recipe {
         Recipe(
-            id: id, title: id, description: nil, servings: nil,
+            id: id, title: title ?? id, description: nil, servings: nil,
             chef: ChefSummary(id: "chef_ari", username: "ari"), coverImageURL: nil, coverProvenanceLabel: nil, coverSourceType: nil, coverVariant: nil,
             href: "/recipes/\(id)", canonicalURL: URL(string: "https://spoonjoy.app/recipes/\(id)")!,
             attribution: try summary(id).attribution, createdAt: at, updatedAt: at, steps: [],
@@ -218,19 +218,54 @@ struct SavedRecipesTests {
         return (state.rows.map(\.id), state.resultCountLabel, state.resolvedEmptyState(overridingDefaultWith: .noSavedRecipes))
     }
 
+    /// A cookbook whose ID says nothing of its title.
+    static func shelf(_ id: String, title: String, chef: ChefSummary, recipes: [RecipeSummary] = []) -> Cookbook {
+        Cookbook(
+            id: id, title: title, chef: chef, recipeCount: recipes.count, cover: CookbookCover(imageURLs: []),
+            href: "/cookbooks/\(id)", canonicalURL: URL(string: "https://spoonjoy.app/cookbooks/\(id)")!,
+            attribution: CookbookAttribution(creditText: chef.username, canonicalURL: URL(string: "https://spoonjoy.app/cookbooks/\(id)")!),
+            createdAt: at, updatedAt: at, recipes: recipes
+        )
+    }
+
+    /// The recipes Saved finds for `query`.
     @MainActor
-    @Test("Saved finds a recipe by the name of a cookbook it is in, with or without the server's list, as Saved on the web does")
+    private static func savedSearch(_ content: NativeShellContentState, _ query: String) async throws -> [String] {
+        let viewModel = RecipeCatalogViewModel(repository: content.savedRecipeCatalogRepository())
+        try await viewModel.load(query: query)
+        return viewModel.state.rows.map(\.id)
+    }
+
+    @MainActor
+    @Test("Saved finds a recipe by the title of the signed-in cook's cookbook it is in, never by its ID or by another cook's cookbook, with or without the server's list, as Saved on the web does")
     func findsByCookbook() async throws {
-        let saved = try Self.saved([("stew", false, ["winter"]), ("tart", true, ["party"]), ("soup", true, [])])
-        let fromServer = RecipeCatalogViewModel(repository: try Self.kitchen(counts: [1, 1], saved: saved).savedRecipeCatalogRepository())
-        try await fromServer.load(query: "Winter")
-        #expect(fromServer.state.rows.map(\.id) == ["stew"])
-        let cached = try Self.kitchen(counts: [1, 1], recipes: [try Self.recipe("tart", in: "party")])
-        let fromCookbooks = RecipeCatalogViewModel(repository: cached.savedRecipeCatalogRepository())
-        try await fromCookbooks.load(query: "party")
-        #expect(fromCookbooks.state.rows.map(\.id) == ["tart"])
-        try await fromCookbooks.load(query: "winter")
-        #expect(fromCookbooks.state.rows.isEmpty)
+        let jules = ChefSummary(id: "chef_jules", username: "jules")
+        let beans = try Self.summary("r_9c2e", title: "Smoky Bean Pot")
+        let mine = Self.shelf("cb_4471", title: "Sunday Braises", chef: ChefSummary(id: "chef_ari", username: "ari"))
+        let saved = SavedRecipes(version: "v1", recipes: [
+            SavedRecipe(summary: beans, inSaved: false, cookbookIDs: ["cb_4471"]),
+            SavedRecipe(summary: try Self.summary("r_51ad", title: "Lemon Tart"), inSaved: true),
+        ])
+        // Jules's shelf holds the same recipe, as the server sends it, under a title of its own.
+        let fromServer = try Self.kitchen(counts: [], saved: saved)
+            .copy(cookbooks: [mine, Self.shelf("cb_7730", title: "Picnic Basket", chef: jules, recipes: [beans])])
+        // Without the server's list, the synced recipe names both shelves.
+        let fromCookbooks = try Self.kitchen(counts: [], recipes: [try Self.recipe("r_9c2e", title: "Smoky Bean Pot", in: "cb_4471", "cb_7730")])
+            .copy(cookbooks: [mine, Self.shelf("cb_7730", title: "Picnic Basket", chef: jules)])
+
+        let serverByTitle = try await Self.savedSearch(fromServer, "Braises")
+        let serverByOtherCook = try await Self.savedSearch(fromServer, "picnic")
+        let serverByID = try await Self.savedSearch(fromServer, "cb_4471")
+        #expect(serverByTitle == ["r_9c2e"])
+        #expect(serverByOtherCook.isEmpty)
+        #expect(serverByID.isEmpty)
+
+        let cachedByTitle = try await Self.savedSearch(fromCookbooks, "Braises")
+        let cachedByOtherCook = try await Self.savedSearch(fromCookbooks, "picnic")
+        let cachedByID = try await Self.savedSearch(fromCookbooks, "cb_4471")
+        #expect(cachedByTitle == ["r_9c2e"])
+        #expect(cachedByOtherCook.isEmpty)
+        #expect(cachedByID.isEmpty)
     }
 
     @MainActor
