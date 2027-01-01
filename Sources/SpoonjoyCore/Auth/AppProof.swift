@@ -43,6 +43,11 @@ public actor AppProof {
         var step: Step
         var cause: any Error
 
+        /// Keeps the step an error already names.
+        static func from(_ error: any Error, at step: Step) -> Stopped {
+            error as? Stopped ?? Stopped(step: step, cause: error)
+        }
+
         var keyIsGone: Bool { (cause as? DCError)?.code == .invalidKey }
 
         var header: String {
@@ -200,7 +205,7 @@ public actor AppProof {
             }
             return try JSONEncoder().encode(proof).base64EncodedString()
         } catch {
-            return (error as? Stopped ?? Stopped(step: .sign, cause: error)).header
+            return Stopped.from(error, at: .sign).header
         }
     }
 
@@ -249,7 +254,7 @@ public actor AppProof {
                     if defaults.string(forKey: keyName) == nil { try await register() }
                     if held.map({ $0.until <= .now }) ?? true { held = try await challenge() }
                 } catch {
-                    throw error as? Stopped ?? Stopped(step: step, cause: error)
+                    throw Stopped.from(error, at: step)
                 }
             }
             preparing = task

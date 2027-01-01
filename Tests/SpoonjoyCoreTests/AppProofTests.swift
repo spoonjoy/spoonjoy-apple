@@ -11,12 +11,13 @@ private final class FakeDevice: AppAttester {
         var made = 0
         var attested: [String] = []
         var signed: [(key: String, hash: Data)] = []
-        var attestError: DCError.Code?
+        var attestError: (any Error)?
         /// Keys that aren't on this device.
         var gone: Set<String> = []
         /// While true, Apple is still thinking.
         var stuck = false
         var stuckMaking = false
+        var stuckSigning = false
     }
 
     let isSupported: Bool
@@ -34,7 +35,7 @@ private final class FakeDevice: AppAttester {
     func attest(_ key: String, hash: Data) async throws -> Data {
         while now.stuck { await pause() }
         return try state.withLock {
-            if let code = $0.attestError { throw DCError(code) }
+            if let error = $0.attestError { throw error }
             if $0.gone.contains(key) { throw DCError(.invalidKey) }
             $0.attested.append(key)
             return Data("attested".utf8)
@@ -42,7 +43,8 @@ private final class FakeDevice: AppAttester {
     }
 
     func sign(_ key: String, hash: Data) async throws -> Data {
-        try state.withLock {
+        while now.stuckSigning { await pause() }
+        return try state.withLock {
             if $0.gone.contains(key) { throw DCError(.invalidKey) }
             $0.signed.append((key, hash))
             return Data("signed".utf8)
@@ -153,7 +155,7 @@ private final class FakeServer: URLSessionPerforming {
 
     @Test func whenAppleIsDownItTriesTheSameKeyLater() async throws {
         let app = app()
-        device.state.withLock { $0.attestError = .serverUnavailable }
+        device.state.withLock { $0.attestError = DCError(.serverUnavailable) }
         #expect(try await header(app) == "unavailable attest_server_unavailable")
         device.state.withLock { $0.attestError = nil }
         #expect(try await sent(app).key == "key1")
@@ -208,12 +210,27 @@ private final class FakeServer: URLSessionPerforming {
         #expect(latest.count > 20)
     }
 
-    @Test func whenAppleSaysNoEachSignInSaysWhatItSaid() async throws {
-        device.state.withLock { $0.attestError = .invalidKey }
+    @Test func aDeviceSlowToSignSaysSo() async throws {
+        device.state.withLock { $0.stuckSigning = true }
+        #expect(try await header(app(patience: .seconds(1))) == "late sign")
+        device.state.withLock { $0.stuckSigning = false }
+    }
+
+    @Test(arguments: [
+        (DCError(.unknownSystemFailure), "unknown_system_failure"),
+        (DCError(.featureUnsupported), "feature_unsupported"),
+        (DCError(.invalidInput), "invalid_input"),
+        (DCError(.invalidKey), "invalid_key"),
+        // One Apple adds later.
+        (NSError(domain: DCError.errorDomain, code: 99), "other"),
+        (CancellationError(), "other"),
+    ] as [(any Error, String)])
+    func whenAppleSaysNoEachSignInSaysWhatItSaid(_ error: any Error, _ reason: String) async throws {
+        device.state.withLock { $0.attestError = error }
         let app = app()
-        #expect(try await header(app) == "failed attest_invalid_key")
+        #expect(try await header(app) == "failed attest_\(reason)")
         // It asks nobody again, and still says why.
-        #expect(try await header(app) == "failed attest_invalid_key")
+        #expect(try await header(app) == "failed attest_\(reason)")
         #expect(device.now.made == 1)
     }
 
@@ -250,7 +267,7 @@ private final class FakeServer: URLSessionPerforming {
     }
 
     @Test func aHalfMadeKeyFromAnotherDeviceIsReplaced() async throws {
-        device.state.withLock { $0.attestError = .serverUnavailable }
+        device.state.withLock { $0.attestError = DCError(.serverUnavailable) }
         #expect(try await header(app()) == "unavailable attest_server_unavailable")
         device.state.withLock { $0.attestError = nil; $0.gone = ["key1"] }
         #expect(try await sent(app()).key == "key2")
