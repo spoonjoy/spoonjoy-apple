@@ -120,6 +120,10 @@ final class FeelKnownUITests: XCTestCase {
             FeelUITests.keepScreenshot(app, named: "\(page), \(when), 2 after them")
             let asked = server.takeLog().joined(separator: "\n")
             XCTContext.runActivity(named: "What the app asked") { $0.add(XCTAttachment(string: asked)) }
+            if page == "Chefs" {
+                // A page that never asks says the same before and after, and may be wrong both times.
+                XCTAssertTrue(asked.contains("GET /api/v1/me/chefs"), "Chefs, on \(when), never asked who the chefs are\n\(asked)")
+            }
             XCTAssertFalse(known.findings.contains(where: \.unchecked), "\(known.text)\n\(asked)")
             print("FEEL: \(page), on \(when), says only what it knows: \(known.text)\nFEEL asked:\n\(asked)")
         }

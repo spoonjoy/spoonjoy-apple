@@ -374,6 +374,8 @@ public struct NativeShellContentState {
     public let serverHasNoSavedRecipes: Bool
     /// A sync that will ask for Saved is running, and nothing is known of it yet.
     public let isReadingSavedRecipes: Bool
+    /// A sync is on its way to the account: its details aren't here yet, or its sign-in isn't ready to ask with.
+    public let isReadingAccount: Bool
     public let cachedProfiles: [NativeCachedProfile]
     public let kitchen: KitchenFixtureState
     public let shoppingList: ShoppingListState?
@@ -558,6 +560,7 @@ public struct NativeShellContentState {
             secureHandoffRoutes: SettingsSecureHandoffRoutes(baseURL: configuration.baseURL),
             now: now,
             accountNotLoaded: true,
+            isReadingAccount: isReadingAccount,
             sessionEnded: sessionEnded,
             unclaimedChanges: unclaimedChanges,
             unnamedSession: authSessionState.session.flatMap { $0.accountID == nil ? $0 : nil },
@@ -1181,6 +1184,7 @@ public struct NativeShellContentState {
         savedRecipes: SavedRecipes?? = nil,
         serverHasNoSavedRecipes: Bool? = nil,
         isReadingSavedRecipes: Bool? = nil,
+        isReadingAccount: Bool? = nil,
         cachedProfiles: [NativeCachedProfile]? = nil,
         shoppingList: ShoppingListState? = nil,
         mealPlan: MealPlan? = nil,
@@ -1207,6 +1211,7 @@ public struct NativeShellContentState {
             savedRecipes: savedRecipes ?? self.savedRecipes,
             serverHasNoSavedRecipes: serverHasNoSavedRecipes ?? self.serverHasNoSavedRecipes,
             isReadingSavedRecipes: isReadingSavedRecipes ?? self.isReadingSavedRecipes,
+            isReadingAccount: isReadingAccount ?? self.isReadingAccount,
             cachedProfiles: cachedProfiles ?? self.cachedProfiles,
             kitchen: kitchen,
             shoppingList: shoppingList ?? self.shoppingList,
@@ -1804,6 +1809,7 @@ public struct NativeShellContentState {
         savedRecipes: SavedRecipes? = nil,
         serverHasNoSavedRecipes: Bool = false,
         isReadingSavedRecipes: Bool = false,
+        isReadingAccount: Bool = false,
         cachedProfiles: [NativeCachedProfile],
         kitchen: KitchenFixtureState,
         shoppingList: ShoppingListState?,
@@ -1832,6 +1838,7 @@ public struct NativeShellContentState {
         self.savedRecipes = savedRecipes
         self.serverHasNoSavedRecipes = serverHasNoSavedRecipes
         self.isReadingSavedRecipes = isReadingSavedRecipes
+        self.isReadingAccount = isReadingAccount
         self.cachedProfiles = cachedProfiles
         self.kitchen = kitchen
         self.shoppingList = shoppingList
@@ -2088,6 +2095,8 @@ public final class NativeLiveAppStore: ObservableObject {
     private var cookExchangeTail: Task<Void, Never>?
     /// A sync is running that will ask for Saved and hasn't yet had its answer.
     private var isReadingSaved = false
+    /// A sync is running that will ask for the account's details and hasn't yet had its answer.
+    private var isReadingAccount = false
 
     /// The one task that reads the meal plan after a sync. The sync doesn't wait for it, so a slow answer holds up no
     /// change waiting to be sent.
@@ -2226,6 +2235,8 @@ public final class NativeLiveAppStore: ObservableObject {
         defer { finishLaunchRestore() }
         setReadingSaved(dependencies.savedRecipesFetch != nil && dependencies.bootstrapMode != .restoreCacheOnly)
         defer { setReadingSaved(false) }
+        setReadingAccount(dependencies.bootstrapMode != .restoreCacheOnly)
+        defer { setReadingAccount(false) }
         // Set once the vault has been read, so a failure after that point can still show the cached kitchen
         // under the stored account instead of an empty signed-out scope.
         let authStateAtStart = currentContentState.authSessionState
@@ -5094,6 +5105,7 @@ public final class NativeLiveAppStore: ObservableObject {
     /// ended cleanly (`canReportFailure`), a settings failure turns it into a sync failure, as it did when this ran
     /// before the kitchen appeared; after a conflict, a blocker or a retry, those states stay.
     private func refreshSettingsAfterSync(authSessionState: NativeAuthSessionState, canReportFailure: Bool) async {
+        defer { setReadingAccount(false) }
         let result: SettingsSurfaceResult?
         do {
             result = try await refreshSettingsSurfaceCache(authSessionState: authSessionState)
@@ -5293,6 +5305,9 @@ public final class NativeLiveAppStore: ObservableObject {
         if state.contentState.isReadingSavedRecipes != isReadingSaved(for: state.contentState) {
             state = state.replacingContent(state.contentState.copy(isReadingSavedRecipes: isReadingSaved(for: state.contentState)))
         }
+        if state.contentState.isReadingAccount != isReadingAccount(for: state.contentState) {
+            state = state.replacingContent(state.contentState.copy(isReadingAccount: isReadingAccount(for: state.contentState)))
+        }
         currentContentState = state.contentState
         bootstrapState = state
         showRecipeLayoutOfWhoIsHere()
@@ -5310,6 +5325,23 @@ public final class NativeLiveAppStore: ObservableObject {
         }
         isReadingSaved = isReading
         if currentContentState.isReadingSavedRecipes != isReadingSaved(for: currentContentState) {
+            apply(stateMatchingCurrentSeverity(with: currentContentState))
+        }
+    }
+
+    /// Only while a page waits for it: Settings for the account's details, or any page for the sign-in to ask with.
+    private func isReadingAccount(for content: NativeShellContentState) -> Bool {
+        isReadingAccount && content.authSessionState != .signedOut
+            && (content.settingsSurfaceData == nil || content.configuration.bearerToken == nil)
+    }
+
+    private func setReadingAccount(_ isReading: Bool) {
+        // A sync from before a sign-out says nothing about the one running now.
+        guard !isStaleSyncPass else {
+            return
+        }
+        isReadingAccount = isReading
+        if currentContentState.isReadingAccount != isReadingAccount(for: currentContentState) {
             apply(stateMatchingCurrentSeverity(with: currentContentState))
         }
     }

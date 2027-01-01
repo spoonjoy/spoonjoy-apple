@@ -295,7 +295,7 @@ struct MealPlanView: View {
         } else {
             VStack(alignment: .leading, spacing: KitchenTableTheme.pageSpacing) {
                 if !week.daysGoneBy.isEmpty {
-                    daysGoneBy(week.daysGoneBy)
+                    daysGoneBy(week.daysGoneBy, isRead: week.isRead)
                 }
                 column(week.daysToCome)
             }
@@ -312,14 +312,17 @@ struct MealPlanView: View {
     }
 
     /// On a phone the days already over fold away, so the page opens on today.
-    @ViewBuilder private func daysGoneBy(_ days: [MealPlanWeek.Day]) -> some View {
+    @ViewBuilder private func daysGoneBy(_ days: [MealPlanWeek.Day], isRead: Bool) -> some View {
         let meals = days.map(\.meals.count).reduce(0, +)
         Button { showsDaysGoneBy.toggle() } label: {
             HStack(spacing: 8) {
                 Text("Earlier this week")
                     .foregroundStyle(KitchenTableTheme.ink)
-                Text("\(meals) \(meals == 1 ? "meal" : "meals")")
-                    .foregroundStyle(KitchenTableTheme.ink2)
+                // Until the week is here, how many meals it had isn't known.
+                if isRead {
+                    Text("\(meals) \(meals == 1 ? "meal" : "meals")")
+                        .foregroundStyle(KitchenTableTheme.ink2)
+                }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .rotationEffect(.degrees(showsDaysGoneBy ? 180 : 0))

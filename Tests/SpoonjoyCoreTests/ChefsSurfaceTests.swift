@@ -152,7 +152,10 @@ struct ChefsSurfaceTests {
 
     @Test("single chef uses the singular subtitle")
     func singular() {
-        let content = ChefsSurfaceContent.cachedFallback([NativeChefRef(id: "c", username: "solo", photoURL: nil)])
+        let content = ChefsSurfaceContent.live(NativeChefsData(
+            viewer: NativeChefRef(id: "me", username: "ari", photoURL: nil),
+            fellowChefs: NativeChefList(total: 1, rows: []), chefsUsingMyRecipes: NativeChefList(total: 0, rows: []), activity: []
+        ))
         #expect(content.subtitle == "1 chef")
     }
 
@@ -171,7 +174,25 @@ struct ChefsSurfaceTests {
             #expect(content.chefsUsingMyRecipes.isEmpty)
             #expect(content.activity.isEmpty)
             #expect(content.fellowChefCount == 1)
+            #expect(content.subtitle == nil, "this device may not know every chef")
         }
+    }
+
+    @Test("Chefs is loading until there is a sign-in to ask with, and keeps the server's answer while one is there")
+    func loading() async throws {
+        let cached = [NativeChefRef(id: "chef_a", username: "alpha", photoURL: nil)]
+        let signingIn = await ChefsSurfaceContent.load(repository: nil, fallbackChefs: cached, isSigningIn: true)
+        #expect(signingIn == .loading(cached))
+        #expect(signingIn.subtitle == nil)
+        #expect(signingIn.fellowChefs == cached)
+        #expect(signingIn.fellowChefRows.isEmpty && signingIn.chefsUsingMyRecipes.isEmpty && signingIn.activity.isEmpty)
+
+        let live = ChefsSurfaceContent.live(try Self.decoded())
+        let offline = ChefsStubRepository(result: .failure(URLError(.notConnectedToInternet)))
+        #expect(await ChefsSurfaceContent.load(repository: offline, fallbackChefs: cached, isSigningIn: true, shown: signingIn) == .cachedFallback(cached))
+        #expect(await ChefsSurfaceContent.load(repository: offline, fallbackChefs: cached, shown: live) == live)
+        #expect(await ChefsSurfaceContent.load(repository: nil, fallbackChefs: cached, isSigningIn: true, shown: live) == live)
+        #expect(await ChefsSurfaceContent.load(repository: nil, fallbackChefs: [], shown: live) == .cachedFallback([]), "nobody is signed in")
     }
 }
 

@@ -252,9 +252,34 @@ struct RecipeEditorSessionTests {
         let everyone = RecipeCatalogViewModel(repository: content.everyoneRecipeCatalogRepository(live: FailingCatalog()))
         try await everyone.load(query: nil, limit: 48)
         #expect(everyone.state.rows.map(\.id) == content.recipeCatalog.rows.map(\.id))
+        #expect(everyone.state.everyoneSubtitle == "Recipes on this device")
         let mine = RecipeCatalogViewModel(repository: content.personalRecipeCatalogRepository(page: content.myRecipesCatalog))
         try await mine.load(query: nil, limit: 48)
         #expect(mine.state.rows.map(\.id) == ["recipe_lemon_pantry_pasta"])
+    }
+
+    @Test("Everyone's Recipes shows none of this device's recipes as everyone's: it is loading, then the server's, or not loaded")
+    @MainActor
+    func everyoneBeforeTheAnswer() async throws {
+        let content = Self.content()
+        let everyone = RecipeCatalogViewModel(repository: content.everyoneRecipeCatalogRepository(live: FailingCatalog()))
+        everyone.apply(page: content.everyoneRecipesCatalogBeforeAnswer)
+        #expect(everyone.state.rows.isEmpty)
+        #expect(everyone.state.emptyState == .loadingEveryone)
+        #expect(everyone.state.emptyState?.isLoading == true)
+        #expect(everyone.state.everyoneSubtitle == nil)
+
+        let nothingHere = RecipeCatalogViewModel(repository: content.copy(recipes: []).everyoneRecipeCatalogRepository(live: FailingCatalog()))
+        try await nothingHere.load(query: nil, limit: 48)
+        #expect(nothingHere.state.emptyState == .everyoneNotLoaded)
+        #expect(nothingHere.state.emptyState?.isLoading == false)
+        #expect(nothingHere.state.everyoneSubtitle == nil)
+
+        everyone.apply(page: RecipeCatalogPage(
+            query: nil, limit: 48, cursor: nil, nextCursor: nil, hasMore: false, rows: content.recipeCatalog.rows,
+            source: .live(requestID: "req", validatedAt: Date(timeIntervalSince1970: 0))
+        ))
+        #expect(everyone.state.everyoneSubtitle == "Recent recipes from every kitchen")
     }
 
     @Test("My Recipes finds a recipe by one of its ingredients or its servings, as My Recipes on the web does")

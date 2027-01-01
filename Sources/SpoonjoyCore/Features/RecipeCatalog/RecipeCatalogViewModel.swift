@@ -70,6 +70,25 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
         systemImage: "book"
     )
 
+    /// Everyone's Recipes is on its way from the server.
+    public static let loadingEveryone = RecipeCatalogEmptyState(
+        title: "Loading recipes",
+        message: "Opening every kitchen's recipes.",
+        systemImage: "book"
+    )
+
+    /// Everyone's Recipes couldn't be had from the server, and this device has nothing to show instead.
+    public static let everyoneNotLoaded = RecipeCatalogEmptyState(
+        title: "Everyone's recipes haven't loaded",
+        message: "Spoonjoy couldn't get them from the server.",
+        systemImage: "globe"
+    )
+
+    /// The list is still on its way, so nothing is known about what is in it.
+    public var isLoading: Bool {
+        self == .loadingSaved || self == .loadingEveryone
+    }
+
     private static func state(forTitle title: String) -> RecipeCatalogEmptyState {
         switch title {
         case noRecipes.title:
@@ -160,6 +179,16 @@ public struct RecipeCatalogState: Equatable, Sendable {
             return nil
         }
         return "\(rows.count) \(rows.count == 1 ? "recipe" : "recipes")"
+    }
+
+    /// What Everyone's Recipes says under its title. The server sends its most recent recipes, not every recipe, so no total is
+    /// claimed, and this device's own recipes, shown when the server can't be reached, aren't said to be everyone's.
+    public var everyoneSubtitle: String? {
+        switch source {
+        case .live: "Recent recipes from every kitchen"
+        case .cache: rows.isEmpty ? nil : "Recipes on this device"
+        case nil: nil
+        }
     }
 
     /// The empty page's message: `override` for a list with nothing in it, `noMatches` for a search that found nothing.

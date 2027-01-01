@@ -538,6 +538,8 @@ public struct SettingsProfilePhotoStagingPolicy: Equatable, Sendable {
 public enum SettingsAccountStatus: Equatable, Sendable {
     /// Signed in, with the account's details on this device.
     case loaded
+    /// Signed in, and a sync is on its way to the account's details.
+    case loading
     /// Signed in, but no sync has brought the account's details yet.
     case notLoaded
     /// The server refused the stored session for good. The account is still on this device until the person signs out.
@@ -594,6 +596,7 @@ public struct SettingsSurfaceViewModel: Sendable {
         secureHandoffRoutes: SettingsSecureHandoffRoutes,
         now: @escaping @Sendable () -> Date,
         accountNotLoaded: Bool = false,
+        isReadingAccount: Bool = false,
         sessionEnded: Bool = false,
         unclaimedChanges: NativeUnclaimedChanges = .none,
         unnamedSession: AuthSession? = nil,
@@ -608,7 +611,7 @@ public struct SettingsSurfaceViewModel: Sendable {
         } else if hasAccount {
             .loaded
         } else if accountNotLoaded {
-            .notLoaded
+            isReadingAccount ? .loading : .notLoaded
         } else {
             .signedOut
         }
