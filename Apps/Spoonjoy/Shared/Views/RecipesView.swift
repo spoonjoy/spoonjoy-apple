@@ -63,8 +63,9 @@ struct RecipesView: View {
         self.emptyAction = emptyAction
         self.subtitleOverride = subtitleOverride
         self.followsChanges = followsChanges
-        _state = OuroKeptState(wrappedValue: viewModel.state)
-        _query = OuroKeptState(wrappedValue: viewModel.state.query)
+        // By list: as one list takes another's place both are drawn, and under one name the new one opens with the old one's rows.
+        _state = OuroKeptState(wrappedValue: viewModel.state, "state.\(proofRoute)")
+        _query = OuroKeptState(wrappedValue: viewModel.state.query, "query.\(proofRoute)")
     }
 
     private var recipeTransition: Namespace.ID {

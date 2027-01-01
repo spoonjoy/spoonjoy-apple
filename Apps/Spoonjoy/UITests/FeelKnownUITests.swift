@@ -111,6 +111,11 @@ final class FeelKnownUITests: XCTestCase {
     /// Reads the page, lets the answers in and reads it again. They are in when the app has had each one and asks for no more.
     private func check(_ page: String, when: String, until arrived: () -> Bool = { true }) {
         XCTContext.runActivity(named: "\(page), on \(when)") { _ in
+            if page == "Everyone's recipes" {
+                // The list shown before this one can lend it rows the answer has too, and then nothing is taken back.
+                let loading = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Loading recipes"))
+                XCTAssertTrue(loading.firstMatch.exists, "Everyone's Recipes, on \(when), lists recipes before the server has said which there are")
+            }
             let feel = OuroFeel(app)
             let known = feel.record(feel.saysOnlyWhatItKnows(when: "\(when), \(page)") {
                 FeelUITests.keepScreenshot(app, named: "\(page), \(when), 1 before the answers")
