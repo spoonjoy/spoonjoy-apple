@@ -76,6 +76,20 @@ jobs:
         env:
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/cook-close
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testCookModeClosesFromWhereItIs
+      # With every answer from the server held back, then let in. What it finds is in the log and the report with both pictures,
+      # for a reader to judge; the steps fail only when a page couldn't be looked at.
+      - name: A first launch says only what it knows
+        if: ${{ always() && steps.sim.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/known-first
+        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" FeelKnownUITests/testItSaysOnlyWhatItKnowsOnAFirstLaunch
+      - name: A remembered launch says only what it knows
+        if: ${{ always() && steps.sim.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/known-remembered
+        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" FeelKnownUITests/testItSaysOnlyWhatItKnowsOnARememberedLaunch
       # Reported, not yet gating: its first hosted run found misses that hold (#225, #226, #227, and the walk's own
       # misread of the keyboard's Emoji key, ourostack/ouro-ui-apple#60). Its report is in the log and the uploaded
       # artifact. Remove continue-on-error once those are fixed.

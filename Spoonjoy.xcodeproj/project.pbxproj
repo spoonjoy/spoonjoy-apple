@@ -128,6 +128,8 @@
 		47963B7D205D58FC2B8AA0461A16B942 /* JourneyTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1DFADA1D6EE5CC53AE4288B279CE73A /* JourneyTestCase.swift */; };
 		47CCFF2998D24DFCE20E7E01F37CC80B /* SpoonjoyiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EBC273EABC0D0F4597F8D1DE9A610D4 /* SpoonjoyiOSApp.swift */; };
 		494BCDDE1CA290879235EB7C3DC572D4 /* DoubledContentUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A274C894B248BCE213170C531F58F4D /* DoubledContentUITests.swift */; };
+		74ACF22D220C14866E57E5FA894C155F /* FeelKnownUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAC71835903833688924C1C54439459D /* FeelKnownUITests.swift */; };
+		D55C80D6AA47DCEF4786F2CFD940CBC9 /* HeldAnswersServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26FBDC8325619FE470279EC359AC3BA6 /* HeldAnswersServer.swift */; };
 		4A9DB995BB859C8878620E8FB9C40282 /* LayoutAuditCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA80CD9B9D45B01B1CD7CBB5A935BA94 /* LayoutAuditCollector.swift */; };
 		4AA352B5D28EC38D264974F3A6B73AB1 /* Skills.skillsbundle in Resources */ = {isa = PBXBuildFile; fileRef = B4970B140A70F81AF77FA559A2FB18C6 /* Skills.skillsbundle */; };
 		4CE0A310E972F0A88EC8DD4BADF150E5 /* JourneyWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = F99C1B1847A71650E0C944080DF56F0E /* JourneyWindows.swift */; };
@@ -591,6 +593,8 @@
 		885892A5EDDD8FC8A4B05F693758C874 /* SpoonjoyJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		89C82370C4D2BEF07AB74C4B1AF2EA92 /* KitchenSectionHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitchenSectionHeader.swift; sourceTree = "<group>"; };
 		8A274C894B248BCE213170C531F58F4D /* DoubledContentUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DoubledContentUITests.swift; sourceTree = "<group>"; };
+		DAC71835903833688924C1C54439459D /* FeelKnownUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeelKnownUITests.swift; sourceTree = "<group>"; };
+		26FBDC8325619FE470279EC359AC3BA6 /* HeldAnswersServer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HeldAnswersServer.swift; sourceTree = "<group>"; };
 		8A5E072CC5E8101C8C6A6FBCFA046679 /* SpoonjoyParityJourneys.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpoonjoyParityJourneys.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8B63C7463DFA2A9D98F076EBBCE73855 /* SpoonjoyDiagnosticsReporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyDiagnosticsReporter.swift; sourceTree = "<group>"; };
 		8E07E4146326159319C7C58CA9232F72 /* SpoonjoyToolbar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpoonjoyToolbar.swift; sourceTree = "<group>"; };
@@ -855,6 +859,8 @@
 				4F0E9E28EE5D8C5F9D7162AB941B0FB8 /* BrowserSignInCallbackUITests.swift */,
 				3849787678FE6ECBA7F361ABE1CB9280 /* CookMotionUITests.swift */,
 				8A274C894B248BCE213170C531F58F4D /* DoubledContentUITests.swift */,
+				DAC71835903833688924C1C54439459D /* FeelKnownUITests.swift */,
+				26FBDC8325619FE470279EC359AC3BA6 /* HeldAnswersServer.swift */,
 				B5807E269F3B4B3F7DD791BF21D5E6FD /* FeelUITests.swift */,
 				0FD3807EF827EA80334DA9382C745CB8 /* LaunchSafeModeUITests.swift */,
 				FA80CD9B9D45B01B1CD7CBB5A935BA94 /* LayoutAuditCollector.swift */,
@@ -1733,6 +1739,8 @@
 				7911EDF8B27D96A8EB6CE47ADBD59F01 /* BrowserSignInCallbackUITests.swift in Sources */,
 				17C0DA641747B0EFC2B2AA9D0AF218BE /* CookMotionUITests.swift in Sources */,
 				494BCDDE1CA290879235EB7C3DC572D4 /* DoubledContentUITests.swift in Sources */,
+				74ACF22D220C14866E57E5FA894C155F /* FeelKnownUITests.swift in Sources */,
+				D55C80D6AA47DCEF4786F2CFD940CBC9 /* HeldAnswersServer.swift in Sources */,
 				13AC19E11F457505B06788EA062375F1 /* FeelUITests.swift in Sources */,
 				77DBC47F255B3B7B86C546E77C7B1CFC /* LaunchSafeModeUITests.swift in Sources */,
 				277CBDC2E0C205A488225B04AE496907 /* LayoutAuditCollector.swift in Sources */,

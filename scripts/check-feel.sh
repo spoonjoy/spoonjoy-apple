@@ -7,6 +7,9 @@
 #
 #   scripts/check-feel.sh <simulator udid> <derived data path> [test name | --seed-only]
 #
+# FeelKnownUITests/<test name> runs a check of what Spoonjoy says while an answer is on its way. It has a server of its own,
+# which gives spoonjoy-v2's recorded answers, and wipes the fixture kitchen; the next run of this script writes it again.
+#
 # --seed-only installs the app and writes the fixture kitchen, and leaves the tests to the caller (feel-phones.yml).
 #
 # For a cold start on a fresh simulator each run, use ouro-ui-apple's scripts/ouro-feel-cold.sh instead.
@@ -58,8 +61,10 @@ ruby -rjson -e '
 [[ "$only" != --seed-only ]] || exit 0
 
 target="SpoonjoyShoppingUITests/FeelUITests${only:+/$only}"
+[[ "$only" != */* ]] || target="SpoonjoyShoppingUITests/$only"
 TEST_RUNNER_SPOONJOY_FEEL_CHECK=1 \
 TEST_RUNNER_OURO_FEEL_REPORT_DIR="$reports" \
+TEST_RUNNER_SPOONJOY_API_RECORDINGS="$PWD/docs/source/spoonjoy-v2-api-recordings" \
 TEST_RUNNER_SPOONJOY_SCREENSHOT_AUTH=1 \
 TEST_RUNNER_SPOONJOY_SCREENSHOT_RESTORE_CACHE_ONLY=1 \
 TEST_RUNNER_SPOONJOY_SCREENSHOT_ACCOUNT_ID=chef_kitchen_capture \
