@@ -2231,7 +2231,7 @@ struct PlatformNavigationView: View {
     }
 
     private var savedRecipesCatalogRepository: any RecipeCatalogRepository {
-        personalRecipeCatalogRepository(page: contentState.savedRecipesCatalog)
+        contentState.savedRecipeCatalogRepository()
     }
 
     private var savedRecipesCatalogViewModel: RecipeCatalogViewModel {

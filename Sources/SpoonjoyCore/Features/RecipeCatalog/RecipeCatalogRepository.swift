@@ -189,10 +189,13 @@ public struct LiveRecipeCatalogRepository: RecipeCatalogRepository {
 public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
     private let page: RecipeCatalogPage
     private let detailsByID: [String: RecipeCatalogDetailResult]
+    private let namesByID: [String: [String]]
 
-    public init(page: RecipeCatalogPage, details: [RecipeCatalogDetailResult]) {
+    /// `names` are more words a row is found by, by recipe ID, such as the names of the cookbooks a saved recipe is in.
+    public init(page: RecipeCatalogPage, details: [RecipeCatalogDetailResult], names: [String: [String]] = [:]) {
         self.page = page
         detailsByID = Dictionary(uniqueKeysWithValues: details.map { ($0.recipe.id, $0) })
+        namesByID = names
     }
 
     public func listRecipes(request: RecipeCatalogListRequest) async throws -> RecipeCatalogPage {
@@ -223,15 +226,17 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
         }
 
         // As My Recipes on the web: the title, description, servings, chef and, for a recipe this device holds, its
-        // ingredients.
+        // ingredients; and the names the list was given for it, such as Saved's cookbooks.
         return page.rows.filter { row in
-            row.title.localizedCaseInsensitiveContains(query) ||
-                row.description?.localizedCaseInsensitiveContains(query) == true ||
-                row.servings?.localizedCaseInsensitiveContains(query) == true ||
-                row.chef.username.localizedCaseInsensitiveContains(query) ||
-                detailsByID[row.id]?.recipe.steps.contains { step in
-                    step.ingredients.contains { $0.name.localizedCaseInsensitiveContains(query) }
-                } == true
+            let fields: [String?] = [row.title, row.description, row.servings, row.chef.username]
+            let words = fields.compactMap { $0 } + namesByID[row.id, default: []]
+            if words.contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
+                return true
+            }
+            let steps = detailsByID[row.id]?.recipe.steps ?? []
+            return steps.contains { step in
+                step.ingredients.contains { $0.name.localizedCaseInsensitiveContains(query) }
+            }
         }
     }
 }
