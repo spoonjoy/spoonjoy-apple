@@ -262,7 +262,7 @@ struct ProfileSettingsIntentTests {
                         "@Parameter(title: \"Username\")",
                         "let createdAt = SpoonjoyIntentClock.timestamp()",
                         "NativeIntentActionResolver().updateProfileDisplay(",
-                        "performSettingsActionStatus(action, savedAt: createdAt)",
+                        "performSettingsActionStatus(action, savedAt: createdAt, context: context)",
                         "status.dialogMessage(completed: \"Updated profile in Spoonjoy.\"",
                         "queued: \"Queued profile update in Spoonjoy.\"",
                         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
@@ -278,7 +278,7 @@ struct ProfileSettingsIntentTests {
                         "@Parameter(title: \"Photo\")",
                         "var photo: IntentFile",
                         "NativeIntentActionResolver().updateProfilePhoto(",
-                        "performSettingsActionStatus(action, savedAt: createdAt)",
+                        "performSettingsActionStatus(action, savedAt: createdAt, context: context)",
                         "status.dialogMessage(completed: \"Updated profile photo in Spoonjoy.\"",
                         "queued: \"Queued profile photo update in Spoonjoy.\"",
                         "SettingsProfilePhotoStagingPolicy.webProfileParity",
@@ -293,7 +293,7 @@ struct ProfileSettingsIntentTests {
                     requiredTokens: [
                         "try await requestConfirmation(",
                         "NativeIntentActionResolver().removeProfilePhoto(",
-                        "performSettingsActionStatus(action, savedAt: createdAt)",
+                        "performSettingsActionStatus(action, savedAt: createdAt, context: context)",
                         "status.dialogMessage(completed: \"Removed profile photo in Spoonjoy.\"",
                         "queued: \"Queued profile photo removal in Spoonjoy.\"",
                         "return .result(dialog:"
@@ -314,7 +314,7 @@ struct ProfileSettingsIntentTests {
                         "not queued",
                         "OpenURLIntent(action.url)"
                     ],
-                    forbiddenTokens: ["ReturnsValue<String>", "return .result(value:", "performSettingsAction(action)", "createdAPIToken", "rawToken", "tokenSecret", "revealedSecret", ".apply(action"]
+                    forbiddenTokens: ["ReturnsValue<String>", "return .result(value:", "performSettingsAction(action", "createdAPIToken", "rawToken", "tokenSecret", "revealedSecret", ".apply(action"]
                 ),
                 (
                     relativePath: "Apps/Spoonjoy/Shared/Native/SpoonjoyAppIntents.swift",
@@ -324,8 +324,9 @@ struct ProfileSettingsIntentTests {
                         "@Parameter(title: \"Access Key\", requestValueDialog:",
                         "var token: SpoonjoyAPITokenEntity",
                         "try await requestConfirmation(",
-                        "NativeIntentActionResolver().revokeAPIToken(token: token.descriptor",
-                        "SpoonjoyIntentStateWriter().settingsConnectivity()",
+                        "NativeIntentActionResolver().revokeAPIToken(",
+                        "token: token.descriptor",
+                        "stateWriter.settingsConnectivity(for: context)",
                         "SettingsOnlineOnlyReason.apiTokenRevoke.message",
                         "not queued"
                     ],
@@ -339,8 +340,9 @@ struct ProfileSettingsIntentTests {
                         "@Parameter(title: \"Connection\", requestValueDialog:",
                         "var connection: SpoonjoyAccountConnectionEntity",
                         "try await requestConfirmation(",
-                        "NativeIntentActionResolver().disconnectAccountConnection(connection: connection.descriptor",
-                        "SpoonjoyIntentStateWriter().settingsConnectivity()",
+                        "NativeIntentActionResolver().disconnectAccountConnection(",
+                        "connection: connection.descriptor",
+                        "stateWriter.settingsConnectivity(for: context)",
                         "SettingsOnlineOnlyReason.oauthConnectionDisconnect.message",
                         "not queued"
                     ],
@@ -390,10 +392,11 @@ struct ProfileSettingsIntentTests {
                     pattern: #"struct\s+LogoutIntent\s*:\s*AppIntent"#,
                     requiredTokens: [
                         "try await requestConfirmation(",
-                        "let stateWriter = try SpoonjoyIntentStateWriter()",
+                        "stateWriter = try SpoonjoyIntentStateWriter()",
+                        "context = try await stateWriter.captureIntentContext()",
                         "NativeIntentActionResolver().logout(",
-                        "stateWriter.settingsConnectivity()",
-                        "try await stateWriter.performSettingsAction(action)",
+                        "stateWriter.settingsConnectivity(for: context)",
+                        "try await stateWriter.performSettingsAction(action, context: context)",
                         "SettingsOnlineOnlyReason.logout.message",
                         "not queued"
                     ],
@@ -405,10 +408,11 @@ struct ProfileSettingsIntentTests {
                     pattern: #"struct\s+RevokeCurrentSessionIntent\s*:\s*AppIntent"#,
                     requiredTokens: [
                         "try await requestConfirmation(",
-                        "let stateWriter = try SpoonjoyIntentStateWriter()",
+                        "stateWriter = try SpoonjoyIntentStateWriter()",
+                        "context = try await stateWriter.captureIntentContext()",
                         "NativeIntentActionResolver().revokeCurrentSession(",
-                        "stateWriter.settingsConnectivity()",
-                        "try await stateWriter.performSettingsAction(action)",
+                        "stateWriter.settingsConnectivity(for: context)",
+                        "try await stateWriter.performSettingsAction(action, context: context)",
                         "SettingsOnlineOnlyReason.sessionRevoke.message",
                         "not queued"
                     ],
@@ -458,22 +462,22 @@ struct ProfileSettingsIntentTests {
                 (
                     relativePath: "Apps/Spoonjoy/Shared/Native/SpoonjoyAppIntents.swift",
                     label: "performSettingsAction",
-                    pattern: #"func\s+performSettingsAction\(_ action: NativeIntentSettingsAction\)\s+async\s+throws\s+->\s+SettingsActionOutcome\?"#,
+                    pattern: #"func\s+performSettingsAction\("#,
                     requiredTokens: [
-                        "executeSettingsAction(action).outcome"
+                        "executeSettingsAction(action, context: context).outcome"
                     ],
                     forbiddenTokens: ["captureCreatedAPIToken(envelope.data)"]
                 ),
                 (
                     relativePath: "Apps/Spoonjoy/Shared/Native/SpoonjoyAppIntents.swift",
                     label: "executeSettingsAction",
-                    pattern: #"func\s+executeSettingsAction\(_ action: NativeIntentSettingsAction\)\s+async\s+throws\s+->\s+SpoonjoyIntentSettingsActionExecution"#,
+                    pattern: #"func\s+executeSettingsAction\("#,
                     requiredTokens: [
                         "action.plan.queuePreflightDecision",
                         "executeSettingsRequest",
-                        "catch let error as APITransportError where error.isOffline",
-                        "appendNativeMutation(offlineFallbackMutation)",
-                        "applyNativeMutation(offlineFallbackMutation",
+                        "if result.queued",
+                        "context.append(mutation, to: syncStore, signedInTo: vault())",
+                        "applyNativeMutation(mutation, savedAt: mutation.createdAt, context: context)",
                         "status: .queued",
                         "status: .completed"
                     ],
@@ -485,7 +489,7 @@ struct ProfileSettingsIntentTests {
                     pattern: #"func\s+executeSettingsRequest\("#,
                     requiredTokens: [
                         "let refresher = SpoonjoyIntentAPIRefresher(vault: authVault)",
-                        "let configuration = try await refresher.validConfiguration()",
+                        "configuration: { try await refresher.validConfiguration(for: context) }",
                         "URLSessionAPITransport(authenticationRefresher: refresher)"
                     ],
                     forbiddenTokens: ["authVault?.loadSession()", "URLSessionAPITransport()"]
@@ -503,11 +507,10 @@ struct ProfileSettingsIntentTests {
                 (
                     relativePath: "Apps/Spoonjoy/Shared/Native/SpoonjoyAppIntents.swift",
                     label: "performSettingsSessionOperation",
-                    pattern: #"func\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)\s+async\s+throws"#,
+                    pattern: #"func\s+performSettingsSessionOperation\("#,
                     requiredTokens: [
                         "SpoonjoyIntentAPIRefresher(vault: authVault)",
-                        "session.signOutLocally()",
-                        "session.revokeAndSignOut()",
+                        "refresher.signOut(context, revoking: operation == .revokeAndLogout)",
                         "try await purgePrivateEntityIndexes(syncSnapshot: syncSnapshot, scope: scope)"
                     ],
                     forbiddenTokens: ["authVault.clearSession()", "authVault.clearClientID()", "case .logout, .revokeAndLogout:"]

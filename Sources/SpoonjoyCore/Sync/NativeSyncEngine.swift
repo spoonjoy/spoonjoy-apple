@@ -392,6 +392,23 @@ extension NativeSyncStore {
         return emptied.withLock { $0 }
     }
 
+    /// `updateQueue` for a cook the caller has just found signed in, having seen this store serving `seenAccountID` before
+    /// it looked. Throws `TokenRefreshError.missingSession` if the store has moved on to anyone else since: switching it
+    /// back would clear what it holds for them.
+    @discardableResult
+    func updateQueue(
+        accountID: String,
+        environment: NativeCacheEnvironment,
+        ifStillServing seenAccountID: String?,
+        _ transform: @Sendable (NativeSyncSnapshot) throws -> NativeQueueUpdate
+    ) throws -> NativeQueueUpdate {
+        let servedAccountID = try loadSnapshot().accountID
+        guard servedAccountID == accountID || servedAccountID == seenAccountID else {
+            throw TokenRefreshError.missingSession
+        }
+        return try updateQueue(accountID: accountID, environment: environment, transform)
+    }
+
     /// Appends `mutations` to the queue for this scope in one step.
     @discardableResult
     public func appendMutations(

@@ -1819,7 +1819,7 @@ if domain == "shopping-intents"
       "var item: SpoonjoyShoppingItemEntity",
       "var recipe: SpoonjoyRecipeEntity",
       "SpoonjoyIntentStateWriter",
-      "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+      "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
       "SpoonjoyIntentClock.timestamp()",
       "SpoonjoyInteractionDonor",
       "throw NativeIntentActionError.authRequired"
@@ -1835,7 +1835,7 @@ if domain == "shopping-intents"
         "@Parameter(title: \"Checked\")",
         "try item.resolvedShoppingItemID()",
         "NativeIntentActionResolver().setShoppingListItemChecked(",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var itemID: String", "@Parameter(title: \"Item ID\")"]
     },
@@ -1846,7 +1846,7 @@ if domain == "shopping-intents"
         "try item.resolvedShoppingItemID()",
         "try await requestConfirmation(",
         "NativeIntentActionResolver().removeShoppingListItem(",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var itemID: String", "@Parameter(title: \"Item ID\")"]
     },
@@ -1854,7 +1854,7 @@ if domain == "shopping-intents"
       required: [
         "try await requestConfirmation(",
         "NativeIntentActionResolver().clearCompletedShoppingItems(",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: []
     },
@@ -1862,7 +1862,7 @@ if domain == "shopping-intents"
       required: [
         "try await requestConfirmation(",
         "NativeIntentActionResolver().clearShoppingList(",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: []
     },
@@ -1873,7 +1873,7 @@ if domain == "shopping-intents"
         "@Parameter(title: \"Scale Factor\")",
         "try recipe.resolvedRecipeID()",
         "NativeIntentActionResolver().addRecipeIngredientsToShoppingList(",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var recipeID: String", "@Parameter(title: \"Recipe ID\")"]
     }
@@ -1904,7 +1904,7 @@ if domain == "shopping-intents"
       "AddShoppingListItemAction.perform = {",
       "AddShoppingListItemAction.dialog = {",
       "NativeIntentActionResolver().addShoppingListItem(",
-      "try await writer.apply(action, savedAt: createdAt)",
+      "try await writer.apply(action, savedAt: createdAt, as: asked)",
       "donateBestEffort(AddShoppingListItemIntent(input))"
     ],
     failures
@@ -2041,7 +2041,7 @@ if domain == "recipe-action"
       "var recipe: SpoonjoyRecipeEntity",
       "var cookbook: SpoonjoyCookbookEntity",
       "SpoonjoyIntentStateWriter",
-      "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+      "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
       "SpoonjoyIntentClock.timestamp()",
       "SpoonjoyInteractionDonor",
       "throw NativeIntentActionError.authRequired",
@@ -2060,7 +2060,7 @@ if domain == "recipe-action"
         "var recipe: SpoonjoyRecipeEntity",
         "@Parameter(title: \"Title\")",
         "NativeIntentActionResolver().forkRecipe(recipe: recipe.descriptor",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "return .result(dialog:"
       ],
       forbidden: ["var recipeID: String", "@Parameter(title: \"Recipe ID\")"]
@@ -2071,10 +2071,10 @@ if domain == "recipe-action"
         "var recipe: SpoonjoyRecipeEntity",
         "@Parameter(title: \"Cookbook\", requestValueDialog:",
         "var cookbook: SpoonjoyCookbookEntity",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "NativeIntentActionResolver().saveRecipeToCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var recipeID: String", "var cookbookID: String", "@Parameter(title: \"Cookbook ID\")"]
     },
@@ -2085,10 +2085,10 @@ if domain == "recipe-action"
         "@Parameter(title: \"Cookbook\", requestValueDialog:",
         "var cookbook: SpoonjoyCookbookEntity",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "NativeIntentActionResolver().removeRecipeFromCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var recipeID: String", "var cookbookID: String", "@Parameter(title: \"Recipe ID\")", "@Parameter(title: \"Cookbook ID\")"]
     },
@@ -2099,7 +2099,7 @@ if domain == "recipe-action"
         "@Parameter(title: \"Scale Factor\")",
         "try recipe.resolvedRecipeID()",
         "NativeIntentActionResolver().addRecipeIngredientsToShoppingList(",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var recipeID: String", "@Parameter(title: \"Recipe ID\")"]
     },
@@ -2108,10 +2108,10 @@ if domain == "recipe-action"
         "@Parameter(title: \"Recipe\", requestValueDialog:",
         "var recipe: SpoonjoyRecipeEntity",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "NativeIntentActionResolver().deleteRecipe(recipe: recipe.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var recipeID: String", "@Parameter(title: \"Recipe ID\")"]
     }
@@ -2263,7 +2263,7 @@ if domain == "spoon-intents"
       "var recipe: SpoonjoyRecipeEntity",
       "var spoon: SpoonjoySpoonEntity",
       "SpoonjoyIntentStateWriter",
-      "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+      "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
       "SpoonjoyIntentClock.timestamp()",
       "SpoonjoyInteractionDonor",
       "throw NativeIntentActionError.authRequired",
@@ -2316,7 +2316,7 @@ if domain == "spoon-intents"
         "@Parameter(title: \"Next Time\")",
         "@Parameter(title: \"Cooked At\")",
         "NativeIntentActionResolver().logCook(recipe: recipe.descriptor",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "return .result(dialog:"
       ],
       forbidden: ["var recipeID: String", "@Parameter(title: \"Recipe ID\")"]
@@ -2329,10 +2329,10 @@ if domain == "spoon-intents"
         "@Parameter(title: \"Next Time\")",
         "@Parameter(title: \"Cooked At\")",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "NativeIntentActionResolver().editCookLog(spoon: spoon.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var spoonID: String", "@Parameter(title: \"Spoon ID\")"]
     },
@@ -2341,10 +2341,10 @@ if domain == "spoon-intents"
         "@Parameter(title: \"Cook Log\", requestValueDialog:",
         "var spoon: SpoonjoySpoonEntity",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "NativeIntentActionResolver().deleteCookLog(spoon: spoon.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var spoonID: String", "@Parameter(title: \"Spoon ID\")"]
     },
@@ -2357,10 +2357,10 @@ if domain == "spoon-intents"
         "@Parameter(title: \"Activate\")",
         "@Parameter(title: \"Generate Editorial\")",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "NativeIntentActionResolver().createCoverFromSpoon(recipe: recipe.descriptor, spoon: spoon.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
       ],
       forbidden: ["var recipeID: String", "var spoonID: String", "@Parameter(title: \"Recipe ID\")", "@Parameter(title: \"Spoon ID\")"]
     }
@@ -2913,11 +2913,11 @@ if domain == "cookbook-intents"
     "CreateCookbookIntent" => {
       required: [
         "@Parameter(title: \"Title\")",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "NativeIntentActionResolver().createCookbook(title: title",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(dialog:"
       ],
@@ -2928,11 +2928,11 @@ if domain == "cookbook-intents"
         "@Parameter(title: \"Cookbook\", requestValueDialog:",
         "var cookbook: SpoonjoyCookbookEntity",
         "@Parameter(title: \"Title\")",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "NativeIntentActionResolver().renameCookbook(cookbook: cookbook.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(dialog:"
       ],
@@ -2943,11 +2943,11 @@ if domain == "cookbook-intents"
         "@Parameter(title: \"Cookbook\", requestValueDialog:",
         "var cookbook: SpoonjoyCookbookEntity",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "NativeIntentActionResolver().deleteCookbook(cookbook: cookbook.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(dialog:"
       ],
@@ -2959,11 +2959,11 @@ if domain == "cookbook-intents"
         "var recipe: SpoonjoyRecipeEntity",
         "@Parameter(title: \"Cookbook\", requestValueDialog:",
         "var cookbook: SpoonjoyCookbookEntity",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "NativeIntentActionResolver().addRecipeToCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(dialog:"
       ],
@@ -2976,11 +2976,11 @@ if domain == "cookbook-intents"
         "@Parameter(title: \"Cookbook\", requestValueDialog:",
         "var cookbook: SpoonjoyCookbookEntity",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "NativeIntentActionResolver().removeRecipeFromCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(dialog:"
       ],
@@ -3189,8 +3189,8 @@ if domain == "capture-import-intents"
       "NativeIntentActionResolver().openCaptureDraft(draft: draft.descriptor",
       "NativeIntentActionResolver().discardCaptureDraft(draft: draft.descriptor",
       "try await requestConfirmation(",
-      "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
-      "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+      "let currentChefID = asked.accountID",
+      "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
       "SpoonjoyInteractionDonor",
       "return .result(dialog:",
       "String(describing: SubmitCaptureImportIntent())",
@@ -3236,7 +3236,7 @@ if domain == "capture-import-intents"
         "@Parameter(title: \"Source\", requestValueDialog:",
         "var source: String",
         "NativeIntentActionResolver().captureRecipe(",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(dialog:"
       ],
@@ -3247,11 +3247,11 @@ if domain == "capture-import-intents"
         "@Parameter(title: \"Capture Draft\", requestValueDialog:",
         "var draft: SpoonjoyCaptureDraftEntity",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "NativeIntentActionResolver().submitCaptureImport(draft: draft.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(dialog:"
       ],
@@ -3272,11 +3272,11 @@ if domain == "capture-import-intents"
         "@Parameter(title: \"Capture Draft\", requestValueDialog:",
         "var draft: SpoonjoyCaptureDraftEntity",
         "try await requestConfirmation(",
-        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+        "let currentChefID = asked.accountID",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "NativeIntentActionResolver().discardCaptureDraft(draft: draft.descriptor",
         "currentChefID: currentChefID",
-        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(dialog:"
       ],
@@ -3775,7 +3775,7 @@ if domain == "profile-settings-intents"
         "@Parameter(title: \"Username\")",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "NativeIntentActionResolver().updateProfileDisplay(",
-        "performSettingsActionStatus(action, savedAt: createdAt)",
+        "performSettingsActionStatus(action, savedAt: createdAt, context: context)",
         "status.dialogMessage(completed: \"Updated profile in Spoonjoy.\"",
         "queued: \"Queued profile update in Spoonjoy.\"",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
@@ -3788,7 +3788,7 @@ if domain == "profile-settings-intents"
         "@Parameter(title: \"Photo\")",
         "var photo: IntentFile",
         "NativeIntentActionResolver().updateProfilePhoto(",
-        "performSettingsActionStatus(action, savedAt: createdAt)",
+        "performSettingsActionStatus(action, savedAt: createdAt, context: context)",
         "status.dialogMessage(completed: \"Updated profile photo in Spoonjoy.\"",
         "queued: \"Queued profile photo update in Spoonjoy.\"",
         "SettingsProfilePhotoStagingPolicy.webProfileParity",
@@ -3800,7 +3800,7 @@ if domain == "profile-settings-intents"
       required: [
         "try await requestConfirmation(",
         "NativeIntentActionResolver().removeProfilePhoto(",
-        "performSettingsActionStatus(action, savedAt: createdAt)",
+        "performSettingsActionStatus(action, savedAt: createdAt, context: context)",
         "status.dialogMessage(completed: \"Removed profile photo in Spoonjoy.\"",
         "queued: \"Queued profile photo removal in Spoonjoy.\"",
         "return .result(dialog:"
@@ -3818,15 +3818,16 @@ if domain == "profile-settings-intents"
         "not queued",
         "OpenURLIntent(action.url)"
       ],
-      forbidden: ["ReturnsValue<String>", "return .result(value:", "performSettingsAction(action)", "createdAPIToken", "rawToken", "tokenSecret", "revealedSecret", ".apply(action"]
+      forbidden: ["ReturnsValue<String>", "return .result(value:", "performSettingsAction(action", "createdAPIToken", "rawToken", "tokenSecret", "revealedSecret", ".apply(action"]
     },
     "RevokeAPITokenIntent" => {
       required: [
         "@Parameter(title: \"Access Key\", requestValueDialog:",
         "var token: SpoonjoyAPITokenEntity",
         "try await requestConfirmation(",
-        "NativeIntentActionResolver().revokeAPIToken(token: token.descriptor",
-        "SpoonjoyIntentStateWriter().settingsConnectivity()",
+        "NativeIntentActionResolver().revokeAPIToken(",
+        "token: token.descriptor",
+        "stateWriter.settingsConnectivity(for: context)",
         "SettingsOnlineOnlyReason.apiTokenRevoke.message",
         "not queued"
       ],
@@ -3837,8 +3838,9 @@ if domain == "profile-settings-intents"
         "@Parameter(title: \"Connection\", requestValueDialog:",
         "var connection: SpoonjoyAccountConnectionEntity",
         "try await requestConfirmation(",
-        "NativeIntentActionResolver().disconnectAccountConnection(connection: connection.descriptor",
-        "SpoonjoyIntentStateWriter().settingsConnectivity()",
+        "NativeIntentActionResolver().disconnectAccountConnection(",
+        "connection: connection.descriptor",
+        "stateWriter.settingsConnectivity(for: context)",
         "SettingsOnlineOnlyReason.oauthConnectionDisconnect.message",
         "not queued"
       ],
@@ -3929,20 +3931,20 @@ if domain == "profile-settings-intents"
       forbidden: [".dnsLookupFailed"]
     },
     "performSettingsAction" => {
-      pattern: /\bfunc\s+performSettingsAction\(_ action: NativeIntentSettingsAction\)\s+async\s+throws\s+->\s+SettingsActionOutcome\?/,
+      pattern: /\bfunc\s+performSettingsAction\(/,
       required: [
-        "executeSettingsAction(action).outcome"
+        "executeSettingsAction(action, context: context).outcome"
       ],
       forbidden: ["captureCreatedAPIToken(envelope.data)"]
     },
     "executeSettingsAction" => {
-      pattern: /\bfunc\s+executeSettingsAction\(_ action: NativeIntentSettingsAction\)\s+async\s+throws\s+->\s+SpoonjoyIntentSettingsActionExecution/,
+      pattern: /\bfunc\s+executeSettingsAction\(/,
       required: [
         "action.plan.queuePreflightDecision",
         "executeSettingsRequest",
-        "catch let error as APITransportError where error.isOffline",
-        "appendNativeMutation(offlineFallbackMutation)",
-        "applyNativeMutation(offlineFallbackMutation",
+        "if result.queued",
+        "context.append(mutation, to: syncStore, signedInTo: vault())",
+        "applyNativeMutation(mutation, savedAt: mutation.createdAt, context: context)",
         "status: .queued",
         "status: .completed"
       ],
@@ -3952,7 +3954,7 @@ if domain == "profile-settings-intents"
       pattern: /\bfunc\s+executeSettingsRequest\(/,
       required: [
         "let refresher = SpoonjoyIntentAPIRefresher(vault: authVault)",
-        "let configuration = try await refresher.validConfiguration()",
+        "configuration: { try await refresher.validConfiguration(for: context) }",
         "URLSessionAPITransport(authenticationRefresher: refresher)"
       ],
       forbidden: ["authVault?.loadSession()", "URLSessionAPITransport()"]
@@ -3966,17 +3968,16 @@ if domain == "profile-settings-intents"
       forbidden: ["isOffline(error.code)"]
     },
     "performSettingsSessionOperation" => {
-      pattern: /\bfunc\s+performSettingsSessionOperation\(_ operation: SettingsSessionOperation\)\s+async\s+throws\b/,
+      pattern: /\bfunc\s+performSettingsSessionOperation\(/,
       required: [
         "SpoonjoyIntentAPIRefresher(vault: authVault)",
-        "session.signOutLocally()",
-        "session.revokeAndSignOut()"
+        "refresher.signOut(context, revoking: operation == .revokeAndLogout)"
       ],
       forbidden: ["authVault.clearSession()", "authVault.clearClientID()", "case .logout, .revokeAndLogout:"]
     },
-    "revokeAndSignOut" => {
-      pattern: /\bfunc\s+revokeAndSignOut\(\)\s+async\s+throws\b/,
-      required: ["refreshCoordinator.signOut", "OAuthRequests.revoke"],
+    "signOut" => {
+      pattern: /\bfunc\s+signOut\(_ context: NativeIntentAccountContext, revoking: Bool\)\s+async\s+throws\b/,
+      required: ["context.signOut(using: refreshCoordinator)", "OAuthRequests.revoke"],
       forbidden: ["SpoonjoyAppServer.configuration()"]
     }
   }.each do |label, contract|
@@ -4303,7 +4304,7 @@ if domain == "notification-intents"
       "NativeIntentActionResolver().openNotificationAPNsStatus(",
       "SpoonjoyIntentStateWriter",
       "notificationAPNsSurfaceData()",
-      "notificationAPNsHasCachedPreferences()",
+      "notificationAPNsHasCachedPreferences(",
       "notificationAPNsConnectivity()",
       "performNotificationAPNsActionStatus",
       "SpoonjoyIntentClock.timestamp()",
@@ -4423,10 +4424,10 @@ if domain == "notification-intents"
       required: [
         "ReturnsValue<String>",
         "let stateWriter = try SpoonjoyIntentStateWriter()",
-        "let connectivity = try await stateWriter.notificationAPNsConnectivity()",
-        "let data = try await stateWriter.notificationAPNsSurfaceData()",
+        "let connectivity = try await stateWriter.notificationAPNsConnectivity(for: context)",
+        "let data = try await stateWriter.notificationAPNsSurfaceData(for: context)",
         "NativeIntentActionResolver().readNotificationPreferences(",
-        "hasCachedPreferences: try await stateWriter.notificationAPNsHasCachedPreferences()",
+        "hasCachedPreferences: try await stateWriter.notificationAPNsHasCachedPreferences(for: context)",
         "connectivity: connectivity",
         "await SpoonjoyInteractionDonor().donateBestEffort(self)",
         "return .result(value: summary.value"
@@ -4458,10 +4459,10 @@ if domain == "notification-intents"
         "var fellowChefCooks: Bool?",
         "let createdAt = SpoonjoyIntentClock.timestamp()",
         "let stateWriter = try SpoonjoyIntentStateWriter()",
-        "let connectivity = try await stateWriter.notificationAPNsConnectivity()",
-        "let data = try await stateWriter.notificationAPNsSurfaceData()",
+        "let connectivity = try await stateWriter.notificationAPNsConnectivity(for: context)",
+        "let data = try await stateWriter.notificationAPNsSurfaceData(for: context)",
         "let requiresCurrentPreferences = spoons == nil || forks == nil || cookbookSaves == nil || fellowChefCooks == nil",
-        "hasCachedPreferences: try await stateWriter.notificationAPNsHasCachedPreferences()",
+        "hasCachedPreferences: try await stateWriter.notificationAPNsHasCachedPreferences(for: context)",
         "SettingsNotificationPreferences(",
         "spoons ?? data.preferences.notifySpoonOnMyRecipe",
         "forks ?? data.preferences.notifyForkOfMyRecipe",
@@ -4470,7 +4471,7 @@ if domain == "notification-intents"
         "NativeIntentActionResolver().updateNotificationPreferences(",
         "connectivity: connectivity",
         "deliveryCapability: data.deliveryCapability",
-        "performNotificationAPNsActionStatus(action, savedAt: createdAt)",
+        "performNotificationAPNsActionStatus(action, savedAt: createdAt, context: context)",
         "status.dialogMessage(completed: \"Updated notification preferences in Spoonjoy.\"",
         "queued: \"Queued notification preference update in Spoonjoy.\"",
         "return .result(dialog:"
@@ -4524,11 +4525,11 @@ if domain == "notification-intents"
     "SpoonjoyIntentStateWriter" => {
       pattern: /\bprivate\s+struct\s+SpoonjoyIntentStateWriter\b/,
       required: [
-        "func notificationAPNsSurfaceData() async throws -> NotificationAPNsSurfaceData",
-        "func notificationAPNsHasCachedPreferences() async throws -> Bool",
+        "func notificationAPNsSurfaceData(",
+        "func notificationAPNsHasCachedPreferences(",
         "func notificationAPNsConnectivity() async throws -> NotificationAPNsSurfaceConnectivity",
-        "func performNotificationAPNsActionStatus(_ action: NativeIntentNotificationAction, savedAt: String) async throws -> SpoonjoyIntentSettingsActionStatus",
-        "executeNotificationAPNsAction(action)",
+        "func performNotificationAPNsActionStatus(",
+        "executeNotificationAPNsAction(action, context: context)",
         "NotificationAPNsActionPlanner",
         "recordNotificationAPNsBlocker"
       ],
