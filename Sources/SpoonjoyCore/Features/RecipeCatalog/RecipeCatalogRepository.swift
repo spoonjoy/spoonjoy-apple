@@ -222,10 +222,16 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
             return page.rows
         }
 
+        // As My Recipes on the web: the title, description, servings, chef and, for a recipe this device holds, its
+        // ingredients.
         return page.rows.filter { row in
             row.title.localizedCaseInsensitiveContains(query) ||
                 row.description?.localizedCaseInsensitiveContains(query) == true ||
-                row.chef.username.localizedCaseInsensitiveContains(query)
+                row.servings?.localizedCaseInsensitiveContains(query) == true ||
+                row.chef.username.localizedCaseInsensitiveContains(query) ||
+                detailsByID[row.id]?.recipe.steps.contains { step in
+                    step.ingredients.contains { $0.name.localizedCaseInsensitiveContains(query) }
+                } == true
         }
     }
 }
