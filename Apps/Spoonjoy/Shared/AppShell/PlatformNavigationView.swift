@@ -1510,7 +1510,9 @@ struct PlatformNavigationView: View {
                 }
                 sidebarLink(section: .plan, title: "Plan", systemImage: "calendar")
                 sidebarLink(section: .shoppingList, title: "Shopping List", systemImage: "checklist")
-                sidebarLink(section: .search, title: "Kitchen Search", systemImage: "magnifyingglass")
+                // Search, as on the web. UI checks find the sidebar by this row, as a closed Duo's tab rail also has a Search.
+                sidebarLink(section: .search, title: "Search", systemImage: "magnifyingglass")
+                    .accessibilityIdentifier("sidebar.search")
             }
             Section("More") {
                 sidebarLink(section: .chefs, title: "Chefs", systemImage: "person.2")
@@ -1988,7 +1990,7 @@ struct PlatformNavigationView: View {
         case .shoppingList:
             "Shopping List"
         case .search:
-            "Kitchen Search"
+            "Search"
         case .capture:
             "Import queue"
         case .settings:
