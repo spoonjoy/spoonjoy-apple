@@ -27,6 +27,8 @@ public struct RecipeCatalogPage: Equatable, Sendable {
     /// What an empty list says while this device may not know every recipe in it. Nil when it does.
     public let whileIncomplete: RecipeCatalogEmptyState?
     public let rows: [RecipeSummary]
+    /// For a recipe in the list, the titles of the cook's own cookbooks it is in, as Saved shows and searches them.
+    public let cookbooksByRecipeID: [String: [String]]
     public let source: RecipeCatalogDataSource
 
     public init(
@@ -37,6 +39,7 @@ public struct RecipeCatalogPage: Equatable, Sendable {
         hasMore: Bool,
         whileIncomplete: RecipeCatalogEmptyState? = nil,
         rows: [RecipeSummary],
+        cookbooksByRecipeID: [String: [String]] = [:],
         source: RecipeCatalogDataSource
     ) {
         let trimmedQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -47,6 +50,7 @@ public struct RecipeCatalogPage: Equatable, Sendable {
         self.hasMore = hasMore
         self.whileIncomplete = whileIncomplete
         self.rows = rows
+        self.cookbooksByRecipeID = cookbooksByRecipeID
         self.source = source
     }
 
@@ -189,13 +193,10 @@ public struct LiveRecipeCatalogRepository: RecipeCatalogRepository {
 public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
     private let page: RecipeCatalogPage
     private let detailsByID: [String: RecipeCatalogDetailResult]
-    private let namesByID: [String: [String]]
 
-    /// `names` are more words a row is found by, by recipe ID, such as the names of the cookbooks a saved recipe is in.
-    public init(page: RecipeCatalogPage, details: [RecipeCatalogDetailResult], names: [String: [String]] = [:]) {
+    public init(page: RecipeCatalogPage, details: [RecipeCatalogDetailResult]) {
         self.page = page
         detailsByID = Dictionary(uniqueKeysWithValues: details.map { ($0.recipe.id, $0) })
-        namesByID = names
     }
 
     public func listRecipes(request: RecipeCatalogListRequest) async throws -> RecipeCatalogPage {
@@ -208,6 +209,7 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
             hasMore: filteredRows.count > request.limit,
             whileIncomplete: page.whileIncomplete,
             rows: Array(filteredRows.prefix(request.limit)),
+            cookbooksByRecipeID: page.cookbooksByRecipeID,
             source: page.source
         )
     }
@@ -226,10 +228,10 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
         }
 
         // As My Recipes on the web: the title, description, servings, chef and, for a recipe this device holds, its
-        // ingredients; and the names the list was given for it, such as Saved's cookbooks.
+        // ingredients; and, in Saved, the cook's cookbooks it is in.
         return page.rows.filter { row in
             let fields: [String?] = [row.title, row.description, row.servings, row.chef.username]
-            let words = fields.compactMap { $0 } + namesByID[row.id, default: []]
+            let words = fields.compactMap { $0 } + page.cookbooksByRecipeID[row.id, default: []]
             if words.contains(where: { $0.localizedCaseInsensitiveContains(query) }) {
                 return true
             }

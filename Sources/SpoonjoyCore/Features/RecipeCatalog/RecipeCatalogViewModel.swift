@@ -95,6 +95,8 @@ public struct RecipeCatalogRowViewModel: Identifiable, Equatable, Sendable {
     public let title: String
     public let subtitle: String?
     public let chefLine: String
+    /// "In" and the cook's cookbooks the recipe is in, on a Saved row; nil elsewhere.
+    public let cookbooksLine: String?
     public let servingsLabel: String?
     public let coverImageURL: URL?
     public let coverProvenanceLabel: String?
@@ -102,11 +104,12 @@ public struct RecipeCatalogRowViewModel: Identifiable, Equatable, Sendable {
     /// The recipe's public page, for Share.
     public let shareURL: URL
 
-    public init(summary: RecipeSummary) {
+    public init(summary: RecipeSummary, cookbooks: [String] = []) {
         id = summary.id
         title = summary.title
         subtitle = summary.description
         chefLine = "By \(summary.chef.displayName)"
+        cookbooksLine = cookbooks.isEmpty ? nil : "In \(cookbooks.joined(separator: ", "))"
         servingsLabel = Self.servingsLabel(summary.servings)
         coverImageURL = summary.displayCoverImageURL
         coverProvenanceLabel = summary.displayCoverProvenanceLabel
@@ -114,9 +117,10 @@ public struct RecipeCatalogRowViewModel: Identifiable, Equatable, Sendable {
         shareURL = summary.attribution.canonicalURL
     }
 
-    /// The row's line: its description, who wrote it, its servings, then where its shown cover came from.
+    /// The row's line: its description, who wrote it, the cook's cookbooks it is in, its servings, then where its
+    /// shown cover came from.
     public var line: String? {
-        RecipeRowLine.join([subtitle, chefLine, servingsLabel, CoverProvenance.displayLabel(coverProvenanceLabel)])
+        RecipeRowLine.join([subtitle, chefLine, cookbooksLine, servingsLabel, CoverProvenance.displayLabel(coverProvenanceLabel)])
     }
 
     /// What VoiceOver reads for the row.
@@ -252,7 +256,7 @@ public struct RecipeCatalogState: Equatable, Sendable {
 
     private static func state(from page: RecipeCatalogPage, now: Date) -> RecipeCatalogState {
         let query = page.query ?? ""
-        let rows = page.rows.map(RecipeCatalogRowViewModel.init(summary:))
+        let rows = page.rows.map { RecipeCatalogRowViewModel(summary: $0, cookbooks: page.cookbooksByRecipeID[$0.id, default: []]) }
         return RecipeCatalogState(
             query: query,
             limit: page.limit,
