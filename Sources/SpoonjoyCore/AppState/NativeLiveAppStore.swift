@@ -437,19 +437,28 @@ public struct NativeShellContentState {
                 : whileSavedIsIncomplete(cookbooksHoldRecipes: false, knowsEveryRecipeInCookbooks: false))
         }
 
+        // Each row names the cook's own cookbooks its recipe is in, and Saved finds a recipe by them, as on the web.
+        let shelves = cookbooksWithKnownRecipes.filter { $0.chef.id == currentChefID }
+        var cookbooks: [String: [String]] = [:]
+        for shelf in shelves {
+            for recipe in shelf.recipes {
+                cookbooks[recipe.id, default: []].append(shelf.title)
+            }
+        }
+
         if let savedRecipes {
-            return personalRecipeCatalogPage(rows: savedRecipes.recipes.map(\.summary))
+            return personalRecipeCatalogPage(rows: savedRecipes.recipes.map(\.summary), cookbooks: cookbooks)
         }
 
         // Without the server's list, show what this device knows.
-        let shelves = cookbooksWithKnownRecipes.filter { $0.chef.id == currentChefID }
         var seenRecipeIDs = Set<String>()
         return personalRecipeCatalogPage(
             rows: shelves.flatMap(\.recipes).filter { seenRecipeIDs.insert($0.id).inserted },
             whileIncomplete: whileSavedIsIncomplete(
                 cookbooksHoldRecipes: shelves.contains { $0.recipeCount > 0 || !$0.recipes.isEmpty },
                 knowsEveryRecipeInCookbooks: shelves.allSatisfy { $0.recipes.count >= $0.recipeCount }
-            )
+            ),
+            cookbooks: cookbooks
         )
     }
 
@@ -464,7 +473,11 @@ public struct NativeShellContentState {
         return cookbooksHoldRecipes ? .savedNotLoaded : .savedNotLoadedAndCookbooksEmpty
     }
 
-    private func personalRecipeCatalogPage(rows: [RecipeSummary], whileIncomplete: RecipeCatalogEmptyState? = nil) -> RecipeCatalogPage {
+    private func personalRecipeCatalogPage(
+        rows: [RecipeSummary],
+        whileIncomplete: RecipeCatalogEmptyState? = nil,
+        cookbooks: [String: [String]] = [:]
+    ) -> RecipeCatalogPage {
         RecipeCatalogPage(
             query: nil,
             limit: max(48, rows.count),
@@ -473,6 +486,7 @@ public struct NativeShellContentState {
             hasMore: false,
             whileIncomplete: whileIncomplete,
             rows: rows,
+            cookbooksByRecipeID: cookbooks,
             source: recipeCatalogSource
         )
     }
