@@ -257,6 +257,19 @@ struct RecipeEditorSessionTests {
         #expect(mine.state.rows.map(\.id) == ["recipe_lemon_pantry_pasta"])
     }
 
+    @Test("My Recipes finds a recipe by one of its ingredients or its servings, as My Recipes on the web does")
+    @MainActor
+    func myRecipesSearch() async throws {
+        let content = Self.content(auth: .authenticated(try Self.session(accountID: "chef_ari")))
+        let mine = RecipeCatalogViewModel(repository: content.personalRecipeCatalogRepository(page: content.myRecipesCatalog))
+        try await mine.load(query: "Spaghetti", limit: 48)
+        #expect(mine.state.rows.map(\.id) == ["recipe_lemon_pantry_pasta"])
+        try await mine.load(query: "4", limit: 48)
+        #expect(mine.state.rows.map(\.id) == ["recipe_lemon_pantry_pasta"])
+        try await mine.load(query: "basil", limit: 48)
+        #expect(mine.state.rows.isEmpty)
+    }
+
     // MARK: Recipe page progress
 
     @Test("the recipe page's scale and checks are saved per recipe and drop checks on ingredients it no longer has")
