@@ -137,11 +137,12 @@ struct ReadNotificationPreferencesIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let stateWriter = try SpoonjoyIntentStateWriter()
-        let connectivity = try await stateWriter.notificationAPNsConnectivity()
-        let data = try await stateWriter.notificationAPNsSurfaceData()
+        let context = try await stateWriter.captureIntentContext()
+        let connectivity = try await stateWriter.notificationAPNsConnectivity(for: context)
+        let data = try await stateWriter.notificationAPNsSurfaceData(for: context)
         let summary = try NativeIntentActionResolver().readNotificationPreferences(
             data: data,
-            hasCachedPreferences: try await stateWriter.notificationAPNsHasCachedPreferences(),
+            hasCachedPreferences: try await stateWriter.notificationAPNsHasCachedPreferences(for: context),
             connectivity: connectivity
         )
         await SpoonjoyInteractionDonor().donateBestEffort(self)
@@ -184,13 +185,14 @@ struct UpdateNotificationPreferencesIntent: AppIntent {
         do {
             let createdAt = SpoonjoyIntentClock.timestamp()
             let stateWriter = try SpoonjoyIntentStateWriter()
-            let connectivity = try await stateWriter.notificationAPNsConnectivity()
-            let data = try await stateWriter.notificationAPNsSurfaceData()
+            let context = try await stateWriter.captureIntentContext()
+            let connectivity = try await stateWriter.notificationAPNsConnectivity(for: context)
+            let data = try await stateWriter.notificationAPNsSurfaceData(for: context)
             let requiresCurrentPreferences = spoons == nil || forks == nil || cookbookSaves == nil || fellowChefCooks == nil
             if requiresCurrentPreferences {
                 _ = try NativeIntentActionResolver().readNotificationPreferences(
                     data: data,
-                    hasCachedPreferences: try await stateWriter.notificationAPNsHasCachedPreferences(),
+                    hasCachedPreferences: try await stateWriter.notificationAPNsHasCachedPreferences(for: context),
                     connectivity: connectivity
                 )
             }
@@ -206,7 +208,7 @@ struct UpdateNotificationPreferencesIntent: AppIntent {
                 deliveryCapability: data.deliveryCapability,
                 createdAt: createdAt
             )
-            let status = try await stateWriter.performNotificationAPNsActionStatus(action, savedAt: createdAt)
+            let status = try await stateWriter.performNotificationAPNsActionStatus(action, savedAt: createdAt, context: context)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             return .result(dialog: status.dialogMessage(completed: "Updated notification preferences in Spoonjoy.", queued: "Queued notification preference update in Spoonjoy."))
         } catch {
@@ -256,13 +258,15 @@ struct UpdateProfileDisplayIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
             let createdAt = SpoonjoyIntentClock.timestamp()
+            let stateWriter = try SpoonjoyIntentStateWriter()
+            let context = try await stateWriter.captureIntentContext()
             let action = try NativeIntentActionResolver().updateProfileDisplay(
                 email: email,
                 username: username,
-                connectivity: try await SpoonjoyIntentStateWriter().settingsConnectivity(),
+                connectivity: try await stateWriter.settingsConnectivity(for: context),
                 createdAt: createdAt
             )
-            let status = try await SpoonjoyIntentStateWriter().performSettingsActionStatus(action, savedAt: createdAt)
+            let status = try await stateWriter.performSettingsActionStatus(action, savedAt: createdAt, context: context)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             return .result(dialog: status.dialogMessage(completed: "Updated profile in Spoonjoy.", queued: "Queued profile update in Spoonjoy."))
         } catch {
@@ -290,6 +294,8 @@ struct UpdateProfilePhotoIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
             let createdAt = SpoonjoyIntentClock.timestamp()
+            let stateWriter = try SpoonjoyIntentStateWriter()
+            let context = try await stateWriter.captureIntentContext()
             let contentType = photo.type?.preferredMIMEType ?? "application/octet-stream"
             let media = NativeStagedMediaUpload(
                 localStageID: "intent-profile-photo-\(createdAt)",
@@ -300,10 +306,10 @@ struct UpdateProfilePhotoIntent: AppIntent {
             _ = SettingsProfilePhotoStagingPolicy.webProfileParity
             let action = try NativeIntentActionResolver().updateProfilePhoto(
                 photo: media,
-                connectivity: try await SpoonjoyIntentStateWriter().settingsConnectivity(),
+                connectivity: try await stateWriter.settingsConnectivity(for: context),
                 createdAt: createdAt
             )
-            let status = try await SpoonjoyIntentStateWriter().performSettingsActionStatus(action, savedAt: createdAt)
+            let status = try await stateWriter.performSettingsActionStatus(action, savedAt: createdAt, context: context)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             return .result(dialog: status.dialogMessage(completed: "Updated profile photo in Spoonjoy.", queued: "Queued profile photo update in Spoonjoy."))
         } catch {
@@ -318,14 +324,22 @@ struct RemoveProfilePhotoIntent: AppIntent {
     static let description = IntentDescription("Remove your Spoonjoy profile photo.")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let stateWriter: SpoonjoyIntentStateWriter
+        let context: NativeIntentAccountContext
+        do {
+            stateWriter = try SpoonjoyIntentStateWriter()
+            context = try await stateWriter.captureIntentContext()
+        } catch {
+            return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
+        }
         try await requestConfirmation()
         do {
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().removeProfilePhoto(
-                connectivity: try await SpoonjoyIntentStateWriter().settingsConnectivity(),
+                connectivity: try await stateWriter.settingsConnectivity(for: context),
                 createdAt: createdAt
             )
-            let status = try await SpoonjoyIntentStateWriter().performSettingsActionStatus(action, savedAt: createdAt)
+            let status = try await stateWriter.performSettingsActionStatus(action, savedAt: createdAt, context: context)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             return .result(dialog: status.dialogMessage(completed: "Removed profile photo in Spoonjoy.", queued: "Queued profile photo removal in Spoonjoy."))
         } catch {
@@ -397,10 +411,21 @@ struct RevokeAPITokenIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let stateWriter: SpoonjoyIntentStateWriter
+        let context: NativeIntentAccountContext
+        do {
+            stateWriter = try SpoonjoyIntentStateWriter()
+            context = try await stateWriter.captureIntentContext()
+        } catch {
+            return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
+        }
         try await requestConfirmation()
         do {
-            let action = try NativeIntentActionResolver().revokeAPIToken(token: token.descriptor, connectivity: try await SpoonjoyIntentStateWriter().settingsConnectivity())
-            try await SpoonjoyIntentStateWriter().performSettingsAction(action)
+            let action = try NativeIntentActionResolver().revokeAPIToken(
+                token: token.descriptor,
+                connectivity: try await stateWriter.settingsConnectivity(for: context)
+            )
+            try await stateWriter.performSettingsAction(action, context: context)
             let offlineMessage = SettingsOnlineOnlyReason.apiTokenRevoke.message
             let message = action.onlineOnlyReason?.message ?? "Revoked access key in Spoonjoy."
             await SpoonjoyInteractionDonor().donateBestEffort(self)
@@ -440,10 +465,21 @@ struct DisconnectAccountConnectionIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let stateWriter: SpoonjoyIntentStateWriter
+        let context: NativeIntentAccountContext
+        do {
+            stateWriter = try SpoonjoyIntentStateWriter()
+            context = try await stateWriter.captureIntentContext()
+        } catch {
+            return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
+        }
         try await requestConfirmation()
         do {
-            let action = try NativeIntentActionResolver().disconnectAccountConnection(connection: connection.descriptor, connectivity: try await SpoonjoyIntentStateWriter().settingsConnectivity())
-            try await SpoonjoyIntentStateWriter().performSettingsAction(action)
+            let action = try NativeIntentActionResolver().disconnectAccountConnection(
+                connection: connection.descriptor,
+                connectivity: try await stateWriter.settingsConnectivity(for: context)
+            )
+            try await stateWriter.performSettingsAction(action, context: context)
             let offlineMessage = SettingsOnlineOnlyReason.oauthConnectionDisconnect.message
             let message = action.onlineOnlyReason?.message ?? "Disconnected account connection in Spoonjoy."
             await SpoonjoyInteractionDonor().donateBestEffort(self)
@@ -516,11 +552,18 @@ struct LogoutIntent: AppIntent {
     static let description = IntentDescription("Log out of Spoonjoy.")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let stateWriter: SpoonjoyIntentStateWriter
+        let context: NativeIntentAccountContext
+        do {
+            stateWriter = try SpoonjoyIntentStateWriter()
+            context = try await stateWriter.captureIntentContext()
+        } catch {
+            return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
+        }
         try await requestConfirmation()
         do {
-            let stateWriter = try SpoonjoyIntentStateWriter()
-            let action = try NativeIntentActionResolver().logout(connectivity: try await stateWriter.settingsConnectivity())
-            try await stateWriter.performSettingsAction(action)
+            let action = try NativeIntentActionResolver().logout(connectivity: try await stateWriter.settingsConnectivity(for: context))
+            try await stateWriter.performSettingsAction(action, context: context)
             let offlineMessage = SettingsOnlineOnlyReason.logout.message
             let message = action.onlineOnlyReason?.message ?? "Logged out of Spoonjoy."
             await SpoonjoyInteractionDonor().donateBestEffort(self)
@@ -537,11 +580,20 @@ struct RevokeCurrentSessionIntent: AppIntent {
     static let description = IntentDescription("Revoke the current Spoonjoy session.")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let stateWriter: SpoonjoyIntentStateWriter
+        let context: NativeIntentAccountContext
+        do {
+            stateWriter = try SpoonjoyIntentStateWriter()
+            context = try await stateWriter.captureIntentContext()
+        } catch {
+            return .result(dialog: try SpoonjoyIntentOutcome.failed(error))
+        }
         try await requestConfirmation()
         do {
-            let stateWriter = try SpoonjoyIntentStateWriter()
-            let action = try NativeIntentActionResolver().revokeCurrentSession(connectivity: try await stateWriter.settingsConnectivity())
-            try await stateWriter.performSettingsAction(action)
+            let action = try NativeIntentActionResolver().revokeCurrentSession(
+                connectivity: try await stateWriter.settingsConnectivity(for: context)
+            )
+            try await stateWriter.performSettingsAction(action, context: context)
             let offlineMessage = SettingsOnlineOnlyReason.sessionRevoke.message
             let message = action.onlineOnlyReason?.message ?? "Revoked the current Spoonjoy session."
             await SpoonjoyInteractionDonor().donateBestEffort(self)
@@ -798,9 +850,10 @@ struct ForkRecipeIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().forkRecipe(recipe: recipe.descriptor, title: titleOverride, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.forkedRecipe(recipeTitle: recipe.descriptor.title, newTitle: titleOverride), queued: queued)
             return .result(dialog: dialog)
@@ -833,10 +886,11 @@ struct SaveRecipeToCookbookIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().saveRecipeToCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.savedRecipeToCookbook(recipeTitle: recipe.descriptor.title, cookbookTitle: cookbook.descriptor.title), queued: queued)
             return .result(dialog: dialog)
@@ -864,10 +918,11 @@ struct CreateCookbookIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().createCookbook(title: title, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.createdCookbook(title: title), queued: queued)
             return .result(dialog: dialog)
@@ -900,10 +955,11 @@ struct RenameCookbookIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().renameCookbook(cookbook: cookbook.descriptor, title: title, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.renamedCookbook(oldTitle: cookbook.descriptor.title, newTitle: title), queued: queued)
             return .result(dialog: dialog)
@@ -930,12 +986,14 @@ struct DeleteCookbookIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().deleteCookbook(cookbook: cookbook.descriptor, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.deletedCookbook(title: cookbook.descriptor.title), queued: queued)
             return .result(dialog: dialog)
@@ -968,10 +1026,11 @@ struct AddRecipeToCookbookIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().addRecipeToCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.addedRecipeToCookbook(recipeTitle: recipe.descriptor.title, cookbookTitle: cookbook.descriptor.title), queued: queued)
             return .result(dialog: dialog)
@@ -1003,12 +1062,14 @@ struct RemoveRecipeFromCookbookIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().removeRecipeFromCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.removedRecipeFromCookbook(recipeTitle: recipe.descriptor.title, cookbookTitle: cookbook.descriptor.title), queued: queued)
             return .result(dialog: dialog)
@@ -1035,12 +1096,14 @@ struct DeleteRecipeIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().deleteRecipe(recipe: recipe.descriptor, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.deletedRecipe(title: recipe.descriptor.title), queued: queued)
             return .result(dialog: dialog)
@@ -1085,6 +1148,8 @@ enum SpoonjoyAddShoppingListItemBinding {
 
     /// The add with the app's list off screen: queue it in the shared sync store, update the snapshot, donate, send it.
     private static func addThroughIntentState(_ input: AddShoppingListItemInput) async throws -> NativeIntentSyncOutcome {
+        let writer = try SpoonjoyIntentStateWriter()
+        let asked = try await writer.captureIntentContext()
         let createdAt = SpoonjoyIntentClock.timestamp()
         let action = try NativeIntentActionResolver().addShoppingListItem(
             name: input.name,
@@ -1092,8 +1157,7 @@ enum SpoonjoyAddShoppingListItemBinding {
             unit: input.unit,
             createdAt: createdAt
         )
-        let writer = try SpoonjoyIntentStateWriter()
-        let queued = try await writer.apply(action, savedAt: createdAt)
+        let queued = try await writer.apply(action, savedAt: createdAt, as: asked)
         await SpoonjoyInteractionDonor().donateBestEffort(AddShoppingListItemIntent(input))
         return await writer.syncQueued(queued)
     }
@@ -1135,6 +1199,7 @@ struct SetShoppingListItemCheckedIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
             let createdAt = SpoonjoyIntentClock.timestamp()
             let itemID = try item.resolvedShoppingItemID()
             let action = try NativeIntentActionResolver().setShoppingListItemChecked(
@@ -1142,7 +1207,7 @@ struct SetShoppingListItemCheckedIntent: AppIntent {
                 checked: checked,
                 createdAt: createdAt
             )
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.setShoppingItemChecked(title: item.descriptor.title, checked: checked), queued: queued)
             return .result(dialog: dialog)
@@ -1169,15 +1234,17 @@ struct RemoveShoppingListItemIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
             let createdAt = SpoonjoyIntentClock.timestamp()
             let itemID = try item.resolvedShoppingItemID()
             let action = try NativeIntentActionResolver().removeShoppingListItem(
                 itemID: itemID,
                 createdAt: createdAt
             )
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.removedShoppingItem(title: item.descriptor.title), queued: queued)
             return .result(dialog: dialog)
@@ -1210,6 +1277,7 @@ struct AddRecipeIngredientsToShoppingListIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
             let createdAt = SpoonjoyIntentClock.timestamp()
             let recipeID = try recipe.resolvedRecipeID()
             let action = try NativeIntentActionResolver().addRecipeIngredientsToShoppingList(
@@ -1217,7 +1285,7 @@ struct AddRecipeIngredientsToShoppingListIntent: AppIntent {
                 scaleFactor: scaleFactor,
                 createdAt: createdAt
             )
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.addedRecipeIngredients(recipeTitle: recipe.descriptor.title), queued: queued)
             return .result(dialog: dialog)
@@ -1370,11 +1438,13 @@ struct ClearCompletedShoppingItemsIntent: AppIntent {
     static let description = IntentDescription("Remove completed items from the Spoonjoy shopping list.")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = NativeIntentActionResolver().clearCompletedShoppingItems(createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.clearedCompletedShoppingItems, queued: queued)
             return .result(dialog: dialog)
@@ -1390,11 +1460,13 @@ struct ClearShoppingListIntent: AppIntent {
     static let description = IntentDescription("Remove all items from the Spoonjoy shopping list.")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = NativeIntentActionResolver().clearShoppingList(createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.clearedShoppingList, queued: queued)
             return .result(dialog: dialog)
@@ -1437,12 +1509,12 @@ struct LogCookIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().logCook(recipe: recipe.descriptor, note: note, nextTime: nextTime, cookedAt: cookedAt, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             if case .nativeMutation(let change, _, _) = action {
-                let owner = try? await SpoonjoyIntentStateWriter().currentAccountID()
-                await CookModeSessionCenter.shared.changeMade(change, by: owner)
+                await CookModeSessionCenter.shared.changeMade(change, by: asked.accountID)
             }
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.loggedCook(recipeTitle: recipe.descriptor.title), queued: queued)
@@ -1485,12 +1557,14 @@ struct EditCookLogIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().editCookLog(spoon: spoon.descriptor, note: note, nextTime: nextTime, cookedAt: cookedAt, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.editedCookLog, queued: queued)
             return .result(dialog: dialog)
@@ -1517,12 +1591,14 @@ struct DeleteCookLogIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().deleteCookLog(spoon: spoon.descriptor, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.deletedCookLog, queued: queued)
             return .result(dialog: dialog)
@@ -1564,15 +1640,17 @@ struct CreateCoverFromSpoonIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
             if generateEditorial {
                 try ThirdPartyAIConsentStore().requireConsent(for: .coverFromPhoto)
             }
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().createCoverFromSpoon(recipe: recipe.descriptor, spoon: spoon.descriptor, activate: activate, generateEditorial: generateEditorial, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.createdCoverFromCookLog(recipeTitle: recipe.descriptor.title, activate: activate), queued: queued)
             return .result(dialog: dialog)
@@ -1600,12 +1678,13 @@ struct CaptureRecipeIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         do {
+            let asked = try await SpoonjoyIntentStateWriter().captureIntentContext()
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().captureRecipe(
                 source: source,
                 createdAt: createdAt
             )
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.capturedRecipe, queued: queued)
             return .result(dialog: dialog)
@@ -1632,13 +1711,15 @@ struct SubmitCaptureImportIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
             try ThirdPartyAIConsentStore().requireConsent(for: .recipeImport)
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().submitCaptureImport(draft: draft.descriptor, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyIntentTelemetry.recordCompleted(action, intentName: "SubmitCaptureImportIntent", returnsValue: false)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.submittedCaptureImport, queued: queued)
@@ -1690,12 +1771,14 @@ struct DiscardCaptureDraftIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let asker = try? await SpoonjoyIntentStateWriter().captureIntentContext()
         try await requestConfirmation()
         do {
-            let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()
+            let asked = try await SpoonjoyIntentStateWriter().requireStillSignedIn(asker)
+            let currentChefID = asked.accountID
             let createdAt = SpoonjoyIntentClock.timestamp()
             let action = try NativeIntentActionResolver().discardCaptureDraft(draft: draft.descriptor, currentChefID: currentChefID, createdAt: createdAt)
-            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)
+            let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)
             await SpoonjoyInteractionDonor().donateBestEffort(self)
             let dialog = await SpoonjoyIntentOutcome.finished(NativeIntentDialog.discardedCaptureDraft, queued: queued)
             return .result(dialog: dialog)
@@ -2021,22 +2104,25 @@ private struct SpoonjoyIntentAPIRefresher: APIAuthenticationRefresher {
         )
     }
 
-    func revokeAndSignOut() async throws {
-        try await refreshCoordinator.signOut { [baseURL] refreshToken, clientID in
-            _ = try await SpoonjoyIntentOAuthSupport.send(
-                OAuthRequests.revoke(refreshToken: refreshToken, clientID: clientID),
+    func signOut(_ context: NativeIntentAccountContext, revoking: Bool) async throws {
+        try await context.signOut(using: refreshCoordinator) { [baseURL] session in
+            guard revoking else {
+                return
+            }
+            // Best-effort: signing out must clear this device even when the revoke fails.
+            _ = try? await SpoonjoyIntentOAuthSupport.send(
+                OAuthRequests.revoke(refreshToken: session.refreshToken, clientID: session.clientID),
                 configuration: APIClientConfiguration(baseURL: baseURL)
             )
         }
     }
 
-    func signOutLocally() async throws {
-        try await refreshCoordinator.disconnect()
+    func validConfiguration() async throws -> APIClientConfiguration {
+        APIClientConfiguration(baseURL: baseURL, session: try await refreshCoordinator.validSession(at: Date()))
     }
 
-    func validConfiguration() async throws -> APIClientConfiguration {
-        let session = try await refreshCoordinator.validSession(at: Date())
-        return APIClientConfiguration(baseURL: baseURL, session: session)
+    func validConfiguration(for context: NativeIntentAccountContext) async throws -> APIClientConfiguration {
+        try context.configuration(baseURL: baseURL, for: try await refreshCoordinator.validSession(at: Date()))
     }
 
     func refreshedConfiguration(
@@ -2159,6 +2245,12 @@ private struct SpoonjoyIntentSettingsActionExecution {
     let status: SpoonjoyIntentSettingsActionStatus
 }
 
+@available(iOS 27.0, macOS 27.0, *)
+private struct SpoonjoyIntentSettingsRequestExecution {
+    let outcome: SettingsActionOutcome?
+    let queued: Bool
+}
+
 private func spoonjoyIntentInvalidRequestURL() -> APITransportError {
     APITransportError(
         kind: .invalidRequestURL,
@@ -2250,42 +2342,40 @@ private struct SpoonjoyIntentStateWriter {
         }
     }
 
-    /// Queues `action` in the shared sync store and updates the local snapshot. Returns the client mutation IDs it
-    /// queued, so the intent can send them right away.
+    /// Queues `action` for the cook who asked and updates what this device shows them. Returns the client mutation IDs
+    /// it queued, so the intent can send them right away.
     @discardableResult
-    func apply(_ action: NativeIntentAction, savedAt: String) async throws -> [String] {
+    func apply(_ action: NativeIntentAction, savedAt: String, as asked: NativeIntentAccountContext) async throws -> [String] {
         switch action {
         case .addShoppingListItem(let mutation, _, _):
             let nativeMutation = try NativeQueuedMutation.intentMutation(from: mutation)
-            try await appendNativeMutation(nativeMutation)
-            try await applyShoppingMutation(nativeMutation, savedAt: savedAt, legacyQueuedMutation: mutation)
+            try await asked.append(nativeMutation, to: syncStore, signedInTo: vault())
+            try await applyShoppingMutation(nativeMutation, savedAt: savedAt, context: asked, legacyQueuedMutation: mutation)
             return [nativeMutation.clientMutationID]
         case .nativeMutation(let mutation, _, _):
             let appliedMutation: NativeQueuedMutation
             if mutation.queueableKind == .recipeImportSubmit {
-                appliedMutation = try await appendNativeMutationIfNeeded(mutation)
+                appliedMutation = try await appendNativeMutationIfNeeded(mutation, context: asked)
             } else {
-                try await appendNativeMutation(mutation)
+                try await asked.append(mutation, to: syncStore, signedInTo: vault())
                 appliedMutation = mutation
             }
-            try await applyNativeMutation(appliedMutation, savedAt: savedAt)
+            try await applyNativeMutation(appliedMutation, savedAt: savedAt, context: asked)
             return [appliedMutation.clientMutationID]
         case .settingsAction(let plan, let route, let url):
-            try await performSettingsAction(NativeIntentSettingsAction(plan: plan, route: route, url: url))
+            try await performSettingsAction(NativeIntentSettingsAction(plan: plan, route: route, url: url), context: asked)
             return []
         case .shoppingMutation(let mutation, _, _):
-            try await appendNativeMutation(mutation)
-            try await applyShoppingMutation(mutation, savedAt: savedAt)
+            try await asked.append(mutation, to: syncStore, signedInTo: vault())
+            try await applyShoppingMutation(mutation, savedAt: savedAt, context: asked)
             return [mutation.clientMutationID]
         case .captureDraftDiscard(let mutation, let draftID, let draftImportSource, _, _):
-            try await discardMatchingCaptureImportMutations(draftImportSource: draftImportSource)
-            let queuedDiscard = try await appendNativeMutationIfNeeded(mutation)
-            var snapshot = try await loadSnapshot(savedAt: savedAt)
-            snapshot = snapshot.discardingCaptureDraft(id: draftID, savedAt: savedAt)
-            try store.save(snapshot)
-            if let scope = try? await currentIntentScope() {
-                await purgeCaptureDraftEntitySurfaces(draftID: draftID, scope: scope)
+            try await discardMatchingCaptureImportMutations(draftImportSource: draftImportSource, context: asked)
+            let queuedDiscard = try await appendNativeMutationIfNeeded(mutation, context: asked)
+            try await updateSnapshot(for: asked, savedAt: savedAt) { snapshot in
+                snapshot.discardingCaptureDraft(id: draftID, savedAt: savedAt)
             }
+            await purgeCaptureDraftEntitySurfaces(draftID: draftID, scope: (asked.accountID, asked.environment))
             return [queuedDiscard.clientMutationID]
         case .captureDraft(let draft, _, _):
             let draftCreate = NativeQueuedMutation.captureDraftCreate(
@@ -2294,10 +2384,10 @@ private struct SpoonjoyIntentStateWriter {
                 clientMutationID: "intent-\(draft.id)",
                 createdAt: savedAt
             )
-            try await appendNativeMutation(draftCreate)
-            var snapshot = try await loadSnapshot(savedAt: savedAt)
-            snapshot = snapshot.updatingCaptureDraft(draft, savedAt: savedAt)
-            try store.save(snapshot)
+            try await asked.append(draftCreate, to: syncStore, signedInTo: vault())
+            try await updateSnapshot(for: asked, savedAt: savedAt) { snapshot in
+                snapshot.updatingCaptureDraft(draft, savedAt: savedAt)
+            }
             return [draftCreate.clientMutationID]
         case .openRoute:
             return []
@@ -2308,6 +2398,9 @@ private struct SpoonjoyIntentStateWriter {
     /// now stays queued, and the app sends it on its next sync.
     func syncQueued(_ clientMutationIDs: [String]) async -> NativeIntentSyncOutcome {
         guard let authVault, let scope = try? await currentIntentScope() else {
+            return .pending
+        }
+        guard let context = NativeIntentAccountContext(accountID: scope.accountID, environment: scope.environment) else {
             return .pending
         }
         let refresher = SpoonjoyIntentAPIRefresher(vault: authVault)
@@ -2321,7 +2414,7 @@ private struct SpoonjoyIntentStateWriter {
         )
         return await NativeIntentWriteSync.drain(clientMutationIDs: clientMutationIDs) {
             try await engine.bootstrapAndDrain(
-                configuration: try await refresher.validConfiguration(),
+                configuration: try await refresher.validConfiguration(for: context),
                 trigger: .foreground,
                 scope: executionScope
             )
@@ -2330,8 +2423,27 @@ private struct SpoonjoyIntentStateWriter {
 
     /// The week `day` is in, as the Plan page would show it.
     func mealPlan(of day: MealPlanDay) async throws -> MealPlanIntentPlan {
-        let (reader, refresher) = try await mealPlanReader()
-        return try await reader.plan(of: day, today: .current) { try await refresher.validConfiguration() }
+        let (reader, refresher, context) = try await mealPlanReader()
+        return try await reader.plan(of: day, today: .current) {
+            try await refresher.validConfiguration(for: context)
+        }
+    }
+
+    func captureIntentContext() async throws -> NativeIntentAccountContext {
+        let scope = try await currentIntentScope()
+        guard let context = NativeIntentAccountContext(accountID: scope.accountID, environment: scope.environment) else {
+            throw NativeIntentActionError.authRequired
+        }
+        return context
+    }
+
+    /// Refuses once the cook who asked, captured before a confirmation, has gone. Nil is a cook who wasn't signed in then.
+    func requireStillSignedIn(_ asked: NativeIntentAccountContext?) async throws -> NativeIntentAccountContext {
+        guard let asked else {
+            throw NativeIntentActionError.authRequired
+        }
+        try await requireCurrentAccount(asked)
+        return asked
     }
 
     /// Queues the change `decide` comes to. A `plan` read for a cook who has signed out since is refused.
@@ -2342,24 +2454,27 @@ private struct SpoonjoyIntentStateWriter {
         try await mealPlanReader().reader.change(plan, on: day, decide: decide)
     }
 
-    private func mealPlanReader() async throws -> (reader: MealPlanIntentReader, refresher: SpoonjoyIntentAPIRefresher) {
+    private func mealPlanReader() async throws -> (
+        reader: MealPlanIntentReader,
+        refresher: SpoonjoyIntentAPIRefresher,
+        context: NativeIntentAccountContext
+    ) {
         guard let authVault else {
             throw NativeIntentActionError.authRequired
         }
         let scope = try await currentIntentScope()
+        guard let context = NativeIntentAccountContext(accountID: scope.accountID, environment: scope.environment) else {
+            throw NativeIntentActionError.authRequired
+        }
         let refresher = SpoonjoyIntentAPIRefresher(vault: authVault)
+        let transport = URLSessionAPITransport(authenticationRefresher: refresher)
         return (MealPlanIntentReader(
             store: syncStore,
-            transport: URLSessionAPITransport(authenticationRefresher: refresher),
+            transport: transport,
             accountID: scope.accountID,
-            environment: scope.environment
-        ), refresher)
-    }
-
-    func currentAccountID() async throws -> String {
-        let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
-        return scope.accountID
+            environment: scope.environment,
+            isAccountCurrent: { await context.isSignedIn(in: authVault) }
+        ), refresher, context)
     }
 
     func settingsConnectivity() async throws -> SettingsSurfaceConnectivity {
@@ -2369,9 +2484,23 @@ private struct SpoonjoyIntentStateWriter {
         return await connectivityProbe()
     }
 
-    func notificationAPNsSurfaceData() async throws -> NotificationAPNsSurfaceData {
+    func settingsConnectivity(for context: NativeIntentAccountContext) async throws -> SettingsSurfaceConnectivity {
+        try await requireCurrentAccount(context)
+        let connectivityProbe = self.connectivityProbe ?? SpoonjoyIntentConnectivityProbe.settingsSurfaceConnectivity
+        return await connectivityProbe()
+    }
+
+    func notificationAPNsSurfaceData(
+        for context: NativeIntentAccountContext? = nil
+    ) async throws -> NotificationAPNsSurfaceData {
         let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
+        let scope: (accountID: String, environment: NativeCacheEnvironment)
+        if let context {
+            try await requireCurrentAccount(context)
+            scope = (context.accountID, context.environment)
+        } else {
+            scope = try await trustedIntentScope(from: syncSnapshot)
+        }
         let fallback = try NativeDurableCacheSnapshot(
             schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
             accountID: scope.accountID,
@@ -2380,13 +2509,18 @@ private struct SpoonjoyIntentStateWriter {
             records: [],
             dismissedIndicators: []
         )
-        let cachedSnapshot = try cacheStore.loadOrRecover(fallback: fallback).value
+        let cachedSnapshot = loadScopedCacheSnapshot(scope: scope) ?? fallback
         let cachedData = SnapshotNotificationAPNsSurfaceRepository(
             cache: NativeDurableCache(records: cachedSnapshot.records),
             environment: scope.environment,
             fallbackValidatedAt: Date()
         ).restoreSynchronously()
-        let connectivity = try await notificationAPNsConnectivity()
+        let connectivity: NotificationAPNsSurfaceConnectivity
+        if let context {
+            connectivity = try await notificationAPNsConnectivity(for: context)
+        } else {
+            connectivity = try await notificationAPNsConnectivity()
+        }
         switch connectivity {
         case .offline:
             return cachedData
@@ -2399,7 +2533,12 @@ private struct SpoonjoyIntentStateWriter {
         }
         let refresher = SpoonjoyIntentAPIRefresher(vault: authVault)
         do {
-            let configuration = try await refresher.validConfiguration()
+            let configuration: APIClientConfiguration
+            if let context {
+                configuration = try await refresher.validConfiguration(for: context)
+            } else {
+                configuration = try await refresher.validConfiguration()
+            }
             return try await FallbackNotificationAPNsSurfaceRepository(
                 primary: LiveNotificationAPNsSurfaceRepository(
                     transport: URLSessionSettingsSurfaceTransport(
@@ -2418,9 +2557,17 @@ private struct SpoonjoyIntentStateWriter {
         }
     }
 
-    func notificationAPNsHasCachedPreferences() async throws -> Bool {
+    func notificationAPNsHasCachedPreferences(
+        for context: NativeIntentAccountContext? = nil
+    ) async throws -> Bool {
         let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
+        let scope: (accountID: String, environment: NativeCacheEnvironment)
+        if let context {
+            try await requireCurrentAccount(context)
+            scope = (context.accountID, context.environment)
+        } else {
+            scope = try await trustedIntentScope(from: syncSnapshot)
+        }
         let fallback = try NativeDurableCacheSnapshot(
             schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
             accountID: scope.accountID,
@@ -2429,7 +2576,7 @@ private struct SpoonjoyIntentStateWriter {
             records: [],
             dismissedIndicators: []
         )
-        let snapshot = try cacheStore.loadOrRecover(fallback: fallback).value
+        let snapshot = loadScopedCacheSnapshot(scope: scope) ?? fallback
         return snapshot.record(for: .notificationPreferences) != nil
     }
 
@@ -2443,31 +2590,77 @@ private struct SpoonjoyIntentStateWriter {
         }
     }
 
-    @discardableResult
-    func performSettingsAction(_ action: NativeIntentSettingsAction) async throws -> SettingsActionOutcome? {
-        try await executeSettingsAction(action).outcome
+    func notificationAPNsConnectivity(
+        for context: NativeIntentAccountContext
+    ) async throws -> NotificationAPNsSurfaceConnectivity {
+        switch try await settingsConnectivity(for: context) {
+        case .online:
+            NotificationAPNsSurfaceConnectivity.online
+        case .offline:
+            NotificationAPNsSurfaceConnectivity.offline
+        }
     }
 
-    func performSettingsActionStatus(_ action: NativeIntentAction, savedAt: String) async throws -> SpoonjoyIntentSettingsActionStatus {
+    @discardableResult
+    func performSettingsAction(
+        _ action: NativeIntentSettingsAction,
+        context suppliedContext: NativeIntentAccountContext? = nil
+    ) async throws -> SettingsActionOutcome? {
+        let context: NativeIntentAccountContext
+        if let suppliedContext {
+            context = suppliedContext
+        } else {
+            context = try await captureIntentContext()
+        }
+        return try await executeSettingsAction(action, context: context).outcome
+    }
+
+    func performSettingsActionStatus(
+        _ action: NativeIntentAction,
+        savedAt: String,
+        context suppliedContext: NativeIntentAccountContext? = nil
+    ) async throws -> SpoonjoyIntentSettingsActionStatus {
+        let context: NativeIntentAccountContext
+        if let suppliedContext {
+            context = suppliedContext
+        } else {
+            context = try await captureIntentContext()
+        }
         switch action {
         case .settingsAction(let plan, let route, let url):
-            return try await executeSettingsAction(NativeIntentSettingsAction(plan: plan, route: route, url: url)).status
+            return try await executeSettingsAction(
+                NativeIntentSettingsAction(plan: plan, route: route, url: url),
+                context: context
+            ).status
         default:
-            try await apply(action, savedAt: savedAt)
+            try await apply(action, savedAt: savedAt, as: context)
             return .completed
         }
     }
 
-    func performNotificationAPNsActionStatus(_ action: NativeIntentNotificationAction, savedAt: String) async throws -> SpoonjoyIntentSettingsActionStatus {
-        let execution = try await executeNotificationAPNsAction(action)
+    func performNotificationAPNsActionStatus(
+        _ action: NativeIntentNotificationAction,
+        savedAt: String,
+        context suppliedContext: NativeIntentAccountContext? = nil
+    ) async throws -> SpoonjoyIntentSettingsActionStatus {
+        let context: NativeIntentAccountContext
+        if let suppliedContext {
+            context = suppliedContext
+        } else {
+            context = try await captureIntentContext()
+        }
+        let execution = try await executeNotificationAPNsAction(action, context: context)
         if let mutation = action.plan.offlineFallbackMutation,
            execution.status == .completed {
-            try await applyNativeMutation(mutation, savedAt: savedAt)
+            try await applyNativeMutation(mutation, savedAt: savedAt, context: context)
         }
         return execution.status
     }
 
-    private func executeNotificationAPNsAction(_ action: NativeIntentNotificationAction) async throws -> SpoonjoyIntentSettingsActionExecution {
+    private func executeNotificationAPNsAction(
+        _ action: NativeIntentNotificationAction,
+        context: NativeIntentAccountContext
+    ) async throws -> SpoonjoyIntentSettingsActionExecution {
         _ = NotificationAPNsActionPlanner.self
         if let blocker = action.deliveryBlocker {
             try await recordNotificationAPNsBlocker(blocker)
@@ -2477,92 +2670,107 @@ private struct SpoonjoyIntentStateWriter {
             return SpoonjoyIntentSettingsActionExecution(outcome: nil, status: .completed)
         }
 
-        let currentQueue = try await currentNativeMutationQueue()
+        let currentQueue = try await currentNativeMutationQueue(for: context)
         if let preflight = action.plan.queuePreflightDecision(queuedMutations: currentQueue.mutations) {
             switch preflight {
             case .queueMutation(let mutation, drainImmediately: _):
-                try await appendNativeMutation(mutation)
-                try await applyNativeMutation(mutation, savedAt: mutation.createdAt)
+                try await context.append(mutation, to: syncStore, signedInTo: vault())
+                try await applyNativeMutation(mutation, savedAt: mutation.createdAt, context: context)
             }
             return SpoonjoyIntentSettingsActionExecution(outcome: nil, status: .queued)
         }
 
         if let request = action.plan.remoteRequestBuilder {
             do {
-                _ = try await executeSettingsRequest(request, responseHandling: .refreshOnly)
-            } catch let error as APITransportError where error.isOffline {
-                if let mutation = action.plan.offlineFallbackMutation {
-                    try await appendNativeMutation(mutation)
-                    try await applyNativeMutation(mutation, savedAt: mutation.createdAt)
+                let result = try await executeSettingsRequest(
+                    request,
+                    responseHandling: .refreshOnly,
+                    context: context,
+                    offlineFallbackMutation: action.plan.offlineFallbackMutation
+                )
+                if result.queued {
+                    if let mutation = action.plan.offlineFallbackMutation {
+                        try await applyNativeMutation(mutation, savedAt: mutation.createdAt, context: context)
+                    }
                     return SpoonjoyIntentSettingsActionExecution(outcome: nil, status: .queued)
                 }
-                throw error
             }
         }
         return SpoonjoyIntentSettingsActionExecution(outcome: nil, status: .completed)
     }
 
-    private func executeSettingsAction(_ action: NativeIntentSettingsAction) async throws -> SpoonjoyIntentSettingsActionExecution {
+    private func executeSettingsAction(
+        _ action: NativeIntentSettingsAction,
+        context: NativeIntentAccountContext
+    ) async throws -> SpoonjoyIntentSettingsActionExecution {
         guard action.onlineOnlyReason == nil else {
             return SpoonjoyIntentSettingsActionExecution(outcome: nil, status: .completed)
         }
 
-        let currentQueue = try await currentNativeMutationQueue()
+        let currentQueue = try await currentNativeMutationQueue(for: context)
         if let preflight = action.plan.queuePreflightDecision(queuedMutations: currentQueue.mutations) {
             switch preflight {
             case .queueMutation(let mutation, drainImmediately: _):
-                try await appendNativeMutation(mutation)
-                try await applyNativeMutation(mutation, savedAt: mutation.createdAt)
+                try await context.append(mutation, to: syncStore, signedInTo: vault())
+                try await applyNativeMutation(mutation, savedAt: mutation.createdAt, context: context)
             }
             return SpoonjoyIntentSettingsActionExecution(outcome: nil, status: .queued)
         }
 
         var outcome: SettingsActionOutcome?
         if let request = action.plan.remoteRequestBuilder {
-            do {
-                outcome = try await executeSettingsRequest(
-                    request,
-                    responseHandling: action.plan.responseHandling
-                )
-            } catch let error as APITransportError where error.isOffline {
-                if let offlineFallbackMutation = action.plan.offlineFallbackMutation {
-                    try await appendNativeMutation(offlineFallbackMutation)
-                    try await applyNativeMutation(offlineFallbackMutation, savedAt: offlineFallbackMutation.createdAt)
-                    return SpoonjoyIntentSettingsActionExecution(outcome: nil, status: .queued)
+            let result = try await executeSettingsRequest(
+                request,
+                responseHandling: action.plan.responseHandling,
+                context: context,
+                offlineFallbackMutation: action.plan.offlineFallbackMutation
+            )
+            if result.queued {
+                if let mutation = action.plan.offlineFallbackMutation {
+                    try await applyNativeMutation(mutation, savedAt: mutation.createdAt, context: context)
                 }
-                throw error
+                return SpoonjoyIntentSettingsActionExecution(outcome: nil, status: .queued)
             }
+            outcome = result.outcome
         }
         if let sessionOperation = action.plan.sessionOperation {
-            try await performSettingsSessionOperation(sessionOperation)
+            try await performSettingsSessionOperation(sessionOperation, context: context)
         }
         return SpoonjoyIntentSettingsActionExecution(outcome: outcome, status: .completed)
     }
 
-    private func applyNativeMutation(_ mutation: NativeQueuedMutation, savedAt: String) async throws {
+    private func applyNativeMutation(
+        _ mutation: NativeQueuedMutation,
+        savedAt: String,
+        context: NativeIntentAccountContext
+    ) async throws {
         switch mutation.queueableKind {
         case .shoppingAddItem, .shoppingCheckItem, .shoppingDeleteItem, .shoppingAddFromRecipe, .shoppingClearCompleted, .shoppingClearAll:
-            try await applyShoppingMutation(mutation, savedAt: savedAt)
+            try await applyShoppingMutation(mutation, savedAt: savedAt, context: context)
         case .recipeImportSubmit:
-            var snapshot = try await loadSnapshot(savedAt: savedAt)
-            snapshot = snapshot.recordingCaptureImportRetry(mutation, savedAt: savedAt)
-            try store.save(snapshot)
+            try await updateSnapshot(for: context, savedAt: savedAt) { snapshot in
+                snapshot.recordingCaptureImportRetry(mutation, savedAt: savedAt)
+            }
         case .profileDisplayUpdate, .profilePhotoUpload, .profilePhotoRemove:
-            try await applySettingsMutation(mutation, savedAt: savedAt)
+            try await applySettingsMutation(mutation, savedAt: savedAt, context: context)
         case .notificationPreferenceUpdate:
-            try await applyNotificationPreferenceMutation(mutation, savedAt: savedAt)
+            try await applyNotificationPreferenceMutation(mutation, savedAt: savedAt, context: context)
         default:
             break
         }
     }
 
-    private func applySettingsMutation(_ mutation: NativeQueuedMutation, savedAt: String) async throws {
+    private func applySettingsMutation(
+        _ mutation: NativeQueuedMutation,
+        savedAt: String,
+        context: NativeIntentAccountContext
+    ) async throws {
         switch mutation.queueableKind {
         case .profileDisplayUpdate:
             guard let values = mutation.profileDisplayUpdateValues else {
                 return
             }
-            try await updateCachedSettingsAccount(savedAt: savedAt) { account in
+            try await updateCachedSettingsAccount(savedAt: savedAt, context: context) { account in
                 SettingsAccountProfile(
                     id: account.id,
                     email: values.email,
@@ -2574,7 +2782,7 @@ private struct SpoonjoyIntentStateWriter {
                 )
             }
         case .profilePhotoRemove:
-            try await updateCachedSettingsAccount(savedAt: savedAt) { account in
+            try await updateCachedSettingsAccount(savedAt: savedAt, context: context) { account in
                 SettingsAccountProfile(
                     id: account.id,
                     email: account.email,
@@ -2592,12 +2800,15 @@ private struct SpoonjoyIntentStateWriter {
         }
     }
 
-    private func applyNotificationPreferenceMutation(_ mutation: NativeQueuedMutation, savedAt: String) async throws {
-        guard let preferences = mutation.notificationPreferenceUpdateValues else {
+    private func applyNotificationPreferenceMutation(
+        _ mutation: NativeQueuedMutation,
+        savedAt: String,
+        context: NativeIntentAccountContext
+    ) async throws {
+        guard let preferences = mutation.notificationPreferenceUpdateValues, await canChangeCache(for: context) else {
             return
         }
-        let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
+        let scope = (accountID: context.accountID, environment: context.environment)
         let savedDate = Self.date(from: savedAt) ?? Date()
         let fallback = try NativeDurableCacheSnapshot(
             schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
@@ -2607,8 +2818,7 @@ private struct SpoonjoyIntentStateWriter {
             records: [],
             dismissedIndicators: []
         )
-        let cacheRecord = try cacheStore.loadOrRecover(fallback: fallback)
-        let snapshot = cacheRecord.value
+        let snapshot = loadScopedCacheSnapshot(scope: scope) ?? fallback
         let nextRecord = try NativeCacheRecord(
             id: NativeCacheDomain.notificationPreferences.stableRecordID,
             metadata: NativeCacheRecordMetadata(
@@ -2639,10 +2849,13 @@ private struct SpoonjoyIntentStateWriter {
 
     private func updateCachedSettingsAccount(
         savedAt: String,
+        context: NativeIntentAccountContext,
         transform: (SettingsAccountProfile) -> SettingsAccountProfile
     ) async throws {
-        let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
+        guard await canChangeCache(for: context) else {
+            return
+        }
+        let scope = (accountID: context.accountID, environment: context.environment)
         let fallback = try NativeDurableCacheSnapshot(
             schemaVersion: NativeDurableCacheSnapshot.currentSchemaVersion,
             accountID: scope.accountID,
@@ -2651,8 +2864,7 @@ private struct SpoonjoyIntentStateWriter {
             records: [],
             dismissedIndicators: []
         )
-        let cacheRecord = try cacheStore.loadOrRecover(fallback: fallback)
-        let snapshot = cacheRecord.value
+        let snapshot = loadScopedCacheSnapshot(scope: scope) ?? fallback
         let records = try snapshot.records.map { record in
             guard record.metadata.domain == .settings,
                   case .settings(let account) = record.payload else {
@@ -2680,76 +2892,91 @@ private struct SpoonjoyIntentStateWriter {
     private func applyShoppingMutation(
         _ mutation: NativeQueuedMutation,
         savedAt: String,
+        context: NativeIntentAccountContext,
         legacyQueuedMutation: QueuedMutation? = nil
     ) async throws {
-        let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
-        var snapshot = try await loadSnapshot(savedAt: savedAt)
-        let fallbackChef = ChefSummary(id: scope.accountID, username: "Spoonjoy")
-        guard let updatedShoppingList = mutation.applyingOptimisticShoppingMutation(
-            to: snapshot.shoppingList,
-            recipes: [],
-            fallbackChef: fallbackChef,
-            now: savedAt
-        ) else {
-            return
+        let fallbackChef = ChefSummary(id: context.accountID, username: "Spoonjoy")
+        try await updateSnapshot(for: context, savedAt: savedAt) { snapshot in
+            guard let updatedShoppingList = mutation.applyingOptimisticShoppingMutation(
+                to: snapshot.shoppingList,
+                recipes: [],
+                fallbackChef: fallbackChef,
+                now: savedAt
+            ) else {
+                return nil
+            }
+            return try snapshot.updatingShoppingList(
+                updatedShoppingList,
+                queuedMutation: legacyQueuedMutation,
+                savedAt: savedAt
+            )
         }
-        snapshot = try snapshot.updatingShoppingList(
-            updatedShoppingList,
-            queuedMutation: legacyQueuedMutation,
-            savedAt: savedAt
-        )
-        try store.save(snapshot)
     }
 
     private func executeSettingsRequest(
         _ request: APIRequestBuilder,
-        responseHandling: SettingsActionResponseHandling
-    ) async throws -> SettingsActionOutcome? {
+        responseHandling: SettingsActionResponseHandling,
+        context: NativeIntentAccountContext,
+        offlineFallbackMutation: NativeQueuedMutation?
+    ) async throws -> SpoonjoyIntentSettingsRequestExecution {
         guard let authVault else {
             throw NativeIntentActionError.authRequired
         }
         let refresher = SpoonjoyIntentAPIRefresher(vault: authVault)
-        let configuration = try await refresher.validConfiguration()
         let transport = URLSessionAPITransport(authenticationRefresher: refresher)
 
         switch responseHandling {
         case .refreshOnly, .refreshInBackground:
-            _ = try await transport.send(
+            let response = try await context.send(
                 request,
-                configuration: configuration,
-                decode: JSONValue.self
+                using: transport,
+                configuration: { try await refresher.validConfiguration(for: context) },
+                decode: JSONValue.self,
+                to: syncStore,
+                signedInTo: authVault,
+                offlineFallbackMutation: offlineFallbackMutation
             )
-            return nil
+            return SpoonjoyIntentSettingsRequestExecution(outcome: nil, queued: response == nil)
         case .captureCreatedAPIToken:
-            let envelope = try await transport.send(
+            let response = try await context.send(
                 request,
-                configuration: configuration,
-                decode: SettingsCreatedAPIToken.self
+                using: transport,
+                configuration: { try await refresher.validConfiguration(for: context) },
+                decode: SettingsCreatedAPIToken.self,
+                to: syncStore,
+                signedInTo: authVault,
+                offlineFallbackMutation: offlineFallbackMutation
             )
-            return .createdAPIToken(envelope.data)
+            guard let response else {
+                return SpoonjoyIntentSettingsRequestExecution(outcome: nil, queued: true)
+            }
+            return SpoonjoyIntentSettingsRequestExecution(
+                outcome: .createdAPIToken(response.data),
+                queued: false
+            )
         case .captureAccountExport, .deleteAccountThenSignOutLocally, .captureChefBlocks:
             throw NativeIntentActionError.settingsActionUnavailable("Download my data, Delete account and Blocked chefs run from Settings in the app.")
         }
     }
 
-    private func performSettingsSessionOperation(_ operation: SettingsSessionOperation) async throws {
-        guard let authVault else {
-            throw NativeIntentActionError.authRequired
-        }
+    private func performSettingsSessionOperation(
+        _ operation: SettingsSessionOperation,
+        context: NativeIntentAccountContext
+    ) async throws {
+        let authVault = try vault()
         // Signing out can wait on the server, and the person may choose another one and sign in there meanwhile.
-        let session = SpoonjoyIntentAPIRefresher(vault: authVault)
+        let refresher = SpoonjoyIntentAPIRefresher(vault: authVault)
+        try await context.requireSignedIn(in: authVault)
+        await stopDeviceNotifications(context: context)
         let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
-        await stopDeviceNotifications()
+        let scope = (accountID: context.accountID, environment: context.environment)
         var failure: (any Error)?
         do {
-            switch operation {
-            case .logout, .signOutLocally:
-                try await session.signOutLocally()
-            case .revokeAndLogout:
-                try await session.revokeAndSignOut()
-            }
+            try await refresher.signOut(context, revoking: operation == .revokeAndLogout)
+        } catch TokenRefreshError.missingSession {
+            throw TokenRefreshError.missingSession
+        } catch let error as NativeIntentAccountError {
+            throw error
         } catch {
             // The session can be gone all the same, so the purge still runs.
             failure = error
@@ -2763,18 +2990,20 @@ private struct SpoonjoyIntentStateWriter {
 
     /// The server keeps sending to a device after it signs out, so stop it first, as signing out in Settings does.
     /// Signing out goes ahead even if this fails.
-    private func stopDeviceNotifications() async {
-        guard let syncSnapshot = try? await syncStore.loadSnapshot(),
-              let scope = try? await trustedIntentScope(from: syncSnapshot),
-              case .apnsStatus(let deviceID, .registered)? = loadScopedCacheSnapshot(scope: scope)?.record(for: .apnsStatus)?.payload else {
+    private func stopDeviceNotifications(context: NativeIntentAccountContext) async {
+        let scope = (accountID: context.accountID, environment: context.environment)
+        guard case .apnsStatus(let deviceID, .registered)? = loadScopedCacheSnapshot(scope: scope)?.record(for: .apnsStatus)?.payload else {
             return
         }
         do {
             _ = try await executeSettingsRequest(
                 PrivateAccountRequests.revokeAPNSDevice(deviceID: deviceID, clientMutationID: "cm_apns_stop_\(UUID().uuidString)"),
-                responseHandling: .refreshOnly
+                responseHandling: .refreshOnly,
+                context: context,
+                offlineFallbackMutation: nil
             )
-            try await syncStore.removeDeviceRegistrations(accountID: scope.accountID, environment: scope.environment)
+            try await requireCurrentAccount(context)
+            try await syncStore.removeDeviceRegistrations(accountID: context.accountID, environment: context.environment)
             // Read again: the app may have saved something while the server answered.
             if let snapshot = loadScopedCacheSnapshot(scope: scope) {
                 try cacheStore.save(snapshot.withoutDeviceNotifications())
@@ -2970,26 +3199,16 @@ private struct SpoonjoyIntentStateWriter {
         return values.filter { seen.insert($0).inserted }
     }
 
-    private func currentNativeMutationQueue() async throws -> NativeMutationQueue {
-        let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
-        if syncSnapshot.accountID == scope.accountID,
-           syncSnapshot.environment == scope.environment {
-            return try await syncStore.loadQueue()
-        }
-        return NativeMutationQueue()
-    }
-
-    private func appendNativeMutation(_ mutation: NativeQueuedMutation) async throws {
-        let scope = try await trustedIntentScope(from: try await syncStore.loadSnapshot())
-        try await syncStore.appendMutations([mutation], accountID: scope.accountID, environment: scope.environment)
+    private func currentNativeMutationQueue(for context: NativeIntentAccountContext) async throws -> NativeMutationQueue {
+        try await context.updateQueue(in: syncStore, signedInTo: vault()) { NativeQueueUpdate(queue: $0.queue) }.queue
     }
 
     @discardableResult
-    private func appendNativeMutationIfNeeded(_ mutation: NativeQueuedMutation) async throws -> NativeQueuedMutation {
-        let scope = try await trustedIntentScope(from: try await syncStore.loadSnapshot())
+    private func appendNativeMutationIfNeeded(
+        _ mutation: NativeQueuedMutation, context: NativeIntentAccountContext
+    ) async throws -> NativeQueuedMutation {
         // Check and append in one store step, so an edit the app queues meanwhile is neither lost nor duplicated.
-        let saved = try await syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
+        let saved = try await context.updateQueue(in: syncStore, signedInTo: vault()) { snapshot in
             if Self.queuedEquivalent(of: mutation, in: snapshot.queue) != nil {
                 return NativeQueueUpdate(queue: snapshot.queue)
             }
@@ -3012,12 +3231,13 @@ private struct SpoonjoyIntentStateWriter {
         })
     }
 
-    private func discardMatchingCaptureImportMutations(draftImportSource: NativeMutationSource?) async throws {
+    private func discardMatchingCaptureImportMutations(
+        draftImportSource: NativeMutationSource?, context: NativeIntentAccountContext
+    ) async throws {
         guard let draftImportSource else {
             return
         }
-        let scope = try await trustedIntentScope(from: try await syncStore.loadSnapshot())
-        try await syncStore.updateQueue(accountID: scope.accountID, environment: scope.environment) { snapshot in
+        try await context.updateQueue(in: syncStore, signedInTo: vault()) { snapshot in
             let clientMutationIDs = Set(snapshot.queue.mutations
                 .filter {
                     $0.queueableKind == .recipeImportSubmit &&
@@ -3062,18 +3282,46 @@ private struct SpoonjoyIntentStateWriter {
         return try await trustedIntentScope(from: syncSnapshot)
     }
 
-    private func loadSnapshot(savedAt: String) async throws -> NativeAppSnapshot {
-        let syncSnapshot = try await syncStore.loadSnapshot()
-        let scope = try await trustedIntentScope(from: syncSnapshot)
+    private func vault() throws -> any TokenVault {
+        guard let authVault else {
+            throw NativeIntentActionError.authRequired
+        }
+        return authVault
+    }
+
+    private func requireCurrentAccount(_ context: NativeIntentAccountContext) async throws {
+        try await context.requireSignedIn(in: vault())
+    }
+
+    /// Whether what this device holds is still the cook's to change. The change is already queued or made, so a cook
+    /// who has gone since only leaves the next cook's copy alone.
+    private func canChangeCache(for context: NativeIntentAccountContext) async -> Bool {
+        guard let authVault else {
+            return false
+        }
+        return await context.isSignedIn(in: authVault)
+    }
+
+    /// Saves what `change` makes of this cook's snapshot, unless they have gone or it returns nil.
+    private func updateSnapshot(
+        for context: NativeIntentAccountContext, savedAt: String,
+        _ change: (NativeAppSnapshot) throws -> NativeAppSnapshot?
+    ) async throws {
+        guard await canChangeCache(for: context) else {
+            return
+        }
         let fallback = NativeAppSnapshot
             .bootstrap(
                 shoppingList: nil,
-                accountID: scope.accountID,
-                environment: scope.environment,
+                accountID: context.accountID,
+                environment: context.environment,
                 savedAt: savedAt
             )
             .completingFirstRun(savedAt: savedAt)
-        return try store.loadOwn(fallback: fallback)
+        let snapshot = try store.loadOwn(fallback: fallback)
+        if let changed = try change(snapshot) {
+            try store.save(changed)
+        }
     }
 
     private func trustedIntentScope(from syncSnapshot: NativeSyncSnapshot) async throws -> (accountID: String, environment: NativeCacheEnvironment) {

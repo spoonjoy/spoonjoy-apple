@@ -904,7 +904,7 @@ struct NativeScenarioTests {
         #expect(appIntentsSource.contains("NativeAppStateLocation.defaultFileURL()"))
         #expect(appIntentsSource.contains("NativeProcessSyncStore.shared(appDirectory:"))
         #expect(appIntentsSource.contains("NativeQueuedMutation.intentMutation(from:"))
-        #expect(appIntentsSource.contains("syncStore.appendMutations("))
+        #expect(appIntentsSource.contains("asked.append(mutation, to: syncStore, signedInTo: vault())"))
         #expect(appIntentsSource.contains("SpoonjoyAppTokenVault.current()"))
         #expect(appIntentsSource.contains("trustedIntentScope"))
         #expect(appIntentsSource.contains("NativeIntentActionError.authRequired"))

@@ -149,6 +149,8 @@ public enum NativeIntentWriteSync {
 public enum NativeIntentDialog {
     public static let pendingSyncSuffix = "Spoonjoy will sync it soon."
     public static let signInRequired = "Sign in to Spoonjoy first. Nothing was changed."
+    public static let accountChanged = "The cook who asked is no longer signed in to Spoonjoy, so this couldn't be finished."
+    public static let accountChangedAfterSending = "The cook who asked is no longer signed in to Spoonjoy. This may already have been done."
     public static let offlineOnlineOnly = "You're offline, and this change can't wait for a connection. Nothing was changed."
     public static let mayHaveBeenDone = "Spoonjoy didn't hear back, so this change may already have been made. Check in the app before you try again."
     public static let genericFailure = "Spoonjoy couldn't make that change. Try again, or make it in the app."
@@ -177,7 +179,13 @@ public enum NativeIntentDialog {
         if let error = error as? NativeIntentActionError {
             return error == .authRequired ? signInRequired : error.description
         }
+        if error is NativeIntentAccountError {
+            return accountChangedAfterSending
+        }
         if let error = error as? TokenRefreshError {
+            if error == .missingSession {
+                return accountChanged
+            }
             return error == .refreshInconclusive ? genericFailure : signInRequired
         }
         if let error = error as? APITransportError {

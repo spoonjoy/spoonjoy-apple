@@ -43,12 +43,20 @@ public struct MealPlanIntentReader: Sendable {
     private let transport: any SpoonjoyAPITransport
     private let accountID: String
     private let environment: NativeCacheEnvironment
+    private let isAccountCurrent: @Sendable () async -> Bool
 
-    public init(store: any NativeSyncStore, transport: any SpoonjoyAPITransport, accountID: String, environment: NativeCacheEnvironment) {
+    public init(
+        store: any NativeSyncStore,
+        transport: any SpoonjoyAPITransport,
+        accountID: String,
+        environment: NativeCacheEnvironment,
+        isAccountCurrent: @escaping @Sendable () async -> Bool = { true }
+    ) {
         self.store = store
         self.transport = transport
         self.accountID = accountID
         self.environment = environment
+        self.isAccountCurrent = isAccountCurrent
     }
 
     /// The week `day` is in. It asks the server first; when that fails or takes too long, the answer is the copy on this
@@ -64,8 +72,12 @@ public struct MealPlanIntentReader: Sendable {
         let days = MealPlanDays(from: day.adding(days: -6), to: day.adding(days: 6))
         let answer: Result<Void, MealPlanReadFailure>? = await NativeIntentWriteSync.finishing(within: patience) {
             do {
+                let requestConfiguration = try await configuration()
+                guard requestConfiguration.accountID == accountID else {
+                    throw TokenRefreshError.missingSession
+                }
                 try await MealPlanSync(
-                    store: store, transport: transport, configuration: try await configuration(), accountID: accountID, environment: environment
+                    store: store, transport: transport, configuration: requestConfiguration, accountID: accountID, environment: environment
                 ).refresh(today: today, showing: days)
                 return .success(())
             } catch {
@@ -73,6 +85,9 @@ public struct MealPlanIntentReader: Sendable {
             }
         }
         try Task.checkCancellation()
+        guard await isAccountCurrent() else {
+            throw TokenRefreshError.missingSession
+        }
         let snapshot = try await heldSnapshot()
         let failure: MealPlanReadFailure? = switch answer {
         case .success: nil
@@ -93,11 +108,14 @@ public struct MealPlanIntentReader: Sendable {
         decide: @escaping @Sendable (MealPlanIntentPlan) throws -> MealPlanIntentStep
     ) async throws -> MealPlanIntentStep {
         guard plan.accountID == accountID, plan.environment == environment else {
-            throw NativeIntentActionError.authRequired
+            throw TokenRefreshError.missingSession
         }
         _ = try await heldSnapshot()
+        guard await isAccountCurrent() else {
+            throw TokenRefreshError.missingSession
+        }
         let decided = Mutex(MealPlanIntentStep.nothing)
-        try await store.updateQueue(accountID: accountID, environment: environment) { snapshot in
+        try await store.updateQueue(accountID: accountID, environment: environment, ifStillServing: accountID) { snapshot in
             try Task.checkCancellation()
             let step = try decide(shown(in: snapshot, on: day, today: plan.week.today, locale: locale, failure: plan.failure))
             decided.withLock { $0 = step }

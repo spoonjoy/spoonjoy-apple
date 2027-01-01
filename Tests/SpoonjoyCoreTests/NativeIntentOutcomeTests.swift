@@ -67,7 +67,7 @@ struct NativeIntentOutcomeTests {
         for name in queuedWrites {
             let body = try #require(bodies[name])
             #expect(NativeIntentResultCatalog.modes[name] == .finishesInPlace)
-            #expect(body.contains("let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"), "\(name) queues through the shared store")
+            #expect(body.contains("let queued = try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"), "\(name) queues through the shared store")
             #expect(body.contains("SpoonjoyIntentOutcome.finished(NativeIntentDialog."), "\(name) syncs and confirms in place")
             #expect(body.contains("queued: queued"), "\(name) syncs the edits it queued")
             #expect(body.contains("try SpoonjoyIntentOutcome.failed(error)"), "\(name) answers a failure with a dialog")
@@ -101,7 +101,7 @@ struct NativeIntentOutcomeTests {
     func intentWriterSyncsWithTheAppEngine() throws {
         let source = try Self.readRepoFile(Self.appIntentsPath)
         for token in [
-            "func apply(_ action: NativeIntentAction, savedAt: String) async throws -> [String]",
+            "func apply(_ action: NativeIntentAction, savedAt: String, as asked: NativeIntentAccountContext) async throws -> [String]",
             "NativeSyncEngine(",
             "store: syncStore",
             "URLSessionNativeSyncTransport(apiTransport: URLSessionAPITransport(authenticationRefresher: refresher))",
@@ -199,7 +199,8 @@ struct NativeIntentOutcomeTests {
         #expect(NativeIntentDialog.failureMessage(for: MealPlanReadFailure.noPlanner) == "This server has no meal planner.")
         #expect(NativeIntentDialog.failureMessage(for: NativeIntentActionError.authRequired) == "Sign in to Spoonjoy first. Nothing was changed.")
         #expect(NativeIntentDialog.failureMessage(for: NativeIntentActionError.emptyShoppingItem) == "Shopping item name must be non-empty.")
-        #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.missingSession) == NativeIntentDialog.signInRequired)
+        #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.missingSession) == NativeIntentDialog.accountChanged)
+        #expect(NativeIntentDialog.failureMessage(for: NativeIntentAccountError.accountChangedAfterSending) == NativeIntentDialog.accountChangedAfterSending)
         #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.sessionExpired) == NativeIntentDialog.signInRequired)
         #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.sessionRevoked) == NativeIntentDialog.signInRequired)
         #expect(NativeIntentDialog.failureMessage(for: TokenRefreshError.refreshInconclusive) == NativeIntentDialog.genericFailure)
@@ -353,7 +354,7 @@ struct NativeIntentOutcomeTests {
         #expect(body.contains("AddShoppingListItemAction.run(input)"))
         #expect(body.contains("return .result(dialog:"))
         let binding = try Self.readRepoFile(Self.appIntentsPath)
-        #expect(binding.contains("let queued = try await writer.apply(action, savedAt: createdAt)"), "queues through the shared store")
+        #expect(binding.contains("let queued = try await writer.apply(action, savedAt: createdAt, as: asked)"), "queues through the shared store")
         #expect(binding.contains("return await writer.syncQueued(queued)"), "syncs the edit it queued")
         #expect(binding.contains("NativeIntentDialog.confirmation(NativeIntentDialog.addedShoppingItem(name: input.name), sync: sync)"), "confirms in place")
         #expect(binding.contains("NativeIntentDialog.failureMessage(for: error)"), "answers a failure with a dialog")

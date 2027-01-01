@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import SpoonjoyCore
 
@@ -9,7 +10,11 @@ struct MealPlanIntentTests {
     private static let today = MealPlanDay(number: 20_606)
     private static let createdAt = "2026-06-02T09:00:00.000Z"
     private static let english = Locale(identifier: "en_US")
-    private static let configuration = APIClientConfiguration(baseURL: URL(string: "https://spoonjoy.app")!, bearerToken: "sj_token")
+    private static let configuration = APIClientConfiguration(
+        baseURL: URL(string: "https://spoonjoy.app")!,
+        bearerToken: "sj_token",
+        cook: SignedInCook(accountID: "chef_ari")
+    )
 
     private static func store(_ plan: MealPlan? = nil, queue: [NativeQueuedMutation] = []) async throws -> any NativeSyncStore {
         let store = InMemoryNativeSyncStore(accountID: "chef_ari", environment: .local, checkpoint: nil, queue: try NativeMutationQueue(mutations: queue))
@@ -109,6 +114,87 @@ struct MealPlanIntentTests {
         await #expect(throws: NativeIntentActionError.authRequired) {
             try await Self.reader(store, FakePlanServer(), accountID: "chef_other").plan(of: Self.today, today: Self.today) { Self.configuration }
         }
+    }
+
+    @Test("a meal-plan request with another cook's session is never sent")
+    func refusesAnotherCooksConfiguration() async throws {
+        let store = try await Self.store()
+        let server = FakePlanServer()
+        let otherConfiguration = APIClientConfiguration(
+            baseURL: URL(string: "https://spoonjoy.app")!,
+            bearerToken: "other_cook_token",
+            cook: SignedInCook(accountID: "chef_other")
+        )
+        let plan = try await Self.reader(store, server).plan(of: Self.today, today: Self.today) { otherConfiguration }
+
+        #expect(plan.failure == .signedOut)
+        #expect(await server.requests.isEmpty)
+    }
+
+    @Test("a cook who signs out while Siri reads gets no meal-plan answer")
+    func signedOutWhileReading() async throws {
+        let store = try await Self.store()
+        let server = FakePlanServer()
+        await server.holdReads()
+        let isSignedIn = Mutex(true)
+        let reader = MealPlanIntentReader(
+            store: store,
+            transport: URLSessionAPITransport(session: server),
+            accountID: "chef_ari",
+            environment: .local,
+            isAccountCurrent: { isSignedIn.withLock { $0 } }
+        )
+        let task = Task {
+            try await reader.plan(of: Self.today, today: Self.today) { Self.configuration }
+        }
+        await server.waitForHeldRead()
+        isSignedIn.withLock { $0 = false }
+        await server.answerReads()
+        await #expect(throws: TokenRefreshError.missingSession) { try await task.value }
+    }
+
+    @Test("a cook who signs out while a meal-plan change is prepared queues nothing")
+    func queuesNothingWhenCookSignsOutDuringPreparation() async throws {
+        let store = try await Self.store()
+        let reader = MealPlanIntentReader(
+            store: store,
+            transport: URLSessionAPITransport(session: FakePlanServer()),
+            accountID: "chef_ari",
+            environment: .local,
+            isAccountCurrent: { false }
+        )
+        let plan = Self.plan(Self.week([Self.meal("a", "Stew")]))
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await reader.change(plan, on: Self.today) { _ in
+                .queue(.planShop(for: Self.today.week(startingOn: 1), clientMutationID: "cm_shop", createdAt: Self.createdAt))
+            }
+        }
+        #expect(try await store.loadQueue().mutations.isEmpty)
+    }
+
+    @Test("a sign-in landing just before a meal-plan change is queued keeps the store with the next cook")
+    func queuingNeverSwitchesTheStoreBack() async throws {
+        let store = try await Self.store()
+        let theirs = NativeQueuedMutation.planShop(for: Self.today.week(startingOn: 1), clientMutationID: "cm_theirs", createdAt: Self.createdAt)
+        let reader = MealPlanIntentReader(
+            store: store,
+            transport: URLSessionAPITransport(session: FakePlanServer()),
+            accountID: "chef_ari",
+            environment: .local,
+            isAccountCurrent: {
+                _ = try? await store.appendMutations([theirs], accountID: "chef_other", environment: .local)
+                return true
+            }
+        )
+        let plan = Self.plan(Self.week([Self.meal("a", "Stew")]))
+        await #expect(throws: TokenRefreshError.missingSession) {
+            try await reader.change(plan, on: Self.today) { _ in
+                .queue(.planShop(for: Self.today.week(startingOn: 1), clientMutationID: "cm_shop", createdAt: Self.createdAt))
+            }
+        }
+        let snapshot = try await store.loadSnapshot()
+        #expect(snapshot.accountID == "chef_other")
+        #expect(snapshot.queue.mutations == [theirs])
     }
 
     @Test("a day's meals are said in the order they are eaten, and an empty day says so")
@@ -213,7 +299,7 @@ struct MealPlanIntentTests {
         let shop: @Sendable (MealPlanIntentPlan) throws -> MealPlanIntentStep = { _ in
             .queue(.planShop(for: Self.today.week(startingOn: 1), clientMutationID: "cm_shop", createdAt: Self.createdAt))
         }
-        await #expect(throws: NativeIntentActionError.authRequired) {
+        await #expect(throws: TokenRefreshError.missingSession) {
             try await Self.reader(store, FakePlanServer(), accountID: "chef_other").change(plan, on: Self.today, decide: shop)
         }
         let stopped = Task {

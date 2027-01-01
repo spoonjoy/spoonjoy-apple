@@ -142,7 +142,7 @@ struct SpoonIntentTests {
                         "@Parameter(title: \"Next Time\")",
                         "@Parameter(title: \"Cooked At\")",
                         "NativeIntentActionResolver().logCook(recipe: recipe.descriptor",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
                         "return .result(dialog:"
                     ],
                     forbiddenTokens: [
@@ -161,10 +161,10 @@ struct SpoonIntentTests {
                         "@Parameter(title: \"Next Time\")",
                         "@Parameter(title: \"Cooked At\")",
                         "try await requestConfirmation(",
-                        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+                        "let currentChefID = asked.accountID",
                         "NativeIntentActionResolver().editCookLog(spoon: spoon.descriptor",
                         "currentChefID: currentChefID",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var spoonID: String",
@@ -179,10 +179,10 @@ struct SpoonIntentTests {
                         "@Parameter(title: \"Cook Log\", requestValueDialog:",
                         "var spoon: SpoonjoySpoonEntity",
                         "try await requestConfirmation(",
-                        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+                        "let currentChefID = asked.accountID",
                         "NativeIntentActionResolver().deleteCookLog(spoon: spoon.descriptor",
                         "currentChefID: currentChefID",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var spoonID: String",
@@ -201,10 +201,10 @@ struct SpoonIntentTests {
                         "@Parameter(title: \"Activate\")",
                         "@Parameter(title: \"Generate Editorial\")",
                         "try await requestConfirmation(",
-                        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+                        "let currentChefID = asked.accountID",
                         "NativeIntentActionResolver().createCoverFromSpoon(recipe: recipe.descriptor, spoon: spoon.descriptor",
                         "currentChefID: currentChefID",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var recipeID: String",

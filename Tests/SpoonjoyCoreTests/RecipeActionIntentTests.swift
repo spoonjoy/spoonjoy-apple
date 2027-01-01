@@ -103,7 +103,7 @@ struct RecipeActionIntentTests {
                         "var recipe: SpoonjoyRecipeEntity",
                         "@Parameter(title: \"Title\")",
                         "NativeIntentActionResolver().forkRecipe(recipe: recipe.descriptor",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)",
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)",
                         "return .result(dialog:"
                     ],
                     forbiddenTokens: [
@@ -120,10 +120,10 @@ struct RecipeActionIntentTests {
                         "var recipe: SpoonjoyRecipeEntity",
                         "@Parameter(title: \"Cookbook\", requestValueDialog:",
                         "var cookbook: SpoonjoyCookbookEntity",
-                        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+                        "let currentChefID = asked.accountID",
                         "NativeIntentActionResolver().saveRecipeToCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor",
                         "currentChefID: currentChefID",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var recipeID: String",
@@ -141,10 +141,10 @@ struct RecipeActionIntentTests {
                         "@Parameter(title: \"Cookbook\", requestValueDialog:",
                         "var cookbook: SpoonjoyCookbookEntity",
                         "try await requestConfirmation(",
-                        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+                        "let currentChefID = asked.accountID",
                         "NativeIntentActionResolver().removeRecipeFromCookbook(recipe: recipe.descriptor, cookbook: cookbook.descriptor",
                         "currentChefID: currentChefID",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var recipeID: String",
@@ -163,7 +163,7 @@ struct RecipeActionIntentTests {
                         "@Parameter(title: \"Scale Factor\")",
                         "try recipe.resolvedRecipeID()",
                         "NativeIntentActionResolver().addRecipeIngredientsToShoppingList(",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var recipeID: String",
@@ -178,10 +178,10 @@ struct RecipeActionIntentTests {
                         "@Parameter(title: \"Recipe\", requestValueDialog:",
                         "var recipe: SpoonjoyRecipeEntity",
                         "try await requestConfirmation(",
-                        "let currentChefID = try await SpoonjoyIntentStateWriter().currentAccountID()",
+                        "let currentChefID = asked.accountID",
                         "NativeIntentActionResolver().deleteRecipe(recipe: recipe.descriptor",
                         "currentChefID: currentChefID",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var recipeID: String",

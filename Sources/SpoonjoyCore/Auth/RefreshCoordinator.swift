@@ -131,6 +131,10 @@ public actor RefreshCoordinator {
         return isChosenServer()
     }
 
+    nonisolated func isOnChosenServer() -> Bool {
+        isChosenServer()
+    }
+
     /// False when the vault can't say.
     private func isSignedOut() async -> Bool {
         do {

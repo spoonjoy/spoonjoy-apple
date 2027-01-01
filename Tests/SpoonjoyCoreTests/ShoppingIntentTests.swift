@@ -102,7 +102,7 @@ struct ShoppingIntentTests {
                         "AddShoppingListItemAction.perform = {",
                         "AddShoppingListItemAction.dialog = {",
                         "NativeIntentActionResolver().addShoppingListItem(",
-                        "try await writer.apply(action, savedAt: createdAt)"
+                        "try await writer.apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var itemID: String",
@@ -119,7 +119,7 @@ struct ShoppingIntentTests {
                         "@Parameter(title: \"Checked\")",
                         "try item.resolvedShoppingItemID()",
                         "NativeIntentActionResolver().setShoppingListItemChecked(",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var itemID: String",
@@ -136,7 +136,7 @@ struct ShoppingIntentTests {
                         "try item.resolvedShoppingItemID()",
                         "try await requestConfirmation(",
                         "NativeIntentActionResolver().removeShoppingListItem(",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var itemID: String",
@@ -150,7 +150,7 @@ struct ShoppingIntentTests {
                     requiredTokens: [
                         "try await requestConfirmation(",
                         "NativeIntentActionResolver().clearCompletedShoppingItems(",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: []
                 ),
@@ -161,7 +161,7 @@ struct ShoppingIntentTests {
                     requiredTokens: [
                         "try await requestConfirmation(",
                         "NativeIntentActionResolver().clearShoppingList(",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: []
                 ),
@@ -175,7 +175,7 @@ struct ShoppingIntentTests {
                         "@Parameter(title: \"Scale Factor\")",
                         "try recipe.resolvedRecipeID()",
                         "NativeIntentActionResolver().addRecipeIngredientsToShoppingList(",
-                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt)"
+                        "try await SpoonjoyIntentStateWriter().apply(action, savedAt: createdAt, as: asked)"
                     ],
                     forbiddenTokens: [
                         "var recipeID: String",
