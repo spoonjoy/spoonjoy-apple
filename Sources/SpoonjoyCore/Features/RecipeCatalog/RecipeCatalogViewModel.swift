@@ -21,9 +21,24 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
         systemImage: "book"
     )
 
+    /// My Recipes found nothing: it searches the title, description, servings, cook and ingredients.
     public static let noMatches = RecipeCatalogEmptyState(
         title: "No matching recipes",
-        message: "Try another title, ingredient, cookbook, or chef.",
+        message: "Try another title, ingredient, serving size, or description.",
+        systemImage: "magnifyingglass"
+    )
+
+    /// Saved found nothing: it searches the recipes' own fields, their cooks and the cook's cookbooks they are in.
+    public static let noSavedMatches = RecipeCatalogEmptyState(
+        title: "No matching saved recipes",
+        message: "Try a different cookbook, chef, or recipe term.",
+        systemImage: "magnifyingglass"
+    )
+
+    /// Everyone's Recipes found nothing: the server's public list matches only titles and descriptions.
+    public static let noEveryoneMatches = RecipeCatalogEmptyState(
+        title: "No matching recipes yet",
+        message: "Try another word from a recipe's title or description.",
         systemImage: "magnifyingglass"
     )
 
@@ -61,6 +76,10 @@ public struct RecipeCatalogEmptyState: Equatable, Sendable, ExpressibleByStringL
             noRecipes
         case noMatches.title:
             noMatches
+        case noSavedMatches.title:
+            noSavedMatches
+        case noEveryoneMatches.title:
+            noEveryoneMatches
         case noSavedRecipes.title:
             noSavedRecipes
         case savedNotLoaded.title:
@@ -139,11 +158,21 @@ public struct RecipeCatalogState: Equatable, Sendable {
         return "\(rows.count) \(rows.count == 1 ? "recipe" : "recipes")"
     }
 
-    public func resolvedEmptyState(overridingDefaultWith override: RecipeCatalogEmptyState?) -> RecipeCatalogEmptyState? {
+    /// The empty page's message: `override` for a list with nothing in it, `noMatches` for a search that found nothing.
+    public func resolvedEmptyState(
+        overridingDefaultWith override: RecipeCatalogEmptyState?,
+        noMatches: RecipeCatalogEmptyState? = nil
+    ) -> RecipeCatalogEmptyState? {
         guard rows.isEmpty, let emptyState else {
             return nil
         }
-        return emptyState == .noRecipes ? override ?? emptyState : emptyState
+        if emptyState == .noRecipes {
+            return override ?? emptyState
+        }
+        if emptyState == .noMatches {
+            return noMatches ?? emptyState
+        }
+        return emptyState
     }
 
     public init(

@@ -17,6 +17,8 @@ struct RecipesView: View {
     private let proofRoute: String
     private let proofSource: String
     private let emptyStateOverride: RecipeCatalogEmptyState?
+    /// What a search that finds nothing says, for a list that searches other fields than My Recipes.
+    private let noMatchesOverride: RecipeCatalogEmptyState?
     /// The empty list's one way in: Add a recipe for your own kitchen, Open cookbooks for the saved list.
     private let emptyAction: RecipesEmptyAction?
     /// Replaces the result count under the title when the list is not the whole set, like Everyone's most recent.
@@ -42,6 +44,7 @@ struct RecipesView: View {
         proofRoute: String = "recipes",
         proofSource: String = "RecipesView",
         emptyStateOverride: RecipeCatalogEmptyState? = nil,
+        noMatchesOverride: RecipeCatalogEmptyState? = nil,
         emptyAction: RecipesEmptyAction? = nil,
         subtitleOverride: String? = nil,
         followsChanges: Bool = false
@@ -56,6 +59,7 @@ struct RecipesView: View {
         self.proofRoute = proofRoute
         self.proofSource = proofSource
         self.emptyStateOverride = emptyStateOverride
+        self.noMatchesOverride = noMatchesOverride
         self.emptyAction = emptyAction
         self.subtitleOverride = subtitleOverride
         self.followsChanges = followsChanges
@@ -78,7 +82,7 @@ struct RecipesView: View {
 
             if isLoading && state.rows.isEmpty || state.emptyState == .loadingSaved {
                 KitchenTableLoadingStateView(title: loadingTitle, subtitle: loadingSubtitle, systemImage: "book")
-            } else if let emptyState = state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride) {
+            } else if let emptyState = state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride, noMatches: noMatchesOverride) {
                 recipesEmptyState(emptyState)
             } else {
                 // The Kitchen already leads with a recipe, so the index starts at the first row instead of
@@ -118,7 +122,7 @@ struct RecipesView: View {
             alignment: .leading,
             variant: .outline
         ) {
-            if emptyState == .noMatches {
+            if state.emptyState == .noMatches {
                 Button {
                     query = ""
                     Task { await loadCatalog(query: "") }
@@ -140,7 +144,7 @@ struct RecipesView: View {
 
     /// True when the page shows the index, not the loading view or an empty state.
     private var showsIndex: Bool {
-        !(isLoading && state.rows.isEmpty) && state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride) == nil
+        !(isLoading && state.rows.isEmpty) && state.resolvedEmptyState(overridingDefaultWith: emptyStateOverride, noMatches: noMatchesOverride) == nil
     }
 
     /// How many columns the index takes: two on an iPad page with room for two 380 pt columns (an 11" or 13" iPad
@@ -232,6 +236,7 @@ struct EveryoneRecipesView: View {
             loadingSubtitle: "Opening every kitchen's recipes.",
             proofRoute: "everyone-recipes",
             proofSource: "EveryoneRecipesView",
+            noMatchesOverride: RecipeCatalogEmptyState.noEveryoneMatches,
             // The server returns its most recent recipes, not every recipe, so no total is claimed.
             subtitleOverride: "Recent recipes from every kitchen"
         )
@@ -253,6 +258,7 @@ struct SavedRecipesView: View {
             proofRoute: "saved-recipes",
             proofSource: "SavedRecipesView",
             emptyStateOverride: RecipeCatalogEmptyState.noSavedRecipes,
+            noMatchesOverride: RecipeCatalogEmptyState.noSavedMatches,
             emptyAction: RecipesEmptyAction(title: "Open cookbooks", systemImage: "books.vertical") {
                 openRoute(.cookbooks)
             },
