@@ -8,7 +8,7 @@ require "pathname"
 ROOT = Pathname.new(__dir__).join("..").expand_path
 DEFAULT_NATIVE_DOC = ROOT.join("docs/native-design-language.md")
 DEFAULT_WEB_DOC = ROOT.join("docs/source/spoonjoy-v2-design-language.md")
-EXPECTED_WEB_DESIGN_SHA256 = "3e7cd48db32e9453fef9bd6566b83a7c84454d88e6d9feaaf311e49baeecbb5c"
+EXPECTED_WEB_DESIGN_SHA256 = "b981e48d5254a16aaf8cbd7e77a866ed52a7a0be3bcb5637bdde5d35fcb0f816"
 ENV_WEB_DOC = ENV["SPOONJOY_WEB_DESIGN_DOC"]
 
 options = {
@@ -227,6 +227,30 @@ web_source_markers = [
   "The UI must work in a kitchen."
 ]
 assert_includes(web_content, web_source_markers, "web source design markers", web_doc)
+
+# A place the app and the website both list in their main navigation has the same name on both, so a cook moving
+# between them finds the same word. The app differs only where APPLE_NAVIGATION_NAMES says so and why.
+APPLE_NAVIGATION_NAMES = {
+  # The Recipes tab holds the cook's own recipes, so everyone's public recipes are its Everyone switch.
+  "/recipes" => "Everyone"
+}.freeze
+
+def kitchen_navigation(content)
+  section = content[/^#+ Main Kitchen Navigation\n(.*?)(?=^#+ |\z)/m, 1].to_s
+  section.scan(%r{^- `([^`]+)` -> `(/[^`]*)`}).to_h { |name, route| [route, name] }
+end
+
+web_navigation = kitchen_navigation(web_content)
+native_navigation = kitchen_navigation(native_content)
+fail_check("#{display_path(web_doc)} lists no Main Kitchen Navigation") if web_navigation.empty?
+renamed = (web_navigation.keys & native_navigation.keys).map do |route|
+  next if native_navigation[route] == APPLE_NAVIGATION_NAMES.fetch(route, web_navigation[route])
+
+  "#{route} is `#{native_navigation[route]}` here but `#{web_navigation[route]}` on the web"
+end.compact
+unless renamed.empty?
+  fail_check("#{display_path(native_doc)} Main Kitchen Navigation must name each place as the web does:\n#{renamed.join("\n")}")
+end
 
 # The compact shell is a TabView whose tabs each own a NavigationStack, with Search as the system search tab
 # and a tab bar that minimizes on scroll. The tab bar marks the selected tab in brass: iOS draws unselected
