@@ -35,7 +35,7 @@ struct ShellNavigationDriver {
             case .plan: "Plan"
             case .chefs: "Chefs"
             case .shopping: "Shopping List"
-            case .search: "Kitchen Search"
+            case .search: "Search"
             }
         }
     }
@@ -77,9 +77,10 @@ struct ShellNavigationDriver {
         app.buttons.matching(NSPredicate(format: "label ENDSWITH[c] ' sidebar'")).firstMatch
     }
 
-    /// The sidebar's Kitchen Search row, which only the sidebar has.
+    /// The sidebar's Search row, which only the sidebar has. It is found by its identifier: a closed Duo's tab rail
+    /// also has a button called Search.
     var sidebarRow: XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Kitchen Search'")).firstMatch
+        element("sidebar.search")
     }
 
     var sidebarShows: Bool {

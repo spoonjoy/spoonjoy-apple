@@ -164,7 +164,7 @@ kitchen_navigation_phrases = [
   "`Plan` -> `/plan`",
   "`Shopping List` -> `/shopping-list`",
   "`Chefs` -> `/chefs`",
-  "`Kitchen Search` -> `/search`",
+  "`Search` -> `/search`",
   "compact iPhone tabs are exactly `Kitchen`, `Recipes`, `Plan`, and `Shopping`, plus Search as the tab bar's search tab",
   "Each tab owns its own `NavigationStack`",
   "Saved Recipes are the recipes the current chef kept in Saved or in one of their cookbooks",
