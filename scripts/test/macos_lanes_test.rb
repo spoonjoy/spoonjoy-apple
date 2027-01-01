@@ -141,6 +141,8 @@ class MacosLanesTest < Minitest::Test
     test = steps.index { |step| step["run"].to_s.include?("scripts/check-feel.sh") }
     assert_equal [build, phone, test].uniq.sort, [build, phone, test], "feel.yml: build, start the phone, test"
     steps.each { |step| refute_match(/create-and-boot-simulator|ci-simulator|simctl boot/, step["run"].to_s, "feel.yml: #{step["name"]}") }
+    # The start script puts UDID in the job's environment. A step that set its own got an empty one, and never ran its check.
+    steps.each { |step| refute_includes step.fetch("env", {}).keys, "UDID", "feel.yml: #{step["name"]}" }
     starts = File.readlines(File.join(ROOT, ".github/scripts/start-quiet-simulator.sh")).grep(/"\$simulator" (start|wait)/)
     assert_equal 2, starts.length
     starts.each { |line| assert_includes line, "--no-first-boot-jobs" }
