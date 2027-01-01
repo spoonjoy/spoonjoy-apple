@@ -154,7 +154,7 @@ private final class FakeServer: URLSessionPerforming {
     @Test func whenAppleIsDownItTriesTheSameKeyLater() async throws {
         let app = app()
         device.state.withLock { $0.attestError = .serverUnavailable }
-        #expect(try await header(app) == "unavailable")
+        #expect(try await header(app) == "unavailable attest_server_unavailable")
         device.state.withLock { $0.attestError = nil }
         #expect(try await sent(app).key == "key1")
     }
@@ -162,7 +162,7 @@ private final class FakeServer: URLSessionPerforming {
     @Test func whenTheServerIsDownItTriesAgainNextTime() async throws {
         let app = app()
         server.state.withLock { $0.down = true }
-        #expect(try await header(app) == "unavailable")
+        #expect(try await header(app) == "unavailable challenge_unreachable")
         server.state.withLock { $0.down = false }
         #expect(try await sent(app).key == "key1")
     }
@@ -170,7 +170,7 @@ private final class FakeServer: URLSessionPerforming {
     @Test func whenTheConnectionDropsAsItHandsOverTheKeyItTriesAnotherNextTime() async throws {
         let app = app()
         server.state.withLock { $0.dropsKeys = true }
-        #expect(try await header(app) == "unavailable")
+        #expect(try await header(app) == "unavailable keep_unreachable")
         server.state.withLock { $0.dropsKeys = false }
         // Apple vouches for a key once, so the first can't be sent again.
         #expect(try await sent(app).key == "key2")
@@ -188,31 +188,40 @@ private final class FakeServer: URLSessionPerforming {
 
     @Test func aSlowDeviceHoldsUpOnlyTheFirstSignIn() async throws {
         device.state.withLock { $0.stuck = true }
-        #expect(try await header(app(patience: .milliseconds(20))) == "late")
+        #expect(try await header(app(patience: .milliseconds(20))) == "late attest")
 
         let patient = app(patience: .seconds(3))
         async let one = header(patient)
         async let other = header(patient)
-        #expect(try await [one, other] == ["late", "late"])
+        #expect(try await [one, other] == ["late attest", "late attest"])
         let began = ContinuousClock.now
-        for _ in 0..<5 { #expect(try await header(patient) == "late") }
+        for _ in 0..<5 { #expect(try await header(patient) == "late attest") }
         #expect(ContinuousClock.now - began < .seconds(3))
 
         // Once it's there, it's used.
         device.state.withLock { $0.stuck = false }
-        var latest = "late"
-        for _ in 0..<4000 where latest == "late" {
+        var latest = "late attest"
+        for _ in 0..<4000 where latest.hasPrefix("late") {
             try await Task.sleep(for: .milliseconds(5))
             latest = try await header(patient)
         }
         #expect(latest.count > 20)
     }
 
+    @Test func whenAppleSaysNoEachSignInSaysWhatItSaid() async throws {
+        device.state.withLock { $0.attestError = .invalidKey }
+        let app = app()
+        #expect(try await header(app) == "failed attest_invalid_key")
+        // It asks nobody again, and still says why.
+        #expect(try await header(app) == "failed attest_invalid_key")
+        #expect(device.now.made == 1)
+    }
+
     @Test func aRefusedKeyIsntTriedAgainUntilTheNextLaunch() async throws {
         server.state.withLock { $0.keeps = false }
         let app = app()
-        #expect(try await header(app) == "failed")
-        #expect(try await header(app) == "failed")
+        #expect(try await header(app) == "failed keep_refused")
+        #expect(try await header(app) == "failed keep_refused")
         #expect(server.now.keyBodies.count == 1)
         server.state.withLock { $0.keeps = true }
         #expect(try await sent(self.app()).key == "key2")
@@ -242,7 +251,7 @@ private final class FakeServer: URLSessionPerforming {
 
     @Test func aHalfMadeKeyFromAnotherDeviceIsReplaced() async throws {
         device.state.withLock { $0.attestError = .serverUnavailable }
-        #expect(try await header(app()) == "unavailable")
+        #expect(try await header(app()) == "unavailable attest_server_unavailable")
         device.state.withLock { $0.attestError = nil; $0.gone = ["key1"] }
         #expect(try await sent(app()).key == "key2")
     }

@@ -20,7 +20,8 @@ public protocol AppAttester: Sendable {
 public actor AppProof {
     public static let header = "X-App-Proof"
 
-    /// What the header says when there's no proof. The server lets the request through and counts why.
+    /// What the header says when there's no proof. The server lets the request through and counts why. After the word comes
+    /// how far it got and what stopped it, such as `failed attest_invalid_key` or `late attest`.
     public enum Without: String, Sendable {
         /// This device can't make one, such as the simulator.
         case unsupported
@@ -33,6 +34,44 @@ public actor AppProof {
     }
 
     private enum Failure: Error { case unreachable, refused }
+
+    /// What a proof takes, in order. The server knows these names and the ones in `Stopped.reason`.
+    private enum Step: String { case challenge, make, attest, keep, sign }
+
+    /// What went wrong, and where.
+    private struct Stopped: Error {
+        var step: Step
+        var cause: any Error
+
+        var keyIsGone: Bool { (cause as? DCError)?.code == .invalidKey }
+
+        var header: String {
+            let without: Without = switch cause {
+            case Failure.unreachable: .unavailable
+            case let error as DCError where error.code == .serverUnavailable: .unavailable
+            default: .failed
+            }
+            return "\(without.rawValue) \(step.rawValue)_\(reason)"
+        }
+
+        private var reason: String {
+            switch cause {
+            case Failure.unreachable: "unreachable"
+            case Failure.refused: "refused"
+            case let error as DCError:
+                switch error.code {
+                case .unknownSystemFailure: "unknown_system_failure"
+                case .featureUnsupported: "feature_unsupported"
+                case .invalidInput: "invalid_input"
+                case .invalidKey: "invalid_key"
+                case .serverUnavailable: "server_unavailable"
+                default: "other"
+                }
+            default: "other"
+            }
+        }
+    }
+
     struct Challenge: Decodable, Equatable { var challenge: String; var expiresInSeconds: Double }
     struct Kept: Decodable, Equatable { var kept: Bool }
     private struct Key: Encodable { var key: String; var challenge: String; var attestation: Data }
@@ -51,8 +90,13 @@ public actor AppProof {
     /// Proofs still being made after their request went without.
     private var overdue: Set<UUID> = []
     private var making: Set<UUID> = []
+    /// Proofs that have their key and challenge, and only need the device to sign.
+    private var signing: Set<UUID> = []
+    /// What getting ready is waiting for.
+    private var step = Step.challenge
     /// Once Apple or the server refuses a key, another would go the same way, so it waits for the next launch.
-    private var refused = false
+    /// Until then, each request says what that was.
+    private var refused: Stopped?
     /// Goes up when the key is forgotten, so one still being made isn't kept for whoever comes next.
     private var turn = 0
 
@@ -92,7 +136,7 @@ public actor AppProof {
     private nonisolated func proof(method: String, path: String, body: Data) async -> String {
         guard attester.isSupported else { return Without.unsupported.rawValue }
         // One slow answer is enough of a wait. Until it comes, the rest go without at once.
-        if await !overdue.isEmpty { return Without.late.rawValue }
+        if let late = await stillLate { return late }
         let id = UUID()
         // A task group would wait for the slow one, so whichever is first answers.
         return await withCheckedContinuation { continuation in
@@ -101,8 +145,7 @@ public actor AppProof {
             Task {
                 try? await Task.sleep(for: patience)
                 // Said first, so whoever asks next already knows not to wait.
-                await self.isOverdue(id)
-                first.answer(Without.late.rawValue)
+                first.answer(await self.isOverdue(id))
             }
         }
     }
@@ -125,37 +168,39 @@ public actor AppProof {
         defaults.removeObject(forKey: newKeyName)
     }
 
-    private func isOverdue(_ id: UUID) {
+    private func late(_ id: UUID) -> String { "\(Without.late.rawValue) \((signing.contains(id) ? .sign : step).rawValue)" }
+
+    private var stillLate: String? { overdue.first.map(late) }
+
+    private func isOverdue(_ id: UUID) -> String {
         if making.contains(id) { overdue.insert(id) }
+        return late(id)
     }
 
     private func make(_ id: UUID, method: String, path: String, body: Data) async -> String {
         making.insert(id)
         defer {
             making.remove(id)
+            signing.remove(id)
             overdue.remove(id)
         }
-        return await sign(method: method, path: path, body: body)
+        return await sign(id, method: method, path: path, body: body)
     }
 
-    private func sign(method: String, path: String, body: Data) async -> String {
+    private func sign(_ id: UUID, method: String, path: String, body: Data) async -> String {
         do {
             let end = [method, path, Self.hex(SHA256.hash(data: body))].joined(separator: "\n")
             let proof: Proof
             do {
-                proof = try await signed(end)
-            } catch let error as DCError where error.code == .invalidKey {
+                proof = try await signed(id, end)
+            } catch let stopped as Stopped where stopped.keyIsGone {
                 // Keys don't move to a new device, but what we remember about them does.
                 forget()
-                proof = try await signed(end)
+                proof = try await signed(id, end)
             }
             return try JSONEncoder().encode(proof).base64EncodedString()
-        } catch Failure.unreachable {
-            return Without.unavailable.rawValue
-        } catch let error as DCError where error.code == .serverUnavailable {
-            return Without.unavailable.rawValue
         } catch {
-            return Without.failed.rawValue
+            return (error as? Stopped ?? Stopped(step: .sign, cause: error)).header
         }
     }
 
@@ -163,10 +208,16 @@ public actor AppProof {
         digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private func signed(_ end: String) async throws -> Proof {
+    private func signed(_ id: UUID, _ end: String) async throws -> Proof {
         let (key, challenge) = try await take()
-        let assertion = try await attester.sign(key, hash: Data(SHA256.hash(data: Data("\(challenge)\n\(end)".utf8))))
-        return Proof(key: key, challenge: challenge, assertion: assertion)
+        signing.insert(id)
+        defer { signing.remove(id) }
+        do {
+            let assertion = try await attester.sign(key, hash: Data(SHA256.hash(data: Data("\(challenge)\n\(end)".utf8))))
+            return Proof(key: key, challenge: challenge, assertion: assertion)
+        } catch {
+            throw Stopped(step: .sign, cause: error)
+        }
     }
 
     /// The key, and a challenge nobody else gets.
@@ -194,8 +245,12 @@ public actor AppProof {
             }
             let task = Task {
                 defer { preparing = nil }
-                if defaults.string(forKey: keyName) == nil { try await register() }
-                if held.map({ $0.until <= .now }) ?? true { held = try await challenge() }
+                do {
+                    if defaults.string(forKey: keyName) == nil { try await register() }
+                    if held.map({ $0.until <= .now }) ?? true { held = try await challenge() }
+                } catch {
+                    throw error as? Stopped ?? Stopped(step: step, cause: error)
+                }
             }
             preparing = task
             try await task.value
@@ -203,7 +258,7 @@ public actor AppProof {
     }
 
     private func register() async throws {
-        if refused { throw Failure.refused }
+        if let refused { throw refused }
         let turn = turn
         let challenge = try await challenge().challenge
         let remembered = defaults.string(forKey: newKeyName)
@@ -212,11 +267,14 @@ public actor AppProof {
             if let remembered {
                 key = remembered
             } else {
+                step = .make
                 key = try await attester.makeKey()
                 guard turn == self.turn else { return }
                 defaults.set(key, forKey: newKeyName)
             }
+            step = .attest
             let attestation = try await attester.attest(key, hash: Data(SHA256.hash(data: Data(challenge.utf8))))
+            step = .keep
             let answer: Kept = try await post(pathComponents: ["api", "v1", "native", "app-key"], Key(key: key, challenge: challenge, attestation: attestation))
             guard answer.kept else { throw Failure.refused }
             guard turn == self.turn else { return }
@@ -230,12 +288,13 @@ public actor AppProof {
             if turn == self.turn { defaults.removeObject(forKey: newKeyName) }
             // One we remember may have been made on another device, which says nothing about the next.
             let moved = remembered != nil && (error as? DCError)?.code == .invalidKey
-            if case Failure.unreachable = error {} else if !moved { refused = true }
+            if case Failure.unreachable = error {} else if !moved { refused = Stopped(step: step, cause: error) }
             throw error
         }
     }
 
     private func challenge() async throws -> (challenge: String, until: Date) {
+        step = .challenge
         let sent = Date.now
         let answer: Challenge = try await post(pathComponents: ["api", "v1", "native", "app-challenge"], nil)
         // A minute early, so it can't run out on the way.
