@@ -98,6 +98,23 @@ struct RecipeCatalogDetailTests {
         ))
     }
 
+    @Test("a search that finds nothing says what that list searches, in the web's words where the app's search matches them")
+    func noMatchesSayWhatEachListSearches() {
+        let searched = RecipeCatalogState.empty(query: "lemon")
+        #expect(searched.resolvedEmptyState(overridingDefaultWith: .noSavedRecipes, noMatches: .noSavedMatches) == .noSavedMatches)
+        #expect(searched.resolvedEmptyState(overridingDefaultWith: nil, noMatches: .noEveryoneMatches) == .noEveryoneMatches)
+        #expect(searched.resolvedEmptyState(overridingDefaultWith: nil) == .noMatches)
+        #expect(RecipeCatalogState.empty().resolvedEmptyState(overridingDefaultWith: .noSavedRecipes, noMatches: .noSavedMatches) == .noSavedRecipes)
+        // My Recipes searches the title, description, servings, cook and ingredients; Saved its cookbooks, cook and
+        // recipe fields; Everyone's, on the server, only titles and descriptions (#999).
+        #expect([RecipeCatalogEmptyState.noMatches, .noSavedMatches, .noEveryoneMatches].map(\.message) == [
+            "Try another title, ingredient, serving size, or description.",
+            "Try a different cookbook, chef, or recipe term.",
+            "Try another word from a recipe's title or description.",
+        ])
+        #expect([RecipeCatalogEmptyState.noSavedMatches, .noEveryoneMatches].map(\.title) == ["No matching saved recipes", "No matching recipes yet"])
+    }
+
     @Test("a saved copy of a recipe keeps the cooks the page loaded")
     func savedCopyKeepsTheCooksThePageLoaded() throws {
         let recipe = try Self.recipeDetail()
