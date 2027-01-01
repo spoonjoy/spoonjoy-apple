@@ -236,22 +236,27 @@ struct SavedRecipesTests {
         return viewModel.state.rows.map(\.id)
     }
 
+    /// Saved with r_9c2e in the signed-in cook's "Sunday Braises" (cb_4471), while Jules's "Picnic Basket" (cb_7730) holds
+    /// the same recipe: from the server's list, and from the cookbooks the synced recipe names when that list isn't here.
+    static func braisesKitchens() throws -> (fromServer: NativeShellContentState, fromCookbooks: NativeShellContentState) {
+        let jules = ChefSummary(id: "chef_jules", username: "jules")
+        let beans = try summary("r_9c2e", title: "Smoky Bean Pot")
+        let mine = shelf("cb_4471", title: "Sunday Braises", chef: ChefSummary(id: "chef_ari", username: "ari"))
+        let saved = SavedRecipes(version: "v1", recipes: [
+            SavedRecipe(summary: beans, inSaved: false, cookbookIDs: ["cb_4471"]),
+            SavedRecipe(summary: try summary("r_51ad", title: "Lemon Tart"), inSaved: true),
+        ])
+        let fromServer = try kitchen(counts: [], saved: saved)
+            .copy(cookbooks: [mine, shelf("cb_7730", title: "Picnic Basket", chef: jules, recipes: [beans])])
+        let fromCookbooks = try kitchen(counts: [], recipes: [try recipe("r_9c2e", title: "Smoky Bean Pot", in: "cb_4471", "cb_7730")])
+            .copy(cookbooks: [mine, shelf("cb_7730", title: "Picnic Basket", chef: jules)])
+        return (fromServer, fromCookbooks)
+    }
+
     @MainActor
     @Test("Saved finds a recipe by the title of the signed-in cook's cookbook it is in, never by its ID or by another cook's cookbook, with or without the server's list, as Saved on the web does")
     func findsByCookbook() async throws {
-        let jules = ChefSummary(id: "chef_jules", username: "jules")
-        let beans = try Self.summary("r_9c2e", title: "Smoky Bean Pot")
-        let mine = Self.shelf("cb_4471", title: "Sunday Braises", chef: ChefSummary(id: "chef_ari", username: "ari"))
-        let saved = SavedRecipes(version: "v1", recipes: [
-            SavedRecipe(summary: beans, inSaved: false, cookbookIDs: ["cb_4471"]),
-            SavedRecipe(summary: try Self.summary("r_51ad", title: "Lemon Tart"), inSaved: true),
-        ])
-        // Jules's shelf holds the same recipe, as the server sends it, under a title of its own.
-        let fromServer = try Self.kitchen(counts: [], saved: saved)
-            .copy(cookbooks: [mine, Self.shelf("cb_7730", title: "Picnic Basket", chef: jules, recipes: [beans])])
-        // Without the server's list, the synced recipe names both shelves.
-        let fromCookbooks = try Self.kitchen(counts: [], recipes: [try Self.recipe("r_9c2e", title: "Smoky Bean Pot", in: "cb_4471", "cb_7730")])
-            .copy(cookbooks: [mine, Self.shelf("cb_7730", title: "Picnic Basket", chef: jules)])
+        let (fromServer, fromCookbooks) = try Self.braisesKitchens()
 
         let serverByTitle = try await Self.savedSearch(fromServer, "Braises")
         let serverByOtherCook = try await Self.savedSearch(fromServer, "picnic")
@@ -266,6 +271,23 @@ struct SavedRecipesTests {
         #expect(cachedByTitle == ["r_9c2e"])
         #expect(cachedByOtherCook.isEmpty)
         #expect(cachedByID.isEmpty)
+    }
+
+    @MainActor
+    @Test("each Saved row names the signed-in cook's cookbooks it is in, never another cook's, with or without the server's list and after a search, as Saved on the web does")
+    func rowsNameTheirCookbooks() async throws {
+        let (fromServer, fromCookbooks) = try Self.braisesKitchens()
+        for content in [fromServer, fromCookbooks] {
+            let viewModel = RecipeCatalogViewModel(repository: content.savedRecipeCatalogRepository())
+            viewModel.apply(page: content.savedRecipesCatalog)
+            let shown = Dictionary(uniqueKeysWithValues: viewModel.state.rows.map { ($0.id, $0.line ?? "") })
+            #expect(shown["r_9c2e"]?.contains("In Sunday Braises") == true)
+            #expect(shown["r_9c2e"]?.contains("Picnic") == false)
+            #expect(shown["r_51ad"].map { !$0.contains("In ") } ?? true)
+            try await viewModel.load(query: "bean")
+            #expect(viewModel.state.rows.map(\.id) == ["r_9c2e"])
+            #expect(viewModel.state.rows.first?.line?.contains("In Sunday Braises") == true)
+        }
     }
 
     @MainActor
