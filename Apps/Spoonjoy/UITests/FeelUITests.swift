@@ -27,6 +27,13 @@ final class FeelUITests: XCTestCase {
     /// Says whether the kitchen came up; if it did not, the test has failed.
     @discardableResult
     private func openApp() -> Bool {
+        launchApp()
+        let opened = app.descendants(matching: .any)["kitchen.root"].waitForExistence(timeout: 60)
+        XCTAssertTrue(opened, "the kitchen opened")
+        return opened
+    }
+
+    private func launchApp() {
         XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication()
         let environment = ProcessInfo.processInfo.environment
@@ -41,9 +48,6 @@ final class FeelUITests: XCTestCase {
         XCTAssertNotNil(recorder, "the UI test bundle carries OuroFeelRecorderInjectable")
         app.launchEnvironment.merge(recorder ?? [:]) { _, new in new }
         app.launch()
-        let opened = app.descendants(matching: .any)["kitchen.root"].waitForExistence(timeout: 60)
-        XCTAssertTrue(opened, "the kitchen opened")
-        return opened
     }
 
     override func tearDown() async throws {
@@ -51,6 +55,30 @@ final class FeelUITests: XCTestCase {
         await MainActor.run {
             app?.terminate()
             app = nil
+        }
+    }
+
+    /// Straight after launch: signed in to a kitchen, and signed out, as somebody new meets it.
+    func testNothingOpensUnasked() {
+        launchApp()
+        check("signed in", landmark: "kitchen.root")
+        app.terminate()
+
+        // Without the fixture kitchen's account, so it opens signed out.
+        app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        check("signed out", landmark: "native password sign-in")
+
+        func check(_ name: String, landmark: String) {
+            XCTContext.runActivity(named: name) { _ in
+                let feel = OuroFeel(app)
+                feel.expect(feel.nothingOpensUnasked())
+                XCTAssertTrue(app.descendants(matching: .any)[landmark].firstMatch.waitForExistence(timeout: 60), "\(name): its page never came up, so it was not checked")
+                // A slow launch spends the first watch on the loading screen, so the page itself is watched too.
+                feel.expect(feel.nothingOpensUnasked())
+                Self.keepScreenshot(app, named: "Nothing opens unasked, \(name)")
+            }
         }
     }
 

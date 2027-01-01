@@ -56,9 +56,14 @@ jobs:
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 15
         env:
-          UDID: ${{ steps.sim.outputs.udid }}
           FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/typing
         run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testTypingIsClearAndWhole
+      - name: Nothing opens unasked
+        if: ${{ always() && steps.sim.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/unasked
+        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testNothingOpensUnasked
       - name: A recipe's ingredients keep one rhythm
         if: ${{ always() && steps.sim.outcome == 'success' }}
         timeout-minutes: 15
