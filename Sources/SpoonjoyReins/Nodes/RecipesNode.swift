@@ -63,7 +63,7 @@ extension SpoonjoyReinsShell {
             repository = content.everyoneRecipeCatalogRepository(live: live)
         case .savedRecipes:
             page = content.savedRecipesCatalog
-            repository = content.personalRecipeCatalogRepository(page: page)
+            repository = content.savedRecipeCatalogRepository()
         default:
             page = content.myRecipesCatalog
             repository = content.personalRecipeCatalogRepository(page: page)
