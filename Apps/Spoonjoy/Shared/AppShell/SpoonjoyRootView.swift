@@ -592,10 +592,12 @@ struct SpoonjoyRootView: View {
         }
     }
 
+    private typealias ShoppingMutationPerformer = @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
+
     private func platformNavigation(
         contentState: NativeShellContentState,
         syncTriggerCoordinator overrideSyncTriggerCoordinator: NativeSyncTriggerCoordinator? = nil,
-        performShoppingMutation overridePerformShoppingMutation: (@MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome)? = nil
+        performShoppingMutation overridePerformShoppingMutation: ShoppingMutationPerformer? = nil
     ) -> some View {
         let visibleContentState = Self.screenshotAugmentedContentState(contentState)
         return PlatformNavigationView(
