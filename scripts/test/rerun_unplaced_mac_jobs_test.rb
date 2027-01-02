@@ -87,17 +87,17 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # Reins journeys' Mac died in #578's merge-queue run on 2026-12-23 (#558, job 158958688372). That run's App bundle was
   # then cancelled by hand; this is the run without that.
   def test_a_job_whose_machine_died_counts_as_unplaced
-    action, reason = decide(event: "merge_group", jobs: [dead("Reins journeys"), job("Contracts", "success", runner: "GitHub Actions 1")])
+    action, reason = decide(event: "merge_group", jobs: [dead("Swift tests"), job("Contracts", "success", runner: "GitHub Actions 1")])
     assert_equal :requeue, action
-    assert_includes reason, "Reins journeys"
+    assert_includes reason, "Swift tests"
     assert_includes reason, "#558"
-    both = [dead("Reins journeys"), job("App bundle", "cancelled", runner: "", messages: [UNPLACED])]
+    both = [dead("Swift tests"), job("App bundle", "cancelled", runner: "", messages: [UNPLACED])]
     action, reason = decide(event: "merge_group", jobs: both)
     assert_equal :requeue, action, "#569's run on 2026-12-23 had one of each"
     assert_includes reason, "never placed App bundle"
     assert_equal :rerun, decide(event: "push", branch: "main", jobs: [dead("Swift tests")]).first
     assert_equal :none, decide(attempt: 3, jobs: [dead("Swift tests")]).first
-    assert_equal :none, decide(jobs: [dead("Reins journeys"), job("Contracts", "failure", runner: "GitHub Actions 1")]).first
+    assert_equal :none, decide(jobs: [dead("Swift tests"), job("Contracts", "failure", runner: "GitHub Actions 1")]).first
   end
 
   # Ari's Mac went away on 2026-12-28 and GitHub still gave it #792's Swift tests (run 52398103000): the job names the
@@ -131,16 +131,16 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     assert_equal :none, decide(jobs: [dead("App bundle", step: "completed")]).first, "it was slow: the machine closed its steps"
     ["The run was canceled by @arimendelow.",
      "Canceling since a higher priority waiting request for native-refs/pull/531/merge exists"].each do |message|
-      assert_equal :none, decide(jobs: [dead("Reins journeys", messages: [message])]).first
-      assert_equal :none, decide(jobs: [dead("Reins journeys"), job("App bundle", "cancelled", runner: "", messages: [message])]).first
+      assert_equal :none, decide(jobs: [dead("Swift tests", messages: [message])]).first
+      assert_equal :none, decide(jobs: [dead("Swift tests"), job("App bundle", "cancelled", runner: "", messages: [message])]).first
     end
   end
 
   # Cancelling a run in the 5 minutes a dead job runs past its limit leaves no message on that job, only jobs cancelled
   # before they started: #557's run 51104868730 was cancelled that way on 2026-12-22. Without a cancel they are skipped.
   def test_a_run_cancelled_while_a_dead_job_was_stopping_is_left_alone
-    assert_equal :none, decide(jobs: [dead("Reins journeys"), job("App Intents X-ray", "cancelled", runner: "")]).first
-    assert_equal :rerun, decide(jobs: [dead("Reins journeys"), job("App Intents X-ray", "skipped", runner: "")]).first
+    assert_equal :none, decide(jobs: [dead("Swift tests"), job("App Intents X-ray", "cancelled", runner: "")]).first
+    assert_equal :rerun, decide(jobs: [dead("Swift tests"), job("App Intents X-ray", "skipped", runner: "")]).first
   end
 
   def test_stops_after_the_third_attempt
@@ -265,10 +265,10 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   end
 
   def test_puts_a_pull_request_back_when_a_machine_died_unless_somebody_cancelled_another_job
-    jobs = [dead("Reins journeys").merge("id" => 2), unplaced_job]
+    jobs = [dead("Swift tests").merge("id" => 2), unplaced_job]
     out, calls = run_main(jobs: jobs, messages: { 2 => TIME_LIMIT })
     assert enqueued?(calls), out
-    assert_includes calls.find { |call| call.first(2) == %w[pr comment] }.join(" "), "Reins journeys"
+    assert_includes calls.find { |call| call.first(2) == %w[pr comment] }.join(" "), "Swift tests"
     out, calls = run_main(jobs: jobs, messages: { 1 => "The run was canceled by @arimendelow.", 2 => TIME_LIMIT })
     refute enqueued?(calls), out
   end
@@ -401,7 +401,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   end
 
   def test_finds_a_hosted_mac_job_queued_for_a_runner_past_the_limit
-    assert_equal ["Reins journeys"], stuck([queued("Reins journeys", 101), queued("Swift tests", 96)]).map { |j| j["name"] }
+    assert_equal ["Swift tests"], stuck([queued("Swift tests", 101), queued("App bundle", 96)]).map { |j| j["name"] }
     assert_equal ["App bundle"], stuck([queued("App bundle", 101, labels: ["xcode-27"])]).map { |j| j["name"] }
   end
 
@@ -562,7 +562,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   # #791's run was stopped at 08:07Z on 2026-12-28, its third job 5 minutes in, because its fourth had waited its turn
   # for 48 minutes: App bundle had taken 35 of them.
   def test_the_sweep_leaves_a_job_whose_turn_has_not_come_on_a_working_local_mac
-    working = [{ "name" => "Reins journeys", "status" => "in_progress", "labels" => ["spoonjoy-local-mac"], "runner_name" => "spoonjoy-local-mac-m1pro" }]
+    working = [{ "name" => "Swift tests", "status" => "in_progress", "labels" => ["spoonjoy-local-mac"], "runner_name" => "spoonjoy-local-mac-m1pro" }]
     _, calls, error = sweep_local([QUEUED], jobs: working)
     assert_nil error
     assert_empty cancels(calls)
@@ -603,7 +603,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
     end
   end
 
-  def sweep(event: "pull_request", attempt: 1, stuck: [queued("Reins journeys", 101)], busy: 1, open: true)
+  def sweep(event: "pull_request", attempt: 1, stuck: [queued("Swift tests", 101)], busy: 1, open: true)
     RerunUnplacedMacJobs.decide_sweep(event: event, attempt: attempt, stuck: stuck, busy_hosted_macs: busy,
                                       pull_request_open: open)
   end
@@ -622,7 +622,7 @@ class RerunUnplacedMacJobsTest < Minitest::Test
   def test_restarts_a_pull_request_run_with_a_stuck_job_while_hosted_macs_are_free
     action, reason = sweep
     assert_equal :restart, action
-    assert_includes reason, "Reins journeys"
+    assert_includes reason, "Swift tests"
   end
 
   def test_leaves_a_run_alone_when_the_cap_explains_the_wait_or_it_is_not_a_pull_request
