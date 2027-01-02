@@ -109,7 +109,7 @@ class V2CopiesTest < Minitest::Test
     Dir.mktmpdir do |v2|
       V2Copies::COPIES.each_value { |path| FileUtils.mkdir_p(File.dirname(File.join(v2, path))) }
       FileUtils.cp_r(File.join(ROOT, "docs/source/spoonjoy-v2-api-recordings"), File.join(v2, "test/fixtures/native-api-recordings"))
-      %w[kitchen-counter ingredient-aisles cook-auto-timer].each do |name|
+      %w[kitchen-counter ingredient-aisles cook-auto-timer universal-links].each do |name|
         FileUtils.cp(File.join(ROOT, "docs/source/spoonjoy-v2-#{name}.json"), File.join(v2, "test/fixtures/native-contracts/#{name}.json"))
       end
       capture_io { assert V2Copies.new.check(source: v2) }

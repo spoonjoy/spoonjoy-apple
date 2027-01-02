@@ -24,7 +24,8 @@ class V2Copies
     "check-v2-api-recordings.rb" => "test/fixtures/native-api-recordings",
     "check-v2-kitchen-counter.rb" => "test/fixtures/native-contracts/kitchen-counter.json",
     "check-v2-ingredient-aisles.rb" => "test/fixtures/native-contracts/ingredient-aisles.json",
-    "check-v2-cook-auto-timer.rb" => "test/fixtures/native-contracts/cook-auto-timer.json"
+    "check-v2-cook-auto-timer.rb" => "test/fixtures/native-contracts/cook-auto-timer.json",
+    "check-v2-universal-links.rb" => "test/fixtures/native-contracts/universal-links.json"
   }.freeze
   # What the comparing scripts exit with when a copy differs. A script that breaks exits 1, and is never news.
   DIFFERS = 3
