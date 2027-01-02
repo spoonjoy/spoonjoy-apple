@@ -7,18 +7,25 @@ public struct NativeDiagnosticFlushResult: Equatable, Sendable {
 }
 
 /// Crash and hang reports waiting to reach the server, in a JSON file written atomically, so a report survives being
-/// offline or the app being killed. It holds the newest 50; older ones fall off.
+/// offline or the app being killed. It holds the newest 50; older ones fall off. With `UsageReportsSwitch` off it keeps
+/// nothing and sends nothing, and throws away what was waiting.
 public actor NativeDiagnosticQueue {
     public static let defaultCapacity = 50
     public static let fileName = "native-diagnostics-queue.json"
 
     private let fileURL: URL
     private let capacity: Int
+    private let usageReports: UsageReportsSwitch
     private var loaded: [NativeDiagnosticReport]?
 
-    public init(fileURL: URL, capacity: Int = NativeDiagnosticQueue.defaultCapacity) {
+    public init(
+        fileURL: URL,
+        capacity: Int = NativeDiagnosticQueue.defaultCapacity,
+        usageReports: UsageReportsSwitch = UsageReportsSwitch()
+    ) {
         self.fileURL = fileURL
         self.capacity = capacity
+        self.usageReports = usageReports
     }
 
     /// Beside the app's other state in Application Support.
@@ -32,6 +39,10 @@ public actor NativeDiagnosticQueue {
 
     /// Adds reports the queue does not already hold, then drops the oldest past capacity.
     public func enqueue(_ reports: [NativeDiagnosticReport]) {
+        guard usageReports.isOn else {
+            discardAll()
+            return
+        }
         var next = items
         let known = Set(next.map(\.diagnosticID))
         next.append(contentsOf: reports.filter { !known.contains($0.diagnosticID) })
@@ -51,6 +62,9 @@ public actor NativeDiagnosticQueue {
         var sent = 0
         var dropped = 0
         for report in items {
+            guard usageReports.isOn else {
+                break
+            }
             let outcome = await send(report)
             if outcome == .retryLater {
                 break
@@ -62,7 +76,24 @@ public actor NativeDiagnosticQueue {
             }
             save(items.filter { $0.diagnosticID != report.diagnosticID })
         }
+        if !usageReports.isOn {
+            dropped += items.count
+            discardAll()
+        }
         return NativeDiagnosticFlushResult(sent: sent, dropped: dropped, remaining: items.count)
+    }
+
+    /// Throws away what is waiting when the switch is off. Call it when somebody turns it off.
+    public func discardIfOff() {
+        if !usageReports.isOn {
+            discardAll()
+        }
+    }
+
+    /// Empties the queue and deletes its file.
+    private func discardAll() {
+        loaded = []
+        try? FileManager.default.removeItem(at: fileURL)
     }
 
     private var items: [NativeDiagnosticReport] {

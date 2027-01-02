@@ -1231,15 +1231,7 @@ struct SpoonjoyRootView: View {
                 await Self.clearSpotlightIfAvailable()
             },
             nativeTelemetryReport: { event, configuration in
-                do {
-                    _ = try await URLSessionAPITransport().send(
-                        try NativeTelemetryRequests.recordEvent(event),
-                        configuration: configuration,
-                        decode: NativeTelemetryResponse.self
-                    )
-                } catch {
-                    // Telemetry must never block app bootstrap or recovery.
-                }
+                await NativeTelemetrySender().send(event, configuration: configuration)
             },
             nativeTelemetryMetadata: Self.nativeTelemetryMetadata(),
             bootstrapMode: bootstrapMode,

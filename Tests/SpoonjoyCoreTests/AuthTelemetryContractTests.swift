@@ -137,7 +137,7 @@ struct AuthTelemetryContractTests {
             in: "Apps/Spoonjoy/Shared/AppShell/NativeAppleSignInTelemetry.swift",
             contains: [
                 "NativeAuthTelemetryDescriptor",
-                "NativeTelemetryRequests.recordEvent",
+                "NativeTelemetrySender",
                 "authProvider: \"apple\"",
                 "identityTokenPresent",
                 "rawNoncePresent",

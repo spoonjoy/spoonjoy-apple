@@ -2005,16 +2005,16 @@ struct SpoonjoyIntentTelemetry {
     }
 
     private static func send(_ descriptor: NativeIntentTelemetryDescriptor) async {
+        // With the switch off, don't even renew the sign-in for an event that won't go.
+        guard UsageReportsSwitch().isOn else {
+            return
+        }
         do {
             let refresher = SpoonjoyIntentAPIRefresher(vault: SpoonjoyAppTokenVault.current())
             let configuration = try await refresher.validConfiguration()
-            _ = try await URLSessionAPITransport(authenticationRefresher: refresher).send(
-                try NativeTelemetryRequests.recordEvent(descriptor.telemetryEvent(
-                    environment: "production",
-                    metadata: metadata()
-                )),
-                configuration: configuration,
-                decode: NativeTelemetryResponse.self
+            await NativeTelemetrySender(transport: URLSessionAPITransport(authenticationRefresher: refresher)).send(
+                descriptor.telemetryEvent(environment: "production", metadata: metadata()),
+                configuration: configuration
             )
         } catch {
             return

@@ -129,15 +129,7 @@ enum NativeAppleSignInTelemetry {
             event: NativeTelemetryEvent,
             configuration: APIClientConfiguration
         ) async {
-            do {
-                _ = try await URLSessionAPITransport().send(
-                    try NativeTelemetryRequests.recordEvent(event),
-                    configuration: configuration,
-                    decode: NativeTelemetryResponse.self
-                )
-            } catch {
-                // Sign-in telemetry is diagnostic only and must never block auth UX.
-            }
+            await NativeTelemetrySender().send(event, configuration: configuration)
         }
     }
 

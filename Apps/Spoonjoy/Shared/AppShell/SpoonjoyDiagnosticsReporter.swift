@@ -60,6 +60,11 @@ final class SpoonjoyDiagnosticsReporter: NSObject, MXMetricManagerSubscriber {
         await flush()
     }
 
+    /// The switch in Settings was just turned off: what was waiting goes now, not at the next launch.
+    func discardWaiting() async {
+        await queue.discardIfOff()
+    }
+
     private func flush() async {
         guard let store else { return }
         let configuration = store.telemetryConfiguration

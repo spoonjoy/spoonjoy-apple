@@ -65,6 +65,7 @@ struct SettingsView: View {
     @OuroKeptState private var isFontLicencesPresented = false
     @OuroKeptState private var isConnectionsExpanded = false
     @State private var allowsThirdPartyAI = ThirdPartyAIConsentStore().consent == .granted
+    @State private var sendsUsageReports = UsageReportsSwitch().isOn
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -219,6 +220,7 @@ struct SettingsView: View {
             } else {
                 legacySettings
             }
+            usageReportsRow
         }
         .tint(KitchenTableTheme.herb)
     }
@@ -715,6 +717,33 @@ struct SettingsView: View {
                     }
             }
         }
+    }
+
+    /// The last thing in Settings, signed in or not (App Review guideline 5.1.1(ii)). Nothing else in the app points to it.
+    private var usageReportsRow: some View {
+        OuroCard {
+            Toggle(isOn: Binding(
+                get: { sendsUsageReports },
+                set: { isOn in
+                    sendsUsageReports = isOn
+                    UsageReportsSwitch().set(isOn)
+                    if !isOn {
+                        Task { await SpoonjoyDiagnosticsReporter.shared.discardWaiting() }
+                    }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(UsageReportsSwitch.title)
+                    Text(UsageReportsSwitch.detail)
+                        .font(KitchenTableTheme.uiLabel)
+                        .foregroundStyle(KitchenTableTheme.ink2)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(minHeight: KitchenTableTheme.minimumTouchTarget)
+            .accessibilityIdentifier("settings.usageReports")
+        }
+        .settingsCardText()
     }
 
     private func yourDataSection(surface: SettingsSurfaceViewModel) -> some View {
