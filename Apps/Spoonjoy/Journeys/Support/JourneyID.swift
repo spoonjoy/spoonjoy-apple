@@ -41,7 +41,7 @@ enum JourneyID {
     static let kitchenRecipeOpen = "kitchen.recipe.open"
     static let kitchenRecipeCook = "kitchen.recipe.cook"
 
-    /// "Add a recipe" on the Shopping List.
+    /// "New recipe" on the Shopping List, while the kitchen has no recipes.
     static let shoppingCreateRecipe = "shopping.createRecipe"
 
     /// The persistent Add a recipe button: the Kitchen and Recipes toolbars and the wide layout's toolbar.
