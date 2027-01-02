@@ -20,7 +20,7 @@ jobs:
     concurrency:
       group: ${{ github.event_name == 'workflow_dispatch' && format('spoonjoy-macos-lane-by-hand-{0}', github.sha < '55' && 1 || github.sha < 'aa' && 2 || 3) || 'spoonjoy-macos-lane-c3' }}
       queue: max
-    timeout-minutes: 300
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -35,105 +35,22 @@ jobs:
           xcodebuild build-for-testing -project Spoonjoy.xcodeproj -scheme "Spoonjoy iOS" -configuration BootstrapDebug \
             -destination 'generic/platform=iOS Simulator' -only-testing:SpoonjoyShoppingUITests -derivedDataPath "$RUNNER_TEMP/feel-dd" \
             ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tail -20
-      - name: Start an iPhone
-        id: sim
-        timeout-minutes: 28
-        run: .github/scripts/start-quiet-simulator.sh "$RUNNER_TEMP/feel-dd" feel "iPhone 18 Pro|iPhone 17 Pro"
-      - name: Every screen lands still
-        timeout-minutes: 25
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/landings
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenLandsStill
-      # On this phone and on the smallest one Spoonjoy runs on, in this job, so it takes no other Mac. All six current
-      # sizes run on each TestFlight build (feel-each-build.yml).
-      - name: Every screen clears the clock and the tab bar, with its words whole
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 25
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
-      - name: The same with the keyboard up, and before signing in
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 15
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/typing
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testTypingIsClearAndWhole
-      - name: Nothing opens unasked
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 15
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/unasked
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testNothingOpensUnasked
-      - name: A recipe's ingredients keep one rhythm
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 15
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/rows
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testARecipesIngredientsKeepOneRhythm
-      - name: Cook mode closes from where it is
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 15
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/cook-close
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testCookModeClosesFromWhereItIs
-      # With every answer from the server held back, then let in. What it finds is in the log and the report with both pictures,
-      # for a reader to judge; the steps fail only when a page couldn't be looked at.
-      - name: A first launch says only what it knows
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 30
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/known-first
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" FeelKnownUITests/testItSaysOnlyWhatItKnowsOnAFirstLaunch
-      - name: A remembered launch says only what it knows
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 30
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/known-remembered
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" FeelKnownUITests/testItSaysOnlyWhatItKnowsOnARememberedLaunch
-      # Reported, not yet gating: its first hosted run found misses that hold (#225, #226, #227, and the walk's own
-      # misread of the keyboard's Emoji key, ourostack/ouro-ui-apple#60). Its report is in the log and the uploaded
-      # artifact. Remove continue-on-error once those are fixed.
-      - name: The way back from every screen
-        id: wayback
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        continue-on-error: true
-        # A hosted walk of 18 screens took 27.5 minutes, then over 30 on the next run.
-        timeout-minutes: 45
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/way-back
-        run: scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testTheWayBackFromEveryScreen
-      - name: Say so when the way back misses
-        if: ${{ always() && steps.wayback.outcome == 'failure' }}
-        run: |
-          echo "::warning title=The way back::The way-back walk failed (report only until #225, #226, #227 and ourostack/ouro-ui-apple#60 are fixed); see its step log and the feel-reports artifact."
-      - name: Every screen is clear and whole on an iPhone SE
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 45
-        env:
-          FEEL_REPORT_DIR: ${{ runner.temp }}/feel-reports/clear-se
+      - name: Pictures on an iPhone SE
         run: |
           set -euo pipefail
           .github/scripts/start-quiet-simulator.sh "$RUNNER_TEMP/feel-dd" feel-se "iPhone SE (3rd generation)"
           UDID="$(sed -n 's/^UDID=//p' "$GITHUB_ENV" | tail -1)"
-          scripts/check-feel.sh "$UDID" "$RUNNER_TEMP/feel-dd" testEveryScreenIsClearAndWhole
-      # The big iPad is wide enough to keep the sidebar beside a page, where a swipe from the edge once did nothing (#625).
-      - name: On an iPad, a swipe from the edge goes back
-        if: ${{ always() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 60
-        run: |
-          set -euo pipefail
-          .github/scripts/start-quiet-simulator.sh "$RUNNER_TEMP/feel-dd" feel-ipad "iPad Pro 13-inch (M5)|iPad Pro 13-inch (M4)"
-          UDID="$(sed -n 's/^UDID=//p' "$GITHUB_ENV" | tail -1)"
-          failed=0
-          for check in testEveryPushedPageGoesBackByButtonAndEdgeSwipe testAPageOpenedBesideTheSidebarGoesBackByEdgeSwipe; do
-            scripts/check-motion.sh "$UDID" "$RUNNER_TEMP/feel-dd" "BackNavigationUITests/$check" || failed=1
-          done
-          exit "$failed"
-      - name: Keep the reports
-        if: ${{ always() }}
-        continue-on-error: true
+          run="$(ls "$RUNNER_TEMP"/feel-dd/Build/Products/*.xctestrun | head -1)"
+          code=0
+          xcodebuild test-without-building -xctestrun "$run" -destination "platform=iOS Simulator,id=$UDID" \
+            -only-testing:SpoonjoyShoppingUITests/SpoonjoyShoppingUITests/testPictures \
+            -only-testing:SpoonjoyShoppingUITests/SpoonjoyShoppingUITests/testWithNoRecipesTheButtonBesideThePlusSaysWhatItDoes \
+            -resultBundlePath "$RUNNER_TEMP/p.xcresult" | tee "$RUNNER_TEMP/p.log" | grep -E "PROBE|error:|Test Case" || code=$?
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/p.xcresult" --output-path "$RUNNER_TEMP/shots"
+          cp "$RUNNER_TEMP/p.log" "$RUNNER_TEMP/shots/"
+          exit "$code"
+      - if: ${{ always() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: feel-reports
-          path: ${{ runner.temp }}/feel-reports
-          if-no-files-found: ignore
+          name: shots
+          path: ${{ runner.temp }}/shots

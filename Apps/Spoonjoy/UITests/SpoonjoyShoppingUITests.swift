@@ -6,6 +6,24 @@ final class SpoonjoyShoppingUITests: XCTestCase {
     /// leaks into the next test's `launch()` (evidence: CI run 36349596485, where the platform-fixture test's
     /// app was still running when the next test launched and XCTest failed waiting 60s to terminate it).
     private var launchedApp: XCUIApplication?
+    private var probeLabel: String?
+
+    func testPictures() {
+        continueAfterFailure = true
+        for label in ["New recipe", "Add a recipe"] {
+            probeLabel = label
+            for size in ["L", "XL", "XXL", "XXXL", "AccessibilityM"] {
+                let app = launchShopping(variant: "normal", contentSizeCategory: "UICTContentSizeCategory" + size, noRecipes: true, stateJSON: Self.emptyShoppingStateJSON)
+                XCTAssertTrue(app.buttons["shopping.createRecipe"].waitForExistence(timeout: 20))
+                print("PROBE", label, size, app.textFields["Add an item"].frame, app.buttons["Add to list"].frame, app.buttons["shopping.createRecipe"].frame)
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "\(label)-\(size)".replacingOccurrences(of: " ", with: "-")
+                shot.lifetime = .keepAlways
+                add(shot)
+                app.terminate()
+            }
+        }
+    }
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -481,6 +499,7 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         mode: String = "all"
     ) -> XCUIApplication {
         let app = XCUIApplication()
+        if let probeLabel { app.launchEnvironment["PROBE_LABEL"] = probeLabel }
         // The shopping UI test fixture is hermetic and never bootstraps the live store or reaches this URL
         // (SpoonjoyRootView skips liveStore.bootstrap() and swaps in a no-op sync coordinator whenever the
         // fixture is enabled). This is set only as defense in depth, so nothing that ever read

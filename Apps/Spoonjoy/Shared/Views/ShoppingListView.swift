@@ -514,7 +514,7 @@ struct ShoppingListView: View {
         .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
     }
 
-    private static let createRecipeLabel = "New recipe"
+    private static let createRecipeLabel = ProcessInfo.processInfo.environment["PROBE_LABEL"] ?? "New recipe"
 
     private var createRecipeButton: some View {
         Button(action: createRecipe) {
