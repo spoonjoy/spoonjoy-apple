@@ -1775,18 +1775,17 @@ struct PlatformNavigationView: View {
                 openRoute: openRoute, openRecipe: openRecipe
             )
         case .shoppingList:
-            ShoppingWithRecipeSources(
-                sources: ShoppingRecipeSources.sources(
-                    for: contentState.shoppingList?.items ?? [],
-                    recipes: contentState.recipes
-                ),
-                openRecipe: openRecipe
-            ) {
+            let sources = ShoppingRecipeSources.sources(
+                for: contentState.shoppingList?.items ?? [],
+                recipes: contentState.recipes
+            )
+            ShoppingWithRecipeSources(sources: sources, openRecipe: openRecipe) {
                 ShoppingListView(
                     viewModel: shoppingViewModel,
                     actionDidPlan: performShoppingAction,
                     shoppingMutationFeedback: shoppingMutationFeedback,
                     retryShoppingMutationRecovery: retryShoppingMutationRecovery,
+                    recipeSources: sources,
                     hasRecipes: !contentState.recipes.isEmpty,
                     pickRecipe: { isPickingShoppingRecipe = true },
                     pickedRecipe: $pickedShoppingRecipe,

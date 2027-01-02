@@ -11,6 +11,13 @@ public struct ShoppingRecipeSource: Identifiable, Equatable, Sendable {
     public let remainingItemIDs: [String]
     /// The number of distinct ingredients the recipe calls for.
     public let ingredientCount: Int
+    /// How many of those ingredients are on the list, however many items each one has there.
+    public let matchedIngredientCount: Int
+
+    /// Every ingredient the recipe calls for is on the list and in the basket. Amounts aren't compared.
+    public var isEverythingInBasket: Bool {
+        remainingItemIDs.isEmpty && matchedIngredientCount == ingredientCount
+    }
 
     public var summary: String {
         let inBasket = matchedItemIDs.count - remainingItemIDs.count
@@ -75,7 +82,8 @@ public enum ShoppingRecipeSources {
                 coverImageURL: recipe.displayCoverImageURL,
                 matchedItemIDs: matched.map(\.id),
                 remainingItemIDs: matched.filter { !$0.isEffectivelyChecked }.map(\.id),
-                ingredientCount: ingredientNames.count
+                ingredientCount: ingredientNames.count,
+                matchedIngredientCount: Set(matched.map { normalizedName($0.name) }).count
             )
         }
         return sources.sorted { left, right in

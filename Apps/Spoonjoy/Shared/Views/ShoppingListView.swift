@@ -31,6 +31,7 @@ struct ShoppingListView: View {
     private let actionDidPlan: @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
     private let shoppingMutationFeedback: ShoppingMutationFeedback?
     private let retryShoppingMutationRecovery: @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome
+    private let recipeSources: [ShoppingRecipeSource]
     private let hasRecipes: Bool
     private let pickRecipe: () -> Void
     @Binding private var pickedRecipe: Recipe?
@@ -42,6 +43,7 @@ struct ShoppingListView: View {
         actionDidPlan: @escaping @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome,
         shoppingMutationFeedback: ShoppingMutationFeedback?,
         retryShoppingMutationRecovery: @escaping @MainActor @Sendable () async throws -> ShoppingSurfaceMutationOutcome,
+        recipeSources: [ShoppingRecipeSource],
         hasRecipes: Bool,
         pickRecipe: @escaping () -> Void,
         pickedRecipe: Binding<Recipe?>,
@@ -73,6 +75,7 @@ struct ShoppingListView: View {
             actionDidPlan, shoppingMutationFeedback, retryShoppingMutationRecovery
         )
         _pickedRecipe = pickedRecipe
+        self.recipeSources = recipeSources
         (self.hasRecipes, self.pickRecipe, self.createRecipe) = (hasRecipes, pickRecipe, createRecipe)
         self.onDismissOfflineIndicator = onDismissOfflineIndicator
     }
@@ -289,7 +292,7 @@ struct ShoppingListView: View {
     }
 
     private var shoppingPresentation: ShoppingPresentationModel? {
-        viewModel.presentation(mode: viewMode, activeCategory: activeCategory)
+        viewModel.presentation(mode: viewMode, activeCategory: activeCategory, recipeSources: recipeSources)
     }
 
     /// Need, Basket and All, as web's filter: Ouro's segmented control, full width up to web's 40rem column

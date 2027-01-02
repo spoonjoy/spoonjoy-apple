@@ -40,6 +40,10 @@ struct SpoonjoyRootView: View {
 #endif
 
     @Environment(\.openURL) private var openURL
+#if DEBUG
+    /// The shopping UI test's list once a row is checked, in the fixture that has recipes.
+    @State private var shoppingUITestChangedList: ShoppingListState?
+#endif
 
     private let router: DeepLinkRouter
     /// The page this window was opened for with "Open in New Window"; nil for a window the chef opened from Home.
@@ -81,6 +85,13 @@ struct SpoonjoyRootView: View {
         return try? JSONDecoder().decode(ShoppingListState.self, from: Data(encoded.utf8))
     }
 
+    private static var shoppingUITestRecipes: [Recipe]? {
+        guard let encoded = ProcessInfo.processInfo.environment["SPOONJOY_SHOPPING_UI_TEST_RECIPES"] else {
+            return nil
+        }
+        return try? JSONDecoder().decode([Recipe].self, from: Data(encoded.utf8))
+    }
+
     private static func shoppingUITestNavigationNoOp() {}
 
     private var shoppingUITestFixture: some View {
@@ -90,10 +101,24 @@ struct SpoonjoyRootView: View {
                 // PlatformNavigationView runs its own foreground sync trigger as soon as it appears; a hermetic
                 // coordinator keeps that a no-op instead of reaching the real sync backend (see the .task guard
                 // above and CI run 36349596485).
-                platformNavigation(
-                    contentState: .debugShoppingFixture(shoppingList),
-                    syncTriggerCoordinator: Self.hermeticShoppingUITestSyncTriggerCoordinator()
-                )
+                if let recipes = Self.shoppingUITestRecipes {
+                    platformNavigation(
+                        contentState: .debugShoppingFixture(
+                            shoppingUITestChangedList ?? shoppingList,
+                            recipes: recipes
+                        ),
+                        syncTriggerCoordinator: Self.hermeticShoppingUITestSyncTriggerCoordinator(),
+                        performShoppingMutation: { plan in
+                            shoppingUITestChangedList = plan.updatedShoppingList ?? shoppingUITestChangedList
+                            return .synced
+                        }
+                    )
+                } else {
+                    platformNavigation(
+                        contentState: .debugShoppingFixture(shoppingList),
+                        syncTriggerCoordinator: Self.hermeticShoppingUITestSyncTriggerCoordinator()
+                    )
+                }
             } else {
                 NavigationStack {
                     ShoppingListView(
@@ -114,6 +139,7 @@ struct SpoonjoyRootView: View {
                         },
                         shoppingMutationFeedback: nil,
                         retryShoppingMutationRecovery: { .synced },
+                        recipeSources: [],
                         hasRecipes: !Self.truthy("SPOONJOY_SHOPPING_UI_TEST_NO_RECIPES", in: ProcessInfo.processInfo.environment),
                         pickRecipe: Self.shoppingUITestNavigationNoOp,
                         pickedRecipe: .constant(nil),
@@ -573,9 +599,12 @@ struct SpoonjoyRootView: View {
         }
     }
 
+    private typealias ShoppingMutationPerformer = @MainActor @Sendable (ShoppingSurfaceMutationPlan) async throws -> ShoppingSurfaceMutationOutcome
+
     private func platformNavigation(
         contentState: NativeShellContentState,
-        syncTriggerCoordinator overrideSyncTriggerCoordinator: NativeSyncTriggerCoordinator? = nil
+        syncTriggerCoordinator overrideSyncTriggerCoordinator: NativeSyncTriggerCoordinator? = nil,
+        performShoppingMutation overridePerformShoppingMutation: ShoppingMutationPerformer? = nil
     ) -> some View {
         let visibleContentState = Self.screenshotAugmentedContentState(contentState)
         return PlatformNavigationView(
@@ -626,7 +655,10 @@ struct SpoonjoyRootView: View {
                 try await liveStore.executeCaptureImportRequest(request)
             },
             performShoppingMutation: { plan in
-                try await liveStore.performShoppingMutation(plan)
+                if let overridePerformShoppingMutation {
+                    return try await overridePerformShoppingMutation(plan)
+                }
+                return try await liveStore.performShoppingMutation(plan)
             },
             shoppingMutationFeedback: liveStore.shoppingMutationFeedback,
             retryShoppingMutationRecovery: liveStore.retryShoppingMutationRecovery,

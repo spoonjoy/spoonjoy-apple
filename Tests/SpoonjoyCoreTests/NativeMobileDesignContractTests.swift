@@ -360,7 +360,7 @@ struct NativeMobileDesignContractTests {
                 "shoppingModeStrip",
                 "shoppingCategoryFilters",
                 "shoppingReceiptComposer",
-                "viewModel.presentation(mode: viewMode, activeCategory: activeCategory)",
+                "viewModel.presentation(mode: viewMode, activeCategory: activeCategory, recipeSources: recipeSources)",
                 // Web's shopping list draws its empty states as Ouro's Empty, start-aligned and outlined.
                 "OuroEmptyState(\n            state.title,\n            description: state.message,\n            alignment: .leading,\n            variant: .outline"
             ],

@@ -45,7 +45,8 @@ public struct ShoppingPresentationModel: Equatable, Sendable {
     public init(
         shoppingList: ShoppingListState,
         mode: ShoppingListViewMode = .all,
-        activeCategory requestedCategory: String = "all"
+        activeCategory requestedCategory: String = "all",
+        recipeSources: [ShoppingRecipeSource] = []
     ) {
         let allItems = Self.marketItems(from: shoppingList)
         let checkedCount = allItems.lazy.filter { $0.item.isEffectivelyChecked }.count
@@ -81,12 +82,25 @@ public struct ShoppingPresentationModel: Equatable, Sendable {
         if allItems.isEmpty {
             emptyTitle = "Your shopping list is empty"
             emptyMessage = "Add items manually or add all ingredients from a recipe."
+        } else if visibleItems.isEmpty, mode == .need {
+            emptyTitle = "That's everything"
+            emptyMessage = Self.everythingInBasketMessage(recipeSources: recipeSources)
         } else if visibleItems.isEmpty {
-            emptyTitle = mode == .basket ? "Nothing in the basket yet" : "Nothing left in this view"
+            emptyTitle = "Nothing in the basket yet"
             emptyMessage = "Switch views or categories to see the rest of your shopping list."
         } else {
             emptyTitle = nil
             emptyMessage = nil
+        }
+    }
+
+    /// Names the recipes whose every ingredient is in the basket, so the shop ends on what it was for.
+    private static func everythingInBasketMessage(recipeSources: [ShoppingRecipeSource]) -> String {
+        let titles = recipeSources.filter(\.isEverythingInBasket).map(\.title)
+        return switch titles.count {
+        case 0: "It's all in your basket."
+        case 1, 2: "All the ingredients for \(titles.joined(separator: " and ")) are in your basket."
+        default: "All the ingredients for \(titles.count) recipes are in your basket."
         }
     }
 

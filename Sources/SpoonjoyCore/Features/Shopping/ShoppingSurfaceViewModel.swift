@@ -1535,13 +1535,15 @@ public struct ShoppingSurfaceViewModel {
 
     public func presentation(
         mode: ShoppingListViewMode = .all,
-        activeCategory: String = "all"
+        activeCategory: String = "all",
+        recipeSources: [ShoppingRecipeSource] = []
     ) -> ShoppingPresentationModel? {
         shoppingList.map {
             ShoppingPresentationModel(
                 shoppingList: $0,
                 mode: mode,
-                activeCategory: activeCategory
+                activeCategory: activeCategory,
+                recipeSources: recipeSources
             )
         }
     }
