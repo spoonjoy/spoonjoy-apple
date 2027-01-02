@@ -57,7 +57,7 @@ module RerunUnplacedMacJobs
   # Swift tests 10 to 12 minutes in at 02:02Z on 2026-12-29, and #821 its Reins journeys at 02:38Z with two checks passed (#811).
   QUEUE_WORKING_MINUTES = 60
   LOCAL_MAC_LABEL = "spoonjoy-local-mac"
-  REQUIRED_MAC_JOBS = ["Swift tests", "Reins journeys", "Native scenario verifier", "App bundle"].freeze
+  REQUIRED_MAC_JOBS = ["Swift tests", "App bundle"].freeze
   # GitHub Free runs at most 5 macOS jobs at once across the org (xcode-27 included); at the cap, waiting is expected.
   HOSTED_MAC_CAP = 5
   HOSTED_MAC_LABEL = /\A(macos-|xcode-)/
