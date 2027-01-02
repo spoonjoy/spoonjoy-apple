@@ -36,20 +36,7 @@ module ReviewDemoKitchen
         errors << "#{label}: description is over 2,000 characters" if recipe["description"].to_s.length > 2000
         errors << "#{label}: coverPhoto #{recipe['coverPhoto']} is not in #{COVERS_DIR}" unless cover_photo?(recipe)
         errors << "#{label}: needs at least one step" if Array(recipe["steps"]).empty?
-        names = []
-        Array(recipe["steps"]).each_with_index do |step, index|
-          where = "#{label} step #{index + 1}"
-          errors << "#{where}: description is required" if step["description"].to_s.strip.empty?
-          duration = step["duration"]
-          errors << "#{where}: duration must be a positive whole number of minutes" unless duration.nil? || (duration.is_a?(Integer) && duration.positive?)
-          Array(step["ingredients"]).each do |ingredient|
-            names << ingredient["name"].to_s.strip.downcase
-            errors << "#{where}: #{ingredient['name']} needs a unit" if ingredient["unit"].to_s.strip.empty?
-            quantity = ingredient["quantity"]
-            errors << "#{where}: #{ingredient['name']} quantity must be 0.001-99999" unless quantity.is_a?(Numeric) && quantity >= 0.001 && quantity <= 99_999
-          end
-        end
-        names.tally.each { |name, count| errors << "#{label}: ingredient #{name} appears #{count} times" if count > 1 }
+        errors.concat(step_errors(label, recipe))
       end
       Array(chef["forks"]).each do |fork|
         recipe_keys["#{chef_key}.#{fork['key']}"] = true
@@ -60,7 +47,7 @@ module ReviewDemoKitchen
     end
     chefs.each do |chef_key, chef|
       Array(chef["forks"]).each do |fork|
-        errors << "#{chef_key}.#{fork['key']}: fork source #{fork['from']} is not a recipe" unless recipe_keys[fork["from"]]
+        errors.concat(fork_errors(kitchen, "#{chef_key}.#{fork['key']}", fork))
       end
       Array(chef["cookbooks"]).each do |cookbook|
         cookbook["recipes"].each do |key|
@@ -73,6 +60,54 @@ module ReviewDemoKitchen
       errors << "cook on #{cook['recipe']}: no such recipe" unless recipe_keys[cook["recipe"]]
     end
     errors
+  end
+
+  def step_errors(label, recipe)
+    errors = []
+    names = []
+    Array(recipe["steps"]).each_with_index do |step, index|
+      where = "#{label} step #{index + 1}"
+      errors << "#{where}: description is required" if step["description"].to_s.strip.empty?
+      duration = step["duration"]
+      errors << "#{where}: duration must be a positive whole number of minutes" unless duration.nil? || (duration.is_a?(Integer) && duration.positive?)
+      Array(step["ingredients"]).each do |ingredient|
+        names << ingredient["name"].to_s.strip.downcase
+        errors << "#{where}: #{ingredient['name']} needs a unit" if ingredient["unit"].to_s.strip.empty?
+        quantity = ingredient["quantity"]
+        errors << "#{where}: #{ingredient['name']} quantity must be 0.001-99999" unless quantity.is_a?(Numeric) && quantity >= 0.001 && quantity <= 99_999
+      end
+    end
+    names.tally.each { |name, count| errors << "#{label}: ingredient #{name} appears #{count} times" if count > 1 }
+    errors
+  end
+
+  def fork_errors(kitchen, label, fork)
+    original = fork_source(kitchen, fork)
+    return ["#{label}: fork source #{fork['from']} is not a recipe"] unless original
+
+    titles = original["steps"].map { |step| step["stepTitle"] }
+    unknown = Array(fork["changes"]).map { |change| change["stepTitle"] } - titles
+    return unknown.map { |title| "#{label}: #{fork['from']} has no step called #{title}" } if unknown.any?
+
+    steps = fork_steps(original, fork)
+    return ["#{label}: has the same ingredients and steps as #{fork['from']}"] if steps == original["steps"]
+
+    step_errors(label, "steps" => steps)
+  end
+
+  def fork_source(kitchen, fork)
+    chef_key, key = fork["from"].to_s.split(".", 2)
+    Array(kitchen.dig("chefs", chef_key, "recipes")).find { |recipe| recipe["key"] == key }
+  end
+
+  # The original's steps with the fork's own changes made to them.
+  def fork_steps(original, fork)
+    original["steps"].map do |step|
+      change = Array(fork["changes"]).find { |entry| entry["stepTitle"] == step["stepTitle"] }
+      next step unless change
+
+      step.merge(change.slice("description"), "ingredients" => step["ingredients"] + Array(change["addIngredients"]))
+    end
   end
 
   def cover_photo?(recipe)
@@ -307,7 +342,7 @@ module ReviewDemoKitchen
       existing = find_recipes(chef_key, fork["title"]).find { |recipe| recipe.dig("attribution", "sourceRecipe", "id") == source_id }
       if existing
         @recipe_ids["#{chef_key}.#{fork['key']}"] = existing["id"]
-        return
+        return ensure_fork_changes(chef_key, fork)
       end
 
       _, forked = @http.json(:post, "/api/v1/recipes/#{source_id}/fork", token: @tokens[chef_key],
@@ -315,6 +350,34 @@ module ReviewDemoKitchen
       @recipe_ids["#{chef_key}.#{fork['key']}"] = forked.dig("data", "recipe", "id")
       @changes += 1
       say "#{@usernames[chef_key]} forked #{fork['from']} as #{fork['title']}"
+      ensure_fork_changes(chef_key, fork)
+    end
+
+    # Makes the fork's own changes to its copied steps. A fork made before it had any gets them too, so its address,
+    # credit and cooks stay.
+    def ensure_fork_changes(chef_key, fork)
+      token = @tokens[chef_key]
+      recipe_id = @recipe_ids.fetch("#{chef_key}.#{fork['key']}")
+      _, detail = @http.json(:get, "/api/v1/recipes/#{recipe_id}", token: token)
+      Array(fork["changes"]).each do |change|
+        step = detail.dig("data", "recipe", "steps").find { |entry| entry["stepTitle"] == change["stepTitle"] }
+        raise Error, "#{fork['title']} has no step called #{change['stepTitle']}" unless step
+
+        path = "/api/v1/recipes/#{recipe_id}/steps/#{step['id']}"
+        present = step["ingredients"].map { |ingredient| ingredient["name"].downcase }
+        Array(change["addIngredients"]).each do |ingredient|
+          next if present.include?(ingredient["name"].downcase)
+
+          @http.json(:post, "#{path}/ingredients", token: token, body: ingredient.merge("clientMutationId" => mutation_id))
+          @changes += 1
+          say "Added #{ingredient['name']} to #{fork['title']}"
+        end
+        next if change["description"].nil? || step["description"] == change["description"]
+
+        @http.json(:patch, path, token: token, body: { "clientMutationId" => mutation_id, "description" => change["description"] })
+        @changes += 1
+        say "Changed #{change['stepTitle']} in #{fork['title']}"
+      end
     end
 
     def ensure_cookbook(chef_key, cookbook)

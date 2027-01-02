@@ -26,10 +26,11 @@ class DemoKitchenCaptureTest < Minitest::Test
     assert_includes orchard["recipes"].map { |recipe| recipe["title"] }, "Honeycrisp Galette"
   end
 
-  def test_a_fork_keeps_its_steps_and_names_the_cook_it_came_from
+  def test_a_fork_has_its_own_change_and_names_the_cook_it_came_from
     fork = kitchen.recipes.last
     assert_equal "Brown Butter Apple Crumble, with pecans", fork["title"]
-    refute_empty fork["steps"]
+    topping = fork["steps"].find { |step| step["ingredients"].any? { |item| item["name"] == "pecans" } }
+    assert_includes topping["description"], "pecans"
     source = fork["attribution"]["sourceRecipe"]
     assert_equal ["Brown Butter Apple Crumble", "tim"], [source["title"], source["chef"]["username"]]
   end
