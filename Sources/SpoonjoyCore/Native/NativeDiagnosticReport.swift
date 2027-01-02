@@ -252,8 +252,9 @@ public struct NativeDiagnosticsResponse: Decodable, Equatable, Sendable {
     public let accepted: Bool
 }
 
-public enum NativeDiagnosticsRequests {
-    public static func record(_ report: NativeDiagnosticReport) throws -> APIRequestBuilder {
+/// Not public: the app sends reports through `NativeDiagnosticQueue`, which follows the switch in Settings.
+enum NativeDiagnosticsRequests {
+    static func record(_ report: NativeDiagnosticReport) throws -> APIRequestBuilder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return APIRequestBuilder(

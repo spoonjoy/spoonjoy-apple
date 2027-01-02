@@ -420,8 +420,9 @@ public struct NativeAuthTelemetryDescriptor: Equatable, Sendable {
     }
 }
 
-public enum NativeTelemetryRequests {
-    public static func recordEvent(_ event: NativeTelemetryEvent) throws -> APIRequestBuilder {
+/// Not public: the app sends events through `NativeTelemetrySender`, which follows the switch in Settings.
+enum NativeTelemetryRequests {
+    static func recordEvent(_ event: NativeTelemetryEvent) throws -> APIRequestBuilder {
         var body: [String: Any] = [
             "event": event.name.rawValue,
             "stage": event.stage,

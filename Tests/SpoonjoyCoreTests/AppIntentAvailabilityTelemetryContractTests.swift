@@ -131,7 +131,7 @@ struct AppIntentAvailabilityTelemetryContractTests {
                 "struct SpoonjoyIntentTelemetry",
                 "static func recordCompleted",
                 "static func recordFailed",
-                "NativeTelemetryRequests.recordEvent",
+                "NativeTelemetrySender",
                 #"SpoonjoyIntentTelemetry.recordCompleted(action, intentName: "OpenRecipeIntent", returnsValue: false)"#,
                 #"SpoonjoyIntentTelemetry.recordCompleted(action, intentName: "SearchSpoonjoyIntent", returnsValue: false)"#,
                 #"SpoonjoyIntentTelemetry.recordCompleted(share, intentName: "ShareShoppingListIntent", returnsValue: true)"#,
