@@ -73,7 +73,7 @@ jobs:
       - uses: ./.github/actions/select-xcode
       - name: Fetch the pinned Ouro UI for Apple
         # The runner script comes from the release the tests' OuroPhone does, so the two always speak alike.
-        run: swift package resolve
+        run: scripts/fetch-swift-packages.sh
       - name: Select Xcode 27.2
         # Not the other jobs' 27.1: beside it an iPhone gets iOS 27.0, and one such phone, just booted, swamped the runner
         # for good (run 51650481692). Ouro UI for Apple's own iOS 27 walk passes on 27.2.
