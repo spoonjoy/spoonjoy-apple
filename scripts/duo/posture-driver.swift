@@ -173,6 +173,18 @@ func screenshot(_ name: String) {
     }
 }
 
+/// Whether iOS sends what is typed to `app`: the last keyboard route in the simulator's log names where the keys go.
+/// The same reading as ouro-devicehub's `keys` request.
+func keysReach(_ app: String) -> String {
+    let result = run("/usr/bin/xcrun", ["simctl", "spawn", udid, "log", "show", "--last", "3m", "--style", "compact", "--predicate",
+        #"process == "backboardd" AND eventMessage CONTAINS "chain did update" AND eventMessage CONTAINS "<keyboardFocus>;" AND eventMessage CONTAINS "selectionPath: primary""#])
+    guard result.status == 0, let last = result.output.range(of: "chain did update", options: .backwards) else { return "unknown" }
+    let route = result.output[last.upperBound...]
+    guard let end = route.firstIndex(of: "]") else { return "unknown" }
+    log("keys route: \(route[..<end])")
+    return route[..<end].contains("sceneID%3A\(app)-") ? "ok" : "elsewhere"
+}
+
 log("watching \(requests.path) for \(udid); accessibility trusted: \(AXIsProcessTrusted())")
 let deadline = Date().addingTimeInterval(2 * 60 * 60)
 var next = 1
@@ -192,6 +204,9 @@ while Date() < deadline {
     if command.hasPrefix("shot ") {
         screenshot(String(command.dropFirst("shot ".count)))
         outcome = "ok"
+    } else if command.hasPrefix("keys ") {
+        outcome = keysReach(String(command.dropFirst("keys ".count)))
+        log("keys: \(outcome)")
     } else if command == "session" {
         outcome = installSession() ? "ok" : "missing"
     } else {

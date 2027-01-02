@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		69400000000000000000000000000001 /* OuroFeel in Frameworks */ = {isa = PBXBuildFile; productRef = 69400000000000000000000000000002 /* OuroFeel */; };
 		00A681D9568489DA7390442EFE385D81 /* JourneyQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24204825F5815D295CB2FF1ED4110764 /* JourneyQA.swift */; };
 		00C3B7FEB2C728FA5AE5FBE9D8BF0FCA /* JourneySelfHostedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C18956F66B2A214D7F95B6E714586A /* JourneySelfHostedServer.swift */; };
 		018299916548CBBBAFA87381B0AE689C /* CookbooksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D28EDCBACA103308F17B011DFBF3F825 /* CookbooksView.swift */; };
@@ -768,6 +769,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				69400000000000000000000000000001 /* OuroFeel in Frameworks */,
 				72BB89A6AAE7B57A74031C4DE4299CCD /* SpoonjoyCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1431,6 +1433,7 @@
 			);
 			name = SpoonjoyDuoJourneys;
 			packageProductDependencies = (
+				69400000000000000000000000000002 /* OuroFeel */,
 				B0F3FFA0B89CA2BB198024077713857C /* SpoonjoyCore */,
 			);
 			productName = SpoonjoyDuoJourneys;
@@ -3306,6 +3309,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		69400000000000000000000000000002 /* OuroFeel */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2C1015263589F7E239831392532DF61A /* XCRemoteSwiftPackageReference "ouro-ui-apple" */;
+			productName = OuroFeel;
+		};
 		0E8EE825F064616611D39FE7BCC363A6 /* SpoonjoyCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 2876B989E8A0A64D977F8AF681FD42AD /* XCLocalSwiftPackageReference "." */;

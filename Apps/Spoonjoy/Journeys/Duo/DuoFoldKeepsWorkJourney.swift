@@ -1,3 +1,4 @@
+import OuroFeel
 import SpoonjoyCore
 import XCTest
 
@@ -410,6 +411,25 @@ final class DuoFoldKeepsWorkJourney: JourneyTestCase {
             ingredients: (1...30).map { RecipeIngredientDraft(quantity: Double($0), unit: "tsp", name: "\(ingredient) no. \($0) of the mix") },
             outputStepNums: []
         )
+    }
+
+    /// Ouro Feel's typing check over the Duo's fold, in Search.
+    func testFeelTypingSurvivesTheFoldJourney() async throws {
+        continueAfterFailure = true
+        let journey = try await signedInOnTheClosedDuo(try JourneyAccounts.account(3))
+        journey.openSearch()
+        journey.app.searchFields.firstMatch.tap()
+        let feel = OuroFeel(journey.app)
+        var moves = 0
+        func fold(_ posture: DuoHinge.Posture) {
+            moves += 1
+            try? DuoHinge.set(posture)
+            try? capture("feel-typing-\(moves)-\(posture)")
+        }
+        feel.expect(feel.typingSurvives([
+            FeelPlaceStep("opening the Duo") { _ in fold(.open) },
+            FeelPlaceStep("shutting the Duo") { _ in fold(.closed) },
+        ], appHasKeys: { try? DuoHinge.appHasKeys("app.spoonjoy") }))
     }
 
     /// Shuts the Duo and launches the app signed in. The Mac installs the session, as in DuoJourney: the sign-in
