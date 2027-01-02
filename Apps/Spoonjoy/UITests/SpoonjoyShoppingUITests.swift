@@ -247,7 +247,8 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         app.terminate()
 
         app = launchShopping(variant: "normal", stateJSON: Self.checkedOnlyShoppingStateJSON, mode: "need")
-        XCTAssertTrue(app.staticTexts["Nothing left in this view"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["That's everything"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["It's all in your basket."].exists)
         app.terminate()
 
         app = launchShopping(variant: "normal", noRecipes: true, omitState: true)
@@ -274,6 +275,37 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         XCTAssertFalse(app.searchFields["Search Spoonjoy"].exists)
         platformItem.tap()
         app.buttons["Add a recipe"].tap()
+    }
+
+    /// Checking the last thing in Need says the shop is done and names the recipe whose every ingredient was on the
+    /// list; unchecking it puts it back in Need.
+    func testCheckingTheLastThingInNeedNamesTheCompleteRecipe() {
+        ensurePortrait()
+        let app = launchShopping(
+            variant: "normal",
+            platformFixture: true,
+            withRecipes: true,
+            stateJSON: Self.almostEverythingShoppingStateJSON,
+            mode: "need"
+        )
+        let title = app.staticTexts["That's everything"]
+        let lemons = app.descendants(matching: .any)["shopping.item.item_lemons"]
+        XCTAssertTrue(lemons.waitForExistence(timeout: 8))
+        XCTAssertFalse(title.exists)
+
+        tapOnceItExists(lemons, named: "The lemons row", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 8), "The last check did not say so. \(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["All the ingredients for Lemon Pantry Pasta are in your basket."].exists, app.debugDescription)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "everything-in-the-basket"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        chooseShoppingView("Basket 6", in: app)
+        tapOnceItExists(lemons, named: "The lemons row in the basket", in: app)
+        chooseShoppingView("Need 1", in: app)
+        XCTAssertTrue(lemons.waitForExistence(timeout: 8))
+        XCTAssertFalse(title.exists)
     }
 
     /// The search field belongs to the Search tab only: it is absent over the shopping list and present, and
@@ -455,6 +487,7 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         outcome: String? = nil,
         noRecipes: Bool = false,
         platformFixture: Bool = false,
+        withRecipes: Bool = false,
         offline: Bool = false,
         stateJSON: String? = nil,
         omitState: Bool = false,
@@ -479,6 +512,9 @@ final class SpoonjoyShoppingUITests: XCTestCase {
         if platformFixture {
             app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_PLATFORM"] = "1"
         }
+        if withRecipes {
+            app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_RECIPES"] = "1"
+        }
         if offline {
             app.launchEnvironment["SPOONJOY_SHOPPING_UI_TEST_OFFLINE"] = "1"
         }
@@ -500,4 +536,6 @@ final class SpoonjoyShoppingUITests: XCTestCase {
     private static let emptyShoppingStateJSON = #"{"id":"shopping_empty","chef":{"id":"chef_ui_test","username":"ui-test"},"items":[],"nextCursor":"ui-test","updatedAt":"2026-08-21T20:01:00.000Z"}"#
     private static let uncheckedOnlyShoppingStateJSON = #"{"id":"shopping_unchecked","chef":{"id":"chef_ui_test","username":"ui-test"},"items":[{"id":"item_lemons","name":"lemons","quantity":2,"unit":"each","checked":false,"checkedAt":null,"deletedAt":null,"categoryKey":"produce","iconKey":"citrus","sortIndex":0,"updatedAt":"2026-08-21T20:00:00.000Z"}],"nextCursor":"ui-test","updatedAt":"2026-08-21T20:01:00.000Z"}"#
     private static let checkedOnlyShoppingStateJSON = #"{"id":"shopping_checked","chef":{"id":"chef_ui_test","username":"ui-test"},"items":[{"id":"item_parmesan","name":"parmesan","quantity":0.5,"unit":"cup","checked":true,"checkedAt":"2026-08-21T20:01:00.000Z","deletedAt":null,"categoryKey":"dairy","iconKey":"milk","sortIndex":0,"updatedAt":"2026-08-21T20:01:00.000Z"}],"nextCursor":"ui-test","updatedAt":"2026-08-21T20:01:00.000Z"}"#
+    /// Every ingredient of the fixture's Lemon Pantry Pasta, all checked but the lemons.
+    private static let almostEverythingShoppingStateJSON = #"{"id":"shopping_almost","chef":{"id":"chef_ui_test","username":"ui-test"},"items":[{"id":"item_lemons","name":"lemons","quantity":1,"unit":null,"checked":false,"checkedAt":null,"deletedAt":null,"categoryKey":null,"iconKey":null,"sortIndex":0,"updatedAt":"2026-08-21T20:01:00.000Z"},{"id":"item_kosher_salt","name":"kosher salt","quantity":1,"unit":null,"checked":true,"checkedAt":"2026-08-21T20:01:00.000Z","deletedAt":null,"categoryKey":null,"iconKey":null,"sortIndex":1,"updatedAt":"2026-08-21T20:01:00.000Z"},{"id":"item_spaghetti","name":"spaghetti","quantity":1,"unit":null,"checked":true,"checkedAt":"2026-08-21T20:01:00.000Z","deletedAt":null,"categoryKey":null,"iconKey":null,"sortIndex":2,"updatedAt":"2026-08-21T20:01:00.000Z"},{"id":"item_garlic","name":"garlic","quantity":1,"unit":null,"checked":true,"checkedAt":"2026-08-21T20:01:00.000Z","deletedAt":null,"categoryKey":null,"iconKey":null,"sortIndex":3,"updatedAt":"2026-08-21T20:01:00.000Z"},{"id":"item_olive_oil","name":"olive oil","quantity":1,"unit":null,"checked":true,"checkedAt":"2026-08-21T20:01:00.000Z","deletedAt":null,"categoryKey":null,"iconKey":null,"sortIndex":4,"updatedAt":"2026-08-21T20:01:00.000Z"},{"id":"item_parmesan","name":"parmesan","quantity":1,"unit":null,"checked":true,"checkedAt":"2026-08-21T20:01:00.000Z","deletedAt":null,"categoryKey":null,"iconKey":null,"sortIndex":5,"updatedAt":"2026-08-21T20:01:00.000Z"}],"nextCursor":"ui-test","updatedAt":"2026-08-21T20:01:00.000Z"}"#
 }

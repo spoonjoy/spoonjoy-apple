@@ -101,9 +101,47 @@ struct ShoppingPresentationModelTests {
         let all = ShoppingPresentationModel(shoppingList: completed)
 
         #expect(need.visibleItems.isEmpty)
-        #expect(need.emptyTitle == "Nothing left in this view")
+        #expect(need.emptyTitle == "That's everything")
+        #expect(need.emptyMessage == "It's all in your basket.")
         #expect(basket.visibleItems.count == completed.receiptItems.count)
         #expect(all.visibleItems.count == completed.receiptItems.count)
+    }
+
+    @Test("the last tick names the recipes whose every ingredient is in the basket")
+    func everythingInBasketNamesCompleteRecipes() throws {
+        let pasta = ["kosher salt", "spaghetti", "garlic", "lemons", "olive oil", "parmesan"]
+        let fixtures = try RecipeFixtureCatalog.decodeFromBundle().recipes
+        let toast = try #require(fixtures.first { $0.title == "Tomato Toast" })
+        let titles = "All the ingredients for"
+
+        // One, beside a recipe that shares none of its items and an item of no recipe.
+        #expect(try needMessage(ticked: pasta + ["milk"], recipes: fixtures) == "\(titles) Lemon Pantry Pasta are in your basket.")
+        // The same ingredient on the list twice counts once.
+        #expect(try needMessage(ticked: pasta + ["Lemon"], recipes: fixtures) == "\(titles) Lemon Pantry Pasta are in your basket.")
+        #expect(try needMessage(ticked: Array(pasta.dropLast()) + ["Lemon"], recipes: fixtures) == "It's all in your basket.")
+        // A complete recipe beside one that only shares its salt.
+        #expect(try needMessage(ticked: ["tomatoes", "kosher salt"], recipes: fixtures) == "\(titles) Tomato Toast are in your basket.")
+        #expect(try needMessage(ticked: pasta + ["tomatoes"], recipes: fixtures)
+            == "\(titles) Lemon Pantry Pasta and Tomato Toast are in your basket.")
+        #expect(try needMessage(ticked: pasta + ["tomatoes"], recipes: fixtures + [toast])
+            == "\(titles) 3 recipes are in your basket.")
+        #expect(try needMessage(ticked: pasta, recipes: []) == "It's all in your basket.")
+    }
+
+    @Test("with something still to buy, Need shows it and says nothing about the basket")
+    func needWithSomethingLeft() throws {
+        #expect(try needMessage(ticked: ["tomatoes"], unticked: ["milk"], recipes: RecipeFixtureCatalog.decodeFromBundle().recipes) == nil)
+    }
+
+    private func needMessage(ticked: [String], unticked: [String] = [], recipes: [Recipe]) throws -> String? {
+        let items = (ticked + unticked).enumerated().map { index, name in
+            item("item-\(index)", name, category: nil, checked: index < ticked.count, sort: index)
+        }
+        return ShoppingPresentationModel(
+            shoppingList: replacingItems(in: try ShoppingListState.decodeFromBundle(), with: items),
+            mode: .need,
+            recipeSources: ShoppingRecipeSources.sources(for: items, recipes: recipes)
+        ).emptyMessage
     }
 
     @Test("empty model identifiers and explicit icons are observable")

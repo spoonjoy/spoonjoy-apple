@@ -1283,13 +1283,13 @@ public struct NativeShellContentState {
     }
 
 #if DEBUG
-    public static func debugShoppingFixture(_ shoppingList: ShoppingListState) -> NativeShellContentState {
+    public static func debugShoppingFixture(_ shoppingList: ShoppingListState, recipes: [Recipe] = []) -> NativeShellContentState {
         empty(
             authSessionState: .signedOut,
             environment: .production,
             configuration: .spoonjoyProduction,
             offlineIndicatorState: OfflineIndicatorState(display: .synced, dismissal: nil)
-        ).copy(shoppingList: shoppingList)
+        ).copy(recipes: recipes, shoppingList: shoppingList)
     }
 #endif
 
