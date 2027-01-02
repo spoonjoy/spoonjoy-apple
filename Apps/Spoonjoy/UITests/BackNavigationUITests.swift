@@ -93,7 +93,7 @@ final class BackNavigationUITests: XCTestCase {
         XCTContext.runActivity(named: "The sidebar is open, with its Search row") { $0.add(openSidebar) }
         searchRow.tap()
         XCTAssertTrue(
-            shell.element("search.scopes").waitForExistence(timeout: 15) && app.searchFields.firstMatch.exists,
+            shell.waitUntil(15) { shell.element("search.scopes").exists && app.searchFields.firstMatch.exists },
             "The sidebar's Search row did not open the Search page and its field."
         )
         // Sideways the sidebar stays beside Search, so Cookbooks is chosen from it straight away: a keyboard raised for
