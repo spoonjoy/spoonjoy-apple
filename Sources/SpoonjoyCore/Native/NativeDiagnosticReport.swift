@@ -294,17 +294,26 @@ public enum NativeDiagnosticSendOutcome: Equatable, Sendable {
 
 public struct NativeDiagnosticsSender: Sendable {
     private let transport: any SpoonjoyAPITransport
+    private let usageReports: UsageReportsSwitch
 
-    public init(transport: any SpoonjoyAPITransport = URLSessionAPITransport()) {
+    public init(
+        transport: any SpoonjoyAPITransport = URLSessionAPITransport(),
+        usageReports: UsageReportsSwitch = UsageReportsSwitch()
+    ) {
         self.transport = transport
+        self.usageReports = usageReports
     }
 
     /// Sends with the signed-in token when there is one, like the app's other telemetry. Signing in is optional
-    /// here, so a token the server turns down (401) is dropped and the report sent again without it.
+    /// here, so a token the server turns down (401) is dropped and the report sent again without it. With the switch in
+    /// Settings off it sends nothing, the second try included.
     public func send(
         _ report: NativeDiagnosticReport,
         configuration: APIClientConfiguration
     ) async -> NativeDiagnosticSendOutcome {
+        guard usageReports.isOn else {
+            return .retryLater
+        }
         do {
             _ = try await transport.send(
                 try NativeDiagnosticsRequests.record(report),

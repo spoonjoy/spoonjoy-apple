@@ -62,7 +62,8 @@ public actor NativeDiagnosticQueue {
         var sent = 0
         var dropped = 0
         for report in items {
-            guard usageReports.isOn else {
+            // A report can be thrown away while the one before it is going out, and the switch be back on by now.
+            guard usageReports.isOn, items.contains(where: { $0.diagnosticID == report.diagnosticID }) else {
                 break
             }
             let outcome = await send(report)
@@ -83,15 +84,8 @@ public actor NativeDiagnosticQueue {
         return NativeDiagnosticFlushResult(sent: sent, dropped: dropped, remaining: items.count)
     }
 
-    /// Throws away what is waiting when the switch is off. Call it when somebody turns it off.
-    public func discardIfOff() {
-        if !usageReports.isOn {
-            discardAll()
-        }
-    }
-
-    /// Empties the queue and deletes its file.
-    private func discardAll() {
+    /// Empties the queue and deletes its file. Call it when somebody turns the switch off.
+    public func discardAll() {
         loaded = []
         try? FileManager.default.removeItem(at: fileURL)
     }

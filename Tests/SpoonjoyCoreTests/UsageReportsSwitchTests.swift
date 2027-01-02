@@ -34,7 +34,7 @@ struct UsageReportsSwitchTests {
             await queue.enqueue([NativeDiagnosticReport(kind: .crash, diagnosticID: "waiting")])
 
             usageReports.set(false)
-            await queue.discardIfOff()
+            await queue.discardAll()
             #expect(!FileManager.default.fileExists(atPath: fileURL.path))
 
             await queue.enqueue([NativeDiagnosticReport(kind: .hang, diagnosticID: "while-off")])
@@ -76,6 +76,44 @@ struct UsageReportsSwitchTests {
         }
     }
 
+    @Test("turning it off and straight back on while a report is going out still throws the rest away")
+    func turningOffAndOnDuringAFlush() async throws {
+        try await withSwitch { usageReports in
+            let queue = NativeDiagnosticQueue(fileURL: Self.queueURL(), usageReports: usageReports)
+            await queue.enqueue(["first", "second"].map { NativeDiagnosticReport(kind: .crash, diagnosticID: $0) })
+
+            let result = await queue.flush { report in
+                #expect(report.diagnosticID == "first")
+                usageReports.set(false)
+                await queue.discardAll()
+                usageReports.set(true)
+                return .accepted
+            }
+            #expect(result.sent == 1)
+            #expect(result.remaining == 0)
+        }
+    }
+
+    @Test("a report turned down for its sign-in isn't tried again once the switch is off")
+    func noSecondTryOnceOff() async throws {
+        try await withSwitch { usageReports in
+            let network = CountingTransport(
+                failure: APITransportError(
+                    kind: .apiError, requestID: nil, statusCode: 401, apiError: nil, retryDecision: .doNotRetry
+                ),
+                onSend: { usageReports.set(false) }
+            )
+            _ = await NativeDiagnosticsSender(transport: network, usageReports: usageReports).send(
+                NativeDiagnosticReport(kind: .crash, diagnosticID: "turned-down"),
+                configuration: APIClientConfiguration(
+                    baseURL: APIClientConfiguration.spoonjoyProduction.baseURL,
+                    bearerToken: "sj_expired"
+                )
+            )
+            #expect(network.paths.count == 1)
+        }
+    }
+
     private func flush(_ queue: NativeDiagnosticQueue, to network: CountingTransport) async {
         await queue.flush { report in
             await NativeDiagnosticsSender(transport: network).send(report, configuration: .spoonjoyProduction)
@@ -96,9 +134,16 @@ struct UsageReportsSwitchTests {
     }
 }
 
-/// Counts what reaches the network, and answers nothing.
+/// Counts what reaches the network, and fails every request.
 private final class CountingTransport: SpoonjoyAPITransport {
     private let sent = Mutex<[String]>([])
+    private let failure: any Error
+    private let onSend: @Sendable () -> Void
+
+    init(failure: any Error = URLError(.notConnectedToInternet), onSend: @escaping @Sendable () -> Void = {}) {
+        self.failure = failure
+        self.onSend = onSend
+    }
 
     var paths: [String] {
         sent.withLock { $0 }
@@ -110,6 +155,7 @@ private final class CountingTransport: SpoonjoyAPITransport {
         decode valueType: Value.Type
     ) async throws -> APIEnvelope<Value> {
         sent.withLock { $0.append(request.pathComponents.joined(separator: "/")) }
-        throw URLError(.notConnectedToInternet)
+        onSend()
+        throw failure
     }
 }
