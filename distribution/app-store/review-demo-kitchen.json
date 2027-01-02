@@ -121,7 +121,10 @@
         }
       ],
       "forks": [
-        { "key": "crumbleFork", "from": "friend.crumble", "title": "Brown Butter Apple Crumble, with pecans", "coverPhoto": "crumbleFork.jpg" }
+        { "key": "crumbleFork", "from": "friend.crumble", "title": "Brown Butter Apple Crumble, with pecans", "coverPhoto": "crumbleFork.jpg",
+          "changes": [
+            { "stepTitle": "Make the topping", "description": "Stir the flour, oats, brown sugar and salt into the brown butter until it clumps. Roughly chop the pecans and stir them through. Chill while you prepare the fruit.", "addIngredients": [{ "quantity": 50, "unit": "g", "name": "pecans" }] }
+          ] }
       ],
       "cookbooks": [
         { "title": "The Orchard", "recipes": ["waldorf", "porkchops", "oats", "applebutter", "galette"] },

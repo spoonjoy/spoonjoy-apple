@@ -34,6 +34,18 @@ class ReviewDemoKitchenTest < Minitest::Test
     assert(errors.any? { |e| e.include?("demo.crumbleFork: coverPhoto ../secrets.jpg is not in") })
   end
 
+  def test_rejects_a_fork_that_is_only_a_copy_or_changes_a_step_its_original_lacks
+    bad = kitchen
+    fork = bad["chefs"]["demo"]["forks"][0]
+    change = fork.delete("changes").first
+    copy = "demo.crumbleFork: has the same ingredients and steps as friend.crumble"
+    assert_equal [copy], ReviewDemoKitchen.validate(bad)
+    fork["changes"] = [{ "stepTitle" => change["stepTitle"] }]
+    assert_equal [copy], ReviewDemoKitchen.validate(bad)
+    fork["changes"] = [change.merge("stepTitle" => "Fry it")]
+    assert_equal ["demo.crumbleFork: friend.crumble has no step called Fry it"], ReviewDemoKitchen.validate(bad)
+  end
+
   # A fake spoonjoy.app that keeps state, so the seeder can run twice against it.
   class FakeApi
     attr_reader :writes, :base, :covers
@@ -91,12 +103,14 @@ class ReviewDemoKitchenTest < Minitest::Test
       in [:get, "/api/v1/recipes"]
         [200, { "data" => { "recipes" => @recipes.select { |r| r["title"].include?(query["q"]) } } }]
       in [:post, "/api/v1/recipes"]
-        recipe = { "id" => "r#{@recipes.length}", "title" => body["title"], "chef" => { "username" => user(token) }, "attribution" => { "sourceRecipe" => nil } }
+        recipe = { "id" => "r#{@recipes.length}", "title" => body["title"], "chef" => { "username" => user(token) }, "attribution" => { "sourceRecipe" => nil },
+                   "steps" => steps("r#{@recipes.length}", body["steps"]) }
         @recipes << recipe
         [201, { "data" => { "recipe" => recipe } }]
       in [:post, %r{\A/api/v1/recipes/(r\d+)/fork\z}]
+        source = @recipes.find { |r| r["id"] == Regexp.last_match(1) }
         recipe = { "id" => "r#{@recipes.length}", "title" => body["title"], "chef" => { "username" => user(token) },
-                   "attribution" => { "sourceRecipe" => { "id" => Regexp.last_match(1) } } }
+                   "attribution" => { "sourceRecipe" => { "id" => source["id"] } }, "steps" => steps("r#{@recipes.length}", source["steps"]) }
         @recipes << recipe
         [201, { "data" => { "recipe" => recipe } }]
       in [:get, "/api/v1/cookbooks"]
@@ -128,8 +142,13 @@ class ReviewDemoKitchenTest < Minitest::Test
       in [:get, "/api/v1/cooking-now"]
         [200, { "data" => { "recipes" => @cooking.keys.map { |id| { "recipe" => @recipes.find { |r| r["id"] == id }.slice("id", "title") } } } }]
       in [:get, %r{\A/api/v1/recipes/(r\d+)\z}]
-        id = Regexp.last_match(1)
-        [200, { "data" => { "recipe" => { "id" => id, "steps" => [{ "ingredients" => [] }, { "ingredients" => [{ "id" => "ing-#{id}" }] }] } } }]
+        [200, { "data" => { "recipe" => recipe(Regexp.last_match(1)) } }]
+      in [:post, %r{\A/api/v1/recipes/(r\d+)/steps/(s\d+)/ingredients\z}]
+        step(Regexp.last_match(1), Regexp.last_match(2))["ingredients"] << body.slice("quantity", "unit", "name").merge("id" => "ing-#{@writes.length}")
+        [201, {}]
+      in [:patch, %r{\A/api/v1/recipes/(r\d+)/steps/(s\d+)\z}]
+        step(Regexp.last_match(1), Regexp.last_match(2)).merge!(body.slice("description"))
+        [200, {}]
       in [:get, %r{\A/api/cook-sessions/(r\d+)\z}]
         session = @cooking[Regexp.last_match(1)]
         [200, { "state" => session && { "attemptId" => session["attemptId"], "revision" => session["revision"] } }]
@@ -156,6 +175,19 @@ class ReviewDemoKitchenTest < Minitest::Test
       end
     end
 
+    def recipe(id) = @recipes.find { |entry| entry["id"] == id }
+
+    def step(recipe_id, id) = recipe(recipe_id)["steps"].find { |entry| entry["id"] == id }
+
+    # The API gives every step and ingredient an ID and keeps ingredient names in lower case.
+    def steps(recipe_id, given)
+      given.each_with_index.map do |step, at|
+        step.merge("id" => "s#{at}", "ingredients" => step["ingredients"].each_with_index.map do |item, index|
+          item.merge("id" => "ing-#{recipe_id}-#{at}-#{index}", "name" => item["name"].downcase)
+        end)
+      end
+    end
+
     def user(token)
       token.delete_prefix("token-")
     end
@@ -179,6 +211,23 @@ class ReviewDemoKitchenTest < Minitest::Test
     refute_includes out.string, "demo-pass-123"
     refute_includes out.string, "friend-pass-456"
     assert_includes out.string, "https://spoonjoy.test/users/johnnyappleseed"
+  end
+
+  def test_a_fork_made_as_a_plain_copy_gets_its_change_and_keeps_its_id
+    api = FakeApi.new
+    plain = kitchen
+    plain["chefs"]["demo"]["forks"][0].delete("changes")
+    ReviewDemoKitchen::Seeder.new(kitchen: plain, http: api, env: env, out: StringIO.new).run
+    original = Marshal.load(Marshal.dump(api.recipe("r0")))
+    before = api.writes.length
+    seeder = -> { ReviewDemoKitchen::Seeder.new(kitchen: kitchen, http: api, env: env, out: StringIO.new).run }
+    assert_equal 2, seeder.call
+    assert_equal ["post /api/v1/recipes/r8/steps/s1/ingredients", "patch /api/v1/recipes/r8/steps/s1"], api.writes.drop(before)
+    topping = api.step("r8", "s1")
+    assert_equal({ "quantity" => 50, "unit" => "g", "name" => "pecans" }, topping["ingredients"].last.slice("quantity", "unit", "name"))
+    assert_includes topping["description"], "pecans"
+    assert_equal original, api.recipe("r0"), "the friend's recipe stays as it was"
+    assert_equal 0, seeder.call
   end
 
   def test_every_recipe_and_fork_gets_its_own_photo_as_is_and_switched_on

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require_relative "review_demo_kitchen"
 
 # The App Review demo kitchen (distribution/app-store/review-demo-kitchen.json and its covers) as the files the app
 # keeps on disk, so a Mac capture shows the same recipes as the iPhone and iPad store pictures with no sign-in.
@@ -20,8 +21,8 @@ class DemoKitchenCapture
   }.freeze
 
   def initialize(kitchen, covers:, account_id:, username: "johnny", friend: "tim")
+    @kitchen = kitchen
     @demo = kitchen.fetch("chefs").fetch("demo")
-    @friend = kitchen.fetch("chefs").fetch("friend")
     @covers = covers
     @chef = { "id" => account_id, "username" => username }
     @friend_chef = { "id" => "chef_demo_friend", "username" => friend }
@@ -31,8 +32,8 @@ class DemoKitchenCapture
     @recipes ||= begin
       own = @demo.fetch("recipes").sort_by { |recipe| recipe["key"] == LEAD_RECIPE ? 0 : 1 }
       forks = @demo.fetch("forks").map do |fork|
-        original = @friend.fetch("recipes").find { |recipe| "friend.#{recipe['key']}" == fork.fetch("from") }
-        original.merge(fork.slice("key", "title", "coverPhoto"), "original" => original)
+        original = ReviewDemoKitchen.fork_source(@kitchen, fork)
+        original.merge(fork.slice("key", "title", "coverPhoto"), "original" => original, "steps" => ReviewDemoKitchen.fork_steps(original, fork))
       end
       (own + forks).each_with_index.map { |recipe, index| recipe_payload(recipe, index) }
     end
