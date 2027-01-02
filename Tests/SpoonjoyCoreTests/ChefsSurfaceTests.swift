@@ -174,8 +174,9 @@ struct ChefsSurfaceTests {
             #expect(content.chefsUsingMyRecipes.isEmpty)
             #expect(content.activity.isEmpty)
             #expect(content.fellowChefCount == 1)
-            #expect(content.subtitle == nil, "this device may not know every chef")
+            #expect(content.subtitle == "Chefs on this device", "this device may not know every chef, so they aren't counted")
         }
+        #expect(ChefsSurfaceContent.cachedFallback([]).subtitle == nil)
     }
 
     @Test("Chefs is loading until there is a sign-in to ask with, and keeps the server's answer while one is there")
@@ -183,7 +184,8 @@ struct ChefsSurfaceTests {
         let cached = [NativeChefRef(id: "chef_a", username: "alpha", photoURL: nil)]
         let signingIn = await ChefsSurfaceContent.load(repository: nil, fallbackChefs: cached, isSigningIn: true)
         #expect(signingIn == .loading(cached))
-        #expect(signingIn.subtitle == nil)
+        #expect(signingIn.subtitle == "Loading chefs")
+        #expect(ChefsSurfaceContent.loading([]).subtitle == nil, "the page's own loading view says it")
         #expect(signingIn.fellowChefs == cached)
         #expect(signingIn.fellowChefRows.isEmpty && signingIn.chefsUsingMyRecipes.isEmpty && signingIn.activity.isEmpty)
 
