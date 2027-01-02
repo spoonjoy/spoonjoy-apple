@@ -243,6 +243,8 @@ public struct SnapshotRecipeCatalogRepository: RecipeCatalogRepository {
     }
 }
 
+/// The server's recipes, or this device's when it can't be reached. A request given up on, as when its page is left, is neither:
+/// it throws `CancellationError`.
 public struct FallbackRecipeCatalogRepository: RecipeCatalogRepository {
     private let primary: any RecipeCatalogRepository
     private let fallback: any RecipeCatalogRepository
@@ -256,6 +258,7 @@ public struct FallbackRecipeCatalogRepository: RecipeCatalogRepository {
         do {
             return try await primary.listRecipes(request: request)
         } catch {
+            try Task.checkCancellation()
             return try await fallback.listRecipes(request: request)
         }
     }
@@ -264,6 +267,7 @@ public struct FallbackRecipeCatalogRepository: RecipeCatalogRepository {
         do {
             return try await primary.recipeDetail(id: id)
         } catch {
+            try Task.checkCancellation()
             return try await fallback.recipeDetail(id: id)
         }
     }

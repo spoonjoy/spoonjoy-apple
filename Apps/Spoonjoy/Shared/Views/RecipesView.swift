@@ -275,6 +275,10 @@ struct ChefsView: View {
     let fallbackChefs: [NativeChefRef]
     /// The sign-in the repository asks with is still on its way.
     let isSigningIn: Bool
+    /// The server refused the stored sign-in for good. The banner above every page offers Sign In, and trying again can't help.
+    let isSessionExpired: Bool
+    /// Renews the sign-in when there is none to ask with.
+    let retrySync: @MainActor @Sendable () async -> Void
     let openRoute: (AppRoute) -> Void
 
     @State private var content: ChefsSurfaceContent?
@@ -296,6 +300,9 @@ struct ChefsView: View {
                 subtitle: resolved.subtitle
             )
 
+            if case .cachedFallback = resolved {
+                notLoaded
+            }
             fellowChefsSection(resolved)
 
             // An empty kitchen graph says so once, above; the sections below appear when they have someone in them.
@@ -326,27 +333,36 @@ struct ChefsView: View {
         }
     }
 
-    @ViewBuilder
-    private func fellowChefsSection(_ resolved: ChefsSurfaceContent) -> some View {
-        if resolved.fellowChefs.isEmpty, case .loading = resolved {
-            KitchenTableLoadingStateView(title: "Loading chefs", subtitle: "Opening your kitchen's chefs.", systemImage: "person.2")
-        } else if resolved.fellowChefs.isEmpty, case .cachedFallback = resolved {
-            OuroEmptyState(
-                "Your chefs haven't loaded",
-                description: "Spoonjoy couldn't get them from the server.",
-                alignment: .leading,
-                variant: .outline
-            ) {
-                Button {
-                    content = .loading(fallbackChefs)
-                    tries += 1
-                } label: {
+    private var notLoaded: some View {
+        OuroEmptyState(
+            "Your chefs haven't loaded",
+            description: isSessionExpired ? "Sign in again to see them." : "Spoonjoy couldn't get them from the server.",
+            alignment: .leading,
+            variant: .outline
+        ) {
+            if !isSessionExpired {
+                Button(action: tryAgain) {
                     Label("Try Again", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
                 .accessibilityIdentifier("chefs.notLoaded.retry")
             }
-        } else if resolved.fellowChefs.isEmpty {
+        }
+    }
+
+    private func tryAgain() {
+        content = .loading(fallbackChefs)
+        Task {
+            if repository == nil { await retrySync() }
+            tries += 1
+        }
+    }
+
+    @ViewBuilder
+    private func fellowChefsSection(_ resolved: ChefsSurfaceContent) -> some View {
+        if resolved.fellowChefs.isEmpty, case .loading = resolved {
+            KitchenTableLoadingStateView(title: "Loading chefs", subtitle: "Opening your kitchen's chefs.", systemImage: "person.2")
+        } else if resolved.fellowChefs.isEmpty, case .live = resolved {
             OuroEmptyState(
                 "No fellow chefs yet",
                 description: "Cook, save, or fork another chef's recipe to start building your kitchen.",
@@ -361,7 +377,7 @@ struct ChefsView: View {
                 .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
                 .accessibilityIdentifier("chefs.empty.browse")
             }
-        } else {
+        } else if !resolved.fellowChefs.isEmpty {
             KitchenTableSection(title: "Fellow Chefs") {
                 ForEach(resolved.fellowChefs, id: \.id) { chef in
                     chefRow(
@@ -459,6 +475,8 @@ extension RecipesView {
             try await viewModel.load(query: query)
             state = viewModel.state
             self.query = viewModel.state.query
+        } catch is CancellationError {
+            // The page was left before the answer: it asks again when it is back.
         } catch {
             state = viewModel.state
             self.query = viewModel.state.query

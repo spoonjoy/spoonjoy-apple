@@ -1765,6 +1765,8 @@ struct PlatformNavigationView: View {
                     NativeChefRef(id: $0.profile.id, username: $0.profile.username, photoURL: $0.profile.photoURL)
                 },
                 isSigningIn: contentState.isReadingAccount,
+                isSessionExpired: contentState.isSessionExpired,
+                retrySync: retrySync,
                 openRoute: openRoute
             )
         case .plan(let week):

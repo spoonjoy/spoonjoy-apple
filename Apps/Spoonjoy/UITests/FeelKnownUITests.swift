@@ -13,23 +13,24 @@ final class FeelKnownUITests: XCTestCase {
     private let server = HeldAnswersServer()
     private var address = ""
 
-    private typealias Page = (name: String, steps: [(XCUIApplication) -> XCUIElement?], typed: String?)
+    private typealias Page = (name: String, steps: [(XCUIApplication) -> XCUIElement?], typed: String?, itsOwn: String)
 
-    /// Every page that shows something from the server, each with what opens it from the kitchen.
+    /// Every page that shows something from the server, each with what opens it from the kitchen and what only it has, so that a
+    /// tap that missed never reads another page by this one's name.
     private static let pages: [Page] = [
-        ("Kitchen", [], nil),
-        ("Recipes", [FeelUITests.tab("Recipes")], nil),
-        ("Saved recipes", [FeelUITests.tab("Recipes"), recipesPage("Saved")], nil),
-        ("Everyone's recipes", [FeelUITests.tab("Recipes"), recipesPage("Everyone")], nil),
-        ("Cookbooks", [FeelUITests.tab("Recipes"), recipesPage("Cookbooks")], nil),
-        ("Cookbook", [FeelUITests.tab("Recipes"), recipesPage("Cookbooks"), { $0.descendants(matching: .any)["cookbookShelf"].buttons.firstMatch }], nil),
-        ("Plan", [FeelUITests.tab("Plan")], nil),
-        ("Shopping", [FeelUITests.tab("Shopping")], nil),
-        ("Search", [FeelUITests.tab("Search")], nil),
-        ("Search results", [FeelUITests.tab("Search")], "lemon\n"),
-        ("Recipe", [FeelUITests.button("kitchen.recipe.open")], nil),
-        ("Chefs", [FeelUITests.chefs], nil),
-        ("Account and settings", [FeelUITests.account], nil),
+        ("Kitchen", [], nil, "identifier == 'kitchen.root'"),
+        ("Recipes", [FeelUITests.tab("Recipes")], nil, "selected == true AND label == 'Mine'"),
+        ("Saved recipes", [FeelUITests.tab("Recipes"), recipesPage("Saved")], nil, "selected == true AND label == 'Saved'"),
+        ("Everyone's recipes", [FeelUITests.tab("Recipes"), recipesPage("Everyone")], nil, "selected == true AND label == 'Everyone'"),
+        ("Cookbooks", [FeelUITests.tab("Recipes"), recipesPage("Cookbooks")], nil, "selected == true AND label == 'Cookbooks'"),
+        ("Cookbook", [FeelUITests.tab("Recipes"), recipesPage("Cookbooks"), { $0.descendants(matching: .any)["cookbookShelf"].buttons.firstMatch }], nil, "identifier == 'CookbookDetailHero'"),
+        ("Plan", [FeelUITests.tab("Plan")], nil, "identifier == 'plan.root'"),
+        ("Shopping", [FeelUITests.tab("Shopping")], nil, "identifier == 'shopping.segments'"),
+        ("Search", [FeelUITests.tab("Search")], nil, "identifier == 'search.scopes'"),
+        ("Search results", [FeelUITests.tab("Search")], "lemon\n", "label == 'Results for lemon'"),
+        ("Recipe", [FeelUITests.button("kitchen.recipe.open")], nil, "identifier == 'recipeDetail.title'"),
+        ("Chefs", [FeelUITests.chefs], nil, "identifier == 'chefs.chef.row' OR label IN {'Loading chefs', 'No fellow chefs yet'}"),
+        ("Account and settings", [FeelUITests.account], nil, "identifier == 'settings.about.fontLicences'"),
     ]
 
     private static func recipesPage(_ title: String) -> (XCUIApplication) -> XCUIElement? {
@@ -105,6 +106,10 @@ final class FeelKnownUITests: XCTestCase {
             field.typeText(typed)
             Thread.sleep(forTimeInterval: 1.5)
         }
+        guard app.descendants(matching: .any).matching(NSPredicate(format: page.itsOwn)).firstMatch.waitForExistence(timeout: 30) else {
+            FeelUITests.keepScreenshot(app, named: "Not \(page.name), \(when)")
+            return XCTFail("\(page.name), on \(when): it didn't open, so it was not checked")
+        }
         check(page.name, when: when)
     }
 
@@ -125,9 +130,9 @@ final class FeelKnownUITests: XCTestCase {
             FeelUITests.keepScreenshot(app, named: "\(page), \(when), 2 after them")
             let asked = server.takeLog().joined(separator: "\n")
             XCTContext.runActivity(named: "What the app asked") { $0.add(XCTAttachment(string: asked)) }
-            if page == "Chefs" {
-                // A page that never asks says the same before and after, and may be wrong both times.
-                XCTAssertTrue(asked.contains("GET /api/v1/me/chefs"), "Chefs, on \(when), never asked who the chefs are\n\(asked)")
+            // A page that never asks says the same before and after, and may be wrong both times.
+            if let question = ["Chefs": "GET /api/v1/me/chefs", "Search results": "GET /api/v1/search"][page] {
+                XCTAssertTrue(asked.contains(question), "\(page), on \(when), never asked the server\n\(asked)")
             }
             XCTAssertFalse(known.findings.contains(where: \.unchecked), "\(known.text)\n\(asked)")
             print("FEEL: \(page), on \(when), says only what it knows: \(known.text)\nFEEL asked:\n\(asked)")

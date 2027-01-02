@@ -236,10 +236,13 @@ public enum ChefsSurfaceContent: Equatable, Sendable {
         }
     }
 
-    /// How many chefs there are, once the server has said: this device may not know them all.
+    /// How many chefs there are, once the server has said: this device may not know them all, and its own aren't counted.
     public var subtitle: String? {
-        guard case .live = self else { return nil }
-        return "\(fellowChefCount) \(fellowChefCount == 1 ? "chef" : "chefs")"
+        switch self {
+        case .live: "\(fellowChefCount) \(fellowChefCount == 1 ? "chef" : "chefs")"
+        case .loading(let chefs): chefs.isEmpty ? nil : "Loading chefs"
+        case .cachedFallback(let chefs): chefs.isEmpty ? nil : "Chefs on this device"
+        }
     }
 
     public var fellowChefs: [NativeChefRef] {

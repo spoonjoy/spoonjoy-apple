@@ -6,7 +6,7 @@ extension NativeShellContentState {
         everyoneRecipesPage(rows: [], whileIncomplete: .loadingEveryone)
     }
 
-    private func everyoneRecipesPage(rows: [RecipeSummary], whileIncomplete: RecipeCatalogEmptyState) -> RecipeCatalogPage {
+    private func everyoneRecipesPage(rows: [RecipeSummary], whileIncomplete: RecipeCatalogEmptyState?) -> RecipeCatalogPage {
         RecipeCatalogPage(
             query: nil,
             limit: recipeCatalog.limit,
@@ -23,7 +23,7 @@ extension NativeShellContentState {
     public func everyoneRecipeCatalogRepository(live: any RecipeCatalogRepository) -> any RecipeCatalogRepository {
         let catalog = recipeCatalog
         let snapshotRepository = SnapshotRecipeCatalogRepository(
-            page: everyoneRecipesPage(rows: catalog.rows, whileIncomplete: .everyoneNotLoaded),
+            page: everyoneRecipesPage(rows: catalog.rows, whileIncomplete: catalog.rows.isEmpty ? .everyoneNotLoaded : nil),
             details: recipes.map { RecipeCatalogDetailResult(recipe: $0, source: catalog.source) }
         )
         return FallbackRecipeCatalogRepository(primary: live, fallback: snapshotRepository)

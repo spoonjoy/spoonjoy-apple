@@ -275,11 +275,27 @@ struct RecipeEditorSessionTests {
         #expect(nothingHere.state.emptyState?.isLoading == false)
         #expect(nothingHere.state.everyoneSubtitle == nil)
 
+        let noneFound = RecipeCatalogViewModel(repository: content.everyoneRecipeCatalogRepository(live: FailingCatalog()))
+        try await noneFound.load(query: "no such dish", limit: 48)
+        #expect(noneFound.state.emptyState == .noMatches, "a search of this device's recipes found nothing, so the page offers to clear it")
+
         everyone.apply(page: RecipeCatalogPage(
             query: nil, limit: 48, cursor: nil, nextCursor: nil, hasMore: false, rows: content.recipeCatalog.rows,
             source: .live(requestID: "req", validatedAt: Date(timeIntervalSince1970: 0))
         ))
         #expect(everyone.state.everyoneSubtitle == "Recent recipes from every kitchen")
+    }
+
+    @Test("leaving Everyone's Recipes before the answer doesn't put this device's recipes in its place")
+    @MainActor
+    func leavingEveryoneBeforeTheAnswer() async throws {
+        let content = Self.content()
+        let everyone = RecipeCatalogViewModel(repository: content.everyoneRecipeCatalogRepository(live: UnansweredCatalog()))
+        everyone.apply(page: content.everyoneRecipesCatalogBeforeAnswer)
+        let asking = Task { try await everyone.load(query: nil, limit: 48) }
+        asking.cancel()
+        await #expect(throws: CancellationError.self) { try await asking.value }
+        #expect(everyone.state.emptyState == .loadingEveryone)
     }
 
     @Test("My Recipes finds a recipe by one of its ingredients or its servings, as My Recipes on the web does")
@@ -470,6 +486,19 @@ private struct Search: SearchSurfaceRepository {
     }
 
     func recentSearches(limit _: Int) async throws -> [SearchSurfaceRecentQuery] { [] }
+}
+
+/// Never answers; gives up as a URL request does when its task is cancelled.
+private struct UnansweredCatalog: RecipeCatalogRepository {
+    func listRecipes(request _: RecipeCatalogListRequest) async throws -> RecipeCatalogPage {
+        try? await Task.sleep(for: .seconds(60))
+        throw URLError(.cancelled)
+    }
+
+    func recipeDetail(id _: String) async throws -> RecipeCatalogDetailResult {
+        try? await Task.sleep(for: .seconds(60))
+        throw URLError(.cancelled)
+    }
 }
 
 private struct FailingCatalog: RecipeCatalogRepository {
