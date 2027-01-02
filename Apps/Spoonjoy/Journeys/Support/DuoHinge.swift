@@ -81,12 +81,31 @@ enum DuoHinge {
         try send("session", file: file, line: line)
     }
 
+    /// Whether iOS sends the keys to `app`, or nil when the simulator's log doesn't say.
+    static func appHasKeys(_ app: String, file: StaticString = #filePath, line: UInt = #line) throws -> Bool? {
+        switch try ask("keys \(app)", file: file, line: line) {
+        case "ok": true
+        case "elsewhere": false
+        default: nil
+        }
+    }
+
     private static func send(
         _ request: String,
         sampling sample: (@MainActor @Sendable () -> Void)? = nil,
         file: StaticString,
         line: UInt
     ) throws {
+        let outcome = try ask(request, sampling: sample, file: file, line: line)
+        XCTAssertEqual(outcome, "ok", "The posture driver could not do \"\(request)\".", file: file, line: line)
+    }
+
+    private static func ask(
+        _ request: String,
+        sampling sample: (@MainActor @Sendable () -> Void)? = nil,
+        file: StaticString,
+        line: UInt
+    ) throws -> String {
         let directory = try requestDirectory()
         let number = try (sequence ?? FileManager.default.contentsOfDirectory(atPath: directory.path).count { $0.hasSuffix(".request") }) + 1
         sequence = number
@@ -109,8 +128,7 @@ enum DuoHinge {
             file: file,
             line: line
         )
-        let outcome = try String(contentsOf: done, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        XCTAssertEqual(outcome, "ok", "The posture driver could not do \"\(request)\".", file: file, line: line)
+        return try String(contentsOf: done, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Launch keys that have the app answer a request for the fold it reads (`LayoutAuditFoldProbe`) with a file in the
