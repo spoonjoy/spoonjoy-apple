@@ -85,6 +85,13 @@ struct SpoonjoyRootView: View {
         return try? JSONDecoder().decode(ShoppingListState.self, from: Data(encoded.utf8))
     }
 
+    private static var shoppingUITestRecipes: [Recipe]? {
+        guard let encoded = ProcessInfo.processInfo.environment["SPOONJOY_SHOPPING_UI_TEST_RECIPES"] else {
+            return nil
+        }
+        return try? JSONDecoder().decode([Recipe].self, from: Data(encoded.utf8))
+    }
+
     private static func shoppingUITestNavigationNoOp() {}
 
     private var shoppingUITestFixture: some View {
@@ -94,11 +101,11 @@ struct SpoonjoyRootView: View {
                 // PlatformNavigationView runs its own foreground sync trigger as soon as it appears; a hermetic
                 // coordinator keeps that a no-op instead of reaching the real sync backend (see the .task guard
                 // above and CI run 36349596485).
-                if Self.truthy("SPOONJOY_SHOPPING_UI_TEST_RECIPES", in: ProcessInfo.processInfo.environment) {
+                if let recipes = Self.shoppingUITestRecipes {
                     platformNavigation(
                         contentState: .debugShoppingFixture(
                             shoppingUITestChangedList ?? shoppingList,
-                            recipes: (try? RecipeFixtureCatalog.decodeFromBundle().recipes) ?? []
+                            recipes: recipes
                         ),
                         syncTriggerCoordinator: Self.hermeticShoppingUITestSyncTriggerCoordinator(),
                         performShoppingMutation: { plan in
