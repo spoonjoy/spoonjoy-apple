@@ -514,15 +514,18 @@ struct ShoppingListView: View {
         .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
     }
 
+    private static let createRecipeLabel = "New recipe"
+
     private var createRecipeButton: some View {
         Button(action: createRecipe) {
-            Label("Add a recipe", systemImage: "plus")
+            Label(Self.createRecipeLabel, systemImage: "plus")
         }
         .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
         .accessibilityIdentifier("shopping.createRecipe")
     }
 
-    /// The phone composer keeps the recipe action beside the add button as an icon, so it costs no row.
+    /// The phone composer keeps the recipe action beside the add button, so it costs no row: an icon, or words while the
+    /// kitchen has no recipes.
     @ViewBuilder private var compactRecipeActionButton: some View {
         if hasRecipes {
             Button(action: openRecipePicker) {
@@ -535,15 +538,14 @@ struct ShoppingListView: View {
             }
             .buttonStyle(.plain)
         } else {
+            // In words: a second plus beside the one that adds the item said nothing about where it goes (#1012).
             Button(action: createRecipe) {
-                Label("Add a recipe", systemImage: "plus")
-                    .labelStyle(.iconOnly)
-                    .font(.headline)
-                    .frame(width: 48, height: 48)
-                    .foregroundStyle(KitchenTableTheme.ink)
-                    .glassEffect(.regular.interactive(), in: Circle())
+                Text(Self.createRecipeLabel)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minHeight: 48)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.ouro(.outline, tone: .secondary))
             .accessibilityIdentifier("shopping.createRecipe")
         }
     }
@@ -555,12 +557,6 @@ struct ShoppingListView: View {
             }
             .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
             .accessibilityLabel("Add from recipe")
-        } else if isAccessibilityLayout {
-            Button(action: createRecipe) {
-                Label("Add a recipe", systemImage: "plus")
-            }
-            .buttonStyle(.ouro(.outline, tone: .secondary, fullWidth: true))
-            .accessibilityIdentifier("shopping.createRecipe")
         } else if hasRecipes {
             addFromRecipeButton
         } else {

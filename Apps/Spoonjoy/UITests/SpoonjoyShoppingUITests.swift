@@ -204,8 +204,29 @@ final class SpoonjoyShoppingUITests: XCTestCase {
             contentSizeCategory: "UICTContentSizeCategoryAccessibilityXXXL",
             noRecipes: true
         )
-        XCTAssertTrue(app.buttons["Add a recipe"].waitForExistence(timeout: 8))
-        app.buttons["Add a recipe"].tap()
+        XCTAssertTrue(app.buttons["New recipe"].waitForExistence(timeout: 8))
+        app.buttons["New recipe"].tap()
+    }
+
+    /// With no recipes yet, the button beside the black plus says in words what it does, on the same line (#1012: it was
+    /// a second plus).
+    func testWithNoRecipesTheButtonBesideThePlusSaysWhatItDoes() {
+        ensurePortrait()
+        let app = launchShopping(variant: "normal", noRecipes: true, stateJSON: Self.emptyShoppingStateJSON)
+        let itemField = app.textFields["Add an item"]
+        XCTAssertTrue(itemField.waitForExistence(timeout: 8))
+        let addToList = app.buttons["Add to list"]
+        let newRecipe = app.buttons["shopping.createRecipe"]
+        XCTAssertTrue(addToList.isHittable)
+        XCTAssertTrue(newRecipe.isHittable)
+        XCTAssertGreaterThan(newRecipe.frame.width, addToList.frame.width * 1.5, "The recipe button is an icon again, with no words.")
+        XCTAssertEqual(newRecipe.frame.midY, addToList.frame.midY, accuracy: 2, "The row broke onto a second line.")
+        XCTAssertEqual(itemField.frame.midY, addToList.frame.midY, accuracy: 2, "The row broke onto a second line.")
+        XCTAssertLessThanOrEqual(newRecipe.frame.maxX, app.windows.firstMatch.frame.maxX)
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "shopping-no-recipes"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     func testMutationOutcomesFailureAndBothRetryPathsStayLocalized() {
@@ -252,8 +273,7 @@ final class SpoonjoyShoppingUITests: XCTestCase {
 
         app = launchShopping(variant: "normal", noRecipes: true, omitState: true)
         XCTAssertTrue(app.staticTexts["Sync the receipt"].waitForExistence(timeout: 8))
-        // The tile's one action; the composer above offers the same action as an icon.
-        let addRecipe = app.buttons["Add a recipe"].firstMatch
+        let addRecipe = app.buttons["New recipe"].firstMatch
         XCTAssertTrue(addRecipe.waitForExistence(timeout: 8))
         addRecipe.tap()
         app.terminate()
